@@ -45,15 +45,23 @@ pub(super) struct ResolvedMcpCall {
     pub(super) inner_arguments: String,
 }
 
-pub(super) fn search_definition() -> FunctionObject {
+pub(super) fn search_definition(servers: &[String]) -> FunctionObject {
+    let description = if servers.is_empty() {
+        "Discover connected MCP tools by keyword or server name. Returns matching tool names (`mcp__<server>__<tool>`), short descriptions, read_only flags, and compact parameter schemas for use with `mcp_call`.".to_owned()
+    } else {
+        format!(
+            "Discover connected MCP tools by keyword or server name. Connected servers: {}. Prefer passing `server` (or omit `query`) to list a server's tools. Returns matching tool names (`mcp__<server>__<tool>`), short descriptions, read_only flags, and compact parameter schemas for use with `mcp_call`.",
+            servers.join(", ")
+        )
+    };
     super::tool_def(
         MCP_SEARCH_TOOL,
-        "Discover connected MCP tools by keyword or server name. Returns matching tool names (`mcp__<server>__<tool>`), short descriptions, read_only flags, and compact parameter schemas for use with `mcp_call`.",
+        &description,
         super::object_schema(
             json!({
                 "query": {
                     "type": "string",
-                    "description": "Space-separated keywords matching tool name, server, or description; omit to list available tools."
+                    "description": "Short keywords matching tool name, server, or description; omit to list all available tools or pair with `server`."
                 },
                 "server": {
                     "type": "string",
@@ -215,14 +223,23 @@ mod tests {
             proxy: McpProxyMode::Auto,
             proxy_threshold: 1,
         });
-        let proxy_names: Vec<String> = tools
-            .all_definitions(WorkMode::Execute)
-            .into_iter()
-            .map(|d| d.name)
-            .collect();
+        let proxy_defs = tools.all_definitions(WorkMode::Execute);
+        let proxy_names: Vec<String> = proxy_defs.iter().map(|d| d.name.clone()).collect();
         assert!(proxy_names.iter().any(|n| n == MCP_SEARCH_TOOL));
         assert!(proxy_names.iter().any(|n| n == MCP_CALL_TOOL));
         assert!(!proxy_names.iter().any(|n| n.starts_with("mcp__")));
+        let search_def = proxy_defs
+            .iter()
+            .find(|d| d.name == MCP_SEARCH_TOOL)
+            .unwrap();
+        assert!(
+            search_def
+                .description
+                .as_deref()
+                .is_some_and(|desc| desc.contains("Connected servers: local")),
+            "mcp_search description should list accessible servers: {:?}",
+            search_def.description
+        );
 
         let workflow = WorkflowState::default();
         let token = CancellationToken::new();
