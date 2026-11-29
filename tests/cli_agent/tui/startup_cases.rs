@@ -209,6 +209,63 @@ fn tui_help_keeps_the_main_input_visible_and_editable() {
     no_more(&server);
 }
 
+#[test]
+fn tui_tips_reuses_help_panel_navigation_and_input() {
+    let server = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut pty = Pty::start(&server, dir.path());
+    pty.ready();
+    pty.input("/tips\r");
+    pty.wait_for("tips open above the main input", |screen| {
+        let text = screen.contents();
+        screen.alternate_screen()
+            && text.contains("┌ Tips ")
+            && text.contains("Esc close")
+            && text.contains("/agents")
+            && input_is_ready(screen)
+    });
+
+    pty.input("\x1b[200~draft from tips\x1b[201~");
+    pty.draft("draft from tips");
+    pty.input("\x1b[<65;20;10M");
+    pty.wait_for("the wheel scrolls the tips body", |screen| {
+        let text = screen.contents();
+        text.contains("┌ Tips ") && !text.contains("/agents")
+    });
+    pty.input(&"\x1b[6~".repeat(10));
+    pty.text("move, history, menu");
+    pty.input(&"\x1b[5~".repeat(10));
+    pty.text("/agents");
+    pty.input("\x1bOP");
+    pty.wait_for(
+        "F1 restores the welcome page and keeps the draft",
+        |screen| {
+            let text = screen.contents();
+            !screen.alternate_screen()
+                && text.contains("Session & workflow")
+                && text.contains("draft from tips")
+        },
+    );
+
+    pty.input("\x01\x0b/tips\r");
+    pty.text("┌ Tips ");
+    pty.input("submit from tips\r");
+    let (request, body) = pty.request(&server);
+    assert_eq!(body["messages"][1]["content"], "submit from tips");
+    final_reply(request, "tips draft submitted");
+    pty.text("tips draft submitted");
+    pty.completed();
+    assert!(!pty.parser.screen().alternate_screen());
+    pty.input("/quit\r");
+    pty.wait_for("the terminal is restored after exit", |screen| {
+        !screen.bracketed_paste() && !screen.hide_cursor()
+    });
+    let (history, _) = pty.native_history();
+    assert!(!history.contains("open Agent Hub"));
+    pty.finish();
+    no_more(&server);
+}
+
 // Two-column welcome page: both header groups share one row.
 fn tips_headers_on_one_row(text: &str) -> bool {
     text.lines()

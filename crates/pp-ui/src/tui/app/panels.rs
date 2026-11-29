@@ -1,16 +1,20 @@
 use crate::tui::{
     App, COMMANDS, Command, Level, MenuAction, ModelPickerDraft, PendingKind, PlanCommand, Result,
-    State, WorkerCommand, commands, editor, files, model, skills,
+    State, WorkerCommand, commands, editor, files, help, model, skills,
 };
 use anyhow::Context;
 
 impl App {
     pub(in crate::tui) fn show_help(&mut self) {
+        self.open_help_panel(help::Panel::help(&self.file_commands));
+    }
+
+    fn open_help_panel(&mut self, panel: help::Panel) {
         self.escape_tap.reset();
         self.menu = None;
         self.file_query = None;
         self.menu_dismissed = true;
-        self.help_panel = Some(crate::tui::help::Panel::new(&self.file_commands));
+        self.help_panel = Some(panel);
     }
 
     pub(in crate::tui) fn shortcut_ready(&mut self) -> bool {
@@ -405,15 +409,12 @@ impl App {
                 }
                 return false;
             }
-            Some(Command::Help) => {
-                self.show_help();
-                self.remember_input();
-                self.clear_input();
-                return false;
-            }
-            Some(Command::Tips) => {
-                self.show_welcome = false;
-                self.conversation.append_tips();
+            Some(command @ (Command::Help | Command::Tips)) => {
+                if matches!(command, Command::Tips) {
+                    self.open_help_panel(help::Panel::tips());
+                } else {
+                    self.show_help();
+                }
                 self.remember_input();
                 self.clear_input();
                 return false;

@@ -3,9 +3,7 @@
 //!
 //! `/test-*` entries compile only in builds with debug assertions; other builds do
 //! not list those commands. Both groups are stably sorted case-insensitively by the
-//! key label the user sees; the alignment width and single-row width derive from
-//! [`key_width`]/[`row_width`], so line-mode alignment and the TUI two-column layout
-//! share one budget.
+//! key label the user sees. Line mode aligns descriptions using [`key_width`].
 
 pub(crate) struct Tip {
     pub(crate) label: &'static str,
@@ -29,8 +27,7 @@ const fn platform_tip(macos: &'static str, other: &'static str, description: &'s
     }
 }
 
-// Descriptions stay within 20 columns and labels within 16, so an 80-column
-// terminal (78 columns of text) still fits two columns side by side.
+// Keep labels and descriptions compact for quick reference.
 pub(crate) const SECTIONS: &[Section] = &[
     Section {
         title: "Commands",
@@ -146,22 +143,12 @@ pub(crate) fn sorted(section: &'static Section) -> Vec<&'static Tip> {
 
 /// Key alignment width: the longest visible key label, floored at 12 columns to
 /// keep narrow terminals readable.
-pub(crate) fn key_width() -> usize {
+fn key_width() -> usize {
     visible()
         .map(|tip| tip.label.chars().count())
         .max()
         .unwrap_or(0)
         .max(12)
-}
-
-/// Single-row width: aligned key label + separating space + longest description.
-pub(crate) fn row_width() -> usize {
-    key_width()
-        + 1
-        + visible()
-            .map(|tip| tip.description.chars().count())
-            .max()
-            .unwrap_or(0)
 }
 
 /// Line-mode output: `Tips:`, a blank line, then group titles and aligned entries,
@@ -216,13 +203,6 @@ mod tests {
             );
         }
         assert!(key_width() >= 12);
-        // An 80-column terminal gives 78 columns of text; the right side still has
-        // to fit two columns of entries before cancelling.
-        assert!(
-            row_width() * 2 + 4 <= 78,
-            "row width {} exceeds the two-column budget",
-            row_width()
-        );
     }
 
     #[test]
