@@ -173,6 +173,19 @@ impl App {
             return self.handle_permission_overlay_event(event, dirty);
         }
         let input_focused = self.completion_input_focused();
+        if input_focused && let Some(panel) = &mut self.help_panel {
+            match panel.handle(&event) {
+                crate::tui::help::Action::Ignored => {}
+                action => {
+                    self.escape_tap.reset();
+                    if matches!(action, crate::tui::help::Action::Close) {
+                        self.help_panel = None;
+                    }
+                    *dirty = true;
+                    return false;
+                }
+            }
+        }
         if let Some(panel) = &mut self.mcp_panel
             && (input_focused || !panel.allows_input())
             && panel.captures(&event)
@@ -233,18 +246,6 @@ impl App {
             }
             let action = panel.handle(event);
             self.apply_context_action(action);
-            *dirty = true;
-            return false;
-        }
-        if let Some(panel) = &mut self.help_panel {
-            self.escape_tap.reset();
-            if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
-            {
-                return matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press);
-            }
-            if matches!(panel.handle(event), crate::tui::help::Action::Close) {
-                self.close_help();
-            }
             *dirty = true;
             return false;
         }

@@ -17,13 +17,15 @@ impl App {
         let activity_height =
             u16::from(available > 1 && self.input_transcript().has_live_activity());
         let available = available - activity_height;
-        let bordered = available >= 3 && area.width >= 3;
+        let help_row = u16::from(!self.native_render && self.help_panel.is_some() && available > 1);
+        let input_budget = available - help_row;
+        let bordered = input_budget >= 3 && area.width >= 3;
         let border_height = if bordered { 2 } else { 0 };
         let prompt_width = area.width.saturating_sub(1).min(2);
         let input_height = crate::tui::input_rows(
             &self.input,
             area.width - prompt_width,
-            available.saturating_sub(border_height).min(6),
+            input_budget.saturating_sub(border_height).min(6),
         ) + border_height;
         let slash_menu = self
             .menu
@@ -223,12 +225,6 @@ impl App {
             return;
         }
         if !self.native_render
-            && let Some(panel) = &mut self.help_panel
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
             && let Some(panel) = &mut self.tree_panel
             && !panel.is_loading()
         {
@@ -386,31 +382,32 @@ impl App {
             .filter(|_| !self.native_render)
             .unwrap_or(&self.conversation)
             .has_entries();
-        let conversation =
-            if self.show_welcome && self.plan_panel.is_none() && self.mcp_panel.is_none() {
-                welcome::draw(
-                    frame,
-                    conversation,
-                    welcome::WelcomeContext {
-                        mcp_tips: &self.mcp_tip,
-                        reserve_trailing: has_trailing,
-                    },
-                )
-            } else {
-                conversation
-            };
-        // The standalone review tab renders first: the bottom input and status line stay
-        // usable, and the draft stays editable while submissions are rejected.
+        let conversation = if self.show_welcome
+            && self.plan_panel.is_none()
+            && self.mcp_panel.is_none()
+            && (self.native_render || self.help_panel.is_none())
+        {
+            welcome::draw(
+                frame,
+                conversation,
+                welcome::WelcomeContext {
+                    mcp_tips: &self.mcp_tip,
+                    reserve_trailing: has_trailing,
+                },
+            )
+        } else {
+            conversation
+        };
+        let panel_area = Rect {
+            height: conversation.height.saturating_sub(menu_overlay_height),
+            ..conversation
+        };
         if self.native_render {
             self.conversation.draw_native(frame, conversation);
+        } else if let Some(panel) = &mut self.help_panel {
+            panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.mcp_panel {
-            panel.draw(
-                frame,
-                Rect {
-                    height: conversation.height.saturating_sub(menu_overlay_height),
-                    ..conversation
-                },
-            );
+            panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.plan_panel {
             panel.draw(frame, conversation, self.plan_progress, self.usage.as_ref());
         } else {

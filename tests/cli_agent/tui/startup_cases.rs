@@ -156,10 +156,53 @@ fn tui_startup_centers_brand_and_keeps_footer_colors() {
     pty.text("Session & History");
     assert!(pty.parser.screen().contents().contains("Esc close"));
     assert!(!pty.parser.screen().contents().contains("▄▄▄██▀▀██"));
-    pty.input("G");
+    pty.input(&"\x1b[6~".repeat(10));
     pty.text("bash has no directory isolation");
     pty.input("\x1b");
     pty.text("▄▄▄██▀▀██");
+    assert!(!pty.parser.screen().contents().contains("Session & History"));
+    pty.input("/quit\r");
+    pty.finish();
+    no_more(&server);
+}
+
+#[test]
+fn tui_help_keeps_the_main_input_visible_and_editable() {
+    let server = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut pty = Pty::start(&server, dir.path());
+    pty.ready();
+    pty.input("/help\r");
+    pty.wait_for("help and a visible input cursor", |screen| {
+        screen.contents().contains("Session & History")
+            && !screen.hide_cursor()
+            && screen
+                .rows(0, screen.size().1)
+                .nth(usize::from(screen.cursor_position().0))
+                .is_some_and(|line| line.starts_with('❯'))
+    });
+
+    pty.input("just keep going\x1b[200~ with help\x1b[201~");
+    pty.draft("just keep going with help");
+    pty.input("\x1b[6~");
+    pty.wait_for("help scrolls with the draft visible", |screen| {
+        let text = screen.contents();
+        text.contains("Esc close")
+            && !text.contains("Session & History")
+            && text.contains("just keep going with help")
+    });
+    pty.input("\x1b");
+    pty.text("▄▄▄██▀▀██");
+    pty.draft("just keep going with help");
+
+    pty.input("\x1bOP");
+    pty.text("Session & History");
+    pty.input("\r");
+    let (request, body) = pty.request(&server);
+    assert_eq!(body["messages"][1]["content"], "just keep going with help");
+    final_reply(request, "help draft submitted");
+    pty.text("help draft submitted");
+    pty.completed();
     assert!(!pty.parser.screen().contents().contains("Session & History"));
     pty.input("/quit\r");
     pty.finish();
