@@ -92,19 +92,47 @@ mod integration {
             return;
         }
 
-        let exec_names: Vec<_> = tools
-            .all_definitions(WorkMode::Execute)
-            .into_iter()
-            .map(|d| d.name)
-            .collect();
-        assert!(exec_names.iter().any(|n| n == "eval"));
+        let exec_defs = tools.all_definitions(WorkMode::Execute);
+        let exec_names: Vec<_> = exec_defs.iter().map(|d| d.name.as_str()).collect();
+        let eval_idx = exec_names.iter().position(|n| *n == "eval").unwrap();
+        let bash_idx = exec_names.iter().position(|n| *n == "bash").unwrap();
+        assert!(
+            eval_idx < bash_idx,
+            "eval should precede bash: {exec_names:?}"
+        );
+        for name in ["read", "bash"] {
+            let desc = exec_defs
+                .iter()
+                .find(|d| d.name == name)
+                .and_then(|d| d.description.as_deref())
+                .unwrap();
+            assert!(desc.contains("`eval`"), "{name}: {desc}");
+        }
 
-        let plan_names: Vec<_> = tools
-            .all_definitions(WorkMode::Plan)
-            .into_iter()
-            .map(|d| d.name)
-            .collect();
-        assert!(!plan_names.iter().any(|n| n == "eval"));
+        let plan_defs = tools.all_definitions(WorkMode::Plan);
+        assert!(!plan_defs.iter().any(|d| d.name == "eval"));
+        let plan_read = plan_defs
+            .iter()
+            .find(|d| d.name == "read")
+            .and_then(|d| d.description.as_deref())
+            .unwrap();
+        assert!(!plan_read.contains("`eval`"), "{plan_read}");
+
+        let disallowed = crate::AllowedTools::with_disallowed(None, &["Eval".to_owned()])
+            .unwrap()
+            .unwrap();
+        tools.set_allowed_tools(Some(disallowed));
+        let filtered_defs = tools.all_definitions(WorkMode::Execute);
+        assert!(!filtered_defs.iter().any(|d| d.name == "eval"));
+        for name in ["read", "bash"] {
+            let desc = filtered_defs
+                .iter()
+                .find(|d| d.name == name)
+                .and_then(|d| d.description.as_deref())
+                .unwrap();
+            assert!(!desc.contains("`eval`"), "{name}: {desc}");
+        }
+        tools.set_allowed_tools(None);
 
         tools.configure_eval(&EvalSettings {
             enabled: false,

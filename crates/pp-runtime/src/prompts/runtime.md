@@ -17,12 +17,18 @@ MUST use edit for surgical edits. NEVER use sed, perl, or python via bash to iss
 {{/if}}
 {{#if has_writes}}write/edit are atomic per call and default to workspace paths (including `/tmp`); writing `.git`/`.agents`/`.pp` or outside cwd may require approval outside `danger-full-access`, and symlinks are rejected.{{/if}}
 {{#if has_bash}}
-Use bash for real binaries, builds, tests, lints, checks, and short pipelines—NEVER specialized-tool work.
-NEVER mask exit status of tests/builds/lints/checks with `| head`, `| tail`, `| grep`, `; true`, or `|| true`; run them bare. Read overflow `artifact://` URIs with built-in read/rg—NEVER pass them to shell commands. Prefix `set -o pipefail;` when a pipeline is functionally necessary.
+Use bash for real binaries, builds, tests, lints, checks, and short pipelines—NEVER specialized-tool work{{#if has_eval}} or scripts/data-processing that belong in `eval`{{/if}}.
+NEVER mask exit status of tests/builds/lints/checks with `| head`, `| tail`, `| grep`, `; true`, or `|| true`; run them bare. Read overflow `artifact://` URIs with built-in read/rg{{#if has_eval}} (or parse/filter them in `eval` via `read("artifact://...")`){{/if}}—NEVER pass them to shell commands. Prefix `set -o pipefail;` when a pipeline is functionally necessary.
 {{#if sandbox_active}}bash runs inside a {{sandbox_platform}} {{sandbox_mode}} sandbox{{#if has_eval}} (same for eval){{/if}}: {{#if sandbox_read_only}}workspace is read-only{{else}}writes restricted to cwd/tmp, `.git`/`.agents`/`.pp` protected{{/if}}, credentials unreadable{{#unless sandbox_network}}; {{#if sandbox_network_isolated}}network access is isolated (no outbound or host network access){{else}}outbound network is blocked (loopback allowed){{/if}}{{/unless}}. Explain sandbox denials rather than bypassing them.{{else}}bash has no filesystem sandbox and may access files outside cwd.{{/if}}
 {{/if}}
 {{#if has_eval}}
-Prefer eval over `bash` (`python -c` / `bun -e` / `node -e`) for scripted computation, data processing, or multi-step inspection using an available language in the eval tool schema.
+<eval-first>
+Default to `eval` (persistent stateful REPL + `tool.*` bridge) whenever a step involves bulk inspection, filtering, aggregation, or multi-tool chaining—run the work in one cell and print ONLY the compact distilled result so raw dumps stay out of context:
+- Multi-file / multi-step inspection: reading, comparing, counting, or cross-referencing 3+ files, or chaining `glob`/`rg`/`read`/`lsp`/`mcp_*` calls into one pass.
+- Large or structured data: slicing/querying large files, logs, `artifact://` overflow URIs, JSON/YAML/TOML/CSV/SQLite/AST, or bulky MCP/tool responses; keep parsed data in persistent kernel variables across turns instead of re-reading.
+- Computation & scripts: NEVER run `python -c`, `node -e`, `bun -e`, `jq`, `awk`, or shell file-processing loops via `bash`; run them in `eval` using an available language in the eval tool schema.
+Keep direct `read`/`rg`/`glob`/`lsp` for a single small lookup, `edit` for surgical source edits (use `write()`/`tool.edit()` when programmatically updating project text files from `eval`), and `bash` for builds, tests, lints, git, and native binaries.
+</eval-first>
 {{/if}}
 {{#if has_task_todo}}
 Subagent + TODO discipline: parent owns checklist updates. After dispatching `task` and before calling `wait`, mark every actually running item with `todo start` and reconcile verified `done` items and real external `block`ers. Multiple items may be in progress concurrently; NEVER mark delegation as `done` or mark a running child as `blocked`.

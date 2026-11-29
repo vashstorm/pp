@@ -408,6 +408,7 @@ fn read_definition(
     limits: ToolLimits,
     include_agent_uri: bool,
     sandbox_active: bool,
+    eval_available: bool,
 ) -> FunctionObject {
     let suffix = match edit_mode {
         EditMode::Hashline => HASHLINE_READ_SUFFIX,
@@ -423,13 +424,18 @@ fn read_definition(
     } else {
         ""
     };
+    let eval_note = if eval_available {
+        " For inspecting 3+ files or filtering large files/logs/JSON/`artifact://`, prefer `eval` to process in memory and print compact results."
+    } else {
+        ""
+    };
     let limits_note = format!(
         "Default page cap: {} bytes / {} lines. ",
         limits.read_max_bytes, limits.read_max_lines
     );
     tool_def(
         "read",
-        format!("{COMMON_READ_DESC}{limits_note}{agent_desc}{suffix}{sandbox_note}"),
+        format!("{COMMON_READ_DESC}{limits_note}{agent_desc}{suffix}{sandbox_note}{eval_note}"),
         object_schema(json!({"path": {"type": "string"}}), &["path"]),
     )
 }
@@ -492,21 +498,28 @@ fn bash_definition(
     limits: ToolLimits,
     sandbox: &pp_sandbox::SandboxStatus,
     include_sandbox_permissions: bool,
+    eval_available: bool,
 ) -> FunctionObject {
     let default_timeout = limits.bash_timeout_seconds;
     let max_timeout = limits.bash_max_timeout_seconds;
     let sandbox_note = sandbox_exec_note(sandbox);
+    let eval_note = if eval_available {
+        " For Python/JS scripts, JSON/CSV/log/data processing, or batching multi-tool lookups, use `eval` instead of `bash`."
+    } else {
+        ""
+    };
     let description = format!(
         concat!(
             "Run an embedded Bash-compatible shell in cwd (no rc/profiles/job control or independent PID: `$$` fails, `$!` works for simple external jobs, `exec` ends the logical shell, `ulimit` constrains external children only). ",
             "Finite commands (tests, builds, checks) MUST use foreground mode (default timeout {default_timeout}s; allowed 1-{max_timeout}s; 0 invalid). ",
             "Use `mode: \"background\"` ONLY for persistent services (returns `task_id`, managed via `bash_task`). ",
             "{sandbox_note} ",
-            "Merged stdout/stderr returns bounded preview + `artifact://<id>` overflow. Non-zero pipeline stages are reported separately. Run tests/builds bare without piping to head/tail/grep."
+            "Merged stdout/stderr returns bounded preview + `artifact://<id>` overflow. Non-zero pipeline stages are reported separately. Run tests/builds bare without piping to head/tail/grep.{eval_note}"
         ),
         default_timeout = default_timeout,
         max_timeout = max_timeout,
         sandbox_note = sandbox_note,
+        eval_note = eval_note,
     );
     let timeout_desc = format!(
         "Foreground timeout in seconds (1-{max_timeout}, default {default_timeout}; ignored in background)."
@@ -585,9 +598,12 @@ fn eval_definition(
     let features = feature_parts.join("; ");
     let description = format!(
         concat!(
-            "Run one cell in a persistent stateful kernel for {kernels} (per-language state persists until `reset: true` or `/new`). ",
-            "Supports top-level `await`, trailing expression echo, {features} (max 4 images/cell), ",
-            "and helpers `tool.<name>(...)`, `read`, `write`, `rg`, `glob`, `sh`, `env` (nested `tool.*` pauses compute timeout, follows normal permissions, and cannot call `eval`/`yield`/`plan_*`). ",
+            "Persistent stateful {kernels} REPL with host-tool bridge (state persists per language until `reset: true` or `/new`). ",
+            "PREFER `eval` to batch multi-file reads/searches/tool calls, parse/filter/aggregate large files, logs, JSON/YAML/CSV/SQLite, or `artifact://` outputs in memory, and print ONLY compact results (replaces `python -c`/`node -e`/`bun -e`/`jq`/`awk` and avoids multi-turn raw dumps). ",
+            "Supports top-level `await`, trailing expression echo, direct local file I/O (within sandbox), {features} (max 4 images/cell). ",
+            "Bridge helpers (pause compute timeout, follow normal permissions, cannot call `eval`/`yield`/`plan_*`): ",
+            "`read(path)` -> str (supports `artifact://`, `agent://`, `skill://`, URLs), `rg(pattern, path?)` -> object (`content`, `details`), `glob(pattern, path?)` -> object (`content`), `write(path, content)`, `sh(cmd)` -> str, `tool.<name>(...)` -> object (any allowed tool e.g. `edit`/`lsp`/`mcp_call`), `env(k?, v?)`. ",
+            "Prefer `write()`/`tool.edit()` over raw file writes for project text files. ",
             "{sandbox_note} Default timeout {default_timeout}s (1-{max_timeout}s)."
         ),
         kernels = kernels,
@@ -603,8 +619,15 @@ fn eval_definition(
         description,
         object_schema(
             json!({
-                "language": {"type": "string", "enum": languages},
-                "code": {"type": "string"},
+                "language": {
+                    "type": "string",
+                    "enum": languages,
+                    "description": "Kernel language (each language keeps independent persistent state)."
+                },
+                "code": {
+                    "type": "string",
+                    "description": "Code to execute in the persistent kernel; filter/aggregate in memory and print only compact results."
+                },
                 "title": {"type": "string", "description": "Optional short label for this cell."},
                 "timeout_seconds": {
                     "type": "integer",
@@ -699,20 +722,34 @@ impl Tools {
         let sandbox_active = sandbox_status.effective != pp_sandbox::EffectiveMode::Off;
         let include_sandbox_permissions =
             sandbox_active && permissions != pp_config::config::PermissionMode::DangerFullAccess;
+        let eval_in_mode = self.eval_available()
+            && mode == WorkMode::Execute
+            && self
+                .allowed_tools
+                .as_ref()
+                .is_none_or(|allowed| allowed.allows("eval"));
         let mut base = Self::definitions_for_context(
             self.edit_mode,
             self.limits,
             include_agent_uri,
             &sandbox_status,
             include_sandbox_permissions,
+            eval_in_mode,
         );
-        if self.eval_available() && mode == WorkMode::Execute {
-            base.push(eval_definition(
-                self.limits,
-                &sandbox_status,
-                self.eval_py_available,
-                self.eval_js_available,
-            ));
+        if eval_in_mode {
+            let insert_at = base
+                .iter()
+                .position(|definition| definition.name == "bash")
+                .unwrap_or(base.len());
+            base.insert(
+                insert_at,
+                eval_definition(
+                    self.limits,
+                    &sandbox_status,
+                    self.eval_py_available,
+                    self.eval_js_available,
+                ),
+            );
         }
         let mut definitions = match mode {
             WorkMode::Execute => base,
@@ -787,7 +824,7 @@ impl Tools {
 
     pub fn definitions(edit_mode: EditMode, limits: ToolLimits) -> Vec<FunctionObject> {
         let sandbox = pp_sandbox::Sandbox::disabled().status();
-        Self::definitions_for_context(edit_mode, limits, true, &sandbox, false)
+        Self::definitions_for_context(edit_mode, limits, true, &sandbox, false, false)
     }
 
     fn definitions_for_context(
@@ -796,13 +833,20 @@ impl Tools {
         include_agent_uri: bool,
         sandbox: &pp_sandbox::SandboxStatus,
         include_sandbox_permissions: bool,
+        eval_available: bool,
     ) -> Vec<FunctionObject> {
         let sandbox_active = sandbox.effective != pp_sandbox::EffectiveMode::Off;
         vec![
-            read_definition(edit_mode, limits, include_agent_uri, sandbox_active),
+            read_definition(
+                edit_mode,
+                limits,
+                include_agent_uri,
+                sandbox_active,
+                eval_available,
+            ),
             edit_definition(edit_mode),
             write_definition(include_agent_uri),
-            bash_definition(limits, sandbox, include_sandbox_permissions),
+            bash_definition(limits, sandbox, include_sandbox_permissions, eval_available),
             bash_task_definition(),
             todo::definition(),
             wait::definition(WorkMode::Execute),

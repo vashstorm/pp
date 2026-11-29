@@ -150,7 +150,7 @@ mod integration {
         );
         assert!(!agent.tools.eval_available());
         assert!(!agent.session.tool_names().iter().any(|name| name == "eval"));
-        assert!(!agent.base_system.contains("Prefer eval over"));
+        assert!(!agent.base_system.contains("<eval-first>"));
     }
 
     #[test]
