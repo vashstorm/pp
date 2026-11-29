@@ -763,6 +763,8 @@ mod tests {
             ),
             "{ro_on}"
         );
+        assert!(ro_on.contains("<eval-first>"), "{ro_on}");
         assert!(!ro_on.contains("writes restricted to cwd/tmp"), "{ro_on}");
+        assert!(!off.contains("<eval-first>"), "{off}");
     }
 }
