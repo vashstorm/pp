@@ -1,3 +1,4 @@
+use super::tool::stats_tool_name;
 use super::{
     COLUMN_COUNT, COLUMNS, CostSnapshot, Range, RequestRow, RequestSnapshot, SessionScope,
     ToolCall, call_tools, ensure_schema, latest_sql, row, session_requests_sql,
@@ -178,7 +179,7 @@ impl Store {
                 call.request_key,
                 call.session_file.to_string_lossy(),
                 call.call_id,
-                call.tool,
+                stats_tool_name(call.tool),
                 call.timestamp,
                 call.status.as_str(),
                 call.error_message,
