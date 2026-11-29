@@ -582,3 +582,19 @@ fn app_context_command_states_and_compaction_policy_sync() {
         assert!(rendered.contains("Free Space  450K  90.0%"));
     }
 }
+
+#[test]
+fn category_colors_are_distinct_for_every_theme() {
+    for theme in Theme::ALL {
+        let p = crate::tui::themes::palette_for(theme);
+        let colors: Vec<ratatui::style::Color> = CategoryKey::ALL
+            .iter()
+            .map(|key| render::category_color(*key, p))
+            .collect();
+        for (i, a) in colors.iter().enumerate() {
+            for b in &colors[i + 1..] {
+                assert_ne!(a, b, "duplicate category color in {theme:?}");
+            }
+        }
+    }
+}
