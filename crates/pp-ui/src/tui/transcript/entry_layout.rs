@@ -277,10 +277,7 @@ impl TranscriptEntry {
                         height: 1,
                     }),
             );
-        } else if self.kind != EntryKind::Lsp
-            && !self.kind.hides_title()
-            && !matches!(self.body, EntryBody::Tips)
-        {
+        } else if self.kind != EntryKind::Lsp && !self.kind.hides_title() {
             self.add_lines(Source::Title, &mut lines);
         }
         let eval_has_output = !eval
@@ -312,16 +309,6 @@ impl TranscriptEntry {
                     content: LayoutContent::Styled(line),
                     height: 1,
                 }),
-            );
-        } else if matches!(self.body, EntryBody::Tips) {
-            lines.extend(
-                crate::tui::tips::lines(width)
-                    .into_iter()
-                    .flat_map(|line| wrap_block(line, width, ""))
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
             );
         } else if let EntryBody::Markdown(document) = &self.body {
             // Plain thinking text inherits gray while keeping the semantic span colors and modifiers such as bold.

@@ -145,7 +145,6 @@ enum EntryBody {
     ArgumentsPreview {
         truncated: bool,
     },
-    Tips,
     Markdown(super::markdown::MarkdownDocument),
     Diff(FileDiff),
     Ask(AskBlock),
@@ -376,14 +375,6 @@ impl Transcript {
             text.into(),
             None,
         ));
-    }
-
-    pub(super) fn append_tips(&mut self) {
-        let mut entry =
-            TranscriptEntry::new(EntryKind::Data, String::new(), crate::tips::text(), None);
-        entry.body = EntryBody::Tips;
-        self.read_groups_key = None;
-        self.entries.push(entry);
     }
 
     pub(super) fn begin_run(&mut self) {

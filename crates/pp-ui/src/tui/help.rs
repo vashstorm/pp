@@ -5,6 +5,7 @@ use crate::{
         HELP_USAGE_COLUMN, SHELL_COMMAND_DESCRIPTION, SHELL_COMMAND_USAGE, category_specs,
     },
     shortcuts::platform_text,
+    tips,
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
 use ratatui::{
@@ -22,7 +23,7 @@ pub(in crate::tui) enum Action {
 }
 
 pub(in crate::tui) struct Panel {
-    block: HelpBlock,
+    content: Content,
     scroll: usize,
     visible: usize,
     total: usize,
@@ -31,10 +32,39 @@ pub(in crate::tui) struct Panel {
     wrapped: Vec<Line<'static>>,
 }
 
+enum Content {
+    Help(HelpBlock),
+    Tips,
+}
+
+impl Content {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Help(_) => "Help",
+            Self::Tips => "Tips",
+        }
+    }
+
+    fn subtitle(&self) -> &'static str {
+        match self {
+            Self::Help(_) => "Commands, keybindings & safety notes · /tips for a quick reference",
+            Self::Tips => "Commands & shortcuts · /help for full usage",
+        }
+    }
+}
+
 impl Panel {
-    pub(in crate::tui) fn new(files: &FileCommands) -> Self {
+    pub(in crate::tui) fn help(files: &FileCommands) -> Self {
+        Self::new(Content::Help(HelpBlock::new(files)))
+    }
+
+    pub(in crate::tui) fn tips() -> Self {
+        Self::new(Content::Tips)
+    }
+
+    fn new(content: Content) -> Self {
         Self {
-            block: HelpBlock::new(files),
+            content,
             scroll: 0,
             visible: 0,
             total: 0,
@@ -95,14 +125,17 @@ impl Panel {
             area,
         );
         if area.width < 6 || area.height < 3 {
-            frame.render_widget(Line::styled("Help", Style::default().fg(p.accent)), area);
+            frame.render_widget(
+                Line::styled(self.content.title(), Style::default().fg(p.accent)),
+                area,
+            );
             return;
         }
         let outer = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(p.panel_border))
             .title(Line::styled(
-                " Help ",
+                format!(" {} ", self.content.title()),
                 Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
             ));
         let box_inner = outer.inner(area);
@@ -131,10 +164,7 @@ impl Panel {
                     Constraint::Length(1),
                 ])
                 .split(inner);
-            let subtitle = truncate_chars(
-                "Commands, keybindings & safety notes · /tips for compact grid",
-                usize::from(sections[0].width),
-            );
+            let subtitle = truncate_chars(self.content.subtitle(), usize::from(sections[0].width));
             frame.render_widget(
                 Line::styled(subtitle, Style::default().fg(p.muted)),
                 sections[0],
@@ -159,7 +189,7 @@ impl Panel {
 
         let theme = super::themes::current_theme();
         if self.cached_width != body.width || self.cached_theme != Some(theme) {
-            self.wrapped = body_lines(body.width, &self.block)
+            self.wrapped = body_lines(body.width, &self.content)
                 .into_iter()
                 .flat_map(|line| super::transcript::wrap_block(line, body.width, ""))
                 .collect();
@@ -226,13 +256,13 @@ impl Panel {
     }
 }
 
-pub(super) struct HelpBlock {
-    pub(super) entries: Vec<(String, String)>,
-    pub(super) diagnostics: Vec<String>,
+struct HelpBlock {
+    entries: Vec<(String, String)>,
+    diagnostics: Vec<String>,
 }
 
 impl HelpBlock {
-    pub(super) fn new(files: &FileCommands) -> Self {
+    fn new(files: &FileCommands) -> Self {
         Self {
             entries: files
                 .entries
@@ -391,21 +421,30 @@ fn description_spans(description: &str) -> Vec<Span<'static>> {
 }
 
 fn push_command_row(lines: &mut Vec<Line<'static>>, usage: &str, description: &str, width: u16) {
-    let usage_len = usage.chars().count();
-    let desc_len = description.chars().count();
-    let mut spans = usage_spans(usage);
-    if width >= 56 && usage_len < HELP_USAGE_COLUMN {
-        spans.push(Span::raw(" ".repeat(HELP_USAGE_COLUMN - usage_len)));
-        spans.extend(description_spans(description));
+    push_reference_row(lines, usage_spans(usage), description, width);
+}
+
+fn push_reference_row(
+    lines: &mut Vec<Line<'static>>,
+    mut spans: Vec<Span<'static>>,
+    description: &str,
+    width: u16,
+) {
+    let label_width = spans.iter().map(Span::width).sum::<usize>();
+    let description = description_spans(description);
+    let desc_width = description.iter().map(Span::width).sum::<usize>();
+    if width >= 56 && label_width < HELP_USAGE_COLUMN {
+        spans.push(Span::raw(" ".repeat(HELP_USAGE_COLUMN - label_width)));
+        spans.extend(description);
         lines.push(Line::from(spans));
-    } else if width < 56 || usage_len + 3 + desc_len <= usize::from(width) {
+    } else if width < 56 || label_width + 3 + desc_width <= usize::from(width) {
         spans.push(Span::styled(" — ", Style::default().fg(separator())));
-        spans.extend(description_spans(description));
+        spans.extend(description);
         lines.push(Line::from(spans));
     } else {
         lines.push(Line::from(spans));
         let mut indented = vec![Span::raw("    ")];
-        indented.extend(description_spans(description));
+        indented.extend(description);
         lines.push(Line::from(indented));
     }
 }
@@ -448,7 +487,7 @@ fn push_keybinding_group(
     lines.push(Line::from(current));
 }
 
-fn push_body_lines(lines: &mut Vec<Line<'static>>, width: u16, block: &HelpBlock) {
+fn push_help_lines(lines: &mut Vec<Line<'static>>, width: u16, block: &HelpBlock) {
     for &category in CommandCategory::ALL {
         let specs = category_specs(category);
         if specs.is_empty() {
@@ -503,27 +542,44 @@ fn push_body_lines(lines: &mut Vec<Line<'static>>, width: u16, block: &HelpBlock
     }
 }
 
-fn body_lines(width: u16, block: &HelpBlock) -> Vec<Line<'static>> {
+fn body_lines(width: u16, content: &Content) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    push_body_lines(&mut lines, width, block);
+    match content {
+        Content::Help(block) => push_help_lines(&mut lines, width, block),
+        Content::Tips => {
+            let shortcut_style = Style::default().fg(second()).add_modifier(Modifier::BOLD);
+            for section in tips::SECTIONS {
+                push_section_header(&mut lines, section.title, first(), width);
+                for tip in tips::sorted(section) {
+                    let label = if tip.label.starts_with('/') {
+                        usage_spans(tip.label)
+                    } else {
+                        vec![Span::styled(tip.label, shortcut_style)]
+                    };
+                    push_reference_row(&mut lines, label, tip.description, width);
+                }
+            }
+        }
+    }
     lines
 }
 
 #[cfg(test)]
-fn lines(width: u16, block: &HelpBlock) -> Vec<Line<'static>> {
+fn lines(width: u16, content: &Content) -> Vec<Line<'static>> {
+    let title = format!("{}:", content.title());
     let header = if width >= 56 {
         Line::from(vec![
-            Span::styled("Help:", Style::default().fg(accent())),
+            Span::styled(title, Style::default().fg(accent())),
             Span::styled(
-                "  Commands, keybindings & safety notes · /tips for compact grid",
+                format!("  {}", content.subtitle()),
                 Style::default().fg(muted()),
             ),
         ])
     } else {
-        Line::styled("Help:", Style::default().fg(accent()))
+        Line::styled(title, Style::default().fg(accent()))
     };
     let mut lines = vec![header];
-    push_body_lines(&mut lines, width, block);
+    lines.extend(body_lines(width, content));
     lines
 }
 
@@ -543,8 +599,8 @@ mod tests {
             }],
             diagnostics: vec!["commands/broken.md: Invalid command metadata".into()],
         };
-        let block = HelpBlock::new(&files);
-        let wide = lines(100, &block);
+        let content = Content::Help(HelpBlock::new(&files));
+        let wide = lines(100, &content);
         let wide_text: Vec<String> = wide
             .iter()
             .map(|line| {
@@ -597,7 +653,7 @@ mod tests {
         );
 
         // Narrow screens drop the top-bar subtitle and let the single-line connector wrap naturally.
-        let narrow = lines(40, &block);
+        let narrow = lines(40, &content);
         let narrow_text: Vec<String> = narrow
             .iter()
             .map(|line| {
@@ -630,7 +686,7 @@ mod tests {
             }],
             diagnostics: vec!["commands/broken.md: Invalid command metadata".into()],
         };
-        let mut panel = Panel::new(&files);
+        let mut panel = Panel::help(&files);
         let render = |panel: &mut Panel, width: u16, height: u16| {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();

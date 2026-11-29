@@ -39,7 +39,6 @@ mod stream_buffer;
 mod subagents;
 mod surface;
 mod themes;
-mod tips;
 mod todo;
 mod tool_display;
 mod transcript;
