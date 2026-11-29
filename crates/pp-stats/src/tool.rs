@@ -37,6 +37,19 @@ pub struct ToolCall<'a> {
     pub result_chars: Option<u64>,
 }
 
+/// Keeps malformed model-supplied names from becoming individual tool entries.
+pub(super) fn stats_tool_name(name: &str) -> &str {
+    if !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        name
+    } else {
+        "Invalid tool name"
+    }
+}
+
 /// Character count of tool call arguments: strings count characters, null is 0 and everything else
 /// counts the JSON text, matching the previous aggregation.
 fn args_chars(args: &Value) -> u64 {
@@ -57,7 +70,7 @@ pub(super) fn call_tools(output: &Value) -> Vec<(String, u64)> {
         return calls
             .iter()
             .filter_map(|call| {
-                let name = call["function"]["name"].as_str()?;
+                let name = stats_tool_name(call["function"]["name"].as_str()?);
                 Some((name.to_owned(), args_chars(&call["function"]["arguments"])))
             })
             .collect();
@@ -69,7 +82,7 @@ pub(super) fn call_tools(output: &Value) -> Vec<(String, u64)> {
         .flatten()
         .filter(|call| call["type"] == "function_call")
         .filter_map(|call| {
-            let name = call["name"].as_str()?;
+            let name = stats_tool_name(call["name"].as_str()?);
             Some((name.to_owned(), args_chars(&call["arguments"])))
         })
         .collect()
@@ -89,7 +102,7 @@ pub(super) fn saved_tool_calls(entry: &Value) -> Vec<(String, u64)> {
         .flat_map(|entry| entry["message"]["content"].as_array().into_iter().flatten())
         .filter(|call| call["type"] == "toolCall")
         .filter_map(|call| {
-            let name = call["name"].as_str()?;
+            let name = stats_tool_name(call["name"].as_str()?);
             Some((name.to_owned(), args_chars(&call["arguments"])))
         })
         .collect()

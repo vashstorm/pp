@@ -1,5 +1,6 @@
 use super::{
     COLUMN_COUNT, COLUMNS, CostSnapshot, Range, RequestRow, Store, analytics::Aggregate, row,
+    tool::stats_tool_name,
 };
 use anyhow::{Context, Result};
 use rusqlite::params;
@@ -241,7 +242,7 @@ impl Store {
         let mut pending: Option<(RequestRow, Vec<(String, u64)>)> = None;
         while let Some(r) = rows.next()? {
             let id: i64 = r.get(0)?;
-            let name: String = r.get(COLUMN_COUNT)?;
+            let name = stats_tool_name(r.get_ref(COLUMN_COUNT)?.as_str()?).to_owned();
             let args_chars: i64 = r.get(COLUMN_COUNT + 1)?;
             let args_chars =
                 u64::try_from(args_chars).context("tool argument length is negative")?;
@@ -269,7 +270,7 @@ impl Store {
         )?;
         let mut tool_rows = tool_statement.query(params![range.since(now), now])?;
         while let Some(tool_row) = tool_rows.next()? {
-            let tool: String = tool_row.get(0)?;
+            let tool = stats_tool_name(tool_row.get_ref(0)?.as_str()?).to_owned();
             let key: Option<String> = tool_row.get(1)?;
             let status: String = tool_row.get(2)?;
             let duration: f64 = tool_row.get(3)?;
@@ -376,6 +377,96 @@ mod tests {
     use crate::Rates;
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn tools_group_malformed_names_without_losing_call_or_error_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open_store(&dir.path().join("stats.db")).unwrap();
+        let session = dir.path().join("session.jsonl");
+        let now = 10_000;
+        let request = fixture("request", now);
+        let legacy_command = "/bin/bash -lc \"mkdir -p /tmp/example\"";
+        store
+            .insert(
+                &request,
+                &json!({ "tool_calls": [
+                    { "function": { "name": "bash", "arguments": "{}" } },
+                    { "function": { "name": "mcp__test-server__read", "arguments": "{}" } },
+                    { "function": { "name": "bash command: pwd", "arguments": "{}" } }
+                ] }),
+            )
+            .unwrap();
+        let mut response = fixture("response", now);
+        response.api = "responses".into();
+        store
+            .insert(
+                &response,
+                &json!([{ "type": "function_call", "name": "rg -n", "arguments": "abc" }]),
+            )
+            .unwrap();
+        let mut failed = tool_call(
+            &session,
+            "failed",
+            "rg -n",
+            crate::ToolStatus::Error,
+            None,
+            now,
+            2.0,
+        );
+        failed.request_key = Some("response");
+        store.tool(&failed).unwrap();
+        // Insert raw names as older versions did, bypassing current collection.
+        store
+            .conn
+            .execute(
+                "INSERT INTO request_tools (request_id, tool, args_chars)
+                 SELECT id, ?1, 5 FROM requests WHERE request_key='request'",
+                [legacy_command],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO tool_calls (request_key,session_file,call_id,tool,timestamp,status,duration_ms)
+                 VALUES ('request',?1,'legacy',?2,?3,'error',4.0)",
+                params![session.to_str().unwrap(), legacy_command, now],
+            )
+            .unwrap();
+
+        let report = store.tools(Range::Hour, now).unwrap();
+        let tools = report["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 3);
+        for name in ["bash", "mcp__test-server__read"] {
+            let tool = tools.iter().find(|row| row["tool"] == name).unwrap();
+            assert_eq!(tool["calls"], 1);
+            assert!(tool["errors"].is_null());
+        }
+        let invalid = tools
+            .iter()
+            .find(|row| row["tool"] == "Invalid tool name")
+            .unwrap();
+        assert_eq!(invalid["calls"], 3);
+        assert_eq!(invalid["args_chars"], 10);
+        assert_eq!(invalid["errors"], 2);
+        assert_eq!(invalid["avg_duration_ms"], 3.0);
+        assert_eq!(invalid["models"][0]["calls"], 3);
+        assert_eq!(invalid["models"][0]["errors"], 2);
+        assert_eq!(report["summary"]["calls"], 5);
+        assert_eq!(report["summary"]["errors"], 2);
+        assert_eq!(
+            store
+                .conn
+                .query_row(
+                    "SELECT
+                        (SELECT COUNT(*) FROM request_tools WHERE tool='Invalid tool name'),
+                        (SELECT COUNT(*) FROM tool_calls WHERE tool='Invalid tool name')",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .unwrap(),
+            (2, 1)
+        );
+    }
 
     #[test]
     fn stats_insights_tool_results_protocols_and_exec_only_tools() {
