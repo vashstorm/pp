@@ -147,8 +147,8 @@ impl super::Transcript {
         self.total = self.geometry.total();
     }
 
-    pub(in crate::tui) fn measure_height(&mut self, width: u16) -> usize {
-        self.prepare_layout(width);
+    pub(in crate::tui) fn measure_height_sync(&mut self, width: u16) -> usize {
+        self.prepare_layout_sync(width);
         self.sync_geometry();
         self.total
     }

@@ -1,7 +1,28 @@
 use super::super::*;
 use pp_config::config::ToolStyle;
 
-pub(super) fn padding(entry: &TranscriptEntry) -> u16 {
+const CLASSIC2_INSET: u16 = 3;
+const SHELL_STATUS_GUTTER: u16 = 2;
+
+fn classic2_inset(width: u16) -> u16 {
+    CLASSIC2_INSET.min(width.saturating_sub(1) / 2)
+}
+
+fn classic2_text_columns(entry: &TranscriptEntry, width: u16) -> (u16, u16) {
+    let inset = classic2_inset(width);
+    // Read summaries already include two columns of indentation in their rows.
+    let left = if entry.is_file_read() {
+        inset.saturating_sub(2)
+    } else {
+        inset
+    };
+    (left, width - left - inset)
+}
+
+pub(super) fn padding(entry: &TranscriptEntry, style: ToolStyle, width: u16) -> u16 {
+    if style == ToolStyle::Classic2 && super::is_tool_card(entry) {
+        return width - classic2_text_columns(entry, width).1;
+    }
     if entry.is_file_read() || matches!(entry.kind, EntryKind::Error | EntryKind::Notice) {
         0
     } else if matches!(entry.kind, EntryKind::Bash | EntryKind::Eval) || entry.is_search() {
@@ -87,6 +108,25 @@ pub(super) fn text_target(
     before_divider: bool,
     style: ToolStyle,
 ) -> Option<(u16, u16)> {
+    if matches!(
+        line.source(),
+        Some(Source::Top | Source::Divider | Source::Bottom)
+    ) {
+        return None;
+    }
+    if style == ToolStyle::Classic2 && super::is_tool_card(entry) {
+        let (left, width) = classic2_text_columns(entry, area_width);
+        if area_width < 3 && !entry.is_file_read() {
+            return None;
+        }
+        let left = if entry.kind == EntryKind::Bash && before_divider {
+            left.saturating_sub(SHELL_STATUS_GUTTER).max(1)
+        } else {
+            left
+        };
+        return Some((left, width));
+    }
+
     let bash = entry.kind == EntryKind::Bash;
     let eval = entry.kind == EntryKind::Eval;
     let edit = entry.is_edit();
@@ -101,19 +141,11 @@ pub(super) fn text_target(
     } else {
         inset
     };
-    if area_width <= padding
-        || matches!(
-            line.source(),
-            Some(Source::Top | Source::Divider | Source::Bottom)
-        )
-    {
+    if area_width <= padding {
         return None;
     }
     let x_offset = if file_read || framed {
         0
-    } else if bash && before_divider && style == ToolStyle::Classic2 {
-        // Start the command gutter next to the left border.
-        inset.saturating_sub(1)
     } else if edit && !matches!(line.source(), Some(Source::Title)) {
         1
     } else {
@@ -312,6 +344,10 @@ pub(super) fn paint_chrome(
         Span::styled(left, style).render(Rect::new(area.x, row, 1, 1), buffer);
         if area.width > 1 {
             Span::styled(right, style).render(Rect::new(area.right() - 1, row, 1, 1), buffer);
+        }
+        let title_inset = classic2_inset(area.width);
+        if classic2 && matches!(line.source(), Some(Source::Title)) && title_inset > 1 {
+            Span::styled(" ", style).render(Rect::new(area.x + title_inset - 1, row, 1, 1), buffer);
         }
         if !label.is_empty() && area.width > 4 {
             Span::styled(

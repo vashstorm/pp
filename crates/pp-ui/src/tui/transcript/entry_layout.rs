@@ -3,9 +3,15 @@
 use super::*;
 
 impl TranscriptEntry {
+    #[cfg(test)]
     pub(super) fn ensure_layout(&mut self, width: u16) {
+        self.ensure_layout_with_worker(width, true);
+    }
+
+    pub(super) fn ensure_layout_with_worker(&mut self, width: u16, allow_worker: bool) {
         let streaming = self.status == EntryStatus::Running;
-        if matches!(self.kind, EntryKind::Assistant | EntryKind::Think)
+        if allow_worker
+            && matches!(self.kind, EntryKind::Assistant | EntryKind::Think)
             && crate::tui::render_worker::enabled()
         {
             let source = if self.text.trim().is_empty() && !self.refusal.is_empty() {
@@ -551,11 +557,9 @@ impl TranscriptEntry {
             card::CardSurface::Bash
         };
         let style = card::surface_style(bash_surface, palette::tool_command());
-        let prompt = if card::current_style() == pp_config::config::ToolStyle::Classic2 {
-            "  "
-        } else {
-            "$ "
-        };
+        let classic2 = card::current_style() == pp_config::config::ToolStyle::Classic2;
+        let continuation = if classic2 && width > 2 { "  " } else { "" };
+        let prompt = if classic2 { continuation } else { "$ " };
         let mut command = tool_display::command(&self.title, self.expanded, self.display);
         if self.tool.as_deref() != Some("bash")
             && !self.expanded
@@ -584,9 +588,13 @@ impl TranscriptEntry {
                         } else {
                             palette::tool_command()
                         };
-                        Line::styled(command, style.fg(color))
+                        let mut line = Line::styled(command, style.fg(color));
+                        if !continuation.is_empty() {
+                            line.spans.insert(0, Span::raw(continuation));
+                        }
+                        line
                     };
-                    wrap_block(line, width, "")
+                    wrap_block(line, width, continuation)
                 })
                 .map(|line| LayoutLine {
                     content: LayoutContent::Styled(line),

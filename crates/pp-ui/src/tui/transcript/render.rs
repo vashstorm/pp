@@ -5,17 +5,25 @@ use super::{
 
 impl Transcript {
     pub(super) fn prepare_layout(&mut self, width: u16) {
-        self.layout_entries(width, false);
+        self.layout_entries_with_worker(width, false, true);
+    }
+
+    pub(super) fn prepare_layout_sync(&mut self, width: u16) {
+        self.layout_entries_with_worker(width, false, false);
     }
 
     pub(super) fn layout_entries(&mut self, width: u16, compact: bool) {
+        self.layout_entries_with_worker(width, compact, true);
+    }
+
+    fn layout_entries_with_worker(&mut self, width: u16, compact: bool, allow_worker: bool) {
         self.prepare_read_groups();
         for entry in self
             .entries
             .iter_mut()
             .chain(self.activity.as_mut().and_then(Activity::summary_mut))
         {
-            Self::layout_entry(entry, self.display, width, compact);
+            Self::layout_entry_with_worker(entry, self.display, width, compact, allow_worker);
         }
     }
 
@@ -24,6 +32,16 @@ impl Transcript {
         context: DisplayContext,
         width: u16,
         compact: bool,
+    ) -> usize {
+        Self::layout_entry_with_worker(entry, context, width, compact, true)
+    }
+
+    fn layout_entry_with_worker(
+        entry: &mut TranscriptEntry,
+        context: DisplayContext,
+        width: u16,
+        compact: bool,
+        allow_worker: bool,
     ) -> usize {
         let display = DisplayContext {
             full: context.full || entry.display.full,
@@ -34,7 +52,7 @@ impl Transcript {
             entry.layout = None;
         }
         let padding = card::entry_padding(entry, compact, width);
-        entry.ensure_layout(width.saturating_sub(padding).max(1));
+        entry.ensure_layout_with_worker(width.saturating_sub(padding).max(1), allow_worker);
         entry.layout.as_ref().expect("layout initialized").height
     }
 
@@ -92,6 +110,29 @@ impl Transcript {
             index = end;
         }
         self.read_groups_key = Some(key);
+    }
+
+    /// Render synchronously into an offscreen buffer without deferring Markdown layout to `render_worker`.
+    pub(in crate::tui) fn render_to_buffer_sync(
+        &mut self,
+        buffer: &mut Buffer,
+        area: Rect,
+        skip: usize,
+    ) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        self.prepare_layout_sync(area.width);
+        self.sync_geometry();
+        Self::render_entries(
+            self.entries
+                .iter()
+                .chain(self.activity.as_ref().and_then(Activity::summary)),
+            buffer,
+            area,
+            skip,
+            false,
+        );
     }
 
     /// Used by full viewer replay: lay out the whole history from the beginning without geometry positioning.

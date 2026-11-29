@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use pp_config::config::{IconMode, Theme, ToolStyle, TuiSettings};
-use ratatui::layout::Rect;
+use ratatui::{buffer::Buffer, layout::Rect};
 
 pub(in crate::tui) use palette::{Palette, palette_for};
 
@@ -19,6 +19,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 mod tools_preview;
+mod widgets_preview;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Appearance {
@@ -195,6 +196,59 @@ pub(super) enum Action {
     Cancel(Appearance),
 }
 
+#[derive(Default)]
+pub(super) struct PreviewScroll {
+    pub(super) offset: usize,
+    pub(super) total: usize,
+    pub(super) visible: usize,
+}
+
+impl PreviewScroll {
+    pub(super) fn max_offset(&self) -> usize {
+        self.total.saturating_sub(self.visible)
+    }
+
+    pub(super) fn clamp(&mut self) {
+        if self.total > 0 {
+            self.offset = self.offset.min(self.max_offset());
+        } else {
+            self.offset = 0;
+        }
+    }
+
+    pub(super) fn scroll_up(&mut self, lines: usize) {
+        self.offset = self.offset.saturating_sub(lines);
+    }
+
+    pub(super) fn scroll_down(&mut self, lines: usize) {
+        self.offset = self.offset.saturating_add(lines);
+        if self.total > 0 {
+            self.offset = self.offset.min(self.max_offset());
+        }
+    }
+
+    pub(super) fn scroll_to_end(&mut self) {
+        self.offset = if self.total == 0 {
+            usize::MAX
+        } else {
+            self.max_offset()
+        };
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.offset = 0;
+        self.total = 0;
+        self.visible = 0;
+    }
+}
+
+pub(super) struct PreviewCache {
+    pub(super) category: Category,
+    pub(super) appearance: Appearance,
+    pub(super) width: u16,
+    pub(super) buffer: Buffer,
+}
+
 pub(super) struct Panel {
     saved: Appearance,
     category: Category,
@@ -205,7 +259,10 @@ pub(super) struct Panel {
     pub(super) area: Rect,
     sidebar_area: Rect,
     list_area: Rect,
+    preview_area: Rect,
     list_scroll: usize,
+    preview_scroll: PreviewScroll,
+    preview_cache: Option<PreviewCache>,
     pub(super) busy: bool,
     error: Option<String>,
 }
@@ -246,7 +303,10 @@ impl Panel {
             area: Rect::default(),
             sidebar_area: Rect::default(),
             list_area: Rect::default(),
+            preview_area: Rect::default(),
             list_scroll: 0,
+            preview_scroll: PreviewScroll::default(),
+            preview_cache: None,
             busy: false,
             error: None,
         }
@@ -306,12 +366,53 @@ impl Panel {
         }
         match event {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    || key.modifiers.contains(KeyModifiers::ALT)
-                {
+                if key.modifiers.contains(KeyModifiers::ALT) {
                     return Action::None;
                 }
+                if key.modifiers.contains(KeyModifiers::CONTROL) {
+                    let page = self.preview_scroll.visible.max(1);
+                    let half = (page / 2).max(1);
+                    match key.code {
+                        KeyCode::Char('u') => self.preview_scroll.scroll_up(half),
+                        KeyCode::Char('d') => self.preview_scroll.scroll_down(half),
+                        KeyCode::Up => self.preview_scroll.scroll_up(1),
+                        KeyCode::Down => self.preview_scroll.scroll_down(1),
+                        KeyCode::PageUp => self.preview_scroll.scroll_up(page),
+                        KeyCode::PageDown => self.preview_scroll.scroll_down(page),
+                        KeyCode::Home => self.preview_scroll.offset = 0,
+                        KeyCode::End => self.preview_scroll.scroll_to_end(),
+                        _ => {}
+                    }
+                    return Action::None;
+                }
+                let shift = key.modifiers.contains(KeyModifiers::SHIFT);
                 match key.code {
+                    KeyCode::Up if shift => {
+                        self.preview_scroll.scroll_up(1);
+                        Action::None
+                    }
+                    KeyCode::Down if shift => {
+                        self.preview_scroll.scroll_down(1);
+                        Action::None
+                    }
+                    KeyCode::PageUp if shift => {
+                        let page = self.preview_scroll.visible.max(1);
+                        self.preview_scroll.scroll_up(page);
+                        Action::None
+                    }
+                    KeyCode::PageDown if shift => {
+                        let page = self.preview_scroll.visible.max(1);
+                        self.preview_scroll.scroll_down(page);
+                        Action::None
+                    }
+                    KeyCode::Char('K') => {
+                        self.preview_scroll.scroll_up(1);
+                        Action::None
+                    }
+                    KeyCode::Char('J') => {
+                        self.preview_scroll.scroll_down(1);
+                        Action::None
+                    }
                     KeyCode::Esc => Action::Cancel(self.saved),
                     KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
                     KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
@@ -358,11 +459,25 @@ impl Panel {
                 }
             }
             Event::Mouse(mouse) if self.area.contains((mouse.column, mouse.row).into()) => {
+                let pos = (mouse.column, mouse.row).into();
                 match mouse.kind {
-                    MouseEventKind::ScrollUp => self.move_selection(-1),
-                    MouseEventKind::ScrollDown => self.move_selection(1),
+                    MouseEventKind::ScrollUp => {
+                        if self.preview_area.contains(pos) {
+                            self.preview_scroll.scroll_up(super::MOUSE_SCROLL_LINES);
+                            Action::None
+                        } else {
+                            self.move_selection(-1)
+                        }
+                    }
+                    MouseEventKind::ScrollDown => {
+                        if self.preview_area.contains(pos) {
+                            self.preview_scroll.scroll_down(super::MOUSE_SCROLL_LINES);
+                            Action::None
+                        } else {
+                            self.move_selection(1)
+                        }
+                    }
                     MouseEventKind::Down(MouseButton::Left) => {
-                        let pos = (mouse.column, mouse.row).into();
                         if self.sidebar_area.contains(pos) {
                             self.sidebar_focus = true;
                             let row = usize::from(mouse.row - self.sidebar_area.y);
@@ -389,6 +504,9 @@ impl Panel {
 
     fn set_category(&mut self, category: Category) -> Action {
         let previous = self.preview_appearance();
+        if self.category != category {
+            self.preview_scroll.reset();
+        }
         self.category = category;
         self.list_scroll = 0;
         self.error = None;

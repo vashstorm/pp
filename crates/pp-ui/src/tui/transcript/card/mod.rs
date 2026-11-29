@@ -82,7 +82,7 @@ pub(super) fn entry_padding(entry: &TranscriptEntry, compact: bool, width: u16) 
     }
     let style = current_style();
     if !is_tool_card(entry) || is_classic(style) {
-        return classic::padding(entry);
+        return classic::padding(entry, style, width);
     }
     styled::metrics(style, width).padding()
 }
