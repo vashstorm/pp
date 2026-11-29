@@ -637,17 +637,66 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn category_color(key: CategoryKey, p: &Palette) -> Color {
+/// Fixed, widely separated hues per category so every segment of the grid stays distinguishable
+/// regardless of how close the active theme's own accent colors are. Dark and light variants are
+/// chosen from the theme background luminance to keep contrast on both.
+pub(super) fn category_color(key: CategoryKey, p: &Palette) -> Color {
+    let table = if is_light_background(p) {
+        &LIGHT_CATEGORY_COLORS
+    } else {
+        &DARK_CATEGORY_COLORS
+    };
+    let [r, g, b] = table[category_slot(key)];
+    Color::Rgb(r, g, b)
+}
+
+fn category_slot(key: CategoryKey) -> usize {
     match key {
-        CategoryKey::System => p.bash_title,
-        CategoryKey::InstructionFiles => p.read_title,
-        CategoryKey::Skills => p.added,
-        CategoryKey::BuiltInTools => p.mcp_server,
-        CategoryKey::CustomTools => p.code,
-        CategoryKey::UserMessages => p.attachment_color,
-        CategoryKey::AssistantMessages => p.text,
-        CategoryKey::Thinking => p.status_cache_read,
-        CategoryKey::ToolCalls => p.md_heading,
-        CategoryKey::ToolOutput => p.glob_title,
+        CategoryKey::System => 0,
+        CategoryKey::InstructionFiles => 1,
+        CategoryKey::Skills => 2,
+        CategoryKey::BuiltInTools => 3,
+        CategoryKey::CustomTools => 4,
+        CategoryKey::UserMessages => 5,
+        CategoryKey::AssistantMessages => 6,
+        CategoryKey::Thinking => 7,
+        CategoryKey::ToolCalls => 8,
+        CategoryKey::ToolOutput => 9,
     }
 }
+
+fn is_light_background(p: &Palette) -> bool {
+    match p.md_bg {
+        Color::Rgb(r, g, b) => {
+            (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000 > 140
+        }
+        _ => false,
+    }
+}
+
+// Indexed by `category_slot`.
+const DARK_CATEGORY_COLORS: [[u8; 3]; 10] = [
+    [255, 214, 10],  // yellow
+    [66, 120, 255],  // royal blue
+    [60, 220, 70],   // green
+    [100, 215, 255], // sky blue
+    [255, 105, 180], // pink
+    [255, 140, 0],   // orange
+    [245, 245, 245], // white
+    [180, 130, 255], // purple
+    [255, 70, 60],   // red
+    [0, 195, 170],   // teal
+];
+
+const LIGHT_CATEGORY_COLORS: [[u8; 3]; 10] = [
+    [170, 120, 0],
+    [30, 70, 220],
+    [20, 140, 40],
+    [0, 130, 175],
+    [200, 40, 130],
+    [210, 90, 0],
+    [60, 60, 70],
+    [120, 60, 220],
+    [200, 30, 30],
+    [0, 140, 125],
+];
