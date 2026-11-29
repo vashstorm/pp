@@ -2,6 +2,8 @@
 
 use async_openai::types::chat::FunctionObject;
 use serde_json::{Map, Value, json};
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::sync::TryLockError;
 
 use super::connect::exposed_name;
@@ -37,7 +39,25 @@ impl McpManager {
             .count()
     }
 
+    /// Returns sorted distinct server names that have at least one accessible tool under `access` and `allowed`.
+    pub fn available_servers(&self, access: Access, allowed: impl Fn(&str) -> bool) -> Vec<String> {
+        let state = self.lock_state();
+        state
+            .tools
+            .values()
+            .filter(|tool| {
+                tool_available(&state, tool)
+                    && (access == Access::Full || read_only_tool(&state, tool))
+                    && allowed(&tool.definition.name)
+            })
+            .map(|tool| tool.server.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     /// Searches currently accessible MCP tools by keyword and optional server name, returning `(total matches, current page of summaries)`.
+    /// Prefers tools matching every query token; when no tool matches all tokens, falls back to partial token matches ranked by hit count.
     pub fn search_tools(
         &self,
         access: Access,
@@ -51,34 +71,32 @@ impl McpManager {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_ascii_lowercase);
+        let mut seen_tokens = BTreeSet::new();
         let tokens: Vec<String> = query
             .unwrap_or("")
-            .split_whitespace()
-            .map(|t| t.to_ascii_lowercase())
-            .filter(|t| !t.is_empty())
+            .split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | '/' | ':' | ',' | '.'))
+            .map(str::to_ascii_lowercase)
+            .filter(|t| !t.is_empty() && seen_tokens.insert(t.clone()))
             .collect();
         let query_lower = query
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_ascii_lowercase);
 
-        let mut matches: Vec<(u8, ToolSummary)> = state
-            .tools
-            .values()
-            .filter(|tool| {
-                tool_available(&state, tool)
-                    && (access == Access::Full || read_only_tool(&state, tool))
-                    && allowed(&tool.definition.name)
-            })
-            .filter(|tool| {
-                if let Some(ref srv) = server_needle
-                    && !tool.server.to_ascii_lowercase().contains(srv)
-                {
-                    return false;
-                }
-                if tokens.is_empty() {
-                    return true;
-                }
+        let mut all_token_matches: Vec<(u8, usize, usize, ToolSummary)> = Vec::new();
+        let mut partial_matches: Vec<(u8, usize, usize, ToolSummary)> = Vec::new();
+
+        for tool in state.tools.values().filter(|tool| {
+            tool_available(&state, tool)
+                && (access == Access::Full || read_only_tool(&state, tool))
+                && allowed(&tool.definition.name)
+                && server_needle
+                    .as_deref()
+                    .is_none_or(|srv| tool.server.to_ascii_lowercase().contains(srv))
+        }) {
+            let (matched_tokens, id_hits) = if tokens.is_empty() {
+                (0, 0)
+            } else {
                 let name_l = tool.definition.name.to_ascii_lowercase();
                 let srv_l = tool.server.to_ascii_lowercase();
                 let orig_l = tool.original_name.to_ascii_lowercase();
@@ -88,14 +106,42 @@ impl McpManager {
                     .as_deref()
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                tokens.iter().all(|tok| {
-                    name_l.contains(tok)
-                        || srv_l.contains(tok)
-                        || orig_l.contains(tok)
-                        || desc_l.contains(tok)
-                })
-            })
-            .map(|tool| {
+                let mut matched = 0usize;
+                let mut id_matched = 0usize;
+                for tok in &tokens {
+                    let in_id = name_l.contains(tok) || srv_l.contains(tok) || orig_l.contains(tok);
+                    if in_id {
+                        matched += 1;
+                        id_matched += 1;
+                    } else if desc_l.contains(tok) {
+                        matched += 1;
+                    }
+                }
+                if matched == 0 {
+                    continue;
+                }
+                (matched, id_matched)
+            };
+
+            let summary = ToolSummary {
+                name: tool.definition.name.clone(),
+                server: tool.server.clone(),
+                original_name: tool.original_name.clone(),
+                read_only: read_only_tool(&state, tool),
+                description: tool
+                    .definition
+                    .description
+                    .as_deref()
+                    .map(|d| truncate_chars(d.trim(), MAX_SUMMARY_DESC_CHARS))
+                    .filter(|d| !d.is_empty()),
+                parameters: tool
+                    .definition
+                    .parameters
+                    .as_ref()
+                    .map(compact_parameters_schema),
+            };
+
+            if tokens.is_empty() || matched_tokens == tokens.len() {
                 let rank = match query_lower.as_deref() {
                     Some(q)
                         if tool.definition.name.eq_ignore_ascii_case(q)
@@ -111,31 +157,31 @@ impl McpManager {
                     }
                     _ => 2,
                 };
-                let summary = ToolSummary {
-                    name: tool.definition.name.clone(),
-                    server: tool.server.clone(),
-                    original_name: tool.original_name.clone(),
-                    read_only: read_only_tool(&state, tool),
-                    description: tool
-                        .definition
-                        .description
-                        .as_deref()
-                        .map(|d| truncate_chars(d.trim(), MAX_SUMMARY_DESC_CHARS))
-                        .filter(|d| !d.is_empty()),
-                    parameters: tool
-                        .definition
-                        .parameters
-                        .as_ref()
-                        .map(compact_parameters_schema),
-                };
-                (rank, summary)
-            })
-            .collect();
+                all_token_matches.push((rank, matched_tokens, id_hits, summary));
+            } else {
+                partial_matches.push((3, matched_tokens, id_hits, summary));
+            }
+        }
 
-        matches.sort_by(|(r1, a), (r2, b)| r1.cmp(r2).then_with(|| a.name.cmp(&b.name)));
+        let mut matches = if all_token_matches.is_empty() {
+            partial_matches
+        } else {
+            all_token_matches
+        };
+
+        matches.sort_by(|(r1, m1, i1, a), (r2, m2, i2, b)| {
+            r1.cmp(r2)
+                .then_with(|| Reverse(*m1).cmp(&Reverse(*m2)))
+                .then_with(|| Reverse(*i1).cmp(&Reverse(*i2)))
+                .then_with(|| a.name.cmp(&b.name))
+        });
         let total = matches.len();
         let cap = limit.clamp(1, 50);
-        let page = matches.into_iter().take(cap).map(|(_, s)| s).collect();
+        let page = matches
+            .into_iter()
+            .take(cap)
+            .map(|(_, _, _, s)| s)
+            .collect();
         (total, page)
     }
 
@@ -478,6 +524,18 @@ mod tests {
             manager.available_tool_count(Access::Full, |name| name.starts_with("mcp__docs__")),
             2
         );
+        assert_eq!(
+            manager.available_servers(Access::Full, |_| true),
+            vec!["admin".to_owned(), "docs".to_owned()]
+        );
+        assert_eq!(
+            manager.available_servers(Access::ReadOnly, |_| true),
+            vec!["docs".to_owned()]
+        );
+        assert_eq!(
+            manager.available_servers(Access::Full, |name| name.starts_with("mcp__admin__")),
+            vec!["admin".to_owned()]
+        );
 
         let (total, hits) =
             manager.search_tools(Access::ReadOnly, Some("reference"), None, 10, |_| true);
@@ -490,6 +548,32 @@ mod tests {
         assert_eq!(params["required"], json!(["id"]));
         assert_eq!(params["properties"]["id"]["type"], "string");
         assert!(params["properties"]["id"].get("examples").is_none());
+
+        // When every token matches at least one tool, strict full-token matches win without partial noise.
+        let (total, hits) =
+            manager.search_tools(Access::Full, Some("docs lookup"), None, 10, |_| true);
+        assert_eq!(total, 1);
+        assert_eq!(hits[0].name, "mcp__docs__lookup");
+
+        // Multi-word / noisy queries fall back to partial token matching ranked by hit count instead of returning 0.
+        let (total, hits) = manager.search_tools(
+            Access::Full,
+            Some("docs lookup reference nonexistent_topic"),
+            None,
+            10,
+            |_| true,
+        );
+        assert_eq!(total, 2);
+        assert_eq!(hits[0].name, "mcp__docs__lookup");
+        assert_eq!(hits[1].name, "mcp__docs__shared");
+
+        // Queries with no matching tokens still return 0.
+        let (total, hits) =
+            manager.search_tools(Access::Full, Some("completely_unrelated"), None, 10, |_| {
+                true
+            });
+        assert_eq!(total, 0);
+        assert!(hits.is_empty());
 
         // A unique original name resolves directly; the same name across servers needs the server or the full mcp__ name.
         assert_eq!(

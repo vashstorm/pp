@@ -692,7 +692,12 @@ impl Tools {
         let mut definitions = self.mode_definitions(mode);
         let access = self.mcp_access();
         if self.uses_mcp_proxy(access) {
-            definitions.push(mcp_proxy::search_definition());
+            let servers = self.mcp.available_servers(access, |name| {
+                self.allowed_tools
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.allows(name))
+            });
+            definitions.push(mcp_proxy::search_definition(&servers));
             definitions.push(mcp_proxy::call_definition());
         } else {
             definitions.extend(self.mcp.definitions(access));
@@ -800,7 +805,14 @@ impl Tools {
             })
             .collect();
         if self.uses_mcp_proxy(pp_mcp::Access::ReadOnly) {
-            definitions.push(mcp_proxy::search_definition());
+            let servers = self
+                .mcp
+                .available_servers(pp_mcp::Access::ReadOnly, |name| {
+                    self.allowed_tools
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.allows(name))
+                });
+            definitions.push(mcp_proxy::search_definition(&servers));
             definitions.push(mcp_proxy::call_definition());
         } else {
             definitions.extend(self.mcp.definitions(pp_mcp::Access::ReadOnly));
