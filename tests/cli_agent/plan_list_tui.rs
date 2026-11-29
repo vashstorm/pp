@@ -37,6 +37,57 @@ fn plan_list_wait_closed(pty: &mut Pty) {
 }
 
 #[test]
+fn plan_list_deletes_missing_registered_plan() {
+    let fixture = server();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let drafts = project.path().join(".pp/drafts");
+    std::fs::create_dir_all(&drafts).unwrap();
+    let path = drafts.join("missing-plan.md");
+    std::fs::write(&path, "# Registered draft\n").unwrap();
+    let mut pty = plan_start(&fixture, home.path(), project.path(), "response");
+    pty.ready();
+    plan_wait_execute(&mut pty);
+
+    plan_list_open(&mut pty);
+    pty.wait_for("draft is registered and visible", |screen| {
+        cancel_normalize(screen).contains("Registereddraft")
+    });
+    std::fs::remove_file(path).unwrap();
+    pty.input("\x1b[15~");
+    pty.wait_for("missing row is shown without a fabricated age", |screen| {
+        cancel_normalize(screen).contains("❯missing-plan.mdPlanfileismissing")
+    });
+
+    pty.input("d");
+    pty.wait_for("delete confirmation identifies the missing path", |screen| {
+        cancel_normalize(screen).contains("Path:.pp/drafts/missing-plan.md")
+    });
+    pty.input("\r");
+    pty.wait_for("default confirmation cancels", |screen| {
+        let text = cancel_normalize(screen);
+        text.contains("missing-plan.mdPlanfileismissing") && !text.contains("Deleteplan?")
+    });
+    pty.input("d");
+    pty.wait_for("delete confirmation reopens", |screen| {
+        cancel_normalize(screen).contains("Deleteplan?")
+    });
+    pty.input("\t\r");
+    pty.wait_for("confirmed deletion removes the missing row", |screen| {
+        cancel_normalize(screen).contains("Nosavedplans.")
+    });
+    pty.input("\x1b");
+    plan_list_wait_closed(&mut pty);
+    plan_list_open(&mut pty);
+    pty.wait_for("reopening the list keeps the missing row deleted", |screen| {
+        cancel_normalize(screen).contains("Nosavedplans.")
+    });
+    no_more(&fixture);
+    pty.input("\x03");
+    pty.finish();
+}
+
+#[test]
 fn plan_list_filters_previews_and_preserves_input() {
     let fixture = server();
     let home = tempfile::tempdir().unwrap();

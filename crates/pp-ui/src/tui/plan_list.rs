@@ -1,9 +1,10 @@
 //! Project-level /plan-list management panel: renders only worker-published snapshots, with all disk/registry I/O on the worker.
-//! Key handling and drawing paths do no I/O; actions carry only IDs, and the worker re-reads the registry by ID and checks the current path and exact body.
+//! Key handling and drawing do no I/O; the worker rechecks registered paths and verifies file contents or absence.
 use super::transcript::wrap_block;
 use super::transcript_style::{accent, added, code, dim, link, muted, removed};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use pp_core::plan::PlanLocation;
+use pp_core::plan::path_for;
 use pp_core::text::display_text;
 use pp_runtime::agent::plan_management::PlanListEntry;
 use pp_runtime::agent::plan_management::PlanListing;
@@ -30,6 +31,7 @@ const SEARCH_HINT: &str = "search: Enter apply · Esc exit · Ctrl+U clear";
 const RENAME_HINT: &str = "rename: Enter submit · Esc cancel";
 const CONFIRM_HINT: &str = "Tab/arrows select · Enter confirm · Esc cancel";
 const DELETE_NOTICE: &str = "Delete the plan file only; code and sessions are not rolled back.";
+const DELETE_MISSING_NOTICE: &str = "Remove the plan from the list if its file is still missing.";
 /// An empty list still offers the create entry; other empty states describe the current category/filter.
 const EMPTY_NEW_PLAN: &str = "No saved plans. Press n to start a new plan.";
 fn row_bg() -> Color {
@@ -100,6 +102,11 @@ pub(super) enum Action {
     Rename(String, String),
     /// After d is confirmed: read the selection first, then delete.
     Delete(String),
+    /// Delete a catalog entry after verifying that its confirmed path is still absent.
+    DeleteMissing {
+        id: String,
+        path: String,
+    },
     /// Visible in-panel notice: why an action is disabled, and so on; the list stays open.
     Message(String),
 }
@@ -170,6 +177,7 @@ impl Tab {
 struct ConfirmDelete {
     id: String,
     path: String,
+    missing: bool,
     delete_selected: bool,
     width: Option<u16>,
     lines: Vec<Line<'static>>,
@@ -344,6 +352,7 @@ mod tests {
             total,
             modified: UNIX_EPOCH,
             error: None,
+            missing: false,
         }
     }
 
@@ -731,6 +740,7 @@ mod tests {
                 total: 0,
                 modified: UNIX_EPOCH,
                 error: Some("invalid utf-8".into()),
+                missing: false,
             },
         ]);
         // Done: preview works, c/e are rejected, r/d still work.

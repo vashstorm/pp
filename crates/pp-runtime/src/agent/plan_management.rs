@@ -2,9 +2,9 @@
 //! three lifecycle directories.
 //!
 //! All I/O happens on the worker side; the body remains the only source of content/progress and
-//! the registry only provides stable identity and location, never execution permission. The UI
-//! only holds a `PlanSelection` operation token; the worker re-reads the registration by ID and
-//! verifies the current path/exact body, never operating on disk by list index.
+//! the registry only provides stable identity and location, never execution permission. The worker
+//! resolves selections by ID and verifies the path and exact body. Clearing a missing registration
+//! instead requires the confirmed path to still be absent.
 
 mod list;
 mod ops;
@@ -19,7 +19,7 @@ use rustix::io::Errno;
 use std::path::Path;
 use std::time::SystemTime;
 
-/// One plan entry in the list; a non-empty `error` disables entering/renaming/deleting.
+/// One plan entry in the list; only a confirmed missing file can be deleted from an error row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanListEntry {
     pub id: String,
@@ -32,6 +32,7 @@ pub struct PlanListEntry {
     pub total: usize,
     pub modified: SystemTime,
     pub error: Option<String>,
+    pub missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -95,6 +96,15 @@ fn read_plan_bytes(workspace: &Workspace, path: &Path) -> Result<String> {
     let content =
         std::str::from_utf8(&bytes).map_err(|_| anyhow!("Plan file is not valid UTF-8."))?;
     Ok(content.to_owned())
+}
+
+/// Verify absence without following symlinks. A missing lifecycle directory also counts.
+fn plan_file_missing(workspace: &Workspace, path: &Path) -> Result<bool> {
+    match pp_tools::plan_catalog::file_identity(workspace, path) {
+        Ok(identity) => Ok(identity.is_none()),
+        Err(error) if is_missing(&error) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) use pp_core::plan::plan_display_title;

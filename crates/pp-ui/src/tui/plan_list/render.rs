@@ -205,7 +205,12 @@ impl Panel {
                 inner.width,
                 "",
             );
-            lines.extend(wrap_block(Line::raw(DELETE_NOTICE), inner.width, ""));
+            let notice = if confirm.missing {
+                DELETE_MISSING_NOTICE
+            } else {
+                DELETE_NOTICE
+            };
+            lines.extend(wrap_block(Line::raw(notice), inner.width, ""));
             confirm.lines = lines;
             confirm.width = Some(inner.width);
         }
@@ -310,7 +315,12 @@ impl Panel {
                     Style::default().fg(color)
                 }
             };
-            let age = format!("{:<10}  ", format_age(entry.modified, now));
+            let age = if entry.missing {
+                String::new()
+            } else {
+                format_age(entry.modified, now)
+            };
+            let age = format!("{age:<10}  ");
             let prefix_width = 2 + age.len();
             let mut spans = vec![Span::raw(marker), Span::styled(age, text_style(age_fg()))];
             if let Some(error) = &entry.error {

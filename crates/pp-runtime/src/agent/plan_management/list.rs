@@ -1,6 +1,6 @@
 use super::{
     PP_DIR_NAME, PlanListEntry, PlanListing, REGISTER_CONFLICT, ScannedFile, is_missing,
-    plan_display_title, read_plan_bytes,
+    plan_display_title, plan_file_missing, read_plan_bytes,
 };
 use crate::agent::Agent;
 use anyhow::{Context, Result, anyhow};
@@ -55,16 +55,28 @@ impl Agent {
                 let path = path_for(&registered.file_name, registered.location);
                 entries.push(match by_path.get(&path) {
                     Some(file) => entry_from_scan(&registered.id, file, workspace),
-                    None => PlanListEntry {
-                        id: registered.id.clone(),
-                        file_name: registered.file_name.clone(),
-                        location: registered.location,
-                        title: plan_display_title("", &registered.file_name),
-                        completed: 0,
-                        total: 0,
-                        modified: SystemTime::UNIX_EPOCH,
-                        error: Some("Plan file is missing at its registered path.".to_owned()),
-                    },
+                    None => {
+                        let state = plan_file_missing(workspace, Path::new(&path));
+                        let missing = matches!(state, Ok(true));
+                        let error = match state {
+                            Ok(true) => "Plan file is missing at its registered path.".to_owned(),
+                            Ok(false) => {
+                                "Plan file changed while listing; refresh the list.".to_owned()
+                            }
+                            Err(error) => format!("{error:#}"),
+                        };
+                        PlanListEntry {
+                            id: registered.id.clone(),
+                            file_name: registered.file_name.clone(),
+                            location: registered.location,
+                            title: plan_display_title("", &registered.file_name),
+                            completed: 0,
+                            total: 0,
+                            modified: SystemTime::UNIX_EPOCH,
+                            error: Some(error),
+                            missing,
+                        }
+                    }
                 });
             }
 
@@ -283,6 +295,7 @@ fn entry_from_scan(id: &str, file: &ScannedFile, workspace: &Workspace) -> PlanL
         total,
         modified,
         error,
+        missing: false,
     };
     let modified = match &file.stat {
         Ok((_, modified)) => *modified,
