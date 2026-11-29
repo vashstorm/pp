@@ -14,6 +14,7 @@ impl Panel {
         self.area = area;
         self.sidebar_area = Rect::default();
         self.list_area = Rect::default();
+        self.preview_area = Rect::default();
         if area.is_empty() {
             return;
         }
@@ -206,15 +207,7 @@ impl Panel {
             .min(MAX_LIST_ROWS);
         if area.height >= 12 {
             let list_height = max_list_rows.min(area.height.saturating_sub(6).max(2));
-            let spacer = if area.height >= list_height + 19 {
-                3
-            } else if area.height >= list_height + 11 {
-                2
-            } else if area.height > list_height + 8 {
-                1
-            } else {
-                0
-            };
+            let spacer = u16::from(area.height > list_height + 8);
             let list_area = Rect::new(area.x, area.y, area.width, list_height);
             let preview_y = area.y + list_height + spacer;
             let preview_area = Rect::new(
@@ -223,13 +216,33 @@ impl Panel {
                 area.width,
                 area.bottom().saturating_sub(preview_y),
             );
+            self.preview_area = preview_area;
             self.draw_list(frame, list_area, p, ascii);
             if self.category == Category::Tools {
-                super::tools_preview::draw(frame, preview_area, p, appearance, ascii);
+                super::tools_preview::draw(
+                    frame,
+                    preview_area,
+                    p,
+                    appearance,
+                    ascii,
+                    &mut self.preview_scroll,
+                    &mut self.preview_cache,
+                );
             } else {
-                super::preview::draw(frame, preview_area, p, appearance, ascii);
+                super::preview::draw(
+                    frame,
+                    preview_area,
+                    p,
+                    appearance,
+                    ascii,
+                    self.category,
+                    &mut self.preview_scroll,
+                    &mut self.preview_cache,
+                );
             }
         } else {
+            self.preview_scroll.total = 0;
+            self.preview_scroll.visible = 0;
             self.draw_list(frame, area, p, ascii);
         }
     }
@@ -474,11 +487,11 @@ impl Panel {
             return;
         }
         let hint = if self.sidebar_focus {
-            "←/→ tabs · ↑↓ category · Tab / Shift+Tab / Enter focus list · Esc cancel"
+            "←/→ tabs · ↑↓ category · Tab/Enter focus list · J/K or wheel scroll preview · Esc cancel"
         } else if self.sidebar_area.width > 0 {
-            "←/→ tabs · Tab / Shift+Tab focus · ↑↓ preview · Enter save · Esc cancel"
+            "←/→ tabs · Tab focus · ↑↓ preview · J/K/Ctrl+U/D or wheel scroll · Enter save · Esc cancel"
         } else {
-            "←/→ tabs · Tab / Shift+Tab category · ↑↓ preview · Enter save · Esc cancel"
+            "←/→ tabs · Tab category · ↑↓ preview · J/K/Ctrl+U/D scroll · Enter save · Esc cancel"
         };
         frame.render_widget(Line::styled(hint, Style::default().fg(p.muted)), area);
     }
