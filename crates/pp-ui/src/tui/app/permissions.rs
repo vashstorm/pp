@@ -164,6 +164,7 @@ impl App {
         match commands::parse(&prompt, &self.file_commands) {
             Ok(Some(crate::commands::Command::Permissions(command))) => {
                 self.mcp_panel = None;
+                self.help_panel = None;
                 self.apply_permission_command(command);
                 self.remember_input();
                 self.clear_input();

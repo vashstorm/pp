@@ -6,7 +6,7 @@ use crate::{
     },
     shortcuts::platform_text,
 };
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -16,7 +16,8 @@ use ratatui::{
 };
 
 pub(in crate::tui) enum Action {
-    None,
+    Ignored,
+    Scrolled,
     Close,
 }
 
@@ -43,84 +44,38 @@ impl Panel {
         }
     }
 
-    pub(in crate::tui) fn handle(&mut self, event: Event) -> Action {
+    pub(in crate::tui) fn handle(&mut self, event: &Event) -> Action {
         match event {
-            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                self.handle_key(key)
-            }
-            Event::Mouse(mouse) => {
-                match mouse.kind {
-                    MouseEventKind::ScrollUp => {
-                        self.scroll = self.scroll.saturating_sub(MOUSE_SCROLL_LINES);
-                    }
-                    MouseEventKind::ScrollDown => {
-                        self.scroll = self.scroll.saturating_add(MOUSE_SCROLL_LINES);
-                    }
-                    _ => {}
-                }
-                self.clamp_scroll();
-                Action::None
-            }
-            _ => Action::None,
-        }
-    }
-
-    fn handle_key(&mut self, key: KeyEvent) -> Action {
-        if key.modifiers.is_empty() && key.code == KeyCode::Esc {
-            return Action::Close;
-        }
-        if key.kind == KeyEventKind::Press && key.modifiers.is_empty() && key.code == KeyCode::F(1)
-        {
-            return Action::Close;
-        }
-        let page = self.visible.max(1);
-        let half_page = (page / 2).max(1);
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') if key.modifiers.is_empty() => {
-                self.scroll = self.scroll.saturating_sub(1);
-            }
-            KeyCode::Down | KeyCode::Char('j') if key.modifiers.is_empty() => {
-                self.scroll = self.scroll.saturating_add(1);
-            }
-            KeyCode::PageUp if key.modifiers.is_empty() => {
-                self.scroll = self.scroll.saturating_sub(page);
-            }
-            KeyCode::PageDown | KeyCode::Char(' ') if key.modifiers.is_empty() => {
-                self.scroll = self.scroll.saturating_add(page);
-            }
-            KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
-                self.scroll = self.scroll.saturating_sub(half_page);
-            }
-            KeyCode::Char('d') if key.modifiers == KeyModifiers::CONTROL => {
-                self.scroll = self.scroll.saturating_add(half_page);
-            }
-            KeyCode::Home | KeyCode::Char('g') if key.modifiers.is_empty() => {
-                self.scroll = 0;
-            }
-            KeyCode::End if key.modifiers.is_empty() => {
-                self.scroll = self.end_scroll();
-            }
-            KeyCode::Char('G')
-                if matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT) =>
+            Event::Key(key)
+                if key.modifiers == KeyModifiers::NONE
+                    && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
             {
-                self.scroll = self.end_scroll();
+                let page = self.visible.max(1);
+                match key.code {
+                    KeyCode::Esc => return Action::Close,
+                    KeyCode::F(1) if key.kind == KeyEventKind::Press => return Action::Close,
+                    KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(page),
+                    KeyCode::PageDown => self.scroll = self.scroll.saturating_add(page),
+                    _ => return Action::Ignored,
+                }
             }
-            _ => return Action::None,
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.scroll = self.scroll.saturating_sub(MOUSE_SCROLL_LINES);
+                }
+                MouseEventKind::ScrollDown => {
+                    self.scroll = self.scroll.saturating_add(MOUSE_SCROLL_LINES);
+                }
+                _ => return Action::Ignored,
+            },
+            _ => return Action::Ignored,
         }
         self.clamp_scroll();
-        Action::None
+        Action::Scrolled
     }
 
     fn max_scroll(&self) -> usize {
         self.total.saturating_sub(self.visible)
-    }
-
-    fn end_scroll(&self) -> usize {
-        if self.total == 0 {
-            usize::MAX
-        } else {
-            self.max_scroll()
-        }
     }
 
     fn clamp_scroll(&mut self) {
@@ -139,7 +94,8 @@ impl Panel {
             Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
             area,
         );
-        if area.width < 6 || area.height < 4 {
+        if area.width < 6 || area.height < 3 {
+            frame.render_widget(Line::styled("Help", Style::default().fg(p.accent)), area);
             return;
         }
         let outer = Block::default()
@@ -249,8 +205,8 @@ impl Panel {
             width
         };
         let hint = [
-            "↑↓ / j/k / PgUp/PgDn scroll · Home/End · Esc close",
-            "↑↓ / PgUp/PgDn scroll · Esc close",
+            "PgUp/PgDn or wheel scroll · Esc close",
+            "PgUp/PgDn scroll · Esc close",
             "Esc close",
         ]
         .into_iter()
@@ -575,6 +531,7 @@ fn lines(width: u16, block: &HelpBlock) -> Vec<Line<'static>> {
 mod tests {
     use super::*;
     use crate::commands::FileCommand;
+    use crossterm::event::KeyEvent;
 
     #[test]
     fn help_lines_group_commands_keybindings_and_diagnostics() {
@@ -698,31 +655,25 @@ mod tests {
         assert!(top.contains("Esc close"));
         assert!(panel.total > panel.visible);
 
-        // Scroll down with j, PageDown and mouse wheel, then jump to End.
         let key_event = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        let page_up = key_event(KeyCode::PageUp, KeyModifiers::NONE);
+        let page_down = key_event(KeyCode::PageDown, KeyModifiers::NONE);
+        assert!(matches!(panel.handle(&page_down), Action::Scrolled));
+        assert_eq!(panel.scroll, panel.visible);
         assert!(matches!(
-            panel.handle(key_event(KeyCode::Char('j'), KeyModifiers::NONE)),
-            Action::None
-        ));
-        assert_eq!(panel.scroll, 1);
-        assert!(matches!(
-            panel.handle(key_event(KeyCode::PageDown, KeyModifiers::NONE)),
-            Action::None
-        ));
-        assert!(panel.scroll > 1);
-        assert!(matches!(
-            panel.handle(Event::Mouse(crossterm::event::MouseEvent {
+            panel.handle(&Event::Mouse(crossterm::event::MouseEvent {
                 kind: MouseEventKind::ScrollUp,
                 column: 10,
                 row: 5,
                 modifiers: KeyModifiers::NONE,
             })),
-            Action::None
+            Action::Scrolled
         ));
-        assert!(matches!(
-            panel.handle(key_event(KeyCode::End, KeyModifiers::NONE)),
-            Action::None
-        ));
+        assert!(panel.scroll < panel.visible);
+        let pages = panel.total.div_ceil(panel.visible);
+        for _ in 0..pages {
+            panel.handle(&page_down);
+        }
         let bottom = render(&mut panel, 100, 16);
         assert!(bottom.contains("Safety & Execution"), "{bottom}");
         assert!(
@@ -730,23 +681,24 @@ mod tests {
             "{bottom}"
         );
 
-        // Home returns to the top.
-        assert!(matches!(
-            panel.handle(key_event(KeyCode::Home, KeyModifiers::NONE)),
-            Action::None
-        ));
+        for _ in 0..pages {
+            panel.handle(&page_up);
+        }
         assert_eq!(panel.scroll, 0);
 
         // Repeat F1 is ignored; Press F1 and Esc close the panel.
         let mut repeat_f1 = KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE);
         repeat_f1.kind = KeyEventKind::Repeat;
-        assert!(matches!(panel.handle(Event::Key(repeat_f1)), Action::None));
         assert!(matches!(
-            panel.handle(key_event(KeyCode::F(1), KeyModifiers::NONE)),
+            panel.handle(&Event::Key(repeat_f1)),
+            Action::Ignored
+        ));
+        assert!(matches!(
+            panel.handle(&key_event(KeyCode::F(1), KeyModifiers::NONE)),
             Action::Close
         ));
         assert!(matches!(
-            panel.handle(key_event(KeyCode::Esc, KeyModifiers::NONE)),
+            panel.handle(&key_event(KeyCode::Esc, KeyModifiers::NONE)),
             Action::Close
         ));
     }

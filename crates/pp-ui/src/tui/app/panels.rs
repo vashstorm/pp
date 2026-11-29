@@ -13,11 +13,6 @@ impl App {
         self.help_panel = Some(crate::tui::help::Panel::new(&self.file_commands));
     }
 
-    pub(in crate::tui) fn close_help(&mut self) {
-        self.help_panel = None;
-        self.menu_dismissed = true;
-    }
-
     pub(in crate::tui) fn shortcut_ready(&mut self) -> bool {
         if self.skills_pending
             || self.active_settings_tab().is_some()
@@ -154,7 +149,6 @@ impl App {
         if self.skills_pending
             || self.skill_panel.is_some()
             || self.context_panel.is_some()
-            || self.help_panel.is_some()
             || self.model_panel.is_some()
         {
             return false;
@@ -184,6 +178,7 @@ impl App {
         // Submitting restores the conversation area so command results and later output are
         // visible.
         self.mcp_panel = None;
+        self.help_panel = None;
         #[cfg(debug_assertions)]
         if matches!(command, Some(Command::TestPermission)) {
             self.open_permission_preview();

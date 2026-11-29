@@ -998,7 +998,9 @@ fn shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
         assert!(!help_app.conversation.has_entries());
         let top = draw(&mut help_app, 180, 40);
         assert!(top.contains("Session & History") && top.contains("Esc close"));
-        help_app.handle(key(KeyCode::End), &mut dirty);
+        for _ in 0..10 {
+            help_app.handle(key(KeyCode::PageDown), &mut dirty);
+        }
         let screen = draw(&mut help_app, 180, 40);
         assert!(screen.contains("Shift + Tab"));
         assert!(screen.contains(if cfg!(target_os = "macos") {
