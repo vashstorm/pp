@@ -119,6 +119,10 @@ pub(super) enum WorkerCommand {
     DeleteListedPlan {
         selection: PlanSelection,
     },
+    DeleteMissingListedPlan {
+        id: String,
+        path: String,
+    },
     ApprovePlan {
         token: pp_core::plan::ReviewToken,
         context: ExecutionContext,

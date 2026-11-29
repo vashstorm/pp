@@ -1,6 +1,6 @@
 use super::{
     CHANGED, DELETED_PLAN, NAME_EXISTS, NOT_FOUND, PP_DIR_NAME, PlanListing, PlanSelection,
-    is_missing, read_plan_bytes,
+    is_missing, plan_file_missing, read_plan_bytes,
 };
 use crate::agent::Agent;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -203,12 +203,53 @@ impl Agent {
             failures.is_empty(),
             "Delete incomplete; retry deleting this plan from /plan-list."
         );
+        self.clear_deleted_plan_binding(&selection.id)?;
+        drop(lease);
+        self.list_plans()
+    }
+
+    /// Confirmed removal of a registration whose file was absent when the list was shown.
+    /// Recheck the selected path under the plan lease and catalog lock before recording the tombstone.
+    pub fn delete_missing_listed_plan(
+        &mut self,
+        id: &str,
+        selected_path: &str,
+    ) -> Result<PlanListing> {
+        self.journal.check()?;
+        ensure!(valid_id(id), "Invalid plan selection.");
+        let workspace = self.tools.plan_workspace();
+        let lease = PlanLease::acquire(workspace, id)?;
+        {
+            let _lock = PlanCatalogLock::acquire(workspace)?;
+            let snapshot = plan_catalog::load_catalog(workspace)?;
+            let mut catalog = snapshot.catalog;
+            let entry = catalog
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| anyhow!("{NOT_FOUND}"))?;
+            let path = path_for(&entry.file_name, entry.location);
+            ensure!(path == selected_path, "{CHANGED}");
+            ensure!(plan_file_missing(workspace, Path::new(&path))?, "{CHANGED}");
+            if !entry.deleted {
+                entry.deleted = true;
+                plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog)?;
+            } else {
+                ensure!(entry.deleted_file_identity.is_none(), "{DELETED_PLAN}");
+            }
+        }
+        self.clear_deleted_plan_binding(id)?;
+        drop(lease);
+        self.list_plans()
+    }
+
+    fn clear_deleted_plan_binding(&mut self, id: &str) -> Result<()> {
         // Delete the current binding: release only the plan/review binding and keep the mode;
         // legacy sessions report it as deleted by ID and are not refilled from a snapshot.
         if self
             .plan_lease
             .as_ref()
-            .is_some_and(|lease| lease.id() == selection.id)
+            .is_some_and(|lease| lease.id() == id)
         {
             self.plan_lease = None;
         }
@@ -216,12 +257,12 @@ impl Agent {
             .workflow
             .plan
             .as_ref()
-            .is_some_and(|document| document.id == selection.id)
+            .is_some_and(|document| document.id == id)
         {
             let previous = self.workflow.clone();
             self.workflow.plan = None;
             self.workflow.review = None;
-            if self.workflow.todo_plan_id.as_deref() == Some(selection.id.as_str()) {
+            if self.workflow.todo_plan_id.as_deref() == Some(id) {
                 self.workflow.todos.clear();
                 self.workflow.todo_plan_id = None;
             }
@@ -230,8 +271,7 @@ impl Agent {
                 return Err(error);
             }
         }
-        drop(lease);
-        self.list_plans()
+        Ok(())
     }
 }
 
@@ -456,6 +496,51 @@ mod tests {
         // Later access reports it as deleted by ID and never refills it from a snapshot.
         assert!(err_message(agent.read_listed_plan(&target.id)).contains("Plan was deleted"));
         assert!(err_message(agent.verify_selection(&selection)).contains("Plan was deleted"));
+    }
+
+    #[test]
+    fn delete_missing_registration_rejects_replacements_and_preserves_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join(".pp/agent/sessions");
+        let root = dir.path().join("work");
+        let mut agent = fixture_agent(&root, &sessions);
+        let name = "missing-plan.md";
+        let content = "# Missing plan\n";
+        write_plan(&root, PlanLocation::Drafts, name, content);
+        let listing = agent.list_plans().unwrap();
+        let id = entry(&listing, name).id.clone();
+        let path = ".pp/drafts/missing-plan.md";
+        let target = root.join(path);
+        std::fs::remove_file(&target).unwrap();
+        assert!(entry(&agent.list_plans().unwrap(), name).missing);
+
+        std::fs::write(&target, content).unwrap();
+        assert!(err_message(agent.delete_missing_listed_plan(&id, path)).contains("Plan changed"));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), content);
+        std::fs::remove_file(&target).unwrap();
+
+        // Even a dangling symlink is a replacement, and never qualifies as an absent path.
+        std::os::unix::fs::symlink("missing-target", &target).unwrap();
+        assert!(!entry(&agent.list_plans().unwrap(), name).missing);
+        assert!(agent.delete_missing_listed_plan(&id, path).is_err());
+        std::fs::remove_file(&target).unwrap();
+        std::fs::remove_dir(target.parent().unwrap()).unwrap();
+
+        // A same-name file at a different path survives and gets a distinct ID.
+        write_plan(&root, PlanLocation::Plans, name, content);
+        let other_path = ".pp/plans/missing-plan.md";
+        assert!(
+            err_message(agent.delete_missing_listed_plan(&id, other_path)).contains("Plan changed")
+        );
+        let listing = agent.delete_missing_listed_plan(&id, path).unwrap();
+        let other = entry(&listing, name);
+        assert_ne!(other.id, id);
+        assert_eq!(other.location, PlanLocation::Plans);
+        assert_eq!(
+            std::fs::read_to_string(root.join(other_path)).unwrap(),
+            content
+        );
+        assert!(err_message(agent.read_listed_plan(&id)).contains("Plan was deleted"));
     }
 
     #[test]

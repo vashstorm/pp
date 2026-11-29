@@ -238,6 +238,17 @@ impl App {
                     panel.set_reading();
                 }
             }
+            plan_list::Action::DeleteMissing { id, path } => {
+                if matches!(self.state, State::Ready)
+                    && self.send(
+                        WorkerCommand::DeleteMissingListedPlan { id, path },
+                        State::DeletingPlan,
+                    )
+                    && let Some(panel) = &mut self.plan_list_panel
+                {
+                    panel.set_phase(plan_list::Phase::Deleting);
+                }
+            }
             plan_list::Action::NewPlan => self.plan_list_new_plan(),
             plan_list::Action::Message(message) => {
                 if let Some(panel) = &mut self.plan_list_panel {

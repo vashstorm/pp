@@ -54,7 +54,14 @@ impl Panel {
                 }
                 KeyCode::Enter if key.kind == KeyEventKind::Press => {
                     if confirm.delete_selected {
-                        return Action::Delete(confirm.id);
+                        return if confirm.missing {
+                            Action::DeleteMissing {
+                                id: confirm.id,
+                                path: confirm.path,
+                            }
+                        } else {
+                            Action::Delete(confirm.id)
+                        };
                     }
                     // Default Cancel: close the dialog without deleting.
                 }
@@ -190,22 +197,29 @@ impl Panel {
                 }
                 None => Action::None,
             },
-            KeyCode::Char('d') if !control && !alt => match selected {
-                Some((_, _, Some(error), _, _)) => Action::Message(error),
-                Some((id, file_name, None, location, _)) => {
-                    self.confirm = Some(ConfirmDelete {
-                        id,
-                        path: format!(".pp/{}/{}", location.dir_name(), file_name),
-                        delete_selected: false,
-                        width: None,
-                        lines: Vec::new(),
-                    });
-                    Action::None
-                }
-                None => Action::None,
-            },
+            KeyCode::Char('d') if !control && !alt => self.confirm_delete(),
             _ => Action::None,
         }
+    }
+
+    fn confirm_delete(&mut self) -> Action {
+        let Some(entry) = self.selected_entry() else {
+            return Action::None;
+        };
+        if let Some(error) = &entry.error
+            && !entry.missing
+        {
+            return Action::Message(error.clone());
+        }
+        self.confirm = Some(ConfirmDelete {
+            id: entry.id.clone(),
+            path: path_for(&entry.file_name, entry.location),
+            missing: entry.missing,
+            delete_selected: false,
+            width: None,
+            lines: Vec::new(),
+        });
+        Action::None
     }
 
     fn rename_key(&mut self, key: KeyEvent) -> Action {

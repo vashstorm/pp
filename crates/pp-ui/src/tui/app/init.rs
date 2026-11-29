@@ -633,6 +633,11 @@ impl App {
                             push_workflow_snapshot(&agent, &mut snapshots);
                             WorkerEvent::ListedPlanDeleted(result)
                         }
+                        WorkerCommand::DeleteMissingListedPlan { id, path } => {
+                            let result = agent.delete_missing_listed_plan(&id, &path);
+                            push_workflow_snapshot(&agent, &mut snapshots);
+                            WorkerEvent::ListedPlanDeleted(result)
+                        }
                         command @ (WorkerCommand::LeavePlan { .. }
                         | WorkerCommand::SavePlanAndLeave { .. }) => {
                             let (result, cancellation) = match command {
