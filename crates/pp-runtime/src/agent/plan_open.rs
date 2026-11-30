@@ -476,7 +476,7 @@ mod tests {
             let sessions = dir.path().join("sessions");
             let original = std::fs::metadata(&sessions).unwrap().permissions();
             std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o555)).unwrap();
-            let probe = sessions.join("probe.zstd");
+            let probe = sessions.join("probe.zst");
             let enforced = std::fs::write(&probe, b"probe").is_err();
             if enforced {
                 let _ = std::fs::remove_file(&probe);

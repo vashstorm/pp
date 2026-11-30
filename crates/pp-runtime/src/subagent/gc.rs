@@ -53,7 +53,7 @@ fn is_session_record(name: &str) -> bool {
         return true;
     }
     [
-        ("a", ".events.zstd"),
+        ("a", ".events.zst"),
         ("a", ".session.json"),
         ("r", ".result.json"),
     ]

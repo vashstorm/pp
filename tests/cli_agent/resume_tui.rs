@@ -12,7 +12,7 @@ fn resume_history_session_files(home: &Path) -> Vec<std::path::PathBuf> {
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(resume_history_journal_dir(home))
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "zstd"))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "zst"))
         .collect();
     files.sort();
     files
@@ -256,7 +256,7 @@ for i in {1..60}; do printf 'resume-history-bash-%03d\\n' \"$i\"; done";
         }
         no_more(&server);
         let id = saved_session_id(home.path());
-        let journal = resume_history_journal_dir(home.path()).join(format!("{id}.zstd"));
+        let journal = resume_history_journal_dir(home.path()).join(format!("{id}.zst"));
         let before = std::fs::read(&journal).unwrap();
         let side_effect = project.path().join("side-effect.txt");
         assert_eq!(
@@ -506,7 +506,7 @@ fn resume_history_model_case(saved_protocol: &str, current_protocol: &str) {
             saved.input("/quit\r");
             saved.finish();
             let id = saved_session_id(home.path());
-            let journal = resume_history_journal_dir(home.path()).join(format!("{id}.zstd"));
+            let journal = resume_history_journal_dir(home.path()).join(format!("{id}.zst"));
             let original = std::fs::read(&journal).unwrap();
 
             let current_models = json!({"providers": {"fixture": slash_provider(

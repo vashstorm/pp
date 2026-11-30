@@ -142,7 +142,7 @@ fn task_status_title_parallel_fast_both_protocols_cost_and_history_isolation() {
         let journal = std::fs::read_dir(sessions)
             .unwrap()
             .filter_map(Result::ok)
-            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "zstd"))
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "zst"))
             .unwrap();
         let history = session_text(&journal.path());
         assert!(!history.contains("Generate a short task title"));

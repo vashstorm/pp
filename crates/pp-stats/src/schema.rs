@@ -538,8 +538,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let mut store = open_store(&dir.path().join("stats.db")).unwrap();
             let now = 1_800_000_000_000;
-            let root = "root.zstd";
-            let child = "root.subagents/sessions/child.zstd";
+            let root = "root.zst";
+            let child = "root.subagents/sessions/child.zst";
             for n in 0..200 {
                 let mut record = fixture(&format!("request-{n}"), now - n * 60_000);
                 // A real database holds only a few rows per session; keep a few for the root session and
@@ -547,7 +547,7 @@ mod tests {
                 record.session_file = Some(match n {
                     0..=3 => root.to_owned(),
                     4..=7 => child.to_owned(),
-                    _ => format!("other-{n}.zstd"),
+                    _ => format!("other-{n}.zst"),
                 });
                 if n % 20 == 0 {
                     record.status = "failed".into();
@@ -560,7 +560,7 @@ mod tests {
                 let session = match n {
                     0..=3 => root.to_owned(),
                     4..=7 => child.to_owned(),
-                    _ => format!("other-{n}.zstd"),
+                    _ => format!("other-{n}.zst"),
                 };
                 store
                     .tool(&ToolCall {

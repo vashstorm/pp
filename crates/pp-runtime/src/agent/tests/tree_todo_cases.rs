@@ -110,7 +110,7 @@ mod integration {
             seed_session(&mut agent, "persist approved runtime");
             let id = agent.session_id().unwrap().to_owned();
             let trusted = agent.workflow.clone();
-            let path = dir.path().join("sessions").join(format!("{id}.zstd"));
+            let path = dir.path().join("sessions").join(format!("{id}.zst"));
             agent.journal.use_read_only_file(&path);
             let execution = agent.tools.execute(
                 "todo",
@@ -184,7 +184,7 @@ mod integration {
             let path = dir
                 .path()
                 .join("sessions")
-                .join(format!("{}.zstd", agent.session_id().unwrap()));
+                .join(format!("{}.zst", agent.session_id().unwrap()));
             agent.journal.use_read_only_file(&path);
             let (_, change) =
                 pp_tools::todo::run(&agent.workflow.todos, r#"{"op":"done","task":"A"}"#);
@@ -231,7 +231,7 @@ mod integration {
                             let journal = std::fs::read_dir(dir.path().join("sessions"))
                                 .unwrap()
                                 .map(|entry| entry.unwrap().path())
-                                .find(|path| path.extension().is_some_and(|ext| ext == "zstd"))
+                                .find(|path| path.extension().is_some_and(|ext| ext == "zst"))
                                 .unwrap();
                             let text = crate::agent::persistence::tests::read_log(&journal);
                             let saved: Value = text

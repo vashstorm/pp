@@ -169,7 +169,7 @@ mod tests {
             text.push_str(&entry.to_string());
             text.push('\n');
         }
-        let path = dir.join(format!("{id}.zstd"));
+        let path = dir.join(format!("{id}.zst"));
         crate::agent::persistence::tests::write_log(&path, &text);
         let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         file.set_times(fs::FileTimes::new().set_modified(mtime))
@@ -239,7 +239,7 @@ mod tests {
         store
             .sync_sessions(&sessions, &CancellationToken::new())
             .unwrap();
-        let journal = sessions.join(format!("{}.zstd", ids[0]));
+        let journal = sessions.join(format!("{}.zst", ids[0]));
         let original = fs::read(&journal).unwrap();
         let modified = fs::metadata(&journal).unwrap().modified().unwrap();
         store.set_session_pinned(&ids[0], true).unwrap();

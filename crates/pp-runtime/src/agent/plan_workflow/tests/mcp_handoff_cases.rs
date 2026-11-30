@@ -413,7 +413,7 @@ fn plan_handoff_failure_keeps_mcp_connections_intact() {
 
     // The session journal becomes read-only: the handoff fails at commit_plan_exit.
     let id = agent.session_id().unwrap().to_owned();
-    let path = dir.path().join("sessions").join(format!("{id}.zstd"));
+    let path = dir.path().join("sessions").join(format!("{id}.zst"));
     agent.journal.use_read_only_file(&path);
     let error = agent
         .save_plan_and_leave(token, &InputQueue::default(), &CancellationToken::new())

@@ -659,7 +659,7 @@ mod tests {
 
         // Beyond OVERVIEW_PAGE_ENTRIES(2048) paging is forced, but a history that was never primed is still merged into a single delivery.
         {
-            let mut log = std::fs::File::create(dir.path().join("a1.events.zstd")).unwrap();
+            let mut log = std::fs::File::create(dir.path().join("a1.events.zst")).unwrap();
             let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
             for index in 0..2200u64 {
                 let mut line = serde_json::to_vec(&serde_json::json!({
@@ -715,7 +715,7 @@ mod tests {
         {
             let mut log = std::fs::OpenOptions::new()
                 .append(true)
-                .open(dir.path().join("a1.events.zstd"))
+                .open(dir.path().join("a1.events.zst"))
                 .unwrap();
             let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
             let mut line = serde_json::to_vec(&serde_json::json!({

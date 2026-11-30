@@ -19,18 +19,18 @@ fn title<'a>(titles: &HashMap<&str, &'a str>, stem: Option<&str>) -> Option<&'a 
         .filter(|title| !title.trim().is_empty())
 }
 
-/// Stem of the session file without the `.zstd` suffix; a subagent file
-/// `<root>.subagents/sessions/<id>.zstd` folds into the root session, matching the directory
+/// Stem of the session file without the `.zst` suffix; a subagent file
+/// `<root>.subagents/sessions/<id>.zst` folds into the root session, matching the directory
 /// convention of `session_cost`.
 fn session_stem(file: &str) -> &str {
     match file.find(".subagents/sessions/") {
         Some(index) => &file[..index],
-        None => file.strip_suffix(".zstd").unwrap_or(file),
+        None => file.strip_suffix(".zst").unwrap_or(file),
     }
 }
 
 fn trace_session_key(file: &str) -> (bool, &str) {
-    if file.ends_with(".zstd") || file.contains(".subagents/sessions/") {
+    if file.ends_with(".zst") || file.contains(".subagents/sessions/") {
         (true, session_stem(file))
     } else {
         (false, file)
@@ -145,7 +145,7 @@ impl Store {
                 let r = group[0];
                 let root = key.map(|(zstd, s)| {
                     if zstd {
-                        format!("{s}.zstd")
+                        format!("{s}.zst")
                     } else {
                         s.to_owned()
                     }
@@ -203,9 +203,9 @@ impl Store {
             return Ok(None);
         };
         let (stem, root, scope) = match session.as_deref() {
-            Some(raw) if raw.ends_with(".zstd") || raw.contains(".subagents/sessions/") => {
+            Some(raw) if raw.ends_with(".zst") || raw.contains(".subagents/sessions/") => {
                 let stem = session_stem(raw);
-                let root = format!("{stem}.zstd");
+                let root = format!("{stem}.zst");
                 let scope = SessionScope::new(root.clone(), format!("{stem}.subagents/sessions/"))?;
                 (Some(stem), Some(root), Some(scope))
             }
@@ -351,8 +351,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = open_store(&dir.path().join("stats.db")).unwrap();
         let now = 10_000_000;
-        let root = dir.path().join("root.zstd");
-        let child = dir.path().join("root.subagents/sessions/child.zstd");
+        let root = dir.path().join("root.zst");
+        let child = dir.path().join("root.subagents/sessions/child.zst");
         let root_file = root.to_string_lossy().into_owned();
         let child_file = child.to_string_lossy().into_owned();
         for (key, file, timestamp, duration_ms) in [
@@ -560,7 +560,7 @@ mod tests {
             400
         );
 
-        // A session_file without the `.zstd` suffix must not panic on out-of-bounds slicing.
+        // A session_file without the `.zst` suffix must not panic on out-of-bounds slicing.
         let mut custom = fixture("custom-session", now - 10);
         custom.session_file = Some("custom-session".into());
         store.insert(&custom, &Value::Null).unwrap();
@@ -586,7 +586,7 @@ mod tests {
             .iter()
             .find(|s| s["session_file"] == "custom-session")
             .cloned()
-            .expect("traces list must preserve non-.zstd session_file verbatim");
+            .expect("traces list must preserve non-.zst session_file verbatim");
         assert_eq!(custom_listed["agents"], 0);
     }
 }

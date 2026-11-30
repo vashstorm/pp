@@ -354,7 +354,7 @@ fn plan_toggle_leave_and_save_boundaries() {
                 let journal = dir
                     .path()
                     .join("sessions")
-                    .join(format!("{}.zstd", token.session_id));
+                    .join(format!("{}.zst", token.session_id));
                 agent.journal.use_read_only_file(&journal);
             }
             let bytes = std::fs::read(&path).unwrap();
@@ -473,7 +473,7 @@ fn plan_keep_and_fresh_approval_handoff() {
         seed_session(&mut agent, EXPLORATION);
         let token = agent.read_plan().unwrap().token;
         let id = agent.session_id().unwrap().to_owned();
-        let path = dir.path().join("sessions").join(format!("{id}.zstd"));
+        let path = dir.path().join("sessions").join(format!("{id}.zst"));
         agent.journal.use_read_only_file(&path);
         let error = err_message(agent.approve_plan(
             token,
@@ -575,7 +575,7 @@ fn plan_keep_and_fresh_approval_handoff() {
         seed_session(&mut agent, EXPLORATION);
         let token = agent.read_plan().unwrap().token;
         let id = agent.session_id().unwrap().to_owned();
-        let path = dir.path().join("sessions").join(format!("{id}.zstd"));
+        let path = dir.path().join("sessions").join(format!("{id}.zst"));
         agent.journal.use_read_only_file(&path);
         let error = err_message(agent.approve_plan(
             token,

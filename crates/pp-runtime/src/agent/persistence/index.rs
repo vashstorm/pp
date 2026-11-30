@@ -1,7 +1,7 @@
-//! Incremental indexing of the session directory (`.zstd`) into the history.db derived
+//! Incremental indexing of the session directory (`.zst`) into the history.db derived
 //! projection.
 //!
-//! Only regular `.zstd` files accepted by `validate_id` and opened with
+//! Only regular `.zst` files accepted by `validate_id` and opened with
 //! NOFOLLOW/NONBLOCK are indexed: files whose fingerprint (device/inode/byte
 //! count/mtime seconds+nanos) is unchanged are only stat'ed; changed files are
 //! streamed and reparsed in a dedicated BEGIN IMMEDIATE transaction that fully
@@ -90,7 +90,7 @@ pub(crate) fn sync(
     Ok(diagnostics)
 }
 
-/// A valid session file name: `.zstd` suffix plus a session ID accepted by `validate_id`.
+/// A valid session file name: `.zst` suffix plus a session ID accepted by `validate_id`.
 fn session_id(file_name: &OsStr) -> Option<String> {
     let id = super::parse_session_file_name(file_name.to_str()?)?;
     Some(id.to_owned())
@@ -519,7 +519,7 @@ mod tests {
         }
 
         fn path(&self, n: u8) -> std::path::PathBuf {
-            self.dir.join(format!("{}.zstd", session(n)))
+            self.dir.join(format!("{}.zst", session(n)))
         }
 
         fn write_session(&self, n: u8, body: &str) {
@@ -850,7 +850,7 @@ mod tests {
             );
             // A symlink is not a regular session file.
             let link = session(9);
-            std::os::unix::fs::symlink(fixture.path(5), fixture.dir.join(format!("{link}.zstd")))
+            std::os::unix::fs::symlink(fixture.path(5), fixture.dir.join(format!("{link}.zst")))
                 .unwrap();
 
             let diagnostics = fixture.sync();
@@ -985,7 +985,7 @@ mod tests {
         let second_frame = encoder.encode(&second).unwrap().to_vec();
         let split_at = second_frame.len() / 2;
 
-        let zstd_path = fixture.dir.join(format!("{zstd_id}.zstd"));
+        let zstd_path = fixture.dir.join(format!("{zstd_id}.zst"));
         let mut partial = full.clone();
         partial.extend_from_slice(&second_frame[..split_at]);
         fs::write(&zstd_path, &partial).unwrap();

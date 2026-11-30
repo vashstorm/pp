@@ -155,7 +155,7 @@ fn todo_native_batches_commit_each_transition_and_resume_standalone_state() {
     let path = std::fs::read_dir(&sessions)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "zstd"))
+        .find(|path| path.extension().is_some_and(|ext| ext == "zst"))
         .unwrap();
     let journal = records(&path);
     let workflow = journal

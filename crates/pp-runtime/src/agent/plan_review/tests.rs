@@ -432,7 +432,7 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
         let journal = dir
             .path()
             .join("sessions")
-            .join(format!("{}.zstd", agent.session_id().unwrap()));
+            .join(format!("{}.zst", agent.session_id().unwrap()));
         let lines_before = crate::agent::persistence::tests::read_log(&journal)
             .lines()
             .count();
