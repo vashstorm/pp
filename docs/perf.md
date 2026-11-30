@@ -109,9 +109,9 @@ TMPDIR=/private/tmp HOME=/private/tmp/perf-home PP_PERF_TRACE=1 \
 | 5 轮 `read`（5k 行） | 0.15 s | 0.09 s | 0.077 s |
 | 每轮固定开销（(5 轮 − 1 轮) / 4） | 12–13 ms | 5 ms | ~5.6 ms |
 
-每轮固定开销覆盖：统计库写入（请求 + 工具各一次）、会话 JSONL 追加、项目指令刷新、
+每轮固定开销覆盖：统计库写入（请求 + 工具各一次）、会话日志追加、项目指令刷新、
 提示词模板渲染、token 估算。本轮分别改为：统计库句柄复用单连接 + `Rates` 按
-`(mtime, len)` 缓存；JSONL 单次序列化（记录值直接 intern，不再“序列化→回读→再序列化”）；
+`(mtime, len)` 缓存；逻辑记录单次序列化（记录值直接 intern，不再“序列化→回读→再序列化”）；
 项目指令按 `(device, inode, len, mtime 秒+纳秒)` 指纹复用，`sent` 与 `current` 共享
 `Arc<[Document]>`；提示词模板在 `Snapshot` 内注册一次、`compose` 只渲染；token 估算改为
 “请求骨架 + 逐条消息”增量累加（`SessionEstimate`，整段替换历史时显式失效）。
