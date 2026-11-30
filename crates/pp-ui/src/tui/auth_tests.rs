@@ -216,6 +216,7 @@ fn auth_first_login_bootstraps_agent_without_restarting_ui_or_losing_draft() {
                     protocol: None,
                     model: "remote".into(),
                     context_window: None,
+                    efforts: None,
                 },
             )]),
         },

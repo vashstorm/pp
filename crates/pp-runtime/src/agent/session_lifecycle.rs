@@ -77,7 +77,12 @@ impl Agent {
         {
             replay.push(persistence::ReplayRecord::Event(snapshot));
         }
-        let client = OpenAiClient::new(&config)?;
+        let mut client = OpenAiClient::new(&config)?;
+        if config.protocol == Protocol::Completion {
+            client.set_completion_reasoning(
+                super::context_diagnosis::extract_completion_reasoning_from_replay(&replay),
+            );
+        }
         let ephemeral = journal.is_ephemeral();
         // Hook config is not restored from the checkpoint: user-level and project-level hooks files are always re-read; `--no-hooks` skips them.
         let hooks = if hooks_enabled {
@@ -361,6 +366,13 @@ impl Agent {
         }
         self.clear_session_usage();
         self.thinking_history = super::context_diagnosis::extract_thinking_from_replay(&replay);
+        if matches!(self.session, Session::Completion(_)) {
+            self.client.set_completion_reasoning(
+                super::context_diagnosis::extract_completion_reasoning_from_replay(&replay),
+            );
+        } else {
+            self.client.set_completion_reasoning(Default::default());
+        }
         if let Some(view) = &self.task_status.view {
             view.clear_title();
         }
@@ -415,6 +427,7 @@ impl Agent {
         }
         self.replay.clear();
         self.thinking_history.clear();
+        self.client.set_completion_reasoning(Default::default());
         self.clear_session_usage();
         self.clear_session_cost();
         self.pending_project_load.clear();

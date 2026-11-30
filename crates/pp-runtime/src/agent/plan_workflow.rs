@@ -205,7 +205,14 @@ impl Agent {
         Ok(session)
     }
 
-    fn install_execution_model(&mut self, model: ExecutionModel) {
+    fn install_execution_model(&mut self, mut model: ExecutionModel) {
+        if self.current_model.protocol == Protocol::Completion
+            && model.choice.protocol == Protocol::Completion
+        {
+            model
+                .client
+                .set_completion_reasoning(self.client.completion_reasoning().clone());
+        }
         self.client = model.client;
         self.current_model = model.choice;
         self.think_level = model.effort;

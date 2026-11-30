@@ -34,6 +34,17 @@ impl ModelThinking {
         }
     }
 
+    pub fn from_levels(levels: impl IntoIterator<Item = ThinkLevel>) -> Option<Self> {
+        let mut allowed = 0u8;
+        for level in levels {
+            allowed |= 1 << level as u8;
+        }
+        (allowed != 0).then_some(Self {
+            allowed,
+            default_level: None,
+        })
+    }
+
     pub fn supports(self, level: ThinkLevel) -> bool {
         self.allowed & (1 << level as u8) != 0
     }

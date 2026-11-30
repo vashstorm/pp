@@ -341,6 +341,7 @@ impl Agent {
             base_system: &self.base_system,
             prompt_source: self.prompt_source.as_ref(),
         };
+        let was_converted = converted.is_some();
         if let Some(mut session) = converted {
             session.set_instructions(system);
             session.set_tools(definitions);
@@ -403,6 +404,9 @@ impl Agent {
             }
         }
         let mut client = client;
+        if !was_converted && matches!(self.session, Session::Completion(_)) {
+            client.set_completion_reasoning(self.client.completion_reasoning().clone());
+        }
         client.set_task_accounting(self.task_status.accounting.clone());
         self.client = client;
         self.current_model = choice;

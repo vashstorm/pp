@@ -167,7 +167,9 @@ impl OpenAiClient {
         attempts: &mut RequestAttempts,
     ) -> Result<CompletionTurn> {
         self.ensure_ready()?;
-        let wire = auth::wire_request(request, self.auth.as_ref().map(|auth| auth.provider))?;
+        let provider = self.auth.as_ref().map(|auth| auth.provider);
+        let mut wire = auth::wire_request(request, provider)?;
+        inject_completion_reasoning(&mut wire, &self.completion_reasoning, provider)?;
         let (initiator, has_images) = auth::request_metadata(&wire);
         self.prepare_auth(cancellation, initiator, has_images)?;
         let new_request = attempts.attempt == 1 || !attempts.pending_open;
@@ -272,12 +274,25 @@ impl OpenAiClient {
                 snapshot = output.stats_snapshot();
             }
             let written = output.cache_write_tokens;
+            let reasoning_content = output.take_reasoning_content();
             let mut turn = into_completion_turn(std::mem::take(&mut output).finish()?)?;
+            turn.reasoning_content = reasoning_content;
             if let Some(usage) = &mut turn.usage {
                 usage.cache_write_tokens = written;
             }
             Ok(turn)
         });
+        if let Ok(turn) = &result
+            && let Some(reasoning) = &turn.reasoning_content
+            && let Some(async_openai::types::chat::ChatCompletionMessageToolCalls::Function(first)) =
+                turn.message
+                    .tool_calls
+                    .as_deref()
+                    .and_then(|calls| calls.first())
+        {
+            self.completion_reasoning
+                .insert(first.id.clone(), reasoning.clone());
+        }
         let result = result.and_then(|turn| {
             if attempts.summary {
                 ensure!(
@@ -398,4 +413,75 @@ impl OpenAiClient {
         }
         result
     }
+}
+
+pub(super) fn inject_completion_reasoning(
+    wire: &mut auth::WireRequest<'_, CreateChatCompletionRequest>,
+    reasoning: &std::collections::BTreeMap<String, String>,
+    provider: Option<pp_config::auth::Provider>,
+) -> Result<()> {
+    use async_openai::types::chat::{ChatCompletionMessageToolCalls, ChatCompletionRequestMessage};
+    use pp_config::auth::Provider;
+
+    if reasoning.is_empty()
+        || !matches!(
+            provider,
+            Some(Provider::OpencodeZen | Provider::OpencodeGo | Provider::CommandCode)
+        )
+    {
+        return Ok(());
+    }
+    if let auth::WireRequest::Original(request) = wire {
+        let needs_injection = request.messages.iter().any(|message| {
+            let ChatCompletionRequestMessage::Assistant(assistant) = message else {
+                return false;
+            };
+            assistant
+                .tool_calls
+                .as_deref()
+                .and_then(|calls| calls.first())
+                .is_some_and(|call| {
+                    let ChatCompletionMessageToolCalls::Function(call) = call else {
+                        return false;
+                    };
+                    reasoning.contains_key(&call.id)
+                })
+        });
+        if !needs_injection {
+            return Ok(());
+        }
+        let body = serde_json::to_value(request)
+            .map_err(|_| anyhow::anyhow!("failed to serialize the model request"))?;
+        *wire = auth::WireRequest::Adapted(body);
+    }
+    let auth::WireRequest::Adapted(body) = wire else {
+        return Ok(());
+    };
+    if let Some(messages) = body
+        .get_mut("messages")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for message in messages {
+            if message["role"] != "assistant" {
+                continue;
+            }
+            let Some(call_id) = message["tool_calls"]
+                .as_array()
+                .and_then(|calls| calls.first())
+                .and_then(|call| call["id"].as_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            if let Some(text) = reasoning.get(&call_id)
+                && let Some(object) = message.as_object_mut()
+            {
+                object.insert(
+                    "reasoning_content".into(),
+                    serde_json::Value::String(text.clone()),
+                );
+            }
+        }
+    }
+    Ok(())
 }

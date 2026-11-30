@@ -1137,5 +1137,57 @@ fn context_diagnosis_cached_publish_matches_full_diagnosis() {
                 "the tool table of an earlier report must not be rewritten"
             );
         }
+
+        {
+            use crate::agent::persistence::ReplayRecord;
+            use pp_core::events::AgentEvent;
+
+            let replay = vec![
+                ReplayRecord::User("check files".into()),
+                ReplayRecord::Event(AgentEvent::AssistantStarted),
+                ReplayRecord::Event(AgentEvent::ThinkingDelta {
+                    text: "stale".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::ModelAttemptFailed {
+                    attempt: 1,
+                    model: "deepseek-v4.1-flash".into(),
+                    error: "503".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::AssistantStarted),
+                ReplayRecord::Event(AgentEvent::ThinkingDelta {
+                    text: "inspect ".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::ThinkingDelta {
+                    text: "repo".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::ToolStarted {
+                    id: "call_1".into(),
+                    name: "glob".into(),
+                    arguments: "{}".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::ToolStarted {
+                    id: "call_2".into(),
+                    name: "read".into(),
+                    arguments: "{}".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::ToolFinished {
+                    id: "call_1".into(),
+                    result: serde_json::json!({"ok":true}),
+                }),
+                ReplayRecord::Event(AgentEvent::AssistantStarted),
+                ReplayRecord::Event(AgentEvent::ThinkingDelta {
+                    text: "final thought".into(),
+                }),
+                ReplayRecord::Event(AgentEvent::AssistantFinished {
+                    text: "done".into(),
+                }),
+            ];
+            let extracted = super::extract_completion_reasoning_from_replay(&replay);
+            assert_eq!(extracted.len(), 1);
+            assert_eq!(
+                extracted.get("call_1").map(String::as_str),
+                Some("inspect repo")
+            );
+        }
     }
 }

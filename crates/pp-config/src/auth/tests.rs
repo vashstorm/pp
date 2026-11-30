@@ -118,6 +118,7 @@ fn subscription(dir: &Path, provider: Provider, ids: &[&str]) {
                             model: (*id).into(),
                             protocol: None,
                             context_window: None,
+                            efforts: None,
                         },
                     )
                 })
@@ -157,6 +158,7 @@ fn auth_catalog_bootstrap_merge_and_logout() {
                         model: "fixture".into(),
                         protocol: None,
                         context_window: Some(64000),
+                        efforts: None,
                     },
                 )]),
             },
@@ -377,6 +379,7 @@ fn auth_provider_constraints_and_discovery_guards() {
                                 model: "fixture".into(),
                                 protocol: Some(other),
                                 context_window: None,
+                                efforts: None,
                             },
                         )]),
                     },

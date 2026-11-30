@@ -98,6 +98,86 @@ pub(crate) fn extract_thinking_from_replay(records: &[ReplayRecord]) -> Vec<Thin
     entries
 }
 
+/// Extract per-turn `reasoning_content` from `replay` keyed by each assistant turn's first `tool_call.id`.
+pub(crate) fn extract_completion_reasoning_from_replay(
+    records: &[ReplayRecord],
+) -> std::collections::BTreeMap<String, String> {
+    let mut reasoning = std::collections::BTreeMap::new();
+    let mut current_thinking = String::new();
+    let mut first_call_id: Option<String> = None;
+    let mut has_assistant_commit = false;
+
+    let flush_committed = |reasoning: &mut std::collections::BTreeMap<String, String>,
+                           thinking: &mut String,
+                           call_id: &mut Option<String>,
+                           committed: &mut bool| {
+        if *committed
+            && !thinking.is_empty()
+            && let Some(id) = call_id.take()
+        {
+            reasoning.insert(id, std::mem::take(thinking));
+        } else {
+            thinking.clear();
+            *call_id = None;
+        }
+        *committed = false;
+    };
+
+    for record in records {
+        match record {
+            ReplayRecord::User(_) => {
+                flush_committed(
+                    &mut reasoning,
+                    &mut current_thinking,
+                    &mut first_call_id,
+                    &mut has_assistant_commit,
+                );
+            }
+            ReplayRecord::Event(event) => match event {
+                AgentEvent::AssistantStarted => {
+                    flush_committed(
+                        &mut reasoning,
+                        &mut current_thinking,
+                        &mut first_call_id,
+                        &mut has_assistant_commit,
+                    );
+                }
+                AgentEvent::ThinkingDelta { text } => {
+                    current_thinking.push_str(text);
+                }
+                AgentEvent::ToolStarted { id, .. } => {
+                    if first_call_id.is_none() {
+                        first_call_id = Some(id.clone());
+                    }
+                    has_assistant_commit = true;
+                }
+                AgentEvent::AssistantFinished { .. } | AgentEvent::ToolFinished { .. } => {
+                    has_assistant_commit = true;
+                }
+                AgentEvent::ModelAttemptFailed { .. } => {
+                    current_thinking.clear();
+                    first_call_id = None;
+                    has_assistant_commit = false;
+                }
+                _ => {}
+            },
+            ReplayRecord::Error(_) | ReplayRecord::Cancelled => {
+                if !has_assistant_commit {
+                    current_thinking.clear();
+                    first_call_id = None;
+                }
+            }
+        }
+    }
+    flush_committed(
+        &mut reasoning,
+        &mut current_thinking,
+        &mut first_call_id,
+        &mut has_assistant_commit,
+    );
+    reasoning
+}
+
 /// Align the retained assistant turns after compaction and trim early thinking records already replaced by the summary.
 pub(crate) fn trim_for_retained_turns(
     history: &mut Vec<ThinkingEntry>,
