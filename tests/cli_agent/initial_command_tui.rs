@@ -38,3 +38,26 @@ fn initial_command_runs_on_startup_and_keeps_session_interactive() {
     no_more(&server);
 }
 
+#[test]
+fn initial_prompt_is_submitted_without_pressing_enter() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(config_path(home.path(), "settings.yml"), fixture_settings()).unwrap();
+    std::fs::write(
+        config_path(home.path(), "models.yml"),
+        fixture_models(&server),
+    )
+    .unwrap();
+    let prompt = "Explain the project layout.";
+    let mut pty = Pty::start_with_args(home.path(), home.path(), &[prompt]);
+    let (request, body) = pty.request(&server);
+    slash_assert_message(
+        body["messages"].as_array().unwrap().last().unwrap(),
+        "user",
+        prompt,
+    );
+    final_reply(request, "Layout explained.");
+    pty.completed_after("Layout explained.");
+    pty.input("/quit\r");
+    pty.finish();
+}

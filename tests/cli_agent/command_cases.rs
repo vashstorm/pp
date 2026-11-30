@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn initial_prompt_precedes_stdin_in_the_same_session() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    let prompt = "Explain the project layout.";
+    let follow_up = "Where are the tests?";
+    let mut cli = Cli::start_with_mode(
+        home.path(),
+        None,
+        fixture_settings(),
+        &fixture_models(&server),
+        &[prompt],
+    );
+    cli.input(&format!("{follow_up}\n"));
+    let (request, body) = receive(&server);
+    slash_assert_message(
+        body["messages"].as_array().unwrap().last().unwrap(),
+        "user",
+        prompt,
+    );
+    final_reply(request, "Layout explained.");
+    let (request, body) = receive(&server);
+    let messages = body["messages"].as_array().unwrap();
+    slash_assert_message(
+        &messages[messages.len() - 2],
+        "assistant",
+        "Layout explained.",
+    );
+    slash_assert_message(messages.last().unwrap(), "user", follow_up);
+    final_reply(request, "Tests located.");
+    let output = cli.finish();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"Layout explained.\nTests located.\n");
+}
+
+#[test]
 fn slash_local_commands_and_unavailable_help_never_request_models() {
     let a = server();
     let b = server();
