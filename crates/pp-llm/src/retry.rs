@@ -5,7 +5,7 @@ use async_openai::error::OpenAIError;
 use std::time::{Duration, Instant};
 
 use pp_core::cancellation::Cancelled;
-use pp_core::events::AgentEvent;
+use pp_core::events::{AgentEvent, RequestRetryReason};
 
 use super::{OpenAiClient, elapsed_millis};
 
@@ -13,7 +13,7 @@ use super::{OpenAiClient, elapsed_millis};
 #[derive(Debug)]
 pub(super) struct ModelFailure {
     pub(super) message: String,
-    pub(super) reason: pp_core::events::RequestRetryReason,
+    pub(super) retry_reason: Option<RequestRetryReason>,
     pub(super) retry_after: Option<u64>,
     pub(super) context_overflow: bool,
 }
@@ -36,15 +36,14 @@ pub fn is_context_overflow(error: &anyhow::Error) -> bool {
 }
 
 pub(super) fn provider_failure(error: OpenAIError, api: &str) -> anyhow::Error {
-    let reason =
-        request_retry_reason(&error).unwrap_or(pp_core::events::RequestRetryReason::ModelError);
+    let retry_reason = request_retry_reason(&error);
     let retry_after = retry_after_seconds(&error);
     let context_overflow = is_context_overflow_error(&error);
     let error = redacted_error(error, api);
     let message = error.to_string();
     ModelFailure {
         message,
-        reason,
+        retry_reason,
         retry_after,
         context_overflow,
     }
@@ -90,7 +89,8 @@ impl RequestAttempts {
             .err()
             .and_then(|e| e.downcast_ref::<ModelFailure>())
             .and_then(|error| {
-                if error.context_overflow
+                if error.retry_reason.is_none()
+                    || error.context_overflow
                     || self.attempt >= REQUEST_MAX_ATTEMPTS
                     || self.waited >= self.budget
                 {
@@ -170,7 +170,14 @@ pub(super) fn redacted_error(error: OpenAIError, api: &str) -> anyhow::Error {
             anyhow::anyhow!("{api} request timed out")
         }
         OpenAIError::ApiError(error) => {
-            anyhow::anyhow!("{api} HTTP status {}", error.status_code)
+            let status = error.status_code;
+            if error.api_error.code.as_deref() == Some(OPENCODE_GO_REGION_CODE) {
+                anyhow::anyhow!(
+                    "{api} HTTP status {status}: OpenCode Go blocked this model due to workspace region restrictions. Select Global in Settings > Privacy > Regions."
+                )
+            } else {
+                anyhow::anyhow!("{api} HTTP status {status}")
+            }
         }
         OpenAIError::StreamError(_) => {
             anyhow::anyhow!("{api} response stream interrupted")
@@ -285,14 +292,34 @@ fn response_decode_error(error: &serde_json::Error, raw: &str, api: &str) -> any
 }
 
 /// Middleware passes integer-seconds Retry-After through a self-constructed code marker; the error body goes to diagnostic logs only.
-/// The redacted error shows the status code only and never prints that internal marker.
+/// The terminal error never prints internal markers.
 const RETRY_AFTER_CODE_PREFIX: &str = "pp-retry-after:";
 /// Middleware passes the context-window-overflow classification through a self-constructed code marker; the raw response body never reaches the terminal.
 pub(super) const CONTEXT_OVERFLOW_CODE: &str = "pp-context-overflow";
+pub(super) const OPENCODE_GO_REGION_CODE: &str = "pp-opencode-go-region-restriction";
 
 /// Safety valve so a provider answering `Retry-After: 0` cannot turn the
 /// retry budget into a tight request loop.
 const REQUEST_MAX_ATTEMPTS: u32 = 10;
+
+pub(super) fn body_indicates_opencode_go_region_restriction(
+    status: reqwest::StatusCode,
+    body: &[u8],
+) -> bool {
+    const REGION_MESSAGE_PREFIX: &str =
+        "This OpenCode Go model is hosted outside Europe and the United States. Select Global ";
+    if status != reqwest::StatusCode::BAD_REQUEST {
+        return false;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    let error = &value["error"];
+    error["type"] == "invalid_request_error"
+        && error["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with(REGION_MESSAGE_PREFIX))
+}
 
 /// Detect context-window overflow from the HTTP status code and a bounded error body (so middleware can decide before redaction drops the body).
 pub(super) fn body_indicates_context_overflow(status: reqwest::StatusCode, body: &[u8]) -> bool {
@@ -359,17 +386,22 @@ fn retry_after_seconds(error: &OpenAIError) -> Option<u64> {
 }
 
 /// Classify an already redacted provider error; protocol and stream parse errors use ModelError.
-fn request_retry_reason(error: &OpenAIError) -> Option<pp_core::events::RequestRetryReason> {
-    use pp_core::events::RequestRetryReason;
-    match error {
-        OpenAIError::ApiError(response) => match response.status_code.as_u16() {
-            429 => Some(RequestRetryReason::RateLimited),
-            status => Some(RequestRetryReason::HttpStatus(status)),
-        },
-        OpenAIError::Reqwest(error) if error.is_timeout() => Some(RequestRetryReason::Timeout),
-        OpenAIError::Reqwest(error) if error.is_connect() || error.is_request() => {
-            Some(RequestRetryReason::Connection)
+fn request_retry_reason(error: &OpenAIError) -> Option<RequestRetryReason> {
+    let reason = match error {
+        OpenAIError::ApiError(response)
+            if response.api_error.code.as_deref() == Some(OPENCODE_GO_REGION_CODE) =>
+        {
+            return None;
         }
-        _ => None,
-    }
+        OpenAIError::ApiError(response) => match response.status_code.as_u16() {
+            429 => RequestRetryReason::RateLimited,
+            status => RequestRetryReason::HttpStatus(status),
+        },
+        OpenAIError::Reqwest(error) if error.is_timeout() => RequestRetryReason::Timeout,
+        OpenAIError::Reqwest(error) if error.is_connect() || error.is_request() => {
+            RequestRetryReason::Connection
+        }
+        _ => RequestRetryReason::ModelError,
+    };
+    Some(reason)
 }

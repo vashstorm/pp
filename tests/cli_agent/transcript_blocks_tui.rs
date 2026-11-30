@@ -11,6 +11,50 @@
 
 const MARKDOWN_BLOCKS_ERROR: vt100::Color = vt100::Color::Rgb(224, 108, 117);
 
+#[test]
+fn tui_shows_opencode_go_region_restriction_in_error_card() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config_path(home.path(), "settings.yml"),
+        "rate_limit_retry_budget_seconds: 30\n",
+    )
+    .unwrap();
+    std::fs::write(config_path(home.path(), "models.yml"), fixture_models(&server)).unwrap();
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+    pty.ready_model("fixture/primary");
+    pty.input("Check model access\r");
+    let (request, _) = pty.request(&server);
+    request
+        .respond(
+            Response::builder()
+                .status(400)
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({"error": {
+                        "type": "invalid_request_error",
+                        "message": "This OpenCode Go model is hosted outside Europe and the United States. Select Global at https://opencode.ai/console/wrk_private-fixture/settings/privacy#regions to use it."
+                    }})
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .unwrap();
+    pty.wait_for("actionable region error in the finished task", |screen| {
+        let text = screen.contents();
+        text.contains("HTTP status 400")
+            && text.contains("OpenCode Go blocked this model")
+            && text.contains("Select Global")
+            && text.contains("Privacy > Regions")
+            && text.contains("✻ Failed")
+    });
+    assert!(!pty.contents().contains("wrk_private-fixture"));
+    pty.input("/quit\r");
+    pty.finish();
+    no_more(&server);
+}
+
 fn markdown_blocks_start(fixture: &TestServer, protocol: &str, home: &Path, project: &Path) -> Pty {
     std::fs::write(config_path(home, "settings.yml"), r#"{"default_model":"fixture/primary","notification_timeout_seconds":1,"rate_limit_retry_budget_seconds":0,"read":{"toolResultPreview":true}}"#).unwrap();
     std::fs::write(
