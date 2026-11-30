@@ -30,6 +30,7 @@ pub(super) fn paint_chrome(
         Some(Source::Top) => {
             let (status_glyph, status_color, _) = anatomy::status_info(entry, icons);
             let label = anatomy::tool_label(entry);
+            let mcp = label == palette::MCP_LABEL;
             let pill = if icons == IconMode::Ascii {
                 format!("[{label}]")
             } else {
@@ -41,10 +42,10 @@ pub(super) fn paint_chrome(
                 left.push(Span::raw(" "));
             }
             left.push(Span::styled(pill, badge_style));
-            if !subject.is_empty() {
+            if !subject.is_empty() && !mcp {
                 left.push(Span::raw(" "));
-                left.extend(subject);
             }
+            left.extend(subject);
             let mut right = Vec::new();
             if !meta.is_empty() {
                 right.push(Span::styled(

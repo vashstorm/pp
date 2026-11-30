@@ -42,29 +42,41 @@ fn mcp_preview_title_colors_and_global_tool_folding() {
         assert_eq!(screen(&render(&mut transcript, 110, 30)), collapsed);
     }
 
-    {
-        let mut transcript = Transcript::new();
-        tool(
-            &mut transcript,
-            "graph",
+    for (name, arguments, server) in [
+        (
             "mcp__codebase-memory-mcp__search_graph",
             json!({}),
-        );
-        let buffer = render(&mut transcript, 90, 6);
+            "codebase-memory-mcp",
+        ),
+        (
+            "mcp_call",
+            json!({"tool": "mcp__codebase-memory-mcp__search_graph"}),
+            "codebase-memory-mcp",
+        ),
+        (
+            "mcp_call",
+            json!({"server": "codebase-memory-mcp", "tool": "search_graph"}),
+            "codebase-memory-mcp",
+        ),
+        ("mcp_call", json!({"tool": "search_graph"}), "?"),
+    ] {
+        let mut transcript = Transcript::new();
+        tool(&mut transcript, "graph", name, arguments);
+        transcript.progress(AgentEvent::ToolFinished {
+            id: "graph".into(),
+            result: json!({"ok": true, "result": {"content": []}}),
+        });
+        let buffer = render(&mut transcript, 90, 12);
         let text = screen(&buffer);
-        assert!(
-            text.contains("MCP codebase-memory-mcp Search_graph"),
-            "{text}"
-        );
-        assert!(!text.contains("mcp__"), "{text}");
+        let title = format!("mcp · {server} · search_graph · ok");
         let row = (0..buffer.area.height)
             .find(|row| {
                 let line: String = (0..buffer.area.width)
                     .map(|x| buffer[(x, *row)].symbol())
                     .collect();
-                line.contains("codebase-memory-mcp")
+                line.contains(&title)
             })
-            .expect("title row is visible");
+            .unwrap_or_else(|| panic!("Missing {title:?}:\n{text}"));
         let color_at = |needle: &str| {
             let line: String = (0..buffer.area.width)
                 .map(|x| buffer[(x, row)].symbol())
@@ -74,9 +86,9 @@ fn mcp_preview_title_colors_and_global_tool_folding() {
                 u16::try_from(line[..start].chars().count()).expect("title row width is bounded");
             buffer[(column, row)].fg
         };
-        assert_eq!(color_at("MCP codebase"), palette::mcp_title());
-        assert_eq!(color_at("codebase-memory-mcp"), palette::mcp_server());
-        assert_eq!(color_at("Search_graph"), palette::mcp_tool());
+        assert_eq!(color_at("mcp ·"), palette::mcp_title());
+        assert_eq!(color_at(server), palette::mcp_server());
+        assert_eq!(color_at("search_graph"), palette::mcp_tool());
     }
 
     {

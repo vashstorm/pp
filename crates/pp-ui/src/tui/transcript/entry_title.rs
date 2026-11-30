@@ -77,26 +77,27 @@ impl TranscriptEntry {
         ])
     }
 
-    /// MCP card title: icon plus the `MCP` prefix, the server name and the tool name each use their own color.
-    /// Returns `None` when the title was rewritten externally (for example corrected from the result), falling back to the generic two-segment coloring.
+    /// The prefix, server and tool use separate colors when the full MCP label fits on this line.
     fn mcp_title(&self, text: &str) -> Option<Line<'static>> {
         let name = self.tool.as_deref()?;
-        let (server, tool) = palette::mcp_display_parts(name)?;
+        let (server, tool) = palette::mcp_display_parts(name, &self.arguments)?;
         let icon = palette::tool_icon(name);
-        let (label, detail) = text
-            .find(" · ")
-            .map_or((text, ""), |end| text.split_at(end));
-        let head = label.strip_prefix(icon)?.strip_prefix(' ')?;
-        if head != format!("MCP {server} {tool}") {
-            return None;
-        }
+        let label = palette::mcp_label(&server, &tool);
+        let detail = text
+            .strip_prefix(icon)?
+            .strip_prefix(' ')?
+            .strip_prefix(&label)?;
         let title = Style::default().add_modifier(Modifier::BOLD);
-        Some(Line::from(vec![
-            Span::styled(format!("{icon} MCP"), title.fg(palette::mcp_title())),
-            Span::styled(format!(" {server}"), title.fg(palette::mcp_server())),
-            Span::styled(format!(" {tool}"), title.fg(palette::mcp_tool())),
-            Span::styled(detail.to_owned(), Style::default().fg(palette::activity())),
-        ]))
+        let mut spans = vec![Span::styled(
+            format!("{icon} {}", palette::MCP_LABEL),
+            title.fg(palette::mcp_title()),
+        )];
+        spans.extend(palette::mcp_target_spans(server, tool));
+        spans.push(Span::styled(
+            detail.to_owned(),
+            Style::default().fg(palette::activity()),
+        ));
+        Some(Line::from(spans))
     }
 
     pub(super) fn source(&self, source: Source) -> &str {

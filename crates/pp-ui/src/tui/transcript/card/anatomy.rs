@@ -51,7 +51,9 @@ pub(super) fn tool_label(entry: &TranscriptEntry) -> String {
         Some("eval") => tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref())
             .label()
             .to_owned(),
-        Some(name) if name.starts_with("mcp__") => "MCP".into(),
+        Some(name) if palette::mcp_display_parts(name, &entry.arguments).is_some() => {
+            palette::MCP_LABEL.into()
+        }
         Some(name) => palette::tool_label(name).into_owned(),
         None if entry.kind == EntryKind::Lsp => "LSP".into(),
         None => "Tool".into(),
@@ -466,27 +468,17 @@ pub(super) fn subject_and_meta(
         );
     }
 
-    if let Some((server, mcp_tool)) = palette::mcp_display_parts(tool) {
-        let (_, detail) = entry
+    if let Some((server, mcp_tool)) = palette::mcp_display_parts(tool, &entry.arguments) {
+        let label = palette::mcp_label(&server, &mcp_tool);
+        let detail = entry
             .title
-            .find(" · ")
-            .map_or((entry.title.as_str(), ""), |i| entry.title.split_at(i));
-        let detail = detail.strip_prefix(" · ").unwrap_or(detail);
+            .strip_prefix(palette::tool_icon_for(tool, icons))
+            .and_then(|title| title.strip_prefix(' '))
+            .and_then(|title| title.strip_prefix(&label))
+            .and_then(|detail| detail.strip_prefix(" · "))
+            .unwrap_or_default();
         return (
-            vec![
-                Span::styled(
-                    server.into_owned(),
-                    Style::default()
-                        .fg(palette::mcp_server())
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!(" {mcp_tool}"),
-                    Style::default()
-                        .fg(palette::mcp_tool())
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ],
+            Vec::from(palette::mcp_target_spans(server, mcp_tool)),
             detail.to_owned(),
         );
     }
