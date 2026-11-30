@@ -191,6 +191,7 @@ fn setting_aliases_and_general_tab_persist_and_complete() {
         assert!(rendered.contains("Read max lines"), "{rendered}");
 
         // 1. The first item is `edit`; Space toggles it to hashline and writes to disk.
+        app.handle(key(KeyCode::Tab), &mut false);
         app.handle(key(KeyCode::Char(' ')), &mut false);
         flush_settings(&mut app);
         assert_eq!(
@@ -687,7 +688,7 @@ fn setting_tabs_show_arrow_only_on_focused_pane() {
         (left, right)
     };
 
-    // 1. General: focus starts on the right list; after Tab moves it to the left column only the left shows the arrow, without the selected highlight background.
+    // 1. General: focus starts on the first sidebar row, and Tab moves it to the list.
     let palette = crate::tui::themes::palette();
     let assert_no_selected_bg = |buf: &ratatui::buffer::Buffer| {
         let mut arrows = 0;
@@ -704,12 +705,19 @@ fn setting_tabs_show_arrow_only_on_focused_pane() {
     app.insert_input("/config".into());
     app.submit(PendingKind::Steering);
     flush_settings(&mut app);
-    let general_right = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&general_right), (0, 1), "{general_right}");
-    assert_no_selected_bg(&draw_buffer(&mut app, 110, 30));
-    app.handle(key(KeyCode::Tab), &mut false);
     let general_left = draw(&mut app, 110, 30);
     assert_eq!(pane_arrows(&general_left), (1, 0), "{general_left}");
+    assert!(general_left.contains("❯ Editing & Tools"), "{general_left}");
+    assert_no_selected_bg(&draw_buffer(&mut app, 110, 30));
+    app.handle(key(KeyCode::Down), &mut false);
+    let general_context = draw(&mut app, 110, 30);
+    assert!(
+        general_context.contains("❯ Context & Model"),
+        "{general_context}"
+    );
+    app.handle(key(KeyCode::Tab), &mut false);
+    let general_right = draw(&mut app, 110, 30);
+    assert_eq!(pane_arrows(&general_right), (0, 1), "{general_right}");
     assert_no_selected_bg(&draw_buffer(&mut app, 110, 30));
 
     // 2. Themes: Tab focuses the sidebar, the arrow keys switch category and Shift+Tab returns to the list.

@@ -187,7 +187,7 @@ impl Panel {
             settings_display_path,
             category_index: 0,
             item_index: 0,
-            sidebar_focus: false,
+            sidebar_focus: true,
             item_scroll: 0,
             editing: None,
             busy: true,
