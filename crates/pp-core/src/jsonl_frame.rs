@@ -4,15 +4,14 @@
 //! one `\n`-terminated UTF-8 line.
 
 use std::{
-    error::Error as StdError,
     fs::File,
-    io::{self, BufRead, BufReader, Cursor, Read, Seek},
+    io::{self, BufRead, BufReader, Read, Seek},
     os::unix::fs::FileExt,
 };
 
-use ruzstd::{
-    decoding::{BlockDecodingStrategy, FrameDecoder, errors::FrameDecoderError},
-    encoding::{CompressionLevel, FrameCompressor, MatchGeneratorDriver},
+use rusty_zstd::{
+    CompressOptions, DecompressOptions, Decompressor, Error as ZstdError, FrameHeader, FrameKind,
+    compress_into_with, get_frame_header,
 };
 
 /// Standard 4-byte Zstandard frame magic (`0xFD2FB528`, little-endian).
@@ -21,31 +20,18 @@ pub const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 /// Maximum uncompressed payload accepted or emitted for a single record frame (32 MiB).
 pub const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 
-const DECODE_CHUNK_BYTES: usize = 64 * 1024;
 const MAGIC_SCAN_CHUNK: usize = 64 * 1024;
 
 /// Reusable single-record Zstd frame encoder.
+#[derive(Default)]
 pub struct FrameEncoder {
-    compressor: FrameCompressor<Cursor<Vec<u8>>, Vec<u8>, MatchGeneratorDriver>,
     output: Vec<u8>,
 }
 
-impl Default for FrameEncoder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl FrameEncoder {
-    /// Creates a reusable encoder configured with pure-Rust fast Zstd compression.
+    /// Creates a reusable encoder with the default Zstd compression level and content checksums.
     pub fn new() -> Self {
-        let mut compressor = FrameCompressor::new(CompressionLevel::Fastest);
-        compressor.set_source(Cursor::new(Vec::new()));
-        compressor.set_drain(Vec::new());
-        Self {
-            compressor,
-            output: Vec::new(),
-        }
+        Self::default()
     }
 
     /// Encodes one `\n`-terminated record into a single Zstd frame.
@@ -62,21 +48,9 @@ impl FrameEncoder {
                 "framed record must end with a newline",
             ));
         }
-        let mut source = self
-            .compressor
-            .take_source()
-            .unwrap_or_else(|| Cursor::new(Vec::new()));
-        let src_vec = source.get_mut();
-        src_vec.clear();
-        src_vec.extend_from_slice(line);
-        source.set_position(0);
-        self.compressor.set_source(source);
-
         self.output.clear();
-        let drain = std::mem::take(&mut self.output);
-        self.compressor.set_drain(drain);
-        self.compressor.compress();
-        self.output = self.compressor.take_drain().unwrap_or_default();
+        compress_into_with(&mut self.output, line, CompressOptions::default())
+            .map_err(io::Error::other)?;
         Ok(&self.output)
     }
 }
@@ -180,7 +154,8 @@ impl<R: Read> Read for CountingReader<'_, R> {
 /// writing the decompressed logical `\n`-terminated record into `out`.
 pub struct LineReader<R> {
     reader: R,
-    decoder: Option<FrameDecoder>,
+    compressed_block: Vec<u8>,
+    decoded_block: Vec<u8>,
     offset: u64,
 }
 
@@ -189,7 +164,8 @@ impl<R: BufRead> LineReader<R> {
     pub fn new(reader: R) -> Self {
         Self {
             reader,
-            decoder: None,
+            compressed_block: Vec::new(),
+            decoded_block: Vec::new(),
             offset: 0,
         }
     }
@@ -205,75 +181,29 @@ impl<R: BufRead> LineReader<R> {
     /// `\n` while the physical byte count consumed is still returned.
     pub fn read_line(&mut self, out: &mut Vec<u8>) -> io::Result<usize> {
         out.clear();
-        self.read_zstd_frame(out)
-    }
-
-    fn read_zstd_frame(&mut self, out: &mut Vec<u8>) -> io::Result<usize> {
         if self.reader.fill_buf()?.is_empty() {
             return Ok(0);
         }
-        let decoder = self.decoder.get_or_insert_with(|| {
-            let mut dec = FrameDecoder::new();
-            dec.set_max_window_size(MAX_FRAME_BYTES as u64);
-            dec
-        });
-
         let mut counting = CountingReader {
             inner: &mut self.reader,
             count: 0,
         };
-        if let Err(err) = decoder.reset(&mut counting) {
-            return map_decoder_error(err, counting.count, out, &mut self.offset);
-        }
-        let declared = decoder.content_size();
-        if declared > MAX_FRAME_BYTES as u64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "zstd frame exceeds maximum record size",
-            ));
-        }
-        let mut chunk = [0u8; 8192];
-        loop {
-            if !decoder.is_finished()
-                && let Err(err) = decoder.decode_blocks(
-                    &mut counting,
-                    BlockDecodingStrategy::UptoBytes(DECODE_CHUNK_BYTES),
-                )
-            {
-                return map_decoder_error(err, counting.count, out, &mut self.offset);
-            }
-            while decoder.can_collect() > 0 {
-                let n = decoder.read(&mut chunk)?;
-                if n == 0 {
-                    break;
-                }
-                if out.len().saturating_add(n) > MAX_FRAME_BYTES {
+        match decode_frame(
+            &mut counting,
+            &mut self.compressed_block,
+            &mut self.decoded_block,
+            out,
+        ) {
+            Ok(()) => {
+                if !out.ends_with(b"\n") || out[..out.len() - 1].contains(&b'\n') {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "zstd frame output exceeds maximum record size",
+                        "zstd frame must contain a single newline-terminated record",
                     ));
                 }
-                out.extend_from_slice(&chunk[..n]);
             }
-            if decoder.is_finished() && decoder.can_collect() == 0 {
-                break;
-            }
-        }
-        if let (Some(expected), Some(actual)) = (
-            decoder.get_checksum_from_data(),
-            decoder.get_calculated_checksum(),
-        ) && expected != actual
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "zstd frame checksum mismatch",
-            ));
-        }
-        if !out.ends_with(b"\n") || out[..out.len() - 1].contains(&b'\n') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "zstd frame must contain a single newline-terminated record",
-            ));
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => out.clear(),
+            Err(error) => return Err(error),
         }
         let consumed = counting.count;
         self.offset += consumed as u64;
@@ -290,59 +220,132 @@ impl<R: BufRead + Seek> LineReader<R> {
     }
 }
 
-fn map_decoder_error(
-    err: FrameDecoderError,
-    consumed: usize,
+fn decode_frame(
+    reader: &mut impl Read,
+    compressed_block: &mut Vec<u8>,
+    decoded_block: &mut Vec<u8>,
     out: &mut Vec<u8>,
-    offset: &mut u64,
-) -> io::Result<usize> {
-    let mut current: Option<&(dyn StdError + 'static)> = Some(&err);
-    while let Some(source) = current {
-        if let Some(io_err) = source.downcast_ref::<io::Error>() {
-            if io_err.kind() == io::ErrorKind::UnexpectedEof {
-                // Incomplete trailing frame: leave `out` without trailing `\n` so callers treat it
-                // as an incomplete tail record and roll back to the previous complete frame.
-                out.clear();
-                *offset += consumed as u64;
-                return Ok(consumed);
-            }
-            return Err(io::Error::new(io_err.kind(), io_err.to_string()));
-        }
-        current = source.source();
+) -> io::Result<()> {
+    let mut header_bytes = [0; 18];
+    let (header, header_len) = read_frame_header(reader, &mut header_bytes)?;
+    if header.content_size.unwrap_or(0) > MAX_FRAME_BYTES as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "zstd frame exceeds maximum record size",
+        ));
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("invalid zstd frame: {err}"),
-    ))
+    let mut decoder = Decompressor::with_options(DecompressOptions {
+        window_max: MAX_FRAME_BYTES as u64,
+        ..DecompressOptions::default()
+    });
+    decoder
+        .stream(&header_bytes[..header_len], &mut [], false)
+        .map_err(invalid_frame)?;
+
+    // Feed one RFC 8878 block at a time so the decoder never reads into the next frame.
+    let block_max = header.block_size_max() as usize;
+    decoded_block.resize(decoded_block.len().max(block_max), 0);
+    loop {
+        let mut block_header = [0; 4];
+        reader.read_exact(&mut block_header[..3])?;
+        let flags = u32::from_le_bytes(block_header);
+        let block_size = (flags >> 3) as usize;
+        if block_size > block_max {
+            return Err(invalid_frame(ZstdError::BlockTooLarge));
+        }
+        let payload_len = match (flags >> 1) & 3 {
+            0 | 2 => block_size,
+            1 => 1, // An RLE block stores one byte regardless of its decoded size.
+            _ => return Err(invalid_frame(ZstdError::ReservedBlockType)),
+        };
+        compressed_block.resize(3 + payload_len, 0);
+        compressed_block[..3].copy_from_slice(&block_header[..3]);
+        reader.read_exact(&mut compressed_block[3..])?;
+        let status = decoder
+            .stream(compressed_block, decoded_block, false)
+            .map_err(invalid_frame)?;
+        if status.output_produced > MAX_FRAME_BYTES - out.len() {
+            return Err(invalid_frame(ZstdError::ContentSizeTooLarge));
+        }
+        out.extend_from_slice(&decoded_block[..status.output_produced]);
+        if flags & 1 != 0 {
+            break;
+        }
+    }
+    let mut checksum = [0; 4];
+    let trailer = if header.checksum {
+        reader.read_exact(&mut checksum)?;
+        checksum.as_slice()
+    } else {
+        &[]
+    };
+    let status = decoder
+        .stream(trailer, &mut [], true)
+        .map_err(invalid_frame)?;
+    if !status.done {
+        return Err(invalid_frame(ZstdError::Corruption));
+    }
+    Ok(())
+}
+
+fn read_frame_header(
+    reader: &mut impl Read,
+    bytes: &mut [u8; 18],
+) -> io::Result<(FrameHeader, usize)> {
+    let mut len = ZSTD_MAGIC.len();
+    reader.read_exact(&mut bytes[..len])?;
+    loop {
+        match get_frame_header(&bytes[..len]) {
+            Ok(FrameKind::Zstd(header)) => return Ok((header, len)),
+            Ok(FrameKind::Skippable { .. }) => return Err(invalid_frame(ZstdError::BadMagic)),
+            Err(ZstdError::UnexpectedEof) if len < bytes.len() => {
+                reader.read_exact(&mut bytes[len..len + 1])?;
+                len += 1;
+            }
+            Err(error) => return Err(invalid_frame(error)),
+        }
+    }
+}
+
+fn invalid_frame(error: ZstdError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     #[test]
-    fn roundtrip_single_and_concatenated_frames_tracks_physical_bytes() {
+    fn concatenated_legacy_and_new_frames_track_physical_bytes() {
+        // Compressed with ruzstd 0.9.1 Fastest, with a checksum and no declared content size.
+        let legacy_frame = [
+            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x38, 0xa5, 0x01, 0x00, 0x8c, 0x01, 0x00, 0x7b, 0x22,
+            0x74, 0x65, 0x78, 0x74, 0x22, 0x3a, 0x22, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77,
+            0x6f, 0x72, 0x6c, 0x64, 0x20, 0x22, 0x7d, 0x0a, 0x04, 0xa8, 0x10, 0xe3, 0xff, 0x3e,
+            0x10, 0x7c, 0x22, 0x1f, 0x10, 0x5e, 0x18, 0x7f, 0x12, 0xff, 0x7e, 0x8d, 0xa3, 0x66,
+            0x26, 0x56, 0xcf, 0xcd, 0x08, 0x07, 0x19, 0x03, 0x31,
+        ];
+        let legacy_line = format!("{{\"text\":\"{}\"}}\n", "hello world ".repeat(12));
+        let multi_block_line = format!("{{\"pad\":\"{}\"}}\n", "abcd".repeat(100_000));
         let lines = [
+            legacy_line.as_bytes(),
             b"{\"type\":\"session\",\"id\":\"abc\"}\n".as_slice(),
             b"{\"type\":\"message\",\"text\":\"hello world hello world hello world\"}\n".as_slice(),
-            format!("{{\"pad\":\"{}\"}}\n", "x".repeat(4096))
-                .leak()
-                .as_bytes(),
+            multi_block_line.as_bytes(),
         ];
         let mut encoder = FrameEncoder::new();
-        let mut wire = Vec::new();
-        let mut frame_lens = Vec::new();
-        for line in lines {
+        let mut wire = legacy_frame.to_vec();
+        let mut frame_lens = vec![legacy_frame.len()];
+        for line in &lines[1..] {
             let encoded = encoder.encode(line).unwrap();
             assert!(encoded.starts_with(&ZSTD_MAGIC));
             frame_lens.push(encoded.len());
             wire.extend_from_slice(encoded);
         }
 
-        // Standard StreamingDecoder over each concatenated frame boundary also works, and our
-        // LineReader decodes all concatenated frames while reporting exact physical sizes.
-        let mut reader = LineReader::new(BufReader::new(Cursor::new(wire.as_slice())));
+        // LineReader decodes concatenated frames while reporting exact physical sizes.
+        let mut reader = LineReader::new(BufReader::with_capacity(7, Cursor::new(wire.as_slice())));
         let mut decoded_lines = Vec::new();
         let mut buf = Vec::new();
         for expected_len in &frame_lens {
@@ -386,6 +389,30 @@ mod tests {
     }
 
     #[test]
+    fn rejects_oversized_frames_with_or_without_declared_size() {
+        let mut declared = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+        declared.extend_from_slice(&(MAX_FRAME_BYTES as u32 + 1).to_le_bytes());
+
+        // A frame with a 128 KiB window and no content size. Each four-byte RLE block
+        // expands to 128 KiB, and the final raw block adds one byte over the limit.
+        let mut undeclared = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+        for _ in 0..MAX_FRAME_BYTES / (128 * 1024) {
+            undeclared.extend_from_slice(&[0x02, 0x00, 0x10, b'x']);
+        }
+        undeclared.extend_from_slice(&[0x09, 0x00, 0x00, b'\n']);
+
+        let mut out = Vec::new();
+        for frame in [&declared, &undeclared] {
+            let mut reader = LineReader::new(frame.as_slice());
+            assert_eq!(
+                reader.read_line(&mut out).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert!(out.len() <= MAX_FRAME_BYTES);
+        }
+    }
+
+    #[test]
     fn corrupt_checksum_magic_and_multiline_frames_are_rejected() {
         let mut encoder = FrameEncoder::new();
         let mut frame = encoder.encode(b"{\"hello\":\"world\"}\n").unwrap().to_vec();
@@ -410,10 +437,9 @@ mod tests {
         );
 
         // A valid zstd frame containing multiple lines must be rejected by LineReader.
-        let multi = ruzstd::encoding::compress_to_vec(
-            b"{\"a\":1}\n{\"b\":2}\n".as_slice(),
-            CompressionLevel::Fastest,
-        );
+        let multi =
+            rusty_zstd::compress_with(b"{\"a\":1}\n{\"b\":2}\n", CompressOptions::default())
+                .unwrap();
         let mut reader = LineReader::new(BufReader::new(Cursor::new(multi.as_slice())));
         assert_eq!(
             reader.read_line(&mut buf).unwrap_err().kind(),

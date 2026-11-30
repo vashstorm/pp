@@ -460,8 +460,9 @@ for i in {1..60}; do printf 'resume-history-bash-%03d\\n' \"$i\"; done";
             after.starts_with(&before),
             "journal must be appended in place for {protocol}"
         );
-        assert!(String::from_utf8_lossy(&after).contains("resume-history U3 ask"));
-        assert!(String::from_utf8_lossy(&after).contains("resume-history A3"));
+        let after_text = session_text(&journal);
+        assert!(after_text.contains("resume-history U3 ask"));
+        assert!(after_text.contains("resume-history A3"));
         assert_eq!(resume_history_session_files(home.path()).len(), 1);
         assert_eq!(
             std::fs::read_to_string(&side_effect).unwrap(),
