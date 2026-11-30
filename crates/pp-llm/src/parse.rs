@@ -90,6 +90,7 @@ pub(super) fn into_completion_turn(
             tool_calls: (!calls.is_empty()).then_some(calls),
             ..Default::default()
         },
+        reasoning_content: None,
         usage,
         refusal,
     })

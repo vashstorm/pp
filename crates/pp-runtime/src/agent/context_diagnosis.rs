@@ -21,7 +21,10 @@ mod thinking;
 
 pub use snapshot::Snapshot;
 
-pub(crate) use thinking::{ThinkingEntry, extract_thinking_from_replay, trim_for_retained_turns};
+pub(crate) use thinking::{
+    ThinkingEntry, extract_completion_reasoning_from_replay, extract_thinking_from_replay,
+    trim_for_retained_turns,
+};
 
 use super::{Agent, Session};
 use anyhow::{Result, anyhow};

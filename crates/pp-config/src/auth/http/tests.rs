@@ -192,14 +192,34 @@ fn auth_discovery_filters_and_wire_adaptation() {
         assert!(adapted.get("reasoning_effort").is_none());
         assert!(adapted["tools"][0]["function"].get("strict").is_none());
         for provider in [Provider::OpencodeZen, Provider::OpencodeGo] {
-            let req = json!({"model":"gpt-5","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]});
+            let req = json!({
+                "model":"deepseek-v4.1-flash",
+                "reasoning_effort":"none",
+                "prompt_cache_key":"pp-session-1",
+                "prompt_cache_retention":"in_memory",
+                "messages":[
+                    {"role":"system","content":"rules"},
+                    {"role":"developer","content":"context"},
+                    {"role":"user","content":"hi"}
+                ],
+                "tools":[{"type":"function","function":{"name":"mcp__docs__search","strict":false}}]
+            });
             let adapted =
                 serde_json::to_value(wire_request(&req, Some(provider)).unwrap()).unwrap();
             assert!(adapted.get("reasoning_effort").is_none());
-            let high_req = json!({"model":"gpt-5","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]});
+            assert!(adapted.get("prompt_cache_key").is_none());
+            assert!(adapted.get("prompt_cache_retention").is_none());
+            assert_eq!(adapted["messages"][1]["role"], "system");
+            assert!(adapted["tools"][0]["function"].get("strict").is_none());
+            let high_req = json!({"model":"deepseek-v4.1-flash","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]});
             let high_adapted =
                 serde_json::to_value(wire_request(&high_req, Some(provider)).unwrap()).unwrap();
             assert_eq!(high_adapted["reasoning_effort"], "high");
+            let responses_req = json!({"model":"gpt-5","prompt_cache_key":"pp-session-1","input":[{"role":"user","content":"hi"}]});
+            let responses_adapted =
+                serde_json::to_value(wire_request(&responses_req, Some(provider)).unwrap())
+                    .unwrap();
+            assert_eq!(responses_adapted["prompt_cache_key"], "pp-session-1");
             let hdrs = headers(provider, None, Some("pp-session-1")).unwrap();
             assert_eq!(hdrs["x-opencode-session"], "pp-session-1");
             assert_eq!(hdrs["x-opencode-client"], "pp");
@@ -216,6 +236,9 @@ fn auth_discovery_filters_and_wire_adaptation() {
                 &json!({"object":"list", "data":[
                     {"id":"gpt-5", "type":"chat", "limit":{"context":400000}, "capabilities":{"tools":{"supported":true}}, "api":{"responses":{"base_url":"https://opencode.ai/inference/openai/v1"}}},
                     {"id":"big-pickle", "type":"chat", "limit":{"context":200000}, "capabilities":{"tools":{"supported":true}}, "api":{"chat-completions":{"base_url":"https://opencode.ai/inference/openai/v1"}}},
+                    {"id":"deepseek-v4.1-flash", "type":"chat", "limit":{"context":1000000}, "capabilities":{"tools":{"supported":true}, "reasoning":{"supported":true, "effort":["low", "high", "max"]}}, "api":{"chat-completions":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}},
+                    {"id":"deepseek-toggle", "type":"chat", "capabilities":{"tools":{"supported":true}, "reasoning":{"supported":true, "toggle":true, "effort":["low", "high", "max"]}}, "api":{"chat-completions":{}}},
+                    {"id":"no-thinking", "type":"chat", "capabilities":{"tools":{"supported":true}, "reasoning":{"supported":false}}, "api":{"chat-completions":{}}},
                     {"id":"claude-sonnet-4-6", "type":"chat", "capabilities":{"tools":{"supported":true}}, "api":{"messages":{"base_url":"https://opencode.ai/inference/anthropic/v1"}}},
                     {"id":"gemini-4-argon", "type":"chat", "capabilities":{"tools":{"supported":true}}, "api":{"generate-content":{"base_url":"https://opencode.ai/inference/google/v1beta"}}},
                     {"id":"no-tools", "type":"chat", "capabilities":{"tools":{"supported":false}}, "api":{"chat-completions":{}}},
@@ -224,11 +247,33 @@ fn auth_discovery_filters_and_wire_adaptation() {
                 ]}),
             )
             .unwrap();
-            assert_eq!(models.len(), 2);
+            assert_eq!(models.len(), 5);
             assert_eq!(models["gpt-5"].protocol, Some(Protocol::Response));
             assert_eq!(models["gpt-5"].context_window, Some(400_000));
+            assert_eq!(models["gpt-5"].efforts, None);
             assert_eq!(models["big-pickle"].protocol, Some(Protocol::Completion));
             assert_eq!(models["big-pickle"].context_window, Some(200_000));
+            assert_eq!(
+                models["deepseek-v4.1-flash"].efforts,
+                Some(vec![
+                    pp_core::model::ThinkLevel::Low,
+                    pp_core::model::ThinkLevel::High,
+                    pp_core::model::ThinkLevel::Max,
+                ])
+            );
+            assert_eq!(
+                models["deepseek-toggle"].efforts,
+                Some(vec![
+                    pp_core::model::ThinkLevel::None,
+                    pp_core::model::ThinkLevel::Low,
+                    pp_core::model::ThinkLevel::High,
+                    pp_core::model::ThinkLevel::Max,
+                ])
+            );
+            assert_eq!(
+                models["no-thinking"].efforts,
+                Some(vec![pp_core::model::ThinkLevel::None])
+            );
             assert!(
                 discovered_models(
                     provider,

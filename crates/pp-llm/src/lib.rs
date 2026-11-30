@@ -61,6 +61,8 @@ pub struct OpenAiClient {
     // Only tests hold the temp dir lifetime, keeping the usage-count database path valid for the client's lifetime.
     #[cfg(test)]
     usage_dir: Option<tempfile::TempDir>,
+    // Per-turn Chat Completions reasoning_content keyed by the assistant message's first tool_call.id.
+    completion_reasoning: std::collections::BTreeMap<String, String>,
 }
 
 pub struct ResponseTurn {
@@ -73,6 +75,7 @@ pub struct ResponseTurn {
 
 pub struct CompletionTurn {
     pub message: ChatCompletionRequestAssistantMessage,
+    pub reasoning_content: Option<String>,
     pub usage: Option<TokenUsage>,
     /// True only when the model refused without any normal non-empty content.
     pub refusal: bool,
@@ -177,6 +180,19 @@ impl OpenAiClient {
         self.stats_key.take()
     }
 
+    /// Replaces the cached Chat Completions `reasoning_content` map keyed by the first `tool_call.id` of each assistant turn.
+    pub fn set_completion_reasoning(
+        &mut self,
+        reasoning: std::collections::BTreeMap<String, String>,
+    ) {
+        self.completion_reasoning = reasoning;
+    }
+
+    /// Borrows the cached Chat Completions `reasoning_content` map for preserving history across client replacements.
+    pub fn completion_reasoning(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.completion_reasoning
+    }
+
     /// Usage counter invoked exactly once at the end of each logical model request; unrelated to stats persistence.
     /// A failure only emits a fixed redacted warning; it never alters the model result already produced and never retries the request.
     fn record_model_usage(&mut self) {
@@ -240,6 +256,7 @@ impl OpenAiClient {
             usage_store: UsageStore::Pending(config.agent_db_path.clone()),
             #[cfg(test)]
             usage_dir: None,
+            completion_reasoning: std::collections::BTreeMap::new(),
         })
     }
 

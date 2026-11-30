@@ -191,6 +191,11 @@ fn discovered_models(
             .or_else(|| value["capabilities"]["limits"]["max_context_window_tokens"].as_u64())
             .or_else(|| value["limit"]["context"].as_u64())
             .filter(|size| *size > 0);
+        let efforts = if matches!(provider, Provider::OpencodeZen | Provider::OpencodeGo) {
+            opencode_efforts(value)
+        } else {
+            None
+        };
         models.insert(
             id.to_owned(),
             crate::auth::models::Model {
@@ -204,6 +209,7 @@ fn discovered_models(
                 )
                 .then_some(protocol),
                 context_window,
+                efforts,
             },
         );
     }
@@ -212,6 +218,38 @@ fn discovered_models(
         "No compatible models were returned by this provider."
     );
     Ok(models)
+}
+
+fn opencode_efforts(value: &Value) -> Option<Vec<pp_core::model::ThinkLevel>> {
+    use pp_core::model::ThinkLevel;
+
+    let reasoning = value["capabilities"]["reasoning"].as_object()?;
+    if reasoning.get("supported").and_then(Value::as_bool) == Some(false) {
+        return Some(vec![ThinkLevel::None]);
+    }
+    let effort_values = reasoning.get("effort")?.as_array()?;
+    let mut allowed = [false; ThinkLevel::ALL.len()];
+    if reasoning.get("toggle").and_then(Value::as_bool) == Some(true) {
+        allowed[ThinkLevel::None as usize] = true;
+    }
+    for entry in effort_values {
+        if let Some(level) = entry.as_str().and_then(|name| match name {
+            "none" => Some(ThinkLevel::None),
+            "low" => Some(ThinkLevel::Low),
+            "medium" => Some(ThinkLevel::Medium),
+            "high" => Some(ThinkLevel::High),
+            "xhigh" => Some(ThinkLevel::Xhigh),
+            "max" => Some(ThinkLevel::Max),
+            _ => None,
+        }) {
+            allowed[level as usize] = true;
+        }
+    }
+    let levels: Vec<ThinkLevel> = ThinkLevel::ALL
+        .into_iter()
+        .filter(|&level| allowed[level as usize])
+        .collect();
+    (!levels.is_empty()).then_some(levels)
 }
 
 async fn response_json(request: reqwest::RequestBuilder) -> Result<(StatusCode, Value)> {
@@ -737,9 +775,7 @@ pub fn wire_request<T: serde::Serialize>(
         let object = body
             .as_object_mut()
             .ok_or_else(|| anyhow::anyhow!("invalid model request format"))?;
-        // Non-OpenAI subscription sources reject the OpenAI-specific prompt_cache_key / prompt_cache_retention.
-        object.remove("prompt_cache_key");
-        object.remove("prompt_cache_retention");
+        adapt_non_openai_chat(object);
         // Native SDK history does not keep provider-specific reasoning_content; use non-thinking mode explicitly.
         ensure!(
             object
@@ -749,13 +785,12 @@ pub fn wire_request<T: serde::Serialize>(
         );
         object.remove("reasoning_effort");
         object.insert("thinking".into(), json!({"type":"disabled"}));
-        if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
-            for tool in tools {
-                if let Some(function) = tool["function"].as_object_mut() {
-                    function.remove("strict");
-                }
-            }
-        }
+    }
+    if matches!(provider, Provider::OpencodeZen | Provider::OpencodeGo)
+        && let Some(object) = body.as_object_mut()
+        && object.contains_key("messages")
+    {
+        adapt_non_openai_chat(object);
     }
     if matches!(
         provider,
@@ -767,6 +802,26 @@ pub fn wire_request<T: serde::Serialize>(
             .remove("reasoning_effort");
     }
     Ok(WireRequest::Adapted(body))
+}
+
+fn adapt_non_openai_chat(object: &mut serde_json::Map<String, Value>) {
+    // Non-OpenAI chat-completions backends reject OpenAI-specific prompt caching, strict tool flags, and developer roles.
+    object.remove("prompt_cache_key");
+    object.remove("prompt_cache_retention");
+    if let Some(messages) = object.get_mut("messages").and_then(Value::as_array_mut) {
+        for message in messages {
+            if message["role"] == "developer" {
+                message["role"] = json!("system");
+            }
+        }
+    }
+    if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
+        for tool in tools {
+            if let Some(function) = tool["function"].as_object_mut() {
+                function.remove("strict");
+            }
+        }
+    }
 }
 
 pub fn request_metadata<T>(wire: &WireRequest<'_, T>) -> (&'static str, bool) {

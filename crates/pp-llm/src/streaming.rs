@@ -185,6 +185,7 @@ fn default_output_text_annotations(part: &mut serde_json::Value) {
 pub(super) struct ChatChunk {
     native: CreateChatCompletionStreamResponse,
     thinking: String,
+    reasoning_content: Option<String>,
     cache_write_tokens: Option<u64>,
     termination: Option<ChatTermination>,
 }
@@ -203,16 +204,23 @@ impl ChatChunk {
                 response_error_description(value["error"]["code"].as_str().unwrap_or(""))
             );
         }
+        let mut reasoning_content: Option<String> = None;
         let thinking = value["choices"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|choice| choice["index"] == 0)
             .filter_map(|choice| {
-                choice["delta"]["reasoning_content"]
-                    .as_str()
-                    .or_else(|| choice["delta"]["reasoning"].as_str())
-                    .or_else(|| choice["delta"]["reasoning_text"].as_str())
+                if let Some(rc) = choice["delta"]["reasoning_content"].as_str() {
+                    reasoning_content
+                        .get_or_insert_with(String::new)
+                        .push_str(rc);
+                    Some(rc)
+                } else {
+                    choice["delta"]["reasoning"]
+                        .as_str()
+                        .or_else(|| choice["delta"]["reasoning_text"].as_str())
+                }
             })
             .collect::<String>();
         let cache_write_tokens = cache_write_tokens(&value["usage"], "prompt_tokens_details");
@@ -245,6 +253,7 @@ impl ChatChunk {
         Ok(Self {
             native,
             thinking,
+            reasoning_content,
             cache_write_tokens,
             termination,
         })
@@ -349,6 +358,8 @@ pub(super) struct ChatStream {
     role: Option<Role>,
     content: String,
     refusal: String,
+    reasoning_content: String,
+    has_reasoning_content: bool,
     calls: BTreeMap<u32, ChatCompletionMessageToolCall>,
     preview_emitted: BTreeMap<u32, usize>,
     finish_reason: Option<FinishReason>,
@@ -359,6 +370,14 @@ pub(super) struct ChatStream {
 }
 
 impl ChatStream {
+    pub(super) fn take_reasoning_content(&mut self) -> Option<String> {
+        if self.has_reasoning_content {
+            self.has_reasoning_content = false;
+            Some(std::mem::take(&mut self.reasoning_content))
+        } else {
+            None
+        }
+    }
     pub(super) fn stats_snapshot(&self) -> serde_json::Value {
         let mut value = serde_json::json!({"role":self.role,"content":self.content,"refusal":self.refusal,"tool_calls":self.calls.values().collect::<Vec<_>>(),"finish_reason":self.finish_reason,"usage":self.usage});
         match self.termination {
@@ -397,6 +416,14 @@ impl ChatStream {
                 termination != ChatTermination::Error,
                 "Chat Completions stream error: finish_reason=error (provider could not complete the response)"
             );
+        }
+        if let Some(rc) = chunk.reasoning_content {
+            ensure!(
+                self.finish_reason.is_none(),
+                "Chat Completions protocol: choice continued after finish_reason"
+            );
+            self.has_reasoning_content = true;
+            self.reasoning_content.push_str(&rc);
         }
         if !chunk.thinking.is_empty() {
             ensure!(

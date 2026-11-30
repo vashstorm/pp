@@ -164,6 +164,9 @@ pub(super) fn create_scratch_model(
     };
     let mut replacement = OpenAiClient::new(&config)?;
     source.copy_stats_context(&mut replacement);
+    if converted.is_none() && matches!(session, Session::Completion(_)) {
+        replacement.set_completion_reasoning(source.completion_reasoning().clone());
+    }
     if let Some(converted) = converted {
         *session = converted;
     }

@@ -947,5 +947,114 @@ mod integration {
                 .is_none(),
             "context overflow must not retry"
         );
+
+        {
+            use async_openai::types::chat::{
+                ChatCompletionRequestDeveloperMessage, ChatCompletionRequestMessage,
+                ChatCompletionRequestToolMessage, ChatCompletionRequestUserMessage,
+                CreateChatCompletionRequest,
+            };
+
+            let server = TestServer::start().unwrap();
+            let mut client = test_client_at(
+                &format!("http://{}", server.addr()),
+                0,
+                "opencode-go/deepseek-v4.1-flash",
+            );
+            let first_chunk = json!({
+                "id":"cmpl-1", "object":"chat.completion.chunk", "created":0, "model":"deepseek-v4.1-flash",
+                "choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"inspect "}}]
+            })
+            .to_string();
+            let second_chunk = json!({
+                "id":"cmpl-1", "object":"chat.completion.chunk", "created":0, "model":"deepseek-v4.1-flash",
+                "choices":[{"index":0,"delta":{"reasoning_content":"first","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]
+            })
+            .to_string();
+            let mut request = CreateChatCompletionRequest {
+                model: "deepseek-v4.1-flash".into(),
+                messages: vec![
+                    ChatCompletionRequestMessage::Developer(
+                        ChatCompletionRequestDeveloperMessage {
+                            content: "dev".into(),
+                            ..Default::default()
+                        },
+                    ),
+                    ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
+                        content: "check".into(),
+                        ..Default::default()
+                    }),
+                ],
+                prompt_cache_key: Some("pp-test".into()),
+                stream: Some(true),
+                ..Default::default()
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let first = server
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let mut w1 = first.start_sse().unwrap();
+                    w1.frame(&first_chunk).unwrap();
+                    w1.frame(&second_chunk).unwrap();
+                    w1.finish();
+                });
+                let turn1 = client
+                    .complete(
+                        &request,
+                        &CancellationToken::new(),
+                        &mut || Ok(()),
+                        &mut |_| {},
+                    )
+                    .unwrap();
+                assert_eq!(turn1.reasoning_content.as_deref(), Some("inspect first"));
+                assert_eq!(
+                    client
+                        .completion_reasoning()
+                        .get("call_1")
+                        .map(String::as_str),
+                    Some("inspect first")
+                );
+                request
+                    .messages
+                    .push(ChatCompletionRequestMessage::Assistant(turn1.message));
+                request.messages.push(ChatCompletionRequestMessage::Tool(
+                    ChatCompletionRequestToolMessage {
+                        tool_call_id: "call_1".into(),
+                        content: r#"{"ok":true}"#.into(),
+                    },
+                ));
+            });
+
+            let mut opencode_wire = pp_config::auth::http::wire_request(
+                &request,
+                Some(pp_config::auth::Provider::OpencodeGo),
+            )
+            .unwrap();
+            crate::chat::inject_completion_reasoning(
+                &mut opencode_wire,
+                client.completion_reasoning(),
+                Some(pp_config::auth::Provider::OpencodeGo),
+            )
+            .unwrap();
+            let opencode_body = serde_json::to_value(&opencode_wire).unwrap();
+            assert_eq!(
+                opencode_body["messages"][2]["reasoning_content"],
+                "inspect first"
+            );
+            assert!(opencode_body.get("prompt_cache_key").is_none());
+            assert_eq!(opencode_body["messages"][0]["role"], "system");
+
+            let mut plain_wire = pp_config::auth::http::wire_request(&request, None).unwrap();
+            crate::chat::inject_completion_reasoning(
+                &mut plain_wire,
+                client.completion_reasoning(),
+                None,
+            )
+            .unwrap();
+            let plain_body = serde_json::to_value(&plain_wire).unwrap();
+            assert!(plain_body["messages"][2].get("reasoning_content").is_none());
+        }
     }
 }

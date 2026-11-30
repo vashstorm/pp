@@ -1,6 +1,7 @@
 use super::{Provider, Store, read_yaml, save_yaml};
 use crate::models::{ModelThinking, Protocol, ValidatedModel, ValidatedProvider};
 use anyhow::{Result, ensure};
+use pp_core::model::ThinkLevel;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -24,6 +25,8 @@ pub struct Model {
     pub protocol: Option<Protocol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<ThinkLevel>>,
 }
 
 impl Catalog {
@@ -57,7 +60,11 @@ impl Catalog {
                         && !id.chars().any(char::is_control)
                         && !model.model.trim().is_empty()
                         && !model.model.chars().any(char::is_control)
-                        && model.context_window.is_none_or(|size| size > 0),
+                        && model.context_window.is_none_or(|size| size > 0)
+                        && model
+                            .efforts
+                            .as_ref()
+                            .is_none_or(|levels| !levels.is_empty()),
                     "invalid subscription model configuration"
                 );
             }
@@ -109,6 +116,8 @@ impl Catalog {
                             Provider::KimiCode | Provider::Glm | Provider::Zai
                         ) {
                             ModelThinking::without_reasoning()
+                        } else if let Some(efforts) = model.efforts {
+                            ModelThinking::from_levels(efforts).unwrap_or_default()
                         } else {
                             ModelThinking::default()
                         },
