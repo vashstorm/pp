@@ -30,19 +30,14 @@ use std::{
     disable_version_flag = true,
     args_conflicts_with_subcommands = true,
     about = "Minimal coding agent using OpenAI-compatible Responses or Chat Completions",
-    after_help = "Modes:\n  pp -p 'task'          run one task non-interactively and exit\n  pp -p -r ID 'task'    resume session ID and run a new non-interactive prompt\n  pp -p -c 'task'       continue the latest session non-interactively\n  pp -r [SESSION_ID]    open the resume picker, or resume a saved session by ID\n  pp -c [SESSION_ID]    continue a saved session\n  pp /COMMAND           run a slash command immediately after startup\n  pp                    interactive session (TUI on a terminal, line mode otherwise)\n\nUse `/login` and `/logout` in the TUI to manage subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to remove data older than the given days (default 90)."
+    after_help = "Modes:\n  pp 'task'             start an interactive session with this prompt\n  pp -p 'task'          run one task non-interactively and exit\n  pp -p -r ID 'task'    resume session ID and run a new non-interactive prompt\n  pp -p -c 'task'       continue the latest session non-interactively\n  pp -r [SESSION_ID]    open the resume picker, or resume a saved session by ID\n  pp -c [SESSION_ID]    continue a saved session\n  pp /COMMAND           run a slash command immediately after startup\n  pp                    interactive session (TUI on a terminal, line mode otherwise)\n\nUse `/login` and `/logout` in the TUI to manage subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to remove data older than the given days (default 90)."
 )]
 struct Args {
     #[command(subcommand)]
     subcommand: Option<Command>,
 
-    /// Run a slash command immediately after startup (e.g. /commit), or provide the prompt in -p mode
-    #[arg(
-        value_name = "COMMAND_OR_PROMPT",
-        num_args = 1..,
-        trailing_var_arg = true,
-        allow_hyphen_values = true
-    )]
+    /// Submit a prompt or command at startup, or supply the prompt for -p
+    #[arg(value_name = "COMMAND_OR_PROMPT", num_args = 1.., trailing_var_arg = true)]
     command: Vec<String>,
 
     /// Change the working directory before starting the agent
@@ -234,11 +229,8 @@ fn parse_args() -> Args {
         Err(error) => error.exit(),
     };
     if initial.prompt.is_some() {
-        let cmd = Args::command().mut_arg("command", |arg| {
-            arg.trailing_var_arg(false)
-                .allow_hyphen_values(false)
-                .num_args(0..=1)
-        });
+        let cmd =
+            Args::command().mut_arg("command", |arg| arg.trailing_var_arg(false).num_args(0..=1));
         match cmd.try_get_matches_from(&raw) {
             Ok(matches) => match Args::from_arg_matches(&matches) {
                 Ok(args) => return args,
@@ -564,26 +556,12 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
     } else {
         if (args.resume.is_some() || continue_session.is_some()) && !args.command.is_empty() {
             return Err(usage_error(
-                "unexpected positional COMMAND with -r/-c without -p",
+                "unexpected positional command or prompt with -r/-c without -p",
             ));
         }
-        // Positional arguments are joined back into one slash command with single spaces; argument
-        // validation runs before config and network access so scripts fail fast.
         let joined = args.command.join(" ");
-        let trimmed = joined.trim();
-        let initial = if trimmed.is_empty() {
-            None
-        } else {
-            ensure!(
-                trimmed.starts_with('/') || trimmed.starts_with('!'),
-                cancellation::UsageError(
-                    "the positional COMMAND must start with '/' or '!' (use -p TEXT for a one-shot prompt)"
-                        .into(),
-                )
-            );
-            Some(trimmed.to_string())
-        };
-        (None, initial)
+        let input = joined.trim();
+        (None, (!input.is_empty()).then(|| input.to_owned()))
     };
 
     let base_allowed = if !args.allowed_tools.is_empty() {

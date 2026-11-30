@@ -135,6 +135,9 @@ pp
 pp enters the TUI when both stdin and stdout are terminals; otherwise, it uses line mode. Add the binary to your PATH to use `pp` as shown below.
 
 ```sh
+# Start a conversation and keep it open for follow-up questions
+pp "Explain how this project is organized."
+# Run one task and exit
 pp -p 'Read the current project and explain its structure without changing files.'
 # Pipe stdin (standalone or appended after an explicit -p prompt)
 git diff | pp -p 'Review this diff for bugs.'
