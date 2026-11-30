@@ -112,9 +112,9 @@ mod tests {
         )
         .unwrap();
         let rates = Rates::load(&store.models_path);
-        let root = dir.path().join("root.zstd");
-        let child = dir.path().join("root.subagents/sessions/child.zstd");
-        let other = dir.path().join("root.subagents/sessions-other/child.zstd");
+        let root = dir.path().join("root.zst");
+        let child = dir.path().join("root.subagents/sessions/child.zst");
+        let other = dir.path().join("root.subagents/sessions-other/child.zst");
         for (key, file) in [("root", &root), ("child", &child), ("other", &other)] {
             let mut record = fixture(key, 1000);
             record.session_file = Some(file.to_string_lossy().into_owned());
@@ -148,9 +148,7 @@ mod tests {
         assert!((history.usd.unwrap() - 0.000432).abs() < 1e-12);
 
         assert_eq!(
-            store
-                .session_cost(&dir.path().join("missing.zstd"))
-                .unwrap(),
+            store.session_cost(&dir.path().join("missing.zst")).unwrap(),
             Default::default()
         );
     }
@@ -159,8 +157,8 @@ mod tests {
     fn session_usage_restores_latest_ok_task_request_and_output_sum_without_creating_db() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("stats.db");
-        let root = dir.path().join("root.zstd");
-        let child = dir.path().join("root.subagents/sessions/child.zstd");
+        let root = dir.path().join("root.zst");
+        let child = dir.path().join("root.subagents/sessions/child.zst");
 
         assert_eq!(session_usage(&db, &root).unwrap(), Default::default());
         assert!(!db.exists());

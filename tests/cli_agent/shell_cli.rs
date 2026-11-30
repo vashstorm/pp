@@ -94,7 +94,7 @@ fn session_files(home: &std::path::Path) -> Vec<std::path::PathBuf> {
             entries
                 .filter_map(|entry| entry.ok())
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "zstd"))
+                .filter(|path| path.extension().is_some_and(|ext| ext == "zst"))
                 .collect()
         })
         .unwrap_or_default()

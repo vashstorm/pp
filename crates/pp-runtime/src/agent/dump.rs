@@ -498,7 +498,7 @@ mod tests {
             let frame = encoder
                 .encode(b"{\"agent_id\":\"a1\",\"generation\":1,\"sequence\":1,\"event\":{\"assistant_started\":null}}\n")
                 .unwrap();
-            fs::write(sub_dir.join("a1.events.zstd"), frame).unwrap();
+            fs::write(sub_dir.join("a1.events.zst"), frame).unwrap();
 
             let dump_dir = tempfile::tempdir().unwrap();
             let output = agent.dump_to(DumpMode::All, dump_dir.path()).unwrap();

@@ -259,7 +259,7 @@ fn cancel_terminal_state_case(protocol: &str, phase: CancelPhase) {
                 &home
                     .path()
                     .join(".pp/agent/sessions")
-                    .join(format!("{id}.zstd")),
+                    .join(format!("{id}.zst")),
             );
             assert!(journal.contains("pp.cancelled"), "the cancel terminal state must be persisted");
 
@@ -501,7 +501,7 @@ fn tui_cancel_journal_failure_reports_persisting_session_not_success() {
             &home
                 .path()
                 .join(".pp/agent/sessions")
-                .join(format!("{id}.zstd")),
+                .join(format!("{id}.zst")),
         );
         assert!(
             !journal.contains("pp.cancelled"),

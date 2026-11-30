@@ -110,7 +110,7 @@ fn frozen_legacy(dir: &Path, protocol: Protocol) -> String {
         raw.push(b'\n');
         encoded.extend_from_slice(encoder.encode(&raw).unwrap());
     }
-    fs::write(dir.join(format!("{id}.zstd")), encoded).unwrap();
+    fs::write(dir.join(format!("{id}.zst")), encoded).unwrap();
     id
 }
 
@@ -118,7 +118,7 @@ fn frozen_legacy(dir: &Path, protocol: Protocol) -> String {
 fn unsupported_session_is_rejected_without_rewriting() {
     let dir = tempfile::tempdir().unwrap();
     let id = frozen_legacy(dir.path(), Protocol::Completion);
-    let path = dir.path().join(format!("{id}.zstd"));
+    let path = dir.path().join(format!("{id}.zst"));
     let before = fs::read(&path).unwrap();
     assert!(load_test(dir.path(), &dir.path().join(".locks"), Some(&id), true).is_err());
     assert_eq!(fs::read(path).unwrap(), before);
@@ -214,7 +214,7 @@ fn slimming_partial_retry_tools_and_terminal_snapshots_do_not_change_native_hist
                 assert_eq!(serde_json::to_value(&session).unwrap(), native_before);
             }
             let id = journal.id().unwrap().to_owned();
-            let path = dir.path().join(format!("{id}.zstd"));
+            let path = dir.path().join(format!("{id}.zst"));
             let saved = records(&path);
             assert_eq!(
                 saved
@@ -315,7 +315,7 @@ fn slimming_thinking_optional_and_inherited_states() {
             });
         }
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.zstd"));
+        let path = dir.path().join(format!("{id}.zst"));
         assert!(!super::tests::read_log(&path).contains("thought"));
         journal.cancelled().unwrap();
         assert_eq!(
@@ -379,7 +379,7 @@ fn slimming_thinking_optional_and_inherited_states() {
             serde_json::to_value(&session).unwrap()
         );
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.zstd"));
+        let path = dir.path().join(format!("{id}.zst"));
         drop(journal);
         let restored = load_test(dir.path(), &dir.path().join(".locks"), Some(&id), true).unwrap();
         assert_eq!(

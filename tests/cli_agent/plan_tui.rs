@@ -217,7 +217,7 @@ fn plan_choose(pty: &mut Pty, action: usize) {
 
 
 fn plan_journal(home: &Path, id: &str) -> Vec<Value> {
-    records(&home.join(".pp/agent/sessions").join(format!("{id}.zstd")))
+    records(&home.join(".pp/agent/sessions").join(format!("{id}.zst")))
 }
 // The plan_*_cases submodules are registered by cli_agent/tui.rs; this file keeps only the shared helpers.
 

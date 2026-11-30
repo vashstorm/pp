@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn file_probe_and_magic_resync_do_not_disturb_cursor() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events.zstd");
+        let path = dir.path().join("events.zst");
         let mut encoder = FrameEncoder::new();
         let f1 = encoder.encode(b"{\"seq\":1}\n").unwrap().to_vec();
         let f2 = encoder.encode(b"{\"seq\":2}\n").unwrap().to_vec();

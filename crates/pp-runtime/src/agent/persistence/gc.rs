@@ -74,7 +74,7 @@ impl<'a> PurgeContext<'a> {
     }
 
     /// The single authoritative cleanup sequence for session-associated data (excluding
-    /// the `.zstd` main file and the lock file itself).
+    /// the `.zst` main file and the lock file itself).
     fn purge_session_data(&mut self, id: &str, journal: &Path) -> Result<()> {
         self.stats
             .remove_session(journal)
@@ -309,9 +309,9 @@ fn finish_errors(mut errors: Vec<(String, Error)>) -> Result<()> {
 
 fn session_name(name: &str) -> Option<(&str, bool)> {
     let (id, staged) = name
-        .strip_suffix(".zstd.gc")
+        .strip_suffix(".zst.gc")
         .map(|id| (id, true))
-        .or_else(|| name.strip_suffix(".zstd").map(|id| (id, false)))?;
+        .or_else(|| name.strip_suffix(".zst").map(|id| (id, false)))?;
     validate_id(id).ok()?;
     Some((id, staged))
 }

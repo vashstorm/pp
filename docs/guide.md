@@ -949,7 +949,7 @@ TUI 空闲时提交 `/resume`，或启动时使用不带 ID 的 `pp -r`，都会
 
 `-c` 不附加“请继续”、不重复最后一条用户消息、不回滚助手回答，也不重放旧工具调用。只能使用完整 ID：`YYYY-MM-DDTHH-MM-SS-<32位小写hex>`，例如 `2026-10-17T01-02-03-0123456789abcdef0123456789abcdef`；日期时间使用创建时的本机时区，精确到秒，随机后缀避免同秒冲突。不支持前缀或文件路径，旧的 Unix 毫秒格式 ID 不再接受。`-r` 缺 ID、`-r` 与 `-c` 同用、`-c` 与 `-p` 同用均报错。
 
-会话日志唯一位置为 `~/.pp/agent/sessions/<ID>.zstd`。启动、草稿和本地命令不创建 session 目录或文件（运行诊断日志独立创建）；只有真实 HTTP stream 打开调用返回（收到 headers 或请求失败）后才创建。因此请求仍在等待首次 headers 时被强杀，不保证已有日志。主动 Esc 取消是例外：即使 headers 尚未到达或任务尚未发送 HTTP，也同步保存已接受的用户输入和取消终态，供后续恢复。ID 使用 16 字节 OS 随机数；新目录权限 0700，新文件 0600，不改已有目录权限。日志包含完整对话和工具结果，不保存 Config、API key 或 HTTP headers；Zstd 只提供压缩，不提供加密，文件仍须按敏感数据处理，不要提交或随意共享。会话日志仍是恢复、树导航、压缩和 latest／`-r`／`-c` 选择的唯一权威；`history.db` 只提供输入回忆和会话搜索，其派生索引缺失或损坏不影响按会话日志恢复，也不能反过来重建模型上下文。
+会话日志唯一位置为 `~/.pp/agent/sessions/<ID>.zst`。启动、草稿和本地命令不创建 session 目录或文件（运行诊断日志独立创建）；只有真实 HTTP stream 打开调用返回（收到 headers 或请求失败）后才创建。因此请求仍在等待首次 headers 时被强杀，不保证已有日志。主动 Esc 取消是例外：即使 headers 尚未到达或任务尚未发送 HTTP，也同步保存已接受的用户输入和取消终态，供后续恢复。ID 使用 16 字节 OS 随机数；新目录权限 0700，新文件 0600，不改已有目录权限。日志包含完整对话和工具结果，不保存 Config、API key 或 HTTP headers；Zstd 只提供压缩，不提供加密，文件仍须按敏感数据处理，不要提交或随意共享。会话日志仍是恢复、树导航、压缩和 latest／`-r`／`-c` 选择的唯一权威；`history.db` 只提供输入回忆和会话搜索，其派生索引缺失或损坏不影响按会话日志恢复，也不能反过来重建模型上下文。
 
 启动参数 `-r` / `-c` 使用原工作目录、edit 模式、工具限制、模型引用、思考级别、基础系统提示词和完整历史；请求前按当前文件刷新项目规则及技能摘要，并继续追加原文件，不分叉。原目录缺失或不可进入时报错，不回退到启动目录。模型必须仍存在于当前 catalog 且实际 model/protocol 未改变；凭据、base URL、HTTP 超时和每任务请求上限使用当前配置。启动恢复失败是非零退出，不进入禁用模型的交互兜底；运行中的 `/resume` 恢复失败保留旧会话、工作目录与列表选择，不发送模型请求。
 
@@ -1066,7 +1066,7 @@ Stop:
 - `command` 不得为空白；给出 `args` 时直接 exec（不经 shell，空格不被拆分），否则执行 `bash --noprofile --norc -c`。子进程工作目录是事件 `cwd`，继承环境但移除 `BASH_ENV`；宿主 cwd 与环境不变，不注入 `CLAUDE_*`。`timeout` 默认 30 秒，允许 1–3600；`onFailure` 只接受 `block`／`continue`。
 - `matcher` 只对三个工具事件生效，按 pp 原生工具名匹配：缺省、空串与 `*` 匹配全部；只含字母数字、`_`、`-`、空格、逗号、`|` 的写法是逗号／`|` 分割的精确名称列表；其余按 Rust `regex`（区分大小写、未锚定）编译。不要在 `UserPromptSubmit`／`Stop` 上写名称或正则。无效正则阻止 Agent 构造，错误只报事件名与下标。
 - 资格：根 Agent 的 Execute 拿到全部五个事件，可写子 Agent 只有三个工具事件；Plan、Review、只读子 Agent、人工 `run_shell`、任务标题与压缩请求都不启动任何 hook 进程。`bash` 等人工命令不会命中工具事件。
-- stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的 `.zstd` 会话日志，不是 Claude transcript；读取时需逐帧解码 Zstd 并展开共享值表，不能直接当文本逐行读取）、`cwd`、`permission_mode`（`bypassPermissions`／`auto_review`／`default`／`read-only`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
+- stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的 `.zst` 会话日志，不是 Claude transcript；读取时需逐帧解码 Zstd 并展开共享值表，不能直接当文本逐行读取）、`cwd`、`permission_mode`（`bypassPermissions`／`auto_review`／`default`／`read-only`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
 - stdout 为空表示没有决定；`{`／`[` 开头的输出按 JSON 对象解析，损坏、尾部多余文本或非对象都是协议错误。普通文本只有 `UserPromptSubmit` 会作为额外上下文注入。决定字段为顶层 `continue`、`stopReason`、`systemMessage`、`decision`、`reason`，以及 `hookSpecificOutput` 内的 `hookEventName`、`permissionDecision`、`permissionDecisionReason`、`updatedInput`、`additionalContext`、`updatedToolOutput`。未知或不适用于该事件的字段、非对象 `updatedInput`／`updatedToolOutput`、`updatedMCPToolOutput` 与 `defer` 都被明确拒绝。顶层 `decision:"block"` 缺少 `reason` 时仍按默认拒绝理由阻止执行（`PostToolUse` 作为模型反馈注入）。`stopReason` 只作为 `continue:false` 的停止理由，单独出现不停止任务；空白理由回落到固定默认理由。
 - 退出码 `0` 表示按 JSON 决定；`2` 表示拒绝（`UserPromptSubmit` 拒绝输入、`PreToolUse` 拒绝工具、`Stop` 用 stderr 理由续跑、post 只注入 stderr 反馈）；其他退出码、启动失败、超时、输出超限与协议错误在控制点默认阻止任务，post 默认告警并保留原结果，`onFailure` 可显式改判。取消与无法确认回收的进程组错误永远停止任务。
 - 同一事件按配置顺序串行执行（用户级在前、项目级在后）：`PreToolUse` 各 handler 看到同一份原始调用，最后一个有效 `updatedInput` 生效；`PostToolUse` 看到上一个 handler 修订后的结果，`updatedToolOutput` 只能改模型所见 JSON，`ok`／`cancelled` 必须保持原值且不能凭空新增，图片结果的 `kind:"image"` 必须保留（缺失补回、改值拒绝），真实工具状态、卡片与文件不变；统计的 `result_chars` 按改写后的模型文本采集。`additionalContext` 按顺序累计，在整批工具结果之后作为 developer 消息追加；`UserPromptSubmit` 的上下文跟随该条输入一起提交。
@@ -1214,7 +1214,7 @@ pp gc [天数]
 
 无需模型配置，手动清理超过指定天数的数据；不带参数时默认 **90 天**，`pp gc 7` 则清理超过 7 天的同类数据。天数必须是 1..=36500 的正整数，`0`、负数、超过上限、非数字或多个参数均报参数错误并以非零退出码退出，不执行任何清理。输出包含 `Logs`（日志文件数）、`SQLite requests`（请求记录数）、`Session locks`（会话锁文件数）和 `Sessions`（根会话数）。每行报告总量 `total`、本次删除数量 `removed` 和剩余数量 `remaining`（`total - removed`）。SQLite 只按请求计数，关联快照和工具记录不重复计数。存储不存在时对应计数为 `0`。
 
-- 删除 `~/.pp/agent/sessions/` 中最后修改时间早于截止时刻的 `SESSION_ID.zstd` 普通文件。清理会跳过当前持锁的会话，置顶会话照常按保留期限处理。所属的 Bash 工具输出、子 Agent 会话日志、快照、事件和结果随会话删除。隔离工作树、补丁及其基线保留。若清理途中失败，下次 `pp gc` 会从暂存的 `.zstd.gc` 文件继续清理。
+- 删除 `~/.pp/agent/sessions/` 中最后修改时间早于截止时刻的 `SESSION_ID.zst` 普通文件。清理会跳过当前持锁的会话，置顶会话照常按保留期限处理。所属的 Bash 工具输出、子 Agent 会话日志、快照、事件和结果随会话删除。隔离工作树、补丁及其基线保留。若清理途中失败，下次 `pp gc` 会从暂存的 `.zst.gc` 文件继续清理。
 - 从 `~/.pp/agent/history.db` 移除被清理会话的目录条目、提示词索引、全文检索条目和置顶记录，保留独立的输入历史。
 - 按文件名中的本地日期，从 `~/.pp/logs/` 删除严格匹配 `pp.yyyy-mm-dd.number.log`、`debug.yyyy-mm-dd.xxxx` 和 `prompt-debug.SESSION_ID` 的过期普通文件，保留截止日期当天和未来日期。被清理会话的首轮 prompt 日志也会随会话删除。清理使用日志的跨进程锁。
 - 从 `~/.pp/stats/stats.db` 删除被清理会话及其子 Agent 的请求、首请求快照、工具调用与 Hook 统计，同时按时间清理早于截止时刻的统计记录。每批在同一事务中先移除快照和工具参数统计，再移除请求。发生删除后执行 `VACUUM` 回收空间。

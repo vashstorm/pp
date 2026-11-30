@@ -106,7 +106,7 @@ fn artifact_failed_command_roundtrip_in_both_protocols() {
     let session = std::fs::read_dir(config_path(dir.path(), "sessions"))
         .unwrap()
         .flatten()
-        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "zstd"))
+        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "zst"))
         .unwrap()
         .path();
     let journal = session_text(&session);

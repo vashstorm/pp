@@ -37,7 +37,7 @@ fn hub_registry(home: &std::path::Path) -> Value {
 fn hub_append(home: &std::path::Path, agent: &str, records: &[Value]) {
     use pp_core::jsonl_frame::FrameEncoder;
     use std::io::Write;
-    let path = hub_dir(home).join(format!("{agent}.events.zstd"));
+    let path = hub_dir(home).join(format!("{agent}.events.zst"));
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -153,7 +153,7 @@ fn hub_events_with(home: &std::path::Path, needle: &str) -> (String, Vec<Value>)
         let Some(agent) = entry
             .file_name()
             .to_str()
-            .and_then(|name| name.strip_suffix(".events.zstd"))
+            .and_then(|name| name.strip_suffix(".events.zst"))
             .map(str::to_owned)
         else {
             continue;

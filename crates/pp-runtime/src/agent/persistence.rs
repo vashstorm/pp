@@ -127,14 +127,14 @@ pub(super) struct Metadata<'a> {
     pub(super) prompt_source: Option<&'a crate::system_prompt::Snapshot>,
 }
 
-pub(crate) const SESSION_EXTENSION: &str = "zstd";
+pub(crate) const SESSION_EXTENSION: &str = "zst";
 
 pub(crate) fn session_file_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.{SESSION_EXTENSION}"))
 }
 
 pub(crate) fn parse_session_file_name(name: &str) -> Option<&str> {
-    let id = name.strip_suffix(".zstd")?;
+    let id = name.strip_suffix(".zst")?;
     validate_id(id).ok()?;
     Some(id)
 }

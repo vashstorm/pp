@@ -120,7 +120,7 @@ fn seed_subagent_root(
     };
     std::fs::write(dir.join("registry.json"), registry.to_string()).unwrap();
     if with_agent {
-        let mut log = std::fs::File::create(dir.join("a1.events.zstd")).unwrap();
+        let mut log = std::fs::File::create(dir.join("a1.events.zst")).unwrap();
         let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
         let events = [
             serde_json::json!({"agent_id":"a1","run_id":"r1","generation":1,"timestamp_ms":1000,"hub":{"kind":"run_state","status":"running"}}),

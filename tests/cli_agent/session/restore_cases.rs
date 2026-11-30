@@ -60,7 +60,7 @@ fn session_failures_keep_executed_tool_results_and_display_only_fragments() {
         assert!(!stderr.contains("fixture-key"));
 
         let id = only_session_id(home.path());
-        let path = sessions_dir(home.path()).join(format!("{id}.zstd"));
+        let path = sessions_dir(home.path()).join(format!("{id}.zst"));
         let file_text = session_text(&path);
         // The failure prefix only writes the display snapshot and never enters later native requests.
         assert!(file_text.contains("partial fragment"));

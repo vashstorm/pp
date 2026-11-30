@@ -419,7 +419,7 @@ fn context_session_id(stderr: &str) -> String {
 }
 
 fn context_session_path(home: &std::path::Path, id: &str) -> std::path::PathBuf {
-    home.join(".pp/agent/sessions").join(format!("{id}.zstd"))
+    home.join(".pp/agent/sessions").join(format!("{id}.zst"))
 }
 
 fn context_session_count(home: &std::path::Path) -> usize {
@@ -432,7 +432,7 @@ fn context_session_count(home: &std::path::Path) -> usize {
                 entry
                     .path()
                     .extension()
-                    .is_some_and(|ext| ext.to_str() == Some("zstd"))
+                    .is_some_and(|ext| ext.to_str() == Some("zst"))
             })
         })
         .count()

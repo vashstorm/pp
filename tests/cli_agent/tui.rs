@@ -856,8 +856,8 @@ fn saved_session_id(home: &Path) -> String {
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".zstd"))
-        .map(|name| name.trim_end_matches(".zstd").to_owned())
+        .filter(|name| name.ends_with(".zst"))
+        .map(|name| name.trim_end_matches(".zst").to_owned())
         .collect();
     ids.sort();
     assert_eq!(

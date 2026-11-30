@@ -90,7 +90,7 @@ fn tui_session_resume_replays_history_without_request() {
         &home
             .path()
             .join(".pp/agent/sessions")
-            .join(format!("{id}.zstd")),
+            .join(format!("{id}.zst")),
     );
     assert!(journal.contains("what did I say"));
 
@@ -121,7 +121,7 @@ fn tui_session_resume_replays_history_without_request() {
     let interrupted_path = interrupted_home
         .path()
         .join(".pp/agent/sessions")
-        .join(format!("{interrupted_id}.zstd"));
+        .join(format!("{interrupted_id}.zst"));
     let before = std::fs::read(&interrupted_path).unwrap();
     let saved = records(&interrupted_path);
     assert!(

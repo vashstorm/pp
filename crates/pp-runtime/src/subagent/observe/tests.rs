@@ -341,7 +341,7 @@ fn replacement_truncation_missing_file_and_flat_snapshots() {
         let cursor = binding.read_events("a1", None).unwrap().cursor.unwrap();
         let path = super::events_log_path(&binding.directory(), "a1");
         // Replacing the file: an inode change must reset.
-        let replacement = binding.directory().join("replacement.zstd");
+        let replacement = binding.directory().join("replacement.zst");
         fs::write(&replacement, "").unwrap();
         fs::rename(&replacement, &path).unwrap();
         append(

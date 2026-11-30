@@ -2,7 +2,7 @@
 //! byte-paged event reads.
 //!
 //! The observation layer does not change task ownership: it only reuses the registry and
-//! `<agent>.events.zstd`, establishing no second token log, database or model tool. The 64 KiB
+//! `<agent>.events.zst`, establishing no second token log, database or model tool. The 64 KiB
 //! model-side limit of `history://` keeps its original role; the Hub uses
 //! [`Binding::read_events`] to page through the full history.
 
@@ -39,7 +39,7 @@ const COALESCE_BYTES: usize = 8 * 1024;
 const COALESCE_DELAY: Duration = Duration::from_millis(250);
 
 pub(crate) fn events_log_path(dir: &Path, agent_id: &str) -> PathBuf {
-    dir.join(format!("{agent_id}.events.zstd"))
+    dir.join(format!("{agent_id}.events.zst"))
 }
 
 /// A single agent in the snapshot; record uses flatten to keep the existing flat JSON shape.
@@ -225,7 +225,7 @@ impl Inner {
         self.append_gate(agent_id)
     }
 
-    /// Writes one observation envelope to `<agent>.events.zstd`; the caller must already hold
+    /// Writes one observation envelope to `<agent>.events.zst`; the caller must already hold
     /// that agent's gate.
     fn append_record(
         &self,

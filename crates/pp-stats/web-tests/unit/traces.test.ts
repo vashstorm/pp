@@ -161,8 +161,8 @@ describe("traces timeline & layout", () => {
     expect(ticks.length).toBeGreaterThan(0);
   });
 
-  test("traceFileStem strips .zstd extension", () => {
-    expect(traceFileStem("/tmp/sessions/2026-11-30T01-02-03-abcd.zstd")).toBe(
+  test("traceFileStem strips .zst extension", () => {
+    expect(traceFileStem("/tmp/sessions/2026-11-30T01-02-03-abcd.zst")).toBe(
       "2026-11-30T01-02-03-abcd",
     );
   });

@@ -283,7 +283,7 @@ export function traceFileStem(file) {
     String(file || "")
       .split(/[\\/]/)
       .pop() || "";
-  return name.replace(/\.zstd$/, "");
+  return name.replace(/\.zst$/, "");
 }
 
 /**
