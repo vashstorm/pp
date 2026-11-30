@@ -61,7 +61,7 @@ fn session_lazy_creation_persist_and_unique_ids_for_both_apis() {
             }
             cli.wait_for(Pipe::Out, "alpha noted");
             let id = only_session_id(home.path());
-            let path = sessions_dir(home.path()).join(format!("{id}.jsonl"));
+            let path = sessions_dir(home.path()).join(format!("{id}.zstd"));
             assert_eq!(
                 fs::metadata(sessions_dir(home.path()))
                     .unwrap()
@@ -242,10 +242,7 @@ fn session_lazy_creation_persist_and_unique_ids_for_both_apis() {
             assert_ne!(ids[0], ids[1]);
             let texts: Vec<String> = ids
                 .iter()
-                .map(|id| {
-                    fs::read_to_string(sessions_dir(home.path()).join(format!("{id}.jsonl")))
-                        .unwrap()
-                })
+                .map(|id| session_text(&sessions_dir(home.path()).join(format!("{id}.zstd"))))
                 .collect();
             for prompt in ["from first", "from second"] {
                 assert_eq!(
@@ -255,7 +252,7 @@ fn session_lazy_creation_persist_and_unique_ids_for_both_apis() {
                 );
             }
             for (id, text) in ids.iter().zip(&texts) {
-                let header = &records(&sessions_dir(home.path()).join(format!("{id}.jsonl")))[0];
+                let header = &records(&sessions_dir(home.path()).join(format!("{id}.zstd")))[0];
                 assert_eq!(header["id"], *id);
                 assert!(text.contains(&format!("\"id\":\"{id}\"")));
             }
@@ -357,7 +354,7 @@ fn session_continue_sends_exactly_the_saved_native_request() {
             "tool evidence"
         );
         let id = only_session_id(home.path());
-        let path = sessions_dir(home.path()).join(format!("{id}.jsonl"));
+        let path = sessions_dir(home.path()).join(format!("{id}.zstd"));
         let saved = records(&path);
         assert_session_contract(&saved, &id, project.path());
         let original_messages = canonical_messages(&saved);

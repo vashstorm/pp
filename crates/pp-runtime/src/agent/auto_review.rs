@@ -270,10 +270,7 @@ impl Agent {
     }
 
     fn sync_auto_review_state(&self, state: &AutoReviewState) {
-        let session_file = self
-            .journal
-            .id()
-            .map(|id| self.journal.directory().join(format!("{id}.jsonl")));
+        let session_file = self.journal.active_session_path();
         state.sync_session(
             self.tools.edit_mode(),
             session_file,

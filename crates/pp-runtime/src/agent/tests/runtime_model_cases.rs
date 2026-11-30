@@ -342,7 +342,7 @@ mod integration {
         let path = dir
             .path()
             .join("sessions")
-            .join(format!("{}.jsonl", agent.session_id().unwrap()));
+            .join(format!("{}.zstd", agent.session_id().unwrap()));
         agent.journal.use_read_only_file(&path);
         assert!(service.submit(Change::Override(choose(&agent, "other/two"))));
         service.flush();
@@ -599,7 +599,7 @@ mod integration {
         let path = dir
             .path()
             .join("sessions")
-            .join(format!("{}.jsonl", agent.session_id().unwrap()));
+            .join(format!("{}.zstd", agent.session_id().unwrap()));
         agent.journal.use_read_only_file(&path);
         assert!(agent.activate_fallback(&mut |_| {}).is_err());
         assert_eq!(agent.current_model.reference, "fixture/one");

@@ -265,7 +265,7 @@ fn mcp_management_updates_both_protocols_and_reload_failure_preserves_tools() {
     );
     let journal = std::fs::read_dir(config_path(home.path(), "sessions"))
         .unwrap()
-        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .map(|e| session_text(&e.unwrap().path()))
         .collect::<String>();
     assert!(!journal.contains("/mcp"));
 }

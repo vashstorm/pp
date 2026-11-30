@@ -29,7 +29,7 @@ fn resume_boundary_session_ids(home: &Path) -> Vec<String> {
     let mut ids: Vec<String> = iter
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter_map(|name| name.strip_suffix(".jsonl").map(str::to_owned))
+        .filter_map(|name| name.strip_suffix(".zstd").map(str::to_owned))
         .filter(|id| resume_boundary_valid_id(id))
         .collect();
     ids.sort();
@@ -37,7 +37,7 @@ fn resume_boundary_session_ids(home: &Path) -> Vec<String> {
 }
 
 fn resume_boundary_journal(home: &Path, id: &str) -> std::path::PathBuf {
-    resume_boundary_sessions_dir(home).join(format!("{id}.jsonl"))
+    resume_boundary_sessions_dir(home).join(format!("{id}.zstd"))
 }
 
 // Drive one real session (completion protocol) in the given cwd under the

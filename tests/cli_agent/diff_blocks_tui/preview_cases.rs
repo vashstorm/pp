@@ -116,8 +116,8 @@ fn edit_preview_tui_streams_before_commit_both_protocols_and_edit_modes() {
             pty.finish();
             for entry in std::fs::read_dir(resume_history_journal_dir(home.path())).unwrap() {
                 let entry = entry.unwrap();
-                if entry.path().extension().is_some_and(|extension| extension == "jsonl") {
-                    let journal = std::fs::read_to_string(entry.path()).unwrap();
+                if entry.path().extension().is_some_and(|extension| extension == "zstd") {
+                    let journal = session_text(&entry.path());
                     assert!(!journal.contains("tool_arguments_delta"));
                 }
             }

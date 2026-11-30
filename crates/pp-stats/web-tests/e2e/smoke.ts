@@ -98,8 +98,8 @@ function seedStatsDatabase(homeDir: string): void {
   const dbPath = path.join(homeDir, ".pp/stats/stats.db");
   const db = new Database(dbPath);
   const now = Date.now();
-  const rootSession = path.join(homeDir, ".pp/agent/sessions/root.jsonl");
-  const subSession = path.join(homeDir, ".pp/agent/sessions/root.subagents/sessions/child.jsonl");
+  const rootSession = path.join(homeDir, ".pp/agent/sessions/root.zstd");
+  const subSession = path.join(homeDir, ".pp/agent/sessions/root.subagents/sessions/child.zstd");
 
   const costJson = JSON.stringify({
     input: 0.003,

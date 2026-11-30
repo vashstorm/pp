@@ -79,16 +79,18 @@ pub(super) fn create(
         let Some(session_lock) = SessionLock::try_acquire(lock_dir, &id)? else {
             continue;
         };
+        let path = session_file_path(dir, &id);
         match OpenOptions::new()
             .read(true)
             .append(true)
             .create_new(true)
             .mode(0o600)
-            .open(dir.join(format!("{id}.jsonl")))
+            .open(&path)
         {
             Ok(file) => {
                 return Ok(Active {
                     id,
+                    path,
                     created_at_ms,
                     file,
                     _lock: session_lock,
@@ -97,6 +99,7 @@ pub(super) fn create(
                     tail: None,
                     used_ids: HashSet::new(),
                     storage: Storage::default(),
+                    encoder: FrameEncoder::new(),
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -120,12 +123,9 @@ pub(super) fn latest(dir: &Path) -> Result<String> {
             continue;
         }
         let name = entry.file_name();
-        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".jsonl")) else {
+        let Some(id) = name.to_str().and_then(parse_session_file_name) else {
             continue;
         };
-        if validate_id(id).is_err() {
-            continue;
-        }
         let candidate = (entry.metadata()?.modified()?, id.to_owned());
         if latest.as_ref().is_none_or(|old| &candidate > old) {
             latest = Some(candidate);
@@ -189,7 +189,7 @@ pub fn delete(
     validate_id(id)?;
     // Sessions held by the current process or another process cannot be deleted.
     let _lock = SessionLock::acquire(lock_dir, id)?;
-    let path = dir.join(format!("{id}.jsonl"));
+    let path = session_file_path(dir, id);
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(

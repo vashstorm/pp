@@ -3,12 +3,13 @@
 use super::{Binding, EventCursor, ObservedEntry, ObservedRecord, lock};
 use anyhow::{Context, Result, ensure};
 use pp_core::events::AgentEvent;
+use pp_core::jsonl_frame::{LineReader, find_next_magic, has_complete_record};
 use pp_core::model::{ModelSource, ThinkLevel};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufReader, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 
 /// Soft read cap per overview page (physical bytes).
@@ -263,7 +264,7 @@ impl Binding {
         let root_id = directory
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
-        let path = directory.join(format!("{agent_id}.events.jsonl"));
+        let path = super::events_log_path(&directory, agent_id);
         let mut file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -277,6 +278,18 @@ impl Binding {
             .metadata()
             .with_context(|| format!("inspecting {}", path.display()))?;
         let (device, inode, length) = (metadata.dev(), metadata.ino(), metadata.len());
+        if length == 0 {
+            return Ok(OverviewPage {
+                cursor: Some(EventCursor {
+                    device,
+                    inode,
+                    offset: 0,
+                }),
+                reset: cursor
+                    .is_some_and(|c| c.device != device || c.inode != inode || length < c.offset),
+                ..Default::default()
+            });
+        }
         let mut reset = false;
         let mut start = 0u64;
         if let Some(cursor) = cursor {
@@ -298,21 +311,44 @@ impl Binding {
         let mut capped = false;
         if start < length {
             file.seek(SeekFrom::Start(start))?;
-            let mut reader = BufReader::with_capacity(64 * 1024, &file);
+            let mut reader = LineReader::new(BufReader::with_capacity(64 * 1024, &file));
             let mut line_buf = Vec::with_capacity(4096);
             loop {
-                if consumed >= OVERVIEW_PAGE_BYTES || entries.len() >= OVERVIEW_PAGE_ENTRIES {
+                if entries.len() >= OVERVIEW_PAGE_ENTRIES
+                    || (consumed >= OVERVIEW_PAGE_BYTES && !entries.is_empty())
+                {
                     capped = true;
                     break;
                 }
+                let position = start + consumed;
                 line_buf.clear();
-                let read = reader.read_until(b'\n', &mut line_buf)?;
+                let read = match reader.read_line(&mut line_buf) {
+                    Ok(read) => read,
+                    Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                        warnings.push(format!("unreadable record at byte {position}"));
+                        match find_next_magic(&file, position + 1, length, super::MAX_RECORD_BYTES)?
+                        {
+                            Some(next) => {
+                                consumed = next - start;
+                                file.seek(SeekFrom::Start(next))?;
+                                reader =
+                                    LineReader::new(BufReader::with_capacity(64 * 1024, &file));
+                                continue;
+                            }
+                            None => {
+                                consumed = length - start;
+                                break;
+                            }
+                        }
+                    }
+                    Err(err) => return Err(err.into()),
+                };
                 if read == 0 || !line_buf.ends_with(b"\n") {
                     break;
                 }
-                let position = start + consumed;
                 consumed += read as u64;
-                let parsed = serde_json::from_slice::<OverviewLine>(&line_buf[..read - 1]);
+                let parsed =
+                    serde_json::from_slice::<OverviewLine>(&line_buf[..line_buf.len() - 1]);
                 let line = match parsed {
                     Ok(line) if line.event.is_some() || line.hub.is_some() => line,
                     Ok(_) => {
@@ -496,7 +532,7 @@ impl Binding {
         let offset = start + consumed;
         let mut has_more = capped && offset < length;
         if !has_more && offset < length {
-            has_more = super::has_complete_line(&file, offset, length)?;
+            has_more = has_complete_record(&file, offset, length, super::MAX_RECORD_BYTES)?;
         }
         Ok(OverviewPage {
             entries,

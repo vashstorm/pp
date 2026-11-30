@@ -1,7 +1,7 @@
-//! Incremental indexing of the session directory (JSONL) into the history.db derived
+//! Incremental indexing of the session directory (`.zstd`) into the history.db derived
 //! projection.
 //!
-//! Only regular `.jsonl` files accepted by `validate_id` and opened with
+//! Only regular `.zstd` files accepted by `validate_id` and opened with
 //! NOFOLLOW/NONBLOCK are indexed: files whose fingerprint (device/inode/byte
 //! count/mtime seconds+nanos) is unchanged are only stat'ed; changed files are
 //! streamed and reparsed in a dedicated BEGIN IMMEDIATE transaction that fully
@@ -16,7 +16,6 @@
 use super::{
     parse_timestamp,
     summary::{self, Classified, Head},
-    validate_id,
 };
 use anyhow::{Context, Result};
 use pp_core::cancellation;
@@ -59,7 +58,8 @@ pub(crate) fn sync(
     };
     let fingerprints = load_fingerprints(conn)?;
     let mut diagnostics = Vec::new();
-    let mut seen = HashSet::new();
+    let mut candidates: std::collections::BTreeMap<String, std::path::PathBuf> =
+        std::collections::BTreeMap::new();
     for entry in entries {
         // Mid-iteration failure removes no rows: unvisited entries must not be
         // treated as deleted.
@@ -68,7 +68,11 @@ pub(crate) fn sync(
             continue;
         };
         cancellation::check(cancellation)?;
-        let path = entry.path();
+        candidates.insert(id, entry.path());
+    }
+    let mut seen = HashSet::new();
+    for (id, path) in candidates {
+        cancellation::check(cancellation)?;
         if let Some(expected) = fingerprints.get(&id)
             && fs::symlink_metadata(&path)
                 .ok()
@@ -86,10 +90,9 @@ pub(crate) fn sync(
     Ok(diagnostics)
 }
 
-/// A valid session file name: `.jsonl` suffix plus a session ID accepted by `validate_id`.
+/// A valid session file name: `.zstd` suffix plus a session ID accepted by `validate_id`.
 fn session_id(file_name: &OsStr) -> Option<String> {
-    let id = file_name.to_str()?.strip_suffix(".jsonl")?;
-    validate_id(id).ok()?;
+    let id = super::parse_session_file_name(file_name.to_str()?)?;
     Some(id.to_owned())
 }
 
@@ -344,7 +347,7 @@ fn project_contents(
         )
         .map_err(unavailable)?;
     let mut head = Head::default();
-    let mut offset = line.len() as i64;
+    let mut offset = reader.position() as i64;
     let mut done = false;
     loop {
         line.clear();
@@ -466,13 +469,14 @@ fn drop_absent(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unavailable)?;
-        match fs::symlink_metadata(dir.join(format!("{id}.jsonl"))) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                tx.execute("DELETE FROM sessions WHERE session_id=?1", [&id])
-                    .map_err(unavailable)?;
-            }
+        let missing = match fs::symlink_metadata(super::session_file_path(dir, &id)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
             Err(_) => return Err(anyhow::anyhow!("Session directory unavailable.")),
-            Ok(_) => {}
+            Ok(_) => false,
+        };
+        if missing {
+            tx.execute("DELETE FROM sessions WHERE session_id=?1", [&id])
+                .map_err(unavailable)?;
         }
         tx.commit().map_err(unavailable)?;
     }
@@ -491,6 +495,7 @@ mod tests {
         _root: tempfile::TempDir,
         store: Store,
         dir: std::path::PathBuf,
+        texts: std::cell::RefCell<HashMap<u8, String>>,
     }
 
     impl Fixture {
@@ -503,6 +508,7 @@ mod tests {
                 _root: root,
                 store,
                 dir,
+                texts: std::cell::RefCell::new(HashMap::new()),
             }
         }
 
@@ -513,17 +519,21 @@ mod tests {
         }
 
         fn path(&self, n: u8) -> std::path::PathBuf {
-            self.dir.join(format!("{}.jsonl", session(n)))
+            self.dir.join(format!("{}.zstd", session(n)))
         }
 
         fn write_session(&self, n: u8, body: &str) {
+            self.texts.borrow_mut().insert(n, body.to_owned());
             super::super::tests::write_log(&self.path(n), body);
         }
 
         fn append(&self, n: u8, tail: &str) {
-            let mut text = super::super::tests::read_log(&self.path(n));
+            let mut texts = self.texts.borrow_mut();
+            let text = texts
+                .entry(n)
+                .or_insert_with(|| super::super::tests::read_log(&self.path(n)));
             text.push_str(tail);
-            super::super::tests::write_log(&self.path(n), &text);
+            super::super::tests::write_log(&self.path(n), text);
         }
 
         fn count(&self, sql: &str) -> i64 {
@@ -608,11 +618,12 @@ mod tests {
                 fixture.prompts(&id),
                 vec![
                     (
-                        super::super::tests::encode_log(&head).len() as i64,
+                        super::super::tests::encode_zstd_log(&head).len() as i64,
                         "first intro without keywords".into()
                     ),
                     (
-                        super::super::tests::encode_log(&format!("{head}{first}")).len() as i64,
+                        super::super::tests::encode_zstd_log(&format!("{head}{first}")).len()
+                            as i64,
                         "fix model switch failure needle_42".into()
                     ),
                 ]
@@ -839,7 +850,7 @@ mod tests {
             );
             // A symlink is not a regular session file.
             let link = session(9);
-            std::os::unix::fs::symlink(fixture.path(5), fixture.dir.join(format!("{link}.jsonl")))
+            std::os::unix::fs::symlink(fixture.path(5), fixture.dir.join(format!("{link}.zstd")))
                 .unwrap();
 
             let diagnostics = fixture.sync();
@@ -943,5 +954,78 @@ mod tests {
             assert!(fixture.search("needle_replaced").is_empty());
             assert_eq!(fixture.search("needle_target"), vec![target]);
         }
+    }
+
+    #[test]
+    fn sync_indexes_zstd_sessions_with_partial_frame_and_ignores_legacy_jsonl() {
+        use pp_core::{jsonl_frame::FrameEncoder, session_jsonl::Storage};
+
+        let mut fixture = Fixture::new();
+        let zstd_id = session(20);
+        let ignored_id = session(21);
+
+        let header = format!(
+            "{}\n",
+            serde_json::json!({"type":"session","id":&zstd_id,"timestamp":"2026-10-17T01:02:03Z","cwd":"/project"})
+        );
+        let mut storage = Storage::default();
+        let mut encode_record = |raw: &str| {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let mut bytes = storage.encode(&value).unwrap();
+            bytes.push(b'\n');
+            bytes
+        };
+        let first = encode_record(&user("first zstd needle_zstd_one"));
+        let second = encode_record(&user("second zstd needle_zstd_two"));
+
+        let mut encoder = FrameEncoder::new();
+        let mut full = Vec::new();
+        full.extend_from_slice(encoder.encode(header.as_bytes()).unwrap());
+        full.extend_from_slice(encoder.encode(&first).unwrap());
+        let second_frame = encoder.encode(&second).unwrap().to_vec();
+        let split_at = second_frame.len() / 2;
+
+        let zstd_path = fixture.dir.join(format!("{zstd_id}.zstd"));
+        let mut partial = full.clone();
+        partial.extend_from_slice(&second_frame[..split_at]);
+        fs::write(&zstd_path, &partial).unwrap();
+
+        let diagnostics = fixture.sync();
+        assert!(
+            diagnostics.is_empty(),
+            "partial diagnostics: {diagnostics:?}"
+        );
+        assert_eq!(fixture.search("needle_zstd_one"), vec![zstd_id.clone()]);
+        assert!(fixture.search("needle_zstd_two").is_empty());
+
+        let mut complete = full;
+        complete.extend_from_slice(&second_frame);
+        fs::write(&zstd_path, &complete).unwrap();
+        let diagnostics = fixture.sync();
+        assert!(
+            diagnostics.is_empty(),
+            "complete diagnostics: {diagnostics:?}"
+        );
+        assert_eq!(fixture.search("needle_zstd_two"), vec![zstd_id]);
+
+        // Unrecognized plain `.jsonl` files are ignored and never indexed.
+        let legacy_path = fixture.dir.join(format!("{ignored_id}.jsonl"));
+        fs::write(
+            &legacy_path,
+            format!(
+                "{}{}{}",
+                header_text(&ignored_id, "/project"),
+                user("legacy_only_needle"),
+                stopped()
+            ),
+        )
+        .unwrap();
+
+        let diagnostics = fixture.sync();
+        assert!(
+            diagnostics.is_empty(),
+            "ignored diagnostics: {diagnostics:?}"
+        );
+        assert!(fixture.search("legacy_only_needle").is_empty());
     }
 }

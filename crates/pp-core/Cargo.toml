@@ -20,6 +20,7 @@ rustix = { workspace = true }
 pulldown-cmark = { workspace = true }
 regex = { workspace = true }
 getrandom = { workspace = true }
+ruzstd = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

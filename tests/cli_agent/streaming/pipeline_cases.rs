@@ -10,7 +10,7 @@ fn session_journal(home: &Path) -> std::path::PathBuf {
         .unwrap_or_else(|error| panic!("missing sessions directory {sessions:?}: {error}"))
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "zstd"))
         .collect::<Vec<_>>();
     files.sort();
     assert_eq!(files.len(), 1, "expected one session journal: {files:?}");

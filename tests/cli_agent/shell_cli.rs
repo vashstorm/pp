@@ -94,7 +94,7 @@ fn session_files(home: &std::path::Path) -> Vec<std::path::PathBuf> {
             entries
                 .filter_map(|entry| entry.ok())
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+                .filter(|path| path.extension().is_some_and(|ext| ext == "zstd"))
                 .collect()
         })
         .unwrap_or_default()
@@ -119,7 +119,16 @@ fn wait_for_session_record(home: &std::path::Path, expected: &str) -> String {
             "the shell and the model task each created a session: {files:?}"
         );
         if files.len() == 1
-            && let Ok(text) = std::fs::read_to_string(&files[0])
+            && let Ok(text) = (|| -> anyhow::Result<String> {
+                let file = std::fs::File::open(&files[0])?;
+                let mut reader = pp_core::session_jsonl::Reader::new(std::io::BufReader::new(file));
+                let mut line = Vec::new();
+                let mut all = Vec::new();
+                while reader.read_record(&mut line)? != 0 {
+                    all.extend_from_slice(&line);
+                }
+                Ok(String::from_utf8(all)?)
+            })()
             && text.contains(expected)
         {
             return text;
@@ -246,7 +255,7 @@ fn bang_shell_cli_is_local_and_streams() {
     }
     let files = session_files(dir.path());
     assert_eq!(files.len(), 1, "{protocol:?}: {files:?}");
-    let saved = std::fs::read_to_string(&files[0]).unwrap();
+    let saved = session_text(&files[0]);
     assert!(saved.contains("ordinary task"), "{protocol:?}: {saved}");
     assert!(saved.contains("ordinary-complete"), "{protocol:?}: {saved}");
     assert_no_shell_leak(&saved, "session records");

@@ -278,7 +278,7 @@ fn session_ids(home: &Path) -> Vec<String> {
     let mut ids: Vec<String> = iter
         .filter_map(|entry| {
             let name = entry.unwrap().file_name().into_string().ok()?;
-            let id = name.strip_suffix(".jsonl")?;
+            let id = name.strip_suffix(".zstd")?;
             valid_session_id(id).then(|| id.to_owned())
         })
         .collect();
@@ -496,7 +496,7 @@ fn make_saved_session(
     );
     assert_eq!(output.stdout, format!("{answer}\n").as_bytes());
     let id = only_session_id(home);
-    let path = sessions_dir(home).join(format!("{id}.jsonl"));
+    let path = sessions_dir(home).join(format!("{id}.zstd"));
     (id, path)
 }
 

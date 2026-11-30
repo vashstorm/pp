@@ -42,9 +42,8 @@ impl Agent {
     pub(super) fn restore_session_cost(&mut self) {
         self.set_task_accounting(None);
         if let Some(view) = &self.task_status.view
-            && let Some(id) = self.journal.id()
+            && let Some(file) = self.journal.active_session_path()
         {
-            let file = self.journal.directory().join(format!("{id}.jsonl"));
             let history = pp_stats::session_cost(&file).unwrap_or_else(|_| {
                 tracing::warn!(event = "session_cost_history_unavailable");
                 Default::default()
@@ -92,10 +91,7 @@ impl Agent {
             model_reference: model.clone(),
             cwd: self.tools.cwd().to_owned(),
             purpose: "task_title",
-            session_file: self
-                .journal
-                .id()
-                .map(|id| self.journal.directory().join(format!("{id}.jsonl"))),
+            session_file: self.journal.active_session_path(),
             unlinked_requests: self.journal.unlinked_stats(),
             // The title does not capture native context and must not consume the main
             // request's first-capture flag.

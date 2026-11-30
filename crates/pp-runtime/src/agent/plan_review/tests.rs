@@ -432,8 +432,10 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
         let journal = dir
             .path()
             .join("sessions")
-            .join(format!("{}.jsonl", agent.session_id().unwrap()));
-        let lines_before = std::fs::read_to_string(&journal).unwrap().lines().count();
+            .join(format!("{}.zstd", agent.session_id().unwrap()));
+        let lines_before = crate::agent::persistence::tests::read_log(&journal)
+            .lines()
+            .count();
 
         let serving = protocol.to_owned();
         let worker = Arc::clone(&server);
@@ -584,7 +586,9 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
         let expected = agent.workflow.clone();
         assert_eq!(journal_workflow(dir.path(), &id), expected);
         // Exactly one journal record was added: the workflow commit.
-        let lines_after = std::fs::read_to_string(&journal).unwrap().lines().count();
+        let lines_after = crate::agent::persistence::tests::read_log(&journal)
+            .lines()
+            .count();
         assert_eq!(lines_after, lines_before + 1);
     }
 }

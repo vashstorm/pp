@@ -120,13 +120,9 @@ impl SessionJournal {
                 self.custom(CustomRef::NativeAppend(append), true)?;
                 self.committed = end;
                 if let Some(key) = self.pending_stats.take()
-                    && let Some(id) = self.id()
+                    && let Some(path) = self.active_session_path()
                 {
-                    pp_stats::link(
-                        self.stats_handle(),
-                        &key,
-                        &self.dir.join(format!("{id}.jsonl")),
-                    );
+                    pp_stats::link(self.stats_handle(), &key, &path);
                 }
                 Ok(())
             })();

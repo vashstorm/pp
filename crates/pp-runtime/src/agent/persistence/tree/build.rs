@@ -401,7 +401,7 @@ mod tests {
             let answer_a = tree.nodes[1].id.clone();
             let user_b = tree.nodes[2].id.clone();
             let answer_b = tree.nodes[3].id.clone();
-            let path = dir.path().join(format!("{}.jsonl", journal.id().unwrap()));
+            let path = dir.path().join(format!("{}.zstd", journal.id().unwrap()));
             let before = std::fs::read(&path).unwrap();
 
             // Rewinding to before B's user message is a durable append-only
@@ -428,7 +428,10 @@ mod tests {
                 .unwrap();
             let after = std::fs::read(&path).unwrap();
             assert!(after.starts_with(&before));
-            assert!(bytes_contain(&after, b"question-b"));
+            assert!(
+                super::super::tests::read_log(&path).contains("question-b")
+                    && bytes_contain(&after, pp_core::jsonl_frame::ZSTD_MAGIC.as_slice())
+            );
             let state = last_tree_state(&after);
             assert_eq!(state["tree"]["leaf"], serde_json::Value::String(answer_a));
             let native = native_messages(&state);
@@ -616,7 +619,7 @@ mod tests {
             // The new reader resolves the whole log to the final committed
             // path A→B and rejects C instead of failing midway with unknown
             // targets. Reading must not modify the file.
-            let path = dir.path().join(format!("{}.jsonl", journal.id().unwrap()));
+            let path = dir.path().join(format!("{}.zstd", journal.id().unwrap()));
             let before_bytes = std::fs::read(&path).unwrap();
             let before_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
             let tree = journal.tree().unwrap();

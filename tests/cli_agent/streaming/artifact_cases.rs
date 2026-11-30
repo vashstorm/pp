@@ -106,10 +106,10 @@ fn artifact_failed_command_roundtrip_in_both_protocols() {
     let session = std::fs::read_dir(config_path(dir.path(), "sessions"))
         .unwrap()
         .flatten()
-        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "zstd"))
         .unwrap()
         .path();
-    let journal = std::fs::read_to_string(&session).unwrap();
+    let journal = session_text(&session);
     assert!(!journal.contains("tool_output_snapshot"));
     assert!(
         journal.len() < text.len(),

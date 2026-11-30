@@ -2,7 +2,7 @@
 //! byte-paged event reads.
 //!
 //! The observation layer does not change task ownership: it only reuses the registry and
-//! `<agent>.events.jsonl`, establishing no second token log, database or model tool. The 64 KiB
+//! `<agent>.events.zstd`, establishing no second token log, database or model tool. The 64 KiB
 //! model-side limit of `history://` keeps its original role; the Hub uses
 //! [`Binding::read_events`] to page through the full history.
 
@@ -15,28 +15,32 @@ pub use overview::OverviewPage;
 use super::{Binding, Inner, Record, lock, now};
 use anyhow::{Context, Result, ensure};
 use pp_core::events::AgentEvent;
+use pp_core::jsonl_frame::{FrameEncoder, LineReader, find_next_magic, has_complete_record};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{BufReader, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
 /// Maximum number of complete records returned per page.
 const PAGE_ENTRIES: usize = 128;
-/// Soft read budget per page; an oversized record keeps reading to end of line, never truncated.
+/// Soft read budget per page; an oversized record keeps reading to end of frame/line, never truncated.
 const PAGE_BYTES: u64 = 256 * 1024;
 /// Defensive cap for an abnormally large single record; a memory guard only, not a truncation point.
-const MAX_RECORD_BYTES: usize = 32 * 1024 * 1024;
-/// Window size read when checking whether a complete line follows "offset".
-const LINE_SCAN_CHUNK: usize = 64 * 1024;
+pub(super) const MAX_RECORD_BYTES: usize = pp_core::jsonl_frame::MAX_FRAME_BYTES;
 /// Text cap for a single pending coalesce buffer: flush at once when reached to avoid unbounded growth.
 const COALESCE_BYTES: usize = 8 * 1024;
 /// Buffer time limit: observation polling flushes expired buffers before reading, so the streaming tail does not wait for the next model event.
 const COALESCE_DELAY: Duration = Duration::from_millis(250);
+
+pub(crate) fn events_log_path(dir: &Path, agent_id: &str) -> PathBuf {
+    dir.join(format!("{agent_id}.events.zstd"))
+}
 
 /// A single agent in the snapshot; record uses flatten to keep the existing flat JSON shape.
 #[derive(Clone, Serialize)]
@@ -162,10 +166,12 @@ struct PendingDelta {
     started: Instant,
 }
 
-/// Per-agent append state: a whole-line write lock plus an optional pending coalesce buffer.
+/// Per-agent append state: a whole-line write lock, encoder state, and an optional pending coalesce buffer.
 #[derive(Default)]
 pub(super) struct AppendState {
     pending: Option<PendingDelta>,
+    encoder: FrameEncoder,
+    raw: Vec<u8>,
 }
 
 /// Recognizes a coalescible delta and returns its kind with a borrowed text; other events return `None`.
@@ -219,10 +225,12 @@ impl Inner {
         self.append_gate(agent_id)
     }
 
-    /// Writes one observation envelope to `<agent>.events.jsonl`; the caller must already hold that agent's gate.
+    /// Writes one observation envelope to `<agent>.events.zstd`; the caller must already hold
+    /// that agent's gate.
     fn append_record(
         &self,
         agent_id: &str,
+        state: &mut AppendState,
         meta: RecordMeta<'_>,
         event: Option<&AgentEvent>,
         hub: Option<&HubEvent>,
@@ -233,14 +241,10 @@ impl Inner {
             sequence,
             timestamp_ms,
         } = meta;
-        let path = self.directory().join(format!("{agent_id}.events.jsonl"));
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
+        let path = events_log_path(&self.directory(), agent_id);
+        state.raw.clear();
         serde_json::to_writer(
-            &mut file,
+            &mut state.raw,
             &Envelope {
                 run_id,
                 generation,
@@ -250,15 +254,28 @@ impl Inner {
                 hub,
             },
         )?;
-        file.write_all(b"\n")?;
+        state.raw.push(b'\n');
+        let frame = state.encoder.encode(&state.raw)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        file.write_all(frame)?;
         Ok(())
     }
 
     /// Persists one buffered delta; the caller has already taken the buffer, so a failure discards it instead of accumulating.
-    fn write_pending(&self, agent_id: &str, pending: PendingDelta) -> Result<()> {
+    fn write_pending(
+        &self,
+        agent_id: &str,
+        state: &mut AppendState,
+        pending: PendingDelta,
+    ) -> Result<()> {
         let event = pending.kind.event(pending.text);
         self.append_record(
             agent_id,
+            state,
             RecordMeta {
                 run_id: pending.run_id.as_deref(),
                 generation: pending.generation,
@@ -273,7 +290,7 @@ impl Inner {
     /// Flushes and clears the agent's pending coalesce buffer; a no-op when nothing is buffered.
     fn flush_pending(&self, agent_id: &str, state: &mut AppendState) -> Result<()> {
         match state.pending.take() {
-            Some(pending) => self.write_pending(agent_id, pending),
+            Some(pending) => self.write_pending(agent_id, state, pending),
             None => Ok(()),
         }
     }
@@ -454,6 +471,7 @@ impl Inner {
                     let flushed = self.flush_pending(agent_id, &mut state);
                     let written = self.append_record(
                         agent_id,
+                        &mut state,
                         RecordMeta {
                             run_id,
                             generation,
@@ -479,7 +497,7 @@ impl Inner {
                             return None;
                         }
                         let pending = state.pending.take().expect("merged pending");
-                        return Some(self.write_pending(agent_id, pending));
+                        return Some(self.write_pending(agent_id, &mut state, pending));
                     }
                 }
                 // Past the time limit, or a run/generation/variant/refusal boundary: flush the old buffer before starting a new one.
@@ -500,6 +518,7 @@ impl Inner {
             let flushed = self.flush_pending(agent_id, &mut state);
             let written = self.append_record(
                 agent_id,
+                &mut state,
                 RecordMeta {
                     run_id,
                     generation,
@@ -606,7 +625,7 @@ impl Binding {
         let root_id = directory
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
-        let path = directory.join(format!("{agent_id}.events.jsonl"));
+        let path = events_log_path(&directory, agent_id);
         let mut file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -621,6 +640,20 @@ impl Binding {
             .with_context(|| format!("inspecting {}", path.display()))?;
         use std::os::unix::fs::MetadataExt;
         let (device, inode, length) = (metadata.dev(), metadata.ino(), metadata.len());
+        if length == 0 {
+            return Ok(EventPage {
+                entries: Vec::new(),
+                cursor: Some(EventCursor {
+                    device,
+                    inode,
+                    offset: 0,
+                }),
+                reset: cursor
+                    .is_some_and(|c| c.device != device || c.inode != inode || length < c.offset),
+                has_more: false,
+                warnings: Vec::new(),
+            });
+        }
         let mut reset = false;
         let mut start = 0;
         if let Some(cursor) = cursor {
@@ -634,79 +667,70 @@ impl Binding {
             start = 0;
             reset = true;
         }
-        let mut buffer = Vec::new();
-        if start < length {
-            file.seek(SeekFrom::Start(start))?;
-            let budget = (length - start).min(PAGE_BYTES);
-            (&mut file).take(budget).read_to_end(&mut buffer)?;
-            // A single record may exceed the soft budget; keep reading to end of line and never truncate the record.
-            loop {
-                let end = start.saturating_add(buffer.len() as u64);
-                if buffer.contains(&b'\n') || buffer.len() >= MAX_RECORD_BYTES || end >= length {
-                    break;
-                }
-                let mut chunk = vec![0u8; 64 * 1024];
-                let read = file.read(&mut chunk)?;
-                if read == 0 {
-                    break;
-                }
-                buffer.extend_from_slice(&chunk[..read]);
-            }
-        }
         let mut entries = Vec::new();
         let mut warnings = Vec::new();
-        let mut consumed = 0usize;
+        let mut consumed = 0u64;
         let mut capped = false;
-        for line in buffer.split_inclusive(|byte| *byte == b'\n') {
-            if !line.ends_with(b"\n") {
-                break;
-            }
-            if entries.len() >= PAGE_ENTRIES {
-                capped = true;
-                break;
-            }
-            let position = start + consumed as u64;
-            consumed += line.len();
-            match serde_json::from_slice::<ObservedRecord>(&line[..line.len() - 1]) {
-                Ok(mut record) if record.event.is_some() || record.hub.is_some() => {
-                    // Fill default identity of slimmed new lines from the requested agent and directory name; explicit values in legacy lines stay as is.
-                    if record.agent_id.is_empty() {
-                        record.agent_id = agent_id.to_owned();
-                    }
-                    if record.root_id.is_none() {
-                        record.root_id = root_id.clone();
-                    }
-                    entries.push(ObservedEntry {
-                        start_offset: position,
-                        record,
-                    });
-                }
-                Ok(_) => warnings.push(format!("record without payload at byte {position}")),
-                Err(_) => warnings.push(format!("unreadable record at byte {position}")),
-            }
-        }
-        let mut offset = start + consumed as u64;
-        // A single line above MAX_RECORD_BYTES that contains a newline is skipped so the cursor never gets stuck permanently.
-        if consumed == 0 && buffer.len() >= MAX_RECORD_BYTES && !buffer.contains(&b'\n') {
-            let mut scanned = start + buffer.len() as u64;
-            let mut chunk = vec![0u8; 64 * 1024];
+        if start < length {
+            file.seek(SeekFrom::Start(start))?;
+            let mut reader = LineReader::new(BufReader::with_capacity(64 * 1024, &file));
+            let mut line_buf = Vec::with_capacity(4096);
             loop {
-                let read = file.read(&mut chunk)?;
-                if read == 0 {
+                if entries.len() >= PAGE_ENTRIES || (consumed >= PAGE_BYTES && !entries.is_empty())
+                {
+                    capped = true;
                     break;
                 }
-                if let Some(pos) = chunk[..read].iter().position(|byte| *byte == b'\n') {
-                    offset = scanned + pos as u64 + 1;
-                    warnings.push(format!("oversized record skipped at byte {start}"));
+                let position = start + consumed;
+                line_buf.clear();
+                let read = match reader.read_line(&mut line_buf) {
+                    Ok(read) => read,
+                    Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                        warnings.push(format!("unreadable record at byte {position}"));
+                        match find_next_magic(&file, position + 1, length, MAX_RECORD_BYTES)? {
+                            Some(next) => {
+                                consumed = next - start;
+                                file.seek(SeekFrom::Start(next))?;
+                                reader =
+                                    LineReader::new(BufReader::with_capacity(64 * 1024, &file));
+                                continue;
+                            }
+                            None => {
+                                consumed = length - start;
+                                break;
+                            }
+                        }
+                    }
+                    Err(err) => return Err(err.into()),
+                };
+                if read == 0 || !line_buf.ends_with(b"\n") {
                     break;
                 }
-                scanned += read as u64;
+                consumed += read as u64;
+                match serde_json::from_slice::<ObservedRecord>(&line_buf[..line_buf.len() - 1]) {
+                    Ok(mut record) if record.event.is_some() || record.hub.is_some() => {
+                        // Fill default identity of slimmed new lines from the requested agent and directory name; explicit values in legacy lines stay as is.
+                        if record.agent_id.is_empty() {
+                            record.agent_id = agent_id.to_owned();
+                        }
+                        if record.root_id.is_none() {
+                            record.root_id = root_id.clone();
+                        }
+                        entries.push(ObservedEntry {
+                            start_offset: position,
+                            record,
+                        });
+                    }
+                    Ok(_) => warnings.push(format!("record without payload at byte {position}")),
+                    Err(_) => warnings.push(format!("unreadable record at byte {position}")),
+                }
             }
         }
-        // Leave a trailing partial line for next time without advancing offset and without letting has_more cause a busy loop.
-        let mut has_more = capped;
+        let offset = start + consumed;
+        // Leave a trailing partial line/frame for next time without advancing offset and without letting has_more cause a busy loop.
+        let mut has_more = capped && offset < length;
         if !has_more && offset < length {
-            has_more = has_complete_line(&file, offset, length)?;
+            has_more = has_complete_record(&file, offset, length, MAX_RECORD_BYTES)?;
         }
         Ok(EventPage {
             entries,
@@ -728,38 +752,13 @@ impl Binding {
             let gate = self.inner.append_gate(&agent_id);
             let mut state = lock(&gate);
             let result = match state.pending.take() {
-                Some(pending) => self.inner.write_pending(&agent_id, pending),
+                Some(pending) => self.inner.write_pending(&agent_id, &mut state, pending),
                 None => continue,
             };
             drop(state);
             self.inner.record_append_outcome(&agent_id, result);
         }
     }
-}
-
-use std::os::unix::fs::FileExt;
-
-/// Whether a complete line remains after `offset`.
-///
-/// A coalesced record can far exceed 4 KiB, so a fixed-window probe mistakes "more records" for end of file;
-/// this scans window by window to the next newline, bounded by `MAX_RECORD_BYTES` in total,
-/// so a trailing partial line is still never treated as a complete record and never causes a busy loop.
-fn has_complete_line(file: &File, offset: u64, length: u64) -> Result<bool> {
-    let end = length.min(offset.saturating_add(MAX_RECORD_BYTES as u64));
-    let mut scanned = offset;
-    let mut chunk = vec![0u8; LINE_SCAN_CHUNK];
-    while scanned < end {
-        let want = (end - scanned).min(chunk.len() as u64) as usize;
-        let read = file.read_at(&mut chunk[..want], scanned)?;
-        if read == 0 {
-            return Ok(false);
-        }
-        if chunk[..read].contains(&b'\n') {
-            return Ok(true);
-        }
-        scanned += read as u64;
-    }
-    Ok(false)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

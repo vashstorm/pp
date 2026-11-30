@@ -85,8 +85,8 @@ impl SessionScope {
     }
 }
 
-/// Two `UNION ALL` branches for the root session and the subagent directory; parameters are fixed as
-/// `?1`=root, `?2`=prefix, `?3`=upper.
+/// Two `UNION ALL` branches for the root session and its subagent directory; parameters are fixed
+/// as `?1`=root, `?2`=prefix, `?3`=upper.
 pub(crate) fn session_requests_sql(columns: &str) -> String {
     format!(
         "SELECT {columns} FROM requests WHERE session_file=?1 \
@@ -112,9 +112,9 @@ mod tests {
         )
         .unwrap();
         let rates = Rates::load(&store.models_path);
-        let root = dir.path().join("root.jsonl");
-        let child = dir.path().join("root.subagents/sessions/child.jsonl");
-        let other = dir.path().join("root.subagents/sessions-other/child.jsonl");
+        let root = dir.path().join("root.zstd");
+        let child = dir.path().join("root.subagents/sessions/child.zstd");
+        let other = dir.path().join("root.subagents/sessions-other/child.zstd");
         for (key, file) in [("root", &root), ("child", &child), ("other", &other)] {
             let mut record = fixture(key, 1000);
             record.session_file = Some(file.to_string_lossy().into_owned());
@@ -149,7 +149,7 @@ mod tests {
 
         assert_eq!(
             store
-                .session_cost(&dir.path().join("missing.jsonl"))
+                .session_cost(&dir.path().join("missing.zstd"))
                 .unwrap(),
             Default::default()
         );
@@ -159,8 +159,8 @@ mod tests {
     fn session_usage_restores_latest_ok_task_request_and_output_sum_without_creating_db() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("stats.db");
-        let root = dir.path().join("root.jsonl");
-        let child = dir.path().join("root.subagents/sessions/child.jsonl");
+        let root = dir.path().join("root.zstd");
+        let child = dir.path().join("root.subagents/sessions/child.zstd");
 
         assert_eq!(session_usage(&db, &root).unwrap(), Default::default());
         assert!(!db.exists());

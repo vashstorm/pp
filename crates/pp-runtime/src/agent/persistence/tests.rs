@@ -53,7 +53,7 @@ fn journal_write_creation_corruption_and_lock_boundaries() {
             let path = dir
                 .path()
                 .join("sessions")
-                .join(format!("{}.jsonl", journal.id().unwrap()));
+                .join(format!("{}.zstd", journal.id().unwrap()));
             let execute = |name: &str, args: &str| {
                 tools.execute(
                     name,
@@ -168,13 +168,8 @@ fn journal_write_creation_corruption_and_lock_boundaries() {
                 .contains("already in use")
         );
         drop(journal);
-        let path = dir.path().join(format!("{id}.jsonl"));
-        let next_line = fs::read(&path)
-            .unwrap()
-            .iter()
-            .filter(|byte| **byte == b'\n')
-            .count()
-            + 1;
+        let path = dir.path().join(format!("{id}.zstd"));
+        let next_line = read_log(&path).lines().count() + 1;
         OpenOptions::new()
             .append(true)
             .open(&path)
@@ -225,7 +220,7 @@ fn session_id_validation_and_collision_preserves_existing_file() {
         .with_timezone(&Local)
         .format(ID_TIME_FORMAT)
         .to_string();
-    let path = dir.path().join(format!("{time}-{}.jsonl", "00".repeat(16)));
+    let path = dir.path().join(format!("{time}-{}.zstd", "00".repeat(16)));
     fs::write(&path, "original").unwrap();
     let _held = SessionLock::acquire(
         &dir.path().join(".locks"),
@@ -253,7 +248,7 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
     let locks = dir.path().join(".locks");
     let id = format!("2026-10-17T01-02-03-{}", "a".repeat(32));
     let link_id = format!("2026-10-17T01-02-03-{}", "b".repeat(32));
-    let path = dir.path().join(format!("{id}.jsonl"));
+    let path = dir.path().join(format!("{id}.zstd"));
     let header = serde_json::json!({"type":"session","version":3,"id":id,"timestamp":"2026-10-17T01:02:03Z","cwd":dir.path()});
     let user =
         serde_json::json!({"type":"message","message":{"role":"user","content":"delete me"}});
@@ -263,7 +258,7 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
     fs::write(artifacts.join("0.bash.log"), "saved output").unwrap();
     let subagents = path.with_extension("subagents");
     fs::create_dir_all(subagents.join("sessions")).unwrap();
-    fs::write(subagents.join("sessions/child.jsonl"), "child").unwrap();
+    fs::write(subagents.join("sessions/child.zstd"), "child").unwrap();
     fs::write(subagents.join("registry.json"), "{}").unwrap();
     fs::create_dir(subagents.join("a1.worktree")).unwrap();
     fs::write(subagents.join("a1.worktree/keep.txt"), "keep").unwrap();
@@ -292,7 +287,7 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
     pp_stats::hook(
         &stats,
         &pp_stats::HookRun {
-            session_file: &subagents.join("sessions/child.jsonl"),
+            session_file: &subagents.join("sessions/child.zstd"),
             cwd: dir.path(),
             event: pp_config::config::HookEvent::Stop,
             tool: None,
@@ -314,7 +309,7 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
     assert!(artifacts.exists());
     drop(guard);
 
-    let link = dir.path().join(format!("{link_id}.jsonl"));
+    let link = dir.path().join(format!("{link_id}.zstd"));
     symlink(&path, &link).unwrap();
     assert!(delete(dir.path(), &locks, &stats, &history_path, &link_id).is_err());
     assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
@@ -370,7 +365,7 @@ fn listing_preview_sorting_headers_and_isolation_boundaries() {
     {
         let dir = tempfile::tempdir().unwrap();
         let id = format!("2026-10-17T01-02-03-{}", "a".repeat(32));
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         let header = serde_json::json!({"type":"session", "version":3, "id":id,
                 "timestamp":"2026-10-17T01:02:03Z", "cwd":"/project"});
         let mut data = format!(
@@ -413,7 +408,7 @@ fn listing_preview_sorting_headers_and_isolation_boundaries() {
         let mut paths = Vec::new();
         for n in 0..5 {
             let id = format!("2026-10-17T01-02-03-{n:032x}");
-            let path = dir.path().join(format!("{id}.jsonl"));
+            let path = dir.path().join(format!("{id}.zstd"));
             let header = serde_json::json!({"type":"session", "version":3, "id":id, "timestamp":"2026-10-17T01:02:03Z", "cwd":format!("/project/{n}")});
             let user = if n == 0 {
                 "中文".repeat(50)
@@ -449,14 +444,14 @@ fn listing_preview_sorting_headers_and_isolation_boundaries() {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
             paths.push(path);
         }
-        fs::write(dir.path().join("invalid.jsonl"), "broken").unwrap();
+        fs::write(dir.path().join("invalid.zstd"), "broken").unwrap();
         let bad = dir
             .path()
-            .join(format!("2026-10-17T01-02-03-{}.jsonl", "f".repeat(32)));
+            .join(format!("2026-10-17T01-02-03-{}.zstd", "f".repeat(32)));
         fs::write(&bad, "bad header\n").unwrap();
         let link = dir
             .path()
-            .join(format!("2026-10-17T01-02-03-{}.jsonl", "e".repeat(32)));
+            .join(format!("2026-10-17T01-02-03-{}.zstd", "e".repeat(32)));
         symlink(&paths[0], link).unwrap();
         let before: Vec<_> = paths
             .iter()
@@ -516,7 +511,7 @@ fn listing_preview_sorting_headers_and_isolation_boundaries() {
     {
         let dir = tempfile::tempdir().unwrap();
         let id = format!("2026-10-17T01-02-03-{}", "0".repeat(32));
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         let header = serde_json::json!({"type":"session", "version":3, "id":id, "timestamp":"2026-10-17T01:02:03Z", "cwd":"/project"});
         let user =
             serde_json::json!({"type":"message", "message":{"role":"user", "content":"first"}});
@@ -587,14 +582,17 @@ fn replay_repair_incomplete_commit_and_transient_snapshots() {
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         drop(journal);
         let complete = fs::read(&path).unwrap();
+        let mut partial_frame = pp_core::jsonl_frame::FrameEncoder::new();
+        let partial_bytes = partial_frame.encode(b"{unfinished\n").unwrap();
+        let cut = partial_bytes.len() / 2;
         OpenOptions::new()
             .append(true)
             .open(&path)
             .unwrap()
-            .write_all(b"{unfinished")
+            .write_all(&partial_bytes[..cut])
             .unwrap();
         let mut restored =
             load_test(dir.path(), &dir.path().join(".locks"), Some(&id), true).unwrap();
@@ -603,7 +601,7 @@ fn replay_repair_incomplete_commit_and_transient_snapshots() {
             serde_json::to_value(&session).unwrap()
         );
         assert!(matches!(restored.replay.as_slice(), [ReplayRecord::User(text)] if text == "user"));
-        assert_eq!(fs::read(&path).unwrap().len(), complete.len() + 11);
+        assert_eq!(fs::read(&path).unwrap().len(), complete.len() + cut);
         restored.journal.think(ThinkLevel::High).unwrap();
         drop(restored);
         let restored = load_test(dir.path(), &dir.path().join(".locks"), Some(&id), false).unwrap();
@@ -668,13 +666,17 @@ fn replay_repair_incomplete_commit_and_transient_snapshots() {
             .unwrap();
         let previous_tail = journal.active.as_ref().unwrap().tail.clone();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         drop(journal);
+        let mut partial_frame = pp_core::jsonl_frame::FrameEncoder::new();
+        let partial_bytes = partial_frame
+            .encode(b"{\"type\":\"custom\",\"customType\":\"pp.native_append\"}\n")
+            .unwrap();
         OpenOptions::new()
             .append(true)
             .open(&path)
             .unwrap()
-            .write_all(b"{\"type\":\"custom\",\"customType\":\"pp.native_append\"")
+            .write_all(&partial_bytes[..partial_bytes.len() / 2])
             .unwrap();
         let mut restored =
             load_test(dir.path(), &dir.path().join(".locks"), Some(&id), true).unwrap();
@@ -730,7 +732,7 @@ fn replay_repair_incomplete_commit_and_transient_snapshots() {
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join("sessions").join(format!("{id}.jsonl"));
+        let path = dir.path().join("sessions").join(format!("{id}.zstd"));
         let before = fs::read(&path).unwrap();
         journal.event(&AgentEvent::ToolOutputSnapshot {
             id: "call".into(),
@@ -811,7 +813,7 @@ fn context_failed_history_replacement_restores_native_memory_and_disk() {
             )
             .unwrap();
         let id = agent.session_id().unwrap().to_owned();
-        let path = agent.journal.dir.join(format!("{id}.jsonl"));
+        let path = agent.journal.dir.join(format!("{id}.zstd"));
         let before = fs::read(&path).unwrap();
         let native = serde_json::to_value(&agent.session).unwrap();
         agent.journal.active.as_mut().unwrap().file = File::open(&path).unwrap();
@@ -950,7 +952,7 @@ fn write_failure_preserves_settings_and_blocks_requests_until_reset() {
         let path = agent
             .journal
             .dir
-            .join(format!("{}.jsonl", agent.session_id().unwrap()));
+            .join(format!("{}.zstd", agent.session_id().unwrap()));
         let before = fs::read(&path).unwrap();
         let native = serde_json::to_value(&agent.session).unwrap();
         // A read-only descriptor deterministically rejects writes even as root.
@@ -1048,7 +1050,7 @@ fn instruction_loading_and_stats_context_journal_boundaries() {
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         // Force a real write failure through a read-only handle; a load that never reached
         // disk must not be reported as success.
         journal.active.as_mut().unwrap().file = File::open(&path).unwrap();
@@ -1199,7 +1201,7 @@ fn workflow_state_restore_validation_and_failed_sync_rollback() {
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         let before = fs::read(&path).unwrap();
         let nodes_before = journal.tree().unwrap().nodes.len();
 
@@ -1272,7 +1274,7 @@ fn workflow_state_restore_validation_and_failed_sync_rollback() {
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         drop(journal);
 
         let mut ready = plan_workflow();
@@ -1359,7 +1361,7 @@ fn workflow_state_restore_validation_and_failed_sync_rollback() {
                 None,
             )
             .unwrap();
-        let path = dir.path().join(format!("{}.jsonl", journal.id().unwrap()));
+        let path = dir.path().join(format!("{}.zstd", journal.id().unwrap()));
         let id = journal.id().unwrap().to_owned();
         let mut updated = plan_workflow();
         updated.plan.as_mut().unwrap().revision = 3;
@@ -1427,7 +1429,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
             .unwrap();
         let id = journal.id().unwrap().to_owned();
         assert_eq!(journal.take_notice().as_deref(), Some(id.as_str()));
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = dir.path().join(format!("{id}.zstd"));
         let text = read_log(&path);
         let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
         assert_eq!(first["type"], "session");
@@ -1461,7 +1463,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
             )
             .unwrap();
         let planned_id = planner.id().unwrap().to_owned();
-        let planned_path = dir.path().join(format!("{planned_id}.jsonl"));
+        let planned_path = dir.path().join(format!("{planned_id}.zstd"));
         let planned_before = fs::read(&planned_path).unwrap();
         let mut forked = planner.fork_empty();
         assert!(forked.id().is_none());
@@ -1499,7 +1501,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
                 None,
             )
             .unwrap();
-        let path = dir.path().join(format!("{}.jsonl", journal.id().unwrap()));
+        let path = dir.path().join(format!("{}.zstd", journal.id().unwrap()));
         let id = journal.id().unwrap().to_owned();
         if let Session::Response(request) = &mut session {
             super::super::turn::response_input(request).push(
@@ -1571,29 +1573,39 @@ pub(crate) fn read_log(path: &Path) -> String {
     String::from_utf8(result).unwrap()
 }
 
-pub(super) fn encode_log(text: &str) -> Vec<u8> {
+pub(super) fn encode_zstd_log(text: &str) -> Vec<u8> {
     let mut storage = Storage::default();
+    let mut encoder = FrameEncoder::new();
     let mut output = Vec::new();
     for (index, line) in text.split_inclusive('\n').enumerate() {
-        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) else {
-            output.extend_from_slice(line.as_bytes());
+        if !line.ends_with('\n') {
+            let mut framed = line.as_bytes().to_vec();
+            framed.push(b'\n');
+            let frame = encoder.encode(&framed).unwrap();
+            output.extend_from_slice(&frame[..frame.len() / 2]);
             continue;
-        };
-        if index == 0 {
-            if value["version"] == 3 {
-                value.as_object_mut().unwrap().remove("version");
+        }
+        let raw = match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(mut value) => {
+                let mut bytes = if index == 0 {
+                    if value["version"] == 3 {
+                        value.as_object_mut().unwrap().remove("version");
+                    }
+                    serde_json::to_vec(&value).unwrap()
+                } else {
+                    storage.encode(&value).unwrap()
+                };
+                bytes.push(b'\n');
+                bytes
             }
-            output.extend(serde_json::to_vec(&value).unwrap());
-        } else {
-            output.extend(storage.encode(&value).unwrap());
-        }
-        if line.ends_with('\n') {
-            output.push(b'\n');
-        }
+            Err(_) => line.as_bytes().to_vec(),
+        };
+        let frame = encoder.encode(&raw).unwrap();
+        output.extend_from_slice(frame);
     }
     output
 }
 
 pub(crate) fn write_log(path: &Path, text: &str) {
-    fs::write(path, encode_log(text)).unwrap();
+    fs::write(path, encode_zstd_log(text)).unwrap();
 }

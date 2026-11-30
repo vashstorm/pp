@@ -7,7 +7,7 @@ use pp_core::session_jsonl::Reader as SessionReader;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader, Write},
+    io::{BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -191,8 +191,10 @@ impl Agent {
                             .with_context(|| format!("reading {}", session_path.display()));
                     }
                 }
-                let events_path = subagent_dir.join(format!("{agent_id}.events.jsonl"));
-                append_events_jsonl(&events_path, &mut bytes)?;
+                let events_path = crate::subagent::events_log_path(&subagent_dir, agent_id);
+                if events_path.exists() {
+                    append_events_jsonl(&events_path, &mut bytes)?;
+                }
 
                 let sub_name = format!("pp-{id}-subagent-{agent_id}.jsonl");
                 let sub_path = write_dump_file(dir, &sub_name, &bytes)?;
@@ -265,8 +267,8 @@ fn append_events_jsonl(path: &Path, out: &mut Vec<u8>) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).with_context(|| format!("opening {}", path.display())),
     };
-    let mut reader = BufReader::new(file);
-    let mut line = String::new();
+    let mut reader = pp_core::jsonl_frame::LineReader::new(BufReader::new(file));
+    let mut line = Vec::new();
     loop {
         line.clear();
         let read = reader
@@ -275,10 +277,13 @@ fn append_events_jsonl(path: &Path, out: &mut Vec<u8>) -> Result<()> {
         if read == 0 {
             break;
         }
-        if !line.ends_with('\n') {
+        if !line.ends_with(b"\n") {
             break;
         }
-        let trimmed = line.trim();
+        let Ok(text) = std::str::from_utf8(&line) else {
+            continue;
+        };
+        let trimmed = text.trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -489,11 +494,11 @@ mod tests {
                 &json!({"version": 2, "model": agent.current_model.reference, "thinking": "none", "session": {"protocol": "response", "request": {"model": "m", "input": []}}}),
             )
             .unwrap();
-            fs::write(
-                sub_dir.join("a1.events.jsonl"),
-                "{\"agent_id\":\"a1\",\"generation\":1,\"sequence\":1,\"event\":{\"assistant_started\":null}}\n",
-            )
-            .unwrap();
+            let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+            let frame = encoder
+                .encode(b"{\"agent_id\":\"a1\",\"generation\":1,\"sequence\":1,\"event\":{\"assistant_started\":null}}\n")
+                .unwrap();
+            fs::write(sub_dir.join("a1.events.zstd"), frame).unwrap();
 
             let dump_dir = tempfile::tempdir().unwrap();
             let output = agent.dump_to(DumpMode::All, dump_dir.path()).unwrap();

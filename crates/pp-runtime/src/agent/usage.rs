@@ -245,11 +245,10 @@ impl Agent {
 
     /// Backfill the last normal request usage and cumulative session output from `stats.db` when restoring a session.
     pub(in crate::agent) fn restore_session_usage(&mut self) {
-        let Some(id) = self.journal.id() else {
+        let Some(file) = self.journal.active_session_path() else {
             self.clear_session_usage();
             return;
         };
-        let file = self.journal.directory().join(format!("{id}.jsonl"));
         match pp_stats::session_usage(self.journal.stats_database(), &file) {
             Ok(restored) => {
                 self.last_request = restored.last_request;

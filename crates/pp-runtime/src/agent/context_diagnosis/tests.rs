@@ -455,7 +455,7 @@ fn completion_thinking_tool_calls_and_resumed_session_usage_are_diagnosed() {
         )
         .unwrap();
     let session_id = agent.session_id().unwrap().to_owned();
-    let session_file = sessions.join(format!("{session_id}.jsonl"));
+    let session_file = sessions.join(format!("{session_id}.zstd"));
 
     // Simulate a loaded project rule event + streamed thinking + an assistant reply with tool_call + a plain-text assistant reply
     agent.journal.event(&AgentEvent::ProjectInstructionsLoaded {

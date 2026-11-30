@@ -252,7 +252,7 @@ mod tests {
         let foreign = dir.join("unrelated.lock");
         fs::write(&foreign, b"keep").unwrap();
         modified(&foreign, old);
-        let journal = dir.join(format!("{}.jsonl", id(5)));
+        let journal = dir.join(format!("{}.zstd", id(5)));
         fs::write(&journal, b"saved session").unwrap();
         modified(&journal, old);
         let link = dir.join(format!("{}.lock", id(6)));

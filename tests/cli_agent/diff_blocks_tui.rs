@@ -93,7 +93,7 @@ fn diff_blocks_exit_scrollback(pty: &mut Pty, last_answer: &str) -> (String, Vec
 
 // Copy a real journal and drop every FileChanged event line, simulating an old log without diff events.
 fn diff_blocks_clone_journal_without_file_changed(home: &Path, source: &str, id: &str) {
-    let journal = resume_history_journal_dir(home).join(format!("{source}.jsonl"));
+    let journal = resume_history_journal_dir(home).join(format!("{source}.zstd"));
     let text = session_text(&journal);
     let mut lines = text.lines();
     let mut header: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
@@ -125,7 +125,7 @@ fn diff_blocks_clone_journal_without_file_changed(home: &Path, source: &str, id:
         cloned.push('\n');
     }
     write_session_text(
-        &resume_history_journal_dir(home).join(format!("{id}.jsonl")),
+        &resume_history_journal_dir(home).join(format!("{id}.zstd")),
         &cloned,
     );
 }

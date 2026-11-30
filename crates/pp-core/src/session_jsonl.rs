@@ -1,5 +1,6 @@
 //! Shared value table for a single session. Each JSON value is defined once and records reference
 //! existing values.
+use crate::jsonl_frame::LineReader;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -148,26 +149,22 @@ impl Storage {
 /// Returns the physical byte count so the caller's file cursor is unaffected by the decoded line
 /// length.
 pub struct Reader<R> {
-    reader: R,
+    reader: LineReader<R>,
     storage: Storage,
     header: bool,
-    offset: u64,
 }
 
 impl<R: BufRead> Reader<R> {
     pub fn new(reader: R) -> Self {
         Self {
-            reader,
+            reader: LineReader::new(reader),
             storage: Storage::default(),
             header: false,
-            offset: 0,
         }
     }
 
     pub fn read_record(&mut self, line: &mut Vec<u8>) -> io::Result<usize> {
-        line.clear();
-        let count = self.reader.read_until(b'\n', line)?;
-        self.offset += count as u64;
+        let count = self.reader.read_line(line)?;
         if count == 0 || !line.ends_with(b"\n") {
             return Ok(count);
         }
@@ -198,7 +195,7 @@ impl<R: BufRead> Reader<R> {
         self.storage
     }
     pub fn position(&self) -> u64 {
-        self.offset
+        self.reader.position()
     }
 }
 
@@ -207,7 +204,6 @@ impl<R: BufRead + io::Seek> Reader<R> {
         self.reader.rewind()?;
         self.storage = Storage::default();
         self.header = false;
-        self.offset = 0;
         Ok(())
     }
 }
@@ -247,5 +243,52 @@ mod tests {
         ] {
             assert!(Storage::default().decode(line.as_bytes()).is_err());
         }
+    }
+
+    #[test]
+    fn reader_decodes_concatenated_zstd_frames_and_tracks_physical_offsets() {
+        use crate::jsonl_frame::FrameEncoder;
+        use std::io::{BufReader, Cursor};
+
+        let header =
+            json!({"type":"session","id":"s1","timestamp":"2026-11-12T01:02:03Z","cwd":"/tmp"});
+        let shared = "shared-value-body-".repeat(32);
+        let r1 = json!({"type":"message","id":"1","message":{"role":"user","content":shared}});
+        let r2 = json!({"type":"message","id":"2","message":{"role":"assistant","content":shared}});
+
+        let mut writer = Storage::default();
+        let mut encoder = FrameEncoder::new();
+        let mut wire = Vec::new();
+        let mut frame_lens = Vec::new();
+
+        let mut h_bytes = serde_json::to_vec(&header).unwrap();
+        h_bytes.push(b'\n');
+        let h_frame = encoder.encode(&h_bytes).unwrap();
+        frame_lens.push(h_frame.len());
+        wire.extend_from_slice(h_frame);
+
+        for rec in [&r1, &r2] {
+            let mut raw = writer.encode(rec).unwrap();
+            raw.push(b'\n');
+            let frame = encoder.encode(&raw).unwrap();
+            frame_lens.push(frame.len());
+            wire.extend_from_slice(frame);
+        }
+
+        let mut reader = Reader::new(BufReader::new(Cursor::new(wire.as_slice())));
+        let mut line = Vec::new();
+        let mut decoded = Vec::new();
+        for expected_len in &frame_lens {
+            let n = reader.read_record(&mut line).unwrap();
+            assert_eq!(n, *expected_len);
+            decoded.push(serde_json::from_slice::<Value>(&line).unwrap());
+        }
+        assert_eq!(reader.read_record(&mut line).unwrap(), 0);
+        assert_eq!(reader.position(), wire.len() as u64);
+        assert_eq!(decoded, vec![header, r1, r2]);
+
+        reader.rewind().unwrap();
+        assert_eq!(reader.position(), 0);
+        assert_eq!(reader.read_record(&mut line).unwrap(), frame_lens[0]);
     }
 }

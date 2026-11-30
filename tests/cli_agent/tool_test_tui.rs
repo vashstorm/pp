@@ -14,7 +14,7 @@ fn mock_tui_session_jsonl(home: &Path) -> Vec<std::path::PathBuf> {
     entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "jsonl"))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "zstd"))
         .collect()
 }
 

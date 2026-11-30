@@ -156,7 +156,7 @@ mod tests {
             journal.event(&AgentEvent::AssistantFinished {
                 text: "pending answer".into(),
             });
-            let path = dir.path().join(format!("{}.jsonl", journal.id().unwrap()));
+            let path = dir.path().join(format!("{}.zstd", journal.id().unwrap()));
             let before = std::fs::read(&path).unwrap();
             let view = journal.tree_view().unwrap();
             assert_eq!(std::fs::read(&path).unwrap(), before);

@@ -273,15 +273,14 @@ export function toolSparkline(values, width, height, color) {
   const max = Math.max(0, ...numeric);
   const min = Math.min(0, ...numeric);
   const count = numeric.length;
+  if (count === 0) return "";
   let line = "";
-  if (count > 0) {
-    const step = count > 1 ? actual / (count - 1) : 0;
-    for (let i = 0; i < count; i++) {
-      const x = count > 1 ? i * step : actual / 2;
-      const y =
-        max > min ? height - 2 - ((numeric[i] - min) / (max - min)) * (height - 4) : height - 2;
-      line += `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-    }
+  const step = count > 1 ? actual / (count - 1) : 0;
+  for (let i = 0; i < count; i++) {
+    const x = count > 1 ? i * step : actual / 2;
+    const y =
+      max > min ? height - 2 - ((numeric[i] - min) / (max - min)) * (height - 4) : height - 2;
+    line += `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
   }
   const attrs = width
     ? `width="${width}" height="${height}"`
