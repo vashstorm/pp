@@ -12,8 +12,10 @@ fn tui_setting_tabs_persist_general_and_revert_unsaved_theme() {
     // 1. `/setting` opens General, switches `edit: replace -> hashline` and persists it to settings.yml.
     pty.input("/setting\r");
     pty.text("General —");
-    pty.text("Editing & Tools");
-    pty.text("edit");
+    pty.text("❯ Editing & Tools");
+    pty.text("Edit mode");
+    pty.input("\t");
+    pty.text("❯ Edit mode");
     pty.input(" ");
     pty.wait_for("edit switches to hashline and is written to disk", |_| {
         read_settings(&settings_path).is_ok_and(|settings| settings.edit == EditMode::Hashline)
