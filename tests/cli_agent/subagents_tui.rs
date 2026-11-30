@@ -35,15 +35,20 @@ fn hub_registry(home: &std::path::Path) -> Value {
 }
 
 fn hub_append(home: &std::path::Path, agent: &str, records: &[Value]) {
+    use pp_core::jsonl_frame::FrameEncoder;
     use std::io::Write;
-    let path = hub_dir(home).join(format!("{agent}.events.jsonl"));
+    let path = hub_dir(home).join(format!("{agent}.events.zstd"));
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .expect("event log");
+    let mut encoder = FrameEncoder::new();
     for record in records {
-        writeln!(file, "{record}").expect("append record");
+        let mut line = serde_json::to_vec(record).expect("serialize observed event");
+        line.push(b'\n');
+        let frame = encoder.encode(&line).expect("encode event frame");
+        file.write_all(frame).expect("append record");
     }
     file.flush().expect("flush record");
 }
@@ -137,9 +142,10 @@ fn hub_count(haystack: &str, needle: &str) -> usize {
 
 /// Find the agent observation log that contains the given text and return the agent id with all its
 /// records.
-/// In the new format every line is standalone JSON (no shared value table), so the test side can parse it
-/// directly with serde_json.
+/// Each decoded frame holds standalone JSON (no shared value table), so the test side parses each
+/// logical line directly with serde_json.
 fn hub_events_with(home: &std::path::Path, needle: &str) -> (String, Vec<Value>) {
+    use pp_core::jsonl_frame::LineReader;
     for entry in std::fs::read_dir(hub_dir(home))
         .expect("subagent directory")
         .flatten()
@@ -147,19 +153,27 @@ fn hub_events_with(home: &std::path::Path, needle: &str) -> (String, Vec<Value>)
         let Some(agent) = entry
             .file_name()
             .to_str()
-            .and_then(|name| name.strip_suffix(".events.jsonl"))
+            .and_then(|name| name.strip_suffix(".events.zstd"))
             .map(str::to_owned)
         else {
             continue;
         };
-        let bytes = std::fs::read(entry.path()).expect("event log");
-        if !String::from_utf8_lossy(&bytes).contains(needle) {
+        let file = std::fs::File::open(entry.path()).expect("event log");
+        let mut reader = LineReader::new(std::io::BufReader::new(file));
+        let mut buf = Vec::new();
+        let mut lines = Vec::new();
+        while reader.read_line(&mut buf).expect("read observed event") != 0 {
+            lines.push(std::mem::take(&mut buf));
+        }
+        if !lines
+            .iter()
+            .any(|line| String::from_utf8_lossy(line).contains(needle))
+        {
             continue;
         }
-        let records = bytes
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).expect("observed event json"))
+        let records = lines
+            .into_iter()
+            .map(|line| serde_json::from_slice(&line).expect("observed event json"))
             .collect();
         return (agent, records);
     }

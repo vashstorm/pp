@@ -645,7 +645,7 @@ mod tests {
         assert_eq!(rows[3].3, 0);
         for row in &rows {
             assert_eq!(row.4, workdir.to_string_lossy());
-            assert!(row.5.ends_with(".jsonl"));
+            assert!(row.5.ends_with(".zstd"));
         }
         // No script path and no stderr body is recorded.
         let dump: String = rows

@@ -7,6 +7,7 @@ import {
   traceScale,
   traceTicks,
 } from "../../src/web/traces-scale.js";
+import { traceFileStem } from "../../src/web/traces-state.js";
 import type { TraceDetailResponse } from "../../web-types/api.d.ts";
 
 function sampleTrace(): TraceDetailResponse {
@@ -158,5 +159,11 @@ describe("traces timeline & layout", () => {
     const scale = traceScale(view.tracks, "duration", true);
     const ticks = traceTicks(scale, scale.domain[0], scale.domain[1], 800);
     expect(ticks.length).toBeGreaterThan(0);
+  });
+
+  test("traceFileStem strips .zstd extension", () => {
+    expect(traceFileStem("/tmp/sessions/2026-11-30T01-02-03-abcd.zstd")).toBe(
+      "2026-11-30T01-02-03-abcd",
+    );
   });
 });

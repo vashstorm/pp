@@ -517,7 +517,7 @@ mod integration {
             let path = dir
                 .path()
                 .join("sessions")
-                .join(format!("{}.jsonl", agent.session_id().unwrap()));
+                .join(format!("{}.zstd", agent.session_id().unwrap()));
             let journal = std::fs::read(&path).unwrap();
             assert!(
                 format!("{:#}", agent.switch_model("fixture/two").unwrap_err()).contains("base.md")

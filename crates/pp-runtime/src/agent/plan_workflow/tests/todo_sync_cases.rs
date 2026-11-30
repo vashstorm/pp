@@ -181,7 +181,7 @@ fn todo_sync_reset_legacy_cache_and_rollback() {
         agent.journal.use_read_only_file(
             &dir.path()
                 .join("sessions")
-                .join(format!("{}.jsonl", agent.session_id().unwrap())),
+                .join(format!("{}.zstd", agent.session_id().unwrap())),
         );
         assert!(
             sync_plan_todos(
@@ -326,7 +326,7 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         agent.journal.use_read_only_file(
             &dir.path()
                 .join("sessions")
-                .join(format!("{session_id}.jsonl")),
+                .join(format!("{session_id}.zstd")),
         );
         let error = err_message(sync_plan_todos(
             &agent.tools,

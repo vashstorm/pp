@@ -24,7 +24,7 @@ impl SessionJournal {
             model_reference: metadata.model_reference.to_owned(),
             cwd: metadata.cwd.to_owned(),
             purpose,
-            session_file: self.id().map(|id| self.dir.join(format!("{id}.jsonl"))),
+            session_file: self.active_session_path(),
             unlinked_requests: self.unlinked_stats(),
             first_request: self.first_request.clone(),
             skills: if self.first_request.load(Ordering::Relaxed) {
@@ -49,7 +49,7 @@ impl SessionJournal {
     }
 
     pub(in crate::agent) fn link_unassigned_stats(&self) {
-        if let Some(id) = self.id() {
+        if let Some(file) = self.active_session_path() {
             let keys = std::mem::take(
                 &mut *self
                     .unlinked_stats
@@ -57,7 +57,6 @@ impl SessionJournal {
                     .unwrap_or_else(|e| e.into_inner()),
             );
             if !keys.is_empty() {
-                let file = self.dir.join(format!("{id}.jsonl"));
                 for key in keys {
                     pp_stats::link(self.stats_handle(), &key, &file);
                 }
@@ -129,10 +128,9 @@ impl SessionJournal {
         let Some(pending) = self.pending_tool_stats.remove(call_id) else {
             return;
         };
-        let Some(id) = self.id() else {
+        let Some(file) = self.active_session_path() else {
             return;
         };
-        let file = self.dir.join(format!("{id}.jsonl"));
         pp_stats::tool(
             self.stats_handle(),
             &pp_stats::ToolCall {

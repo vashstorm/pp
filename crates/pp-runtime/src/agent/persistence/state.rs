@@ -258,13 +258,12 @@ impl SessionJournal {
         if first {
             self.checkpoint(metadata, session, workflow)?;
         }
-        let id = self
+        let active = self
             .active
             .as_ref()
-            .expect("active journal after ensure_active")
-            .id
-            .clone();
-        let transcript = self.dir.join(format!("{id}.jsonl"));
+            .expect("active journal after ensure_active");
+        let id = active.id.clone();
+        let transcript = active.path.clone();
         Ok((id, transcript))
     }
 

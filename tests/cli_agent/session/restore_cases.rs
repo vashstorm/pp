@@ -60,8 +60,8 @@ fn session_failures_keep_executed_tool_results_and_display_only_fragments() {
         assert!(!stderr.contains("fixture-key"));
 
         let id = only_session_id(home.path());
-        let path = sessions_dir(home.path()).join(format!("{id}.jsonl"));
-        let file_text = fs::read_to_string(&path).unwrap();
+        let path = sessions_dir(home.path()).join(format!("{id}.zstd"));
+        let file_text = session_text(&path);
         // The failure prefix only writes the display snapshot and never enters later native requests.
         assert!(file_text.contains("partial fragment"));
         let saved = records(&path);
@@ -113,11 +113,19 @@ fn session_failures_keep_executed_tool_results_and_display_only_fragments() {
                 }),
             );
         });
+        let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+        let partial_frame = encoder
+            .encode(
+                br#"{"type":"custom","customType":"pp.native_append","data":{}}
+"#,
+            )
+            .unwrap();
+        let keep = partial_frame.len().saturating_sub(2).max(5);
         fs::OpenOptions::new()
             .append(true)
             .open(&path)
             .unwrap()
-            .write_all(b"{\"type\":\"custom\",\"customType\":\"pp.native_append\",\"data\":")
+            .write_all(&partial_frame[..keep])
             .unwrap();
         // After restart the executed tool result, but neither the streamed
         // fragment nor the uncommitted canonical answer, is native history.

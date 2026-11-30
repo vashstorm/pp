@@ -56,36 +56,43 @@ impl Binding {
             );
         }
         if scheme == "history" {
-            use std::io::{Read, Seek, SeekFrom};
-            let path = self
-                .inner
-                .directory()
-                .join(format!("{}.events.jsonl", record.id));
-            let mut bytes = Vec::new();
+            use std::collections::VecDeque;
+            use std::io::BufReader;
+            const HISTORY_LIMIT: usize = 65536;
+
+            let dir = self.inner.directory();
+            let path = super::observe::events_log_path(&dir, &record.id);
+            let mut window: VecDeque<Vec<u8>> = VecDeque::new();
+            let mut total_bytes = 0usize;
             let mut truncated = false;
             match fs::File::open(&path) {
-                Ok(mut file) => {
-                    let size = file.metadata()?.len();
-                    truncated = size > 65536;
-                    if truncated {
-                        file.seek(SeekFrom::Start(size - 65536))?;
+                Ok(file) => {
+                    let mut reader = pp_core::jsonl_frame::LineReader::new(BufReader::new(file));
+                    let mut line = Vec::new();
+                    loop {
+                        line.clear();
+                        let count = reader.read_line(&mut line)?;
+                        if count == 0 || !line.ends_with(b"\n") {
+                            break;
+                        }
+                        total_bytes = total_bytes.saturating_add(line.len());
+                        window.push_back(line.clone());
+                        while total_bytes > HISTORY_LIMIT {
+                            if let Some(front) = window.pop_front() {
+                                total_bytes = total_bytes.saturating_sub(front.len());
+                                truncated = true;
+                            } else {
+                                break;
+                            }
+                        }
                     }
-                    file.take(65536).read_to_end(&mut bytes)?;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            if truncated {
-                if let Some(end) = bytes.iter().position(|b| *b == b'\n') {
-                    bytes.drain(..=end);
-                } else {
-                    bytes.clear();
-                }
-            }
-            if let Some(end) = bytes.iter().rposition(|b| *b == b'\n') {
-                bytes.truncate(end + 1);
-            } else {
-                bytes.clear();
+            let mut bytes = Vec::with_capacity(total_bytes);
+            for line in window {
+                bytes.extend_from_slice(&line);
             }
             return Ok(
                 json!({"ok":true,"history":String::from_utf8_lossy(&bytes),"truncated":truncated,"source_path":path}),

@@ -255,12 +255,12 @@ fn cancel_terminal_state_case(protocol: &str, phase: CancelPhase) {
             cancel_assert_no_request(&fixture);
 
             let id = saved_session_id(home.path());
-            let journal = std::fs::read_to_string(
-                home.path()
+            let journal = session_text(
+                &home
+                    .path()
                     .join(".pp/agent/sessions")
-                    .join(format!("{id}.jsonl")),
-            )
-            .unwrap();
+                    .join(format!("{id}.zstd")),
+            );
             assert!(journal.contains("pp.cancelled"), "the cancel terminal state must be persisted");
 
             // Interactive -r resume: replay the accepted user message, append no notice block, and show no
@@ -437,13 +437,23 @@ fn tui_cancel_journal_failure_reports_persisting_session_not_success() {
             response_models(&fixture, Some(protocol)),
         )
         .unwrap();
-        // ulimit -f 256: the header/user records still fit, while the large streamed content makes the cancel
-        // settle's native commit fail with EFBIG.
+        // ulimit -f 256: the header/user records still fit, while incompressible large streamed
+        // content makes the cancel settle's native commit exceed the limit even after Zstd compression.
         let mut pty = Pty::start_with_file_limit(project.path(), home.path(), 256, &[]);
         pty.ready();
         pty.input("overflow cancel batch\r");
         let (request, _) = pty.request_at(&fixture, api_path(protocol));
-        let big = "A".repeat(400_000);
+        const CHARS: &[u8; 64] =
+            b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let big: String = (0..500_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                CHARS[(seed as usize) & 63] as char
+            })
+            .collect();
         let command =
             "sh -c 'printf \"overflow-ready\\n\"; printf \"%s\" \"$$\" > overflow-bash.pid; sleep 30'";
         if protocol == "completion" {
@@ -487,12 +497,12 @@ fn tui_cancel_journal_failure_reports_persisting_session_not_success() {
         pty.input("\x03");
         pty.finish();
         let id = saved_session_id(home.path());
-        let journal = std::fs::read_to_string(
-            home.path()
+        let journal = session_text(
+            &home
+                .path()
                 .join(".pp/agent/sessions")
-                .join(format!("{id}.jsonl")),
-        )
-        .unwrap();
+                .join(format!("{id}.zstd")),
+        );
         assert!(
             !journal.contains("pp.cancelled"),
             "a failed cancel terminal-state commit must not write pp.cancelled"

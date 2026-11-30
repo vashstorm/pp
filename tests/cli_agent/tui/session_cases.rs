@@ -86,12 +86,12 @@ fn tui_session_resume_replays_history_without_request() {
     pty.finish();
     no_more(&server);
     assert_eq!(saved_session_id(home.path()), id);
-    let journal = std::fs::read_to_string(
-        home.path()
+    let journal = session_text(
+        &home
+            .path()
             .join(".pp/agent/sessions")
-            .join(format!("{id}.jsonl")),
-    )
-    .unwrap();
+            .join(format!("{id}.zstd")),
+    );
     assert!(journal.contains("what did I say"));
 
     // A forced termination may lose this round's uncommitted body, but the native history must still hold no failure prefix.
@@ -121,7 +121,7 @@ fn tui_session_resume_replays_history_without_request() {
     let interrupted_path = interrupted_home
         .path()
         .join(".pp/agent/sessions")
-        .join(format!("{interrupted_id}.jsonl"));
+        .join(format!("{interrupted_id}.zstd"));
     let before = std::fs::read(&interrupted_path).unwrap();
     let saved = records(&interrupted_path);
     assert!(

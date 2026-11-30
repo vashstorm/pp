@@ -112,13 +112,18 @@ fn subagent_counts_use_each_agents_latest_run() {
 
 fn append(binding: &Binding, id: &str, record: &str) {
     use std::io::Write;
-    let path = binding.directory().join(format!("{id}.events.jsonl"));
+    let dir = binding.directory();
+    let path = super::events_log_path(&dir, id);
+    let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+    let mut line = record.as_bytes().to_vec();
+    line.push(b'\n');
+    let frame = encoder.encode(&line).unwrap();
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .unwrap();
-    writeln!(file, "{record}").unwrap();
+    file.write_all(frame).unwrap();
 }
 
 fn observe(
@@ -224,14 +229,26 @@ fn pagination_cursor_utf8_and_broken_lines() {
         assert!(!first.reset);
         assert!(!first.has_more);
         let cursor = first.cursor.unwrap();
-        // Partial line: writing advances the cursor without producing an entry and without reporting has_more.
+        // Partial frame: writing first half keeps cursor unchanged without reporting has_more.
+        let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+        let frame = encoder
+            .encode(
+                concat!(
+                    r#"{"agent_id":"a1","generation":1,"sequence":2,"event":{"assistant_finished":{"text":"done"}}}"#,
+                    "\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+            .to_vec();
+        let cut = frame.len() / 2;
         {
             use std::io::Write;
             let mut file = fs::OpenOptions::new()
                 .append(true)
-                .open(binding.directory().join("a1.events.jsonl"))
+                .open(super::events_log_path(&binding.directory(), "a1"))
                 .unwrap();
-            write!(file, r#"{{"agent_id":"a1","generation":1"#).unwrap();
+            file.write_all(&frame[..cut]).unwrap();
         }
         let partial = binding.read_events("a1", Some(&cursor)).unwrap();
         assert_eq!(partial.entries.len(), 0);
@@ -241,13 +258,9 @@ fn pagination_cursor_utf8_and_broken_lines() {
             use std::io::Write;
             let mut file = fs::OpenOptions::new()
                 .append(true)
-                .open(binding.directory().join("a1.events.jsonl"))
+                .open(super::events_log_path(&binding.directory(), "a1"))
                 .unwrap();
-            writeln!(
-                file,
-                r#","sequence":2,"event":{{"assistant_finished":{{"text":"done"}}}}}}"#
-            )
-            .unwrap();
+            file.write_all(&frame[cut..]).unwrap();
         }
         let completed = binding
             .read_events("a1", Some(partial.cursor.as_ref().unwrap()))
@@ -326,9 +339,9 @@ fn replacement_truncation_missing_file_and_flat_snapshots() {
             r#"{"agent_id":"a1","generation":1,"sequence":1,"event":{"assistant_started":null}}"#,
         );
         let cursor = binding.read_events("a1", None).unwrap().cursor.unwrap();
-        let path = binding.directory().join("a1.events.jsonl");
+        let path = super::events_log_path(&binding.directory(), "a1");
         // Replacing the file: an inode change must reset.
-        let replacement = binding.directory().join("replacement.jsonl");
+        let replacement = binding.directory().join("replacement.zstd");
         fs::write(&replacement, "").unwrap();
         fs::rename(&replacement, &path).unwrap();
         append(
@@ -622,15 +635,27 @@ fn overview_events_coalescing_and_slim_backfill() {
             2
         );
 
-        // The cursor catches up with newly appended events from the tail, including a trailing partial line and a file replacement reset.
+        // The cursor catches up with newly appended events from the tail, including a trailing partial frame and a file replacement reset.
         let cursor = page.cursor.unwrap();
+        let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+        let frame = encoder
+            .encode(
+                concat!(
+                    r#"{"agent_id":"a1","run_id":"r2","generation":1,"timestamp_ms":200,"event":{"tool_started":{"id":"t2","name":"read","arguments":"{}"}}}"#,
+                    "\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+            .to_vec();
+        let cut = frame.len() / 2;
         {
             use std::io::Write;
             let mut file = fs::OpenOptions::new()
                 .append(true)
-                .open(binding.directory().join("a1.events.jsonl"))
+                .open(super::events_log_path(&binding.directory(), "a1"))
                 .unwrap();
-            write!(file, r#"{{"agent_id":"a1","run_id":"r2""#).unwrap();
+            file.write_all(&frame[..cut]).unwrap();
         }
         let partial = binding.read_overview_events("a1", Some(&cursor)).unwrap();
         assert!(partial.entries.is_empty());
@@ -641,13 +666,9 @@ fn overview_events_coalescing_and_slim_backfill() {
             use std::io::Write;
             let mut file = fs::OpenOptions::new()
                 .append(true)
-                .open(binding.directory().join("a1.events.jsonl"))
+                .open(super::events_log_path(&binding.directory(), "a1"))
                 .unwrap();
-            writeln!(
-                file,
-                r#","generation":1,"timestamp_ms":200,"event":{{"tool_started":{{"id":"t2","name":"read","arguments":"{{}}"}}}}}}"#
-            )
-            .unwrap();
+            file.write_all(&frame[cut..]).unwrap();
         }
         let incremental = binding
             .read_overview_events("a1", partial.cursor.as_ref())
@@ -655,7 +676,7 @@ fn overview_events_coalescing_and_slim_backfill() {
         assert_eq!(incremental.entries.len(), 1);
         assert_eq!(incremental.last_activity_ms, Some(200));
 
-        let path = binding.directory().join("a1.events.jsonl");
+        let path = super::events_log_path(&binding.directory(), "a1");
         fs::write(&path, "").unwrap();
         let truncated = binding
             .read_overview_events("a1", incremental.cursor.as_ref())
@@ -705,7 +726,16 @@ fn overview_events_coalescing_and_slim_backfill() {
                 status: "running".into(),
             }),
         );
-        let raw = fs::read_to_string(binding.directory().join("a1.events.jsonl")).unwrap();
+        let event_path = super::events_log_path(&binding.directory(), "a1");
+        let raw_bytes = fs::read(&event_path).unwrap();
+        assert!(raw_bytes.starts_with(&pp_core::jsonl_frame::ZSTD_MAGIC));
+        let mut raw = String::new();
+        let mut reader =
+            pp_core::jsonl_frame::LineReader::new(std::io::BufReader::new(raw_bytes.as_slice()));
+        let mut line = Vec::new();
+        while reader.read_line(&mut line).unwrap() != 0 {
+            raw.push_str(std::str::from_utf8(&line).unwrap());
+        }
         assert!(!raw.contains("\"agent_id\""), "{raw}");
         assert!(!raw.contains("\"root_id\""), "{raw}");
         // Explicit identity in legacy lines of the same file stays as is; missing identity is filled from the requested agent and directory name.
@@ -997,7 +1027,7 @@ fn delta_coalescing_boundaries_flush_and_failure_bounds() {
         assert!(entries[3].record.hub.is_some());
 
         // Persistently failing appends keep only a redacted health hint, and the failed buffer never accumulates without bound.
-        let blocked = binding.directory().join("a2.events.jsonl");
+        let blocked = super::events_log_path(&binding.directory(), "a2");
         fs::create_dir(&blocked).unwrap();
         let chunk = "z".repeat(500);
         for sequence in 1..=40 {
@@ -1032,5 +1062,68 @@ fn delta_coalescing_boundaries_flush_and_failure_bounds() {
         fs::remove_dir(&blocked).unwrap();
         observe(&binding, "a2", "r1", 1, 41, AgentEvent::AssistantStarted);
         assert!(binding.hub_snapshot().warnings.is_empty());
+    }
+
+    {
+        use std::io::Write;
+        let home = tempfile::tempdir().unwrap();
+        let binding = binding(home.path(), "a1");
+        observe(&binding, "a1", "r1", 1, 1, AgentEvent::AssistantStarted);
+        let first = binding.read_events("a1", None).unwrap();
+        assert_eq!(first.entries.len(), 1);
+        let cursor = first.cursor.unwrap();
+
+        let path = super::events_log_path(&binding.directory(), "a1");
+        let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+        let frame2 = encoder
+            .encode(
+                concat!(
+                    r#"{"generation":1,"sequence":2,"timestamp_ms":20,"event":{"assistant_finished":{"text":"zstd-done"}}}"#,
+                    "\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+            .to_vec();
+        // Write half of frame2 -> read_events & read_overview_events must hold cursor and report !has_more.
+        let cut = frame2.len() / 2;
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&frame2[..cut])
+            .unwrap();
+        let partial = binding.read_events("a1", Some(&cursor)).unwrap();
+        assert!(partial.entries.is_empty());
+        assert!(!partial.has_more);
+        assert_eq!(partial.cursor.as_ref().unwrap().offset, cursor.offset);
+
+        // Complete frame2 -> incremental read returns it cleanly.
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&frame2[cut..])
+            .unwrap();
+        let done = binding
+            .read_events("a1", Some(partial.cursor.as_ref().unwrap()))
+            .unwrap();
+        assert_eq!(done.entries.len(), 1);
+        assert_eq!(done.entries[0].start_offset, cursor.offset);
+        assert!(matches!(
+            done.entries[0].record.event,
+            Some(AgentEvent::AssistantFinished { ref text }) if text == "zstd-done"
+        ));
+
+        // history:// URI reads the Zstd observation log too.
+        let history = binding
+            .uri(
+                "read",
+                "history://a1",
+                None,
+                &pp_core::cancellation::CancellationToken::new(),
+            )
+            .unwrap();
+        assert!(history["history"].as_str().unwrap().contains("zstd-done"));
     }
 }

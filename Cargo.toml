@@ -80,6 +80,7 @@ regex = "1"
 globset = "0.4"
 jsonschema = { version = "0.60.2", default-features = false }
 flate2 = "1"
+ruzstd = { version = "0.9.1", default-features = false, features = ["hash", "std"] }
 portable-pty = "0.9.0"
 vt100 = "0.16.2"
 

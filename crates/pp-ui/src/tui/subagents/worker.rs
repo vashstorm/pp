@@ -659,9 +659,10 @@ mod tests {
 
         // Beyond OVERVIEW_PAGE_ENTRIES(2048) paging is forced, but a history that was never primed is still merged into a single delivery.
         {
-            let mut log = std::fs::File::create(dir.path().join("a1.events.jsonl")).unwrap();
+            let mut log = std::fs::File::create(dir.path().join("a1.events.zstd")).unwrap();
+            let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
             for index in 0..2200u64 {
-                let line = serde_json::json!({
+                let mut line = serde_json::to_vec(&serde_json::json!({
                     "agent_id": "a1",
                     "run_id": "r1",
                     "generation": 1,
@@ -673,8 +674,10 @@ mod tests {
                             "arguments": "{}"
                         }
                     }
-                });
-                writeln!(log, "{line}").unwrap();
+                }))
+                .unwrap();
+                line.push(b'\n');
+                log.write_all(encoder.encode(&line).unwrap()).unwrap();
             }
         }
 
@@ -712,9 +715,10 @@ mod tests {
         {
             let mut log = std::fs::OpenOptions::new()
                 .append(true)
-                .open(dir.path().join("a1.events.jsonl"))
+                .open(dir.path().join("a1.events.zstd"))
                 .unwrap();
-            let line = serde_json::json!({
+            let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
+            let mut line = serde_json::to_vec(&serde_json::json!({
                 "agent_id": "a1",
                 "run_id": "r2",
                 "generation": 1,
@@ -726,8 +730,10 @@ mod tests {
                         "arguments": "{}"
                     }
                 }
-            });
-            writeln!(log, "{line}").unwrap();
+            }))
+            .unwrap();
+            line.push(b'\n');
+            log.write_all(encoder.encode(&line).unwrap()).unwrap();
         }
         worker.send(Request::SetVisible {
             epoch: 1,

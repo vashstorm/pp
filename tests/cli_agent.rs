@@ -646,20 +646,33 @@ fn records(path: &std::path::Path) -> Vec<Value> {
 }
 
 // Rewrite the whole log: keep the header line verbatim and re-encode the remaining logical lines with
-// the new shared-value table.
+// the new shared-value table as concatenated Zstd frames.
 fn write_session_text(path: &std::path::Path, text: &str) {
+    use pp_core::jsonl_frame::FrameEncoder;
+
     let mut storage = pp_core::session_jsonl::Storage::default();
+    let mut encoder = FrameEncoder::new();
     let mut output = Vec::new();
     for (index, line) in text.split_inclusive('\n').enumerate() {
+        let mut record = Vec::new();
         if index == 0 {
-            output.extend_from_slice(line.as_bytes());
+            record.extend_from_slice(line.as_bytes());
         } else if let Ok(value) = serde_json::from_str::<Value>(line) {
-            output.extend(storage.encode(&value).unwrap());
+            record.extend(storage.encode(&value).unwrap());
             if line.ends_with('\n') {
-                output.push(b'\n');
+                record.push(b'\n');
             }
         } else {
-            output.extend_from_slice(line.as_bytes());
+            record.extend_from_slice(line.as_bytes());
+        }
+        if line.ends_with('\n') {
+            output.extend_from_slice(encoder.encode(&record).unwrap());
+        } else {
+            // Preserve an incomplete trailing record as a truncated Zstd frame so readers drop it.
+            record.push(b'\n');
+            let frame = encoder.encode(&record).unwrap();
+            let keep = frame.len().saturating_sub(2).max(5);
+            output.extend_from_slice(&frame[..keep]);
         }
     }
     std::fs::write(path, output).unwrap();

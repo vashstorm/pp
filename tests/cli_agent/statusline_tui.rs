@@ -142,9 +142,9 @@ fn task_status_title_parallel_fast_both_protocols_cost_and_history_isolation() {
         let journal = std::fs::read_dir(sessions)
             .unwrap()
             .filter_map(Result::ok)
-            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "zstd"))
             .unwrap();
-        let history = std::fs::read_to_string(journal.path()).unwrap();
+        let history = session_text(&journal.path());
         assert!(!history.contains("Generate a short task title"));
         assert!(!history.contains("task_title"));
         let db = rusqlite::Connection::open(home.path().join(".pp/stats/stats.db")).unwrap();

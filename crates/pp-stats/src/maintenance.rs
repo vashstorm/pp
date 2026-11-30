@@ -240,7 +240,7 @@ fn extract_root_session_id<'a>(prefix: &str, session_file: &'a str) -> Option<&'
     let id = if let Some((root, _)) = relative.split_once(".subagents/sessions/") {
         root
     } else {
-        relative.strip_suffix(".jsonl")?
+        relative.strip_suffix(".zstd")?
     };
     (!id.is_empty() && !id.contains('/')).then_some(id)
 }
@@ -334,22 +334,20 @@ mod tests {
             let db_path = dir.path().join("stats.db");
             let sessions = dir.path().join("sessions");
             let mut store = open_store(&db_path).unwrap();
-            let root_a =
-                sessions.join("2026-10-17T01-02-03-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jsonl");
+            let root_a = sessions.join("2026-10-17T01-02-03-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.zstd");
             let child_a = sessions.join(
-            "2026-10-17T01-02-03-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.subagents/sessions/child.jsonl",
+            "2026-10-17T01-02-03-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.subagents/sessions/child.zstd",
         );
             let child_b = sessions.join(
-            "2026-10-17T01-02-03-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.subagents/sessions/child.jsonl",
+            "2026-10-17T01-02-03-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.subagents/sessions/child.zstd",
         );
-            let root_c =
-                sessions.join("2026-10-17T01-02-03-cccccccccccccccccccccccccccccccc.jsonl");
+            let root_c = sessions.join("2026-10-17T01-02-03-cccccccccccccccccccccccccccccccc.zstd");
             let outside = dir
                 .path()
-                .join("other/2026-10-17T01-02-03-dddddddddddddddddddddddddddddddd.jsonl");
+                .join("other/2026-10-17T01-02-03-dddddddddddddddddddddddddddddddd.zstd");
             let adjacent = dir
                 .path()
-                .join("sessions-other/2026-10-17T01-02-03-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.jsonl");
+                .join("sessions-other/2026-10-17T01-02-03-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.zstd");
 
             for (key, file) in [
                 ("k-none", None),
@@ -403,11 +401,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let db_path = dir.path().join("stats.db");
             let database = super::super::Database::new(db_path.clone());
-            let root = dir.path().join("sessions/root.jsonl");
+            let root = dir.path().join("sessions/root.zstd");
             let child = dir
                 .path()
-                .join("sessions/root.subagents/sessions/child.jsonl");
-            let keep = dir.path().join("sessions/keep.jsonl");
+                .join("sessions/root.subagents/sessions/child.zstd");
+            let keep = dir.path().join("sessions/keep.zstd");
 
             // Never create an empty database when the stats database is missing.
             GarbageCollection::delete_session(&database, &root).unwrap();

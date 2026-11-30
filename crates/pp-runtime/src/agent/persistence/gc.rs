@@ -74,7 +74,7 @@ impl<'a> PurgeContext<'a> {
     }
 
     /// The single authoritative cleanup sequence for session-associated data (excluding
-    /// the `.jsonl` main file and the lock file itself).
+    /// the `.zstd` main file and the lock file itself).
     fn purge_session_data(&mut self, id: &str, journal: &Path) -> Result<()> {
         self.stats
             .remove_session(journal)
@@ -193,8 +193,10 @@ fn clean_expired_session(
     {
         return Ok(false);
     }
-    let journal = ctx.dir.join(format!("{id}.jsonl"));
-    let pending = ctx.dir.join(format!("{id}.jsonl.gc"));
+    let journal = super::session_file_path(ctx.dir, id);
+    let pending = ctx
+        .dir
+        .join(format!("{id}.{}.gc", super::SESSION_EXTENSION));
     if staged {
         ensure!(
             metadata(&journal)?.is_none(),
@@ -227,9 +229,11 @@ fn sweep_orphans(
         let Some(_lock) = SessionLock::try_open(lock_dir, &id)? else {
             continue;
         };
-        let journal = ctx.dir.join(format!("{id}.jsonl"));
-        let pending = ctx.dir.join(format!("{id}.jsonl.gc"));
-        // Recheck under the lock that the journal file is still absent, so this cannot
+        let journal = super::session_file_path(ctx.dir, &id);
+        let pending = ctx
+            .dir
+            .join(format!("{id}.{}.gc", super::SESSION_EXTENSION));
+        // Recheck under the lock that no journal file is present, so this cannot
         // race with a concurrent create/resume/stage.
         if metadata(&journal)?.is_some() || metadata(&pending)?.is_some() {
             continue;
@@ -305,9 +309,9 @@ fn finish_errors(mut errors: Vec<(String, Error)>) -> Result<()> {
 
 fn session_name(name: &str) -> Option<(&str, bool)> {
     let (id, staged) = name
-        .strip_suffix(".jsonl.gc")
+        .strip_suffix(".zstd.gc")
         .map(|id| (id, true))
-        .or_else(|| name.strip_suffix(".jsonl").map(|id| (id, false)))?;
+        .or_else(|| name.strip_suffix(".zstd").map(|id| (id, false)))?;
     validate_id(id).ok()?;
     Some((id, staged))
 }

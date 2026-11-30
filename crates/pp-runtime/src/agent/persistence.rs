@@ -24,6 +24,7 @@ use locks::SessionLock;
 use pp_config::config::EditMode;
 use pp_config::config::ToolLimits;
 use pp_core::events::AgentEvent;
+use pp_core::jsonl_frame::FrameEncoder;
 use pp_core::model::ThinkLevel;
 use pp_core::plan::WorkMode;
 use pp_core::plan::WorkflowState;
@@ -126,8 +127,21 @@ pub(super) struct Metadata<'a> {
     pub(super) prompt_source: Option<&'a crate::system_prompt::Snapshot>,
 }
 
+pub(crate) const SESSION_EXTENSION: &str = "zstd";
+
+pub(crate) fn session_file_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.{SESSION_EXTENSION}"))
+}
+
+pub(crate) fn parse_session_file_name(name: &str) -> Option<&str> {
+    let id = name.strip_suffix(".zstd")?;
+    validate_id(id).ok()?;
+    Some(id)
+}
+
 struct Active {
     id: String,
+    path: PathBuf,
     created_at_ms: u64,
     file: File,
     _lock: SessionLock,
@@ -136,6 +150,7 @@ struct Active {
     tail: Option<String>,
     used_ids: HashSet<String>,
     storage: Storage,
+    encoder: FrameEncoder,
 }
 
 pub(super) struct SessionJournal {
@@ -176,13 +191,17 @@ impl SessionJournal {
         &self.dir
     }
 
+    pub(in crate::agent) fn active_session_path(&self) -> Option<PathBuf> {
+        self.active.as_ref().map(|active| active.path.clone())
+    }
+
     pub(in crate::agent) fn active_transcript_path(&mut self) -> Result<Option<PathBuf>> {
         self.check()?;
         let Some(active) = &mut self.active else {
             return Ok(None);
         };
         active.file.flush().context("flushing session transcript")?;
-        Ok(Some(self.dir.join(format!("{}.jsonl", active.id))))
+        Ok(Some(active.path.clone()))
     }
 
     #[cfg(test)]
@@ -300,7 +319,11 @@ impl SessionJournal {
                     serde_json::to_vec(&entry).context("serializing session record")?
                 };
                 line.push(b'\n');
-                line
+                active
+                    .encoder
+                    .encode(&line)
+                    .context("encoding session record")?
+                    .to_vec()
             };
             self.append_physical(&physical, sync)?;
             let active = self.active.as_mut().expect("active journal checked");
@@ -369,7 +392,15 @@ impl SessionJournal {
     fn append_serialized(&mut self, serialized: serde_json::Result<()>, sync: bool) -> Result<()> {
         serialized.context("serializing session record")?;
         self.buffer.push(b'\n');
-        let physical = std::mem::take(&mut self.buffer);
+        let line = std::mem::take(&mut self.buffer);
+        let physical = {
+            let active = self.active.as_mut().expect("active journal checked");
+            active
+                .encoder
+                .encode(&line)
+                .context("encoding session header")?
+                .to_vec()
+        };
         self.append_physical(&physical, sync)
     }
 
@@ -522,7 +553,7 @@ mod write_path_tests {
                 None,
             )
             .unwrap();
-        let path = dir.join(format!("{}.jsonl", journal.id().unwrap()));
+        let path = session_file_path(dir, journal.id().unwrap());
         (journal, path)
     }
 
@@ -636,7 +667,7 @@ mod write_path_tests {
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
-        let path = dir.path().join(format!("{id}.jsonl"));
+        let path = session_file_path(dir.path(), &id);
         journal
             .record(PayloadRef::DisplayMessage { message: &display }, true)
             .unwrap();
@@ -644,8 +675,20 @@ mod write_path_tests {
         let record = records.last().unwrap();
         assert_eq!(record["type"], "message");
         assert_eq!(record["message"], display);
+        let raw_disk = fs::read(&path).unwrap();
+        assert!(raw_disk.starts_with(&pp_core::jsonl_frame::ZSTD_MAGIC));
+        let mut decompressed = Vec::new();
+        let mut line_reader =
+            pp_core::jsonl_frame::LineReader::new(BufReader::new(raw_disk.as_slice()));
+        let mut line_buf = Vec::new();
+        while line_reader.read_line(&mut line_buf).unwrap() != 0 {
+            decompressed.extend_from_slice(&line_buf);
+        }
         assert_eq!(
-            fs::read_to_string(&path).unwrap().matches(&shared).count(),
+            String::from_utf8(decompressed)
+                .unwrap()
+                .matches(&shared)
+                .count(),
             1
         );
         drop(journal);

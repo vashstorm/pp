@@ -120,7 +120,8 @@ fn seed_subagent_root(
     };
     std::fs::write(dir.join("registry.json"), registry.to_string()).unwrap();
     if with_agent {
-        let mut log = std::fs::File::create(dir.join("a1.events.jsonl")).unwrap();
+        let mut log = std::fs::File::create(dir.join("a1.events.zstd")).unwrap();
+        let mut encoder = pp_core::jsonl_frame::FrameEncoder::new();
         let events = [
             serde_json::json!({"agent_id":"a1","run_id":"r1","generation":1,"timestamp_ms":1000,"hub":{"kind":"run_state","status":"running"}}),
             serde_json::json!({"agent_id":"a1","run_id":"r1","generation":1,"timestamp_ms":1010,"event":{"tool_started":{"id":"t1","name":"read","arguments":"{\"path\":\"a.rs\"}"}}}),
@@ -132,7 +133,9 @@ fn seed_subagent_root(
             serde_json::json!({"agent_id":"a1","run_id":"r1","generation":1,"timestamp_ms":1500,"hub":{"kind":"run_state","status":"completed"}}),
         ];
         for event in events {
-            writeln!(log, "{event}").unwrap();
+            let mut raw = serde_json::to_vec(&event).unwrap();
+            raw.push(b'\n');
+            log.write_all(encoder.encode(&raw).unwrap()).unwrap();
         }
     }
     pp_runtime::subagent::Binding::fixture_root(dir).unwrap()

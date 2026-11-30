@@ -37,7 +37,7 @@ fn session_settings_persist_across_model_switch_and_restore() {
         String::from_utf8_lossy(&first_output.stderr)
     );
     let id = only_session_id(home.path());
-    let path = sessions_dir(home.path()).join(format!("{id}.jsonl"));
+    let path = sessions_dir(home.path()).join(format!("{id}.zstd"));
     let same_protocol = records(&path);
     assert_session_contract(&same_protocol, &id, project.path());
     let saved_request = rebuild_request(&same_protocol);

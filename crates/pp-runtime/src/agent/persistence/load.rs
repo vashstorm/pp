@@ -51,7 +51,7 @@ fn load_with_options(
     } else {
         Some(SessionLock::acquire(lock_dir, &id)?)
     };
-    let path = dir.join(format!("{id}.jsonl"));
+    let path = session_file_path(dir, &id);
     let mut open_options = OpenOptions::new();
     open_options.read(true);
     if !readonly {
@@ -196,6 +196,7 @@ fn load_with_options(
             ephemeral: false,
             active: Some(Active {
                 id,
+                path,
                 created_at_ms,
                 file,
                 _lock: session_lock,
@@ -204,6 +205,7 @@ fn load_with_options(
                 tail,
                 used_ids,
                 storage,
+                encoder: FrameEncoder::new(),
             }),
             committed,
             capture: replay::Capture::default(),

@@ -317,7 +317,7 @@ mod tests {
             assert_eq!(tree.nodes.len(), 4);
             assert_eq!(tree.path(tree.leaf), vec![0, 1, 2, 3]);
             let id = journal.id().unwrap().to_owned();
-            let path = dir.path().join(format!("{id}.jsonl"));
+            let path = dir.path().join(format!("{id}.zstd"));
             let before = std::fs::read(&path).unwrap();
             journal.active.as_mut().unwrap().file = File::open(&path).unwrap();
             assert!(

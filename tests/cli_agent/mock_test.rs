@@ -118,7 +118,7 @@ fn session_files(home: &Path) -> Vec<PathBuf> {
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension()
-                .is_some_and(|extension| extension == "jsonl")
+                .is_some_and(|extension| extension == "zstd")
         })
         .collect()
 }
@@ -249,7 +249,7 @@ fn mock_test_normal_agent_session_roles_and_stats_survive_each_scenario() {
     assert!(stdout.contains("normal-after-reply"), "{stdout}");
 
     assert_eq!(session_files(home.path()), vec![session.clone()]);
-    let transcript = std::fs::read_to_string(&session).unwrap();
+    let transcript = session_text(&session);
     for marker in [
         "normal-before",
         "normal-after",
