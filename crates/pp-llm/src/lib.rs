@@ -594,7 +594,7 @@ fn build_client(
     let http = builder
         .build()
         .map_err(|_| anyhow::anyhow!("initializing HTTP client failed"))?;
-    // HTTP failure context goes to diagnostic logs only; terminal output and retry classification still use the status code alone.
+    // Keep the raw HTTP failure in diagnostics and pass only recognized classifications to callers.
     let service = tower::ServiceBuilder::new()
         .and_then(|mut response: reqwest::Response| async move {
             if response.status().is_success() {
@@ -632,11 +632,14 @@ fn build_client(
                     body_complete = complete,
                     body_read_failed = !matches!(read, Ok(Ok(()))),
                 );
-                let code = if retry::body_indicates_context_overflow(status_code, &body) {
-                    Some(retry::CONTEXT_OVERFLOW_CODE.to_owned())
-                } else {
-                    retry_after
-                };
+                let code =
+                    if retry::body_indicates_opencode_go_region_restriction(status_code, &body) {
+                        Some(retry::OPENCODE_GO_REGION_CODE.to_owned())
+                    } else if retry::body_indicates_context_overflow(status_code, &body) {
+                        Some(retry::CONTEXT_OVERFLOW_CODE.to_owned())
+                    } else {
+                        retry_after
+                    };
                 Err(OpenAIError::ApiError(ApiErrorResponse {
                     status_code,
                     api_error: ApiError {

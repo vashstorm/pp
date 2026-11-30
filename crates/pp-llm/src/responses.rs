@@ -141,8 +141,8 @@ impl OpenAiClient {
                 .as_ref()
                 .err()
                 .and_then(|e| e.downcast_ref::<ModelFailure>())
-                .expect("retry only accepts model errors")
-                .reason;
+                .and_then(|failure| failure.retry_reason)
+                .expect("retry requires a retry reason");
             tracing::warn!(event = "ai_request_retry", pid = std::process::id(), attempt = attempts.attempt, wait_ms = elapsed_duration(delay), reason = %reason);
             emit(AgentEvent::RequestRetrying {
                 reason,
@@ -369,7 +369,7 @@ impl OpenAiClient {
                 let message = error.to_string();
                 let context_overflow = crate::retry::text_indicates_context_overflow(&message);
                 tracing::error!(event = "model_response_error", pid = std::process::id(), detail = %pp_core::logging::diagnostic_text(&format!("{error:#}")));
-                ModelFailure { message, reason: pp_core::events::RequestRetryReason::ModelError, retry_after: None, context_overflow }.into()
+                ModelFailure { message, retry_reason: Some(pp_core::events::RequestRetryReason::ModelError), retry_after: None, context_overflow }.into()
             }
         });
         attempts.partial = partial;
