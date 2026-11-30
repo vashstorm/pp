@@ -42,7 +42,7 @@ fn tui_slash_resume_mcp_servers_reap_after_cross_session_exit() {
                     request,
                     json!([call("pending", "mcp__local__echo", json!({"text":"hello"}))]),
                 );
-                pty.text("MCP local Echo");
+                pty.text("mcp · local · echo");
             } else {
                 pending = Some(request);
             }

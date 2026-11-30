@@ -18,6 +18,7 @@ pub(super) fn paint_chrome(
     match line.source() {
         Some(Source::Top) => {
             let label = anatomy::tool_label(entry);
+            let mcp = label == palette::MCP_LABEL;
             let inner_w = area.width.saturating_sub(metrics.padding()).max(1);
             let inline_cmd = anatomy::inline_bash_command(entry, inner_w);
             let (subject, mut meta) = anatomy::subject_and_meta(entry, icons, inline_cmd);
@@ -45,7 +46,9 @@ pub(super) fn paint_chrome(
                     Style::default().fg(accent).add_modifier(Modifier::BOLD),
                 ),
             ];
-            if !subject.is_empty() {
+            if mcp {
+                left.extend(subject);
+            } else if !subject.is_empty() {
                 left.push(Span::styled("(", Style::default().fg(palette::muted())));
                 left.extend(subject);
                 left.push(Span::styled(")", Style::default().fg(palette::muted())));

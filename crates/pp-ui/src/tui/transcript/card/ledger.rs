@@ -40,19 +40,19 @@ pub(super) fn paint_chrome(
             let mut left = Vec::new();
             if wide {
                 left.push(Span::raw(" "));
-                left.push(Span::styled(
-                    format_tag(&label),
-                    Style::default().fg(accent).add_modifier(Modifier::BOLD),
-                ));
+            }
+            let tag = if label == palette::MCP_LABEL {
+                label
+            } else if wide {
+                format_tag(&label)
             } else {
-                left.push(Span::styled(
-                    format!("{label} "),
-                    Style::default().fg(accent).add_modifier(Modifier::BOLD),
-                ));
-            }
-            if !subject.is_empty() {
-                left.extend(subject);
-            }
+                format!("{label} ")
+            };
+            left.push(Span::styled(
+                tag,
+                Style::default().fg(accent).add_modifier(Modifier::BOLD),
+            ));
+            left.extend(subject);
             let mut right = Vec::new();
             if !meta.is_empty() {
                 right.push(Span::styled(

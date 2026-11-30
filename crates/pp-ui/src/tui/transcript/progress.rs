@@ -318,7 +318,10 @@ impl Transcript {
                     .and_then(|args| args.get("args"))
                     .and_then(Value::as_array)
                     .filter(|args| args.iter().all(Value::is_string));
-                let label = palette::tool_label(&name);
+                let label =
+                    palette::mcp_display_parts(&name, arguments.as_ref().unwrap_or(&Value::Null))
+                        .map(|(server, tool)| palette::mcp_label(&server, &tool).into())
+                        .unwrap_or_else(|| palette::tool_label(&name));
                 let title = if name == "lsp" {
                     crate::tui::lsp::tool_title(arguments.as_ref().unwrap_or(&Value::Null))
                 } else if name == "eval" {

@@ -675,7 +675,7 @@ fn permission_dialog_shows_details_and_submits_global_scope_at_compact_height() 
     app.input.insert_str("draft");
     app.receive_event_for_test(receiver.recv_timeout(Duration::from_secs(2)).unwrap());
     let screen = draw(&mut app, 100, 30);
-    assert!(screen.contains("MCP remote Echo"), "{screen}");
+    assert!(screen.contains("mcp · remote · echo"), "{screen}");
     let title = screen
         .lines()
         .find(|row| row.contains("Permission required"))
@@ -723,7 +723,7 @@ fn permission_dialog_shows_details_and_submits_global_scope_at_compact_height() 
 
     let mut dirty = false;
     let short = draw(&mut app, 48, 10);
-    assert!(short.contains("MCP remote Echo"), "{short}");
+    assert!(short.contains("mcp · remote · echo"), "{short}");
     assert!(!short.contains("workspace sandbox"), "{short}");
     // The description column shows or hides as a whole card, so narrow cards have no ragged edges.
     assert!(!short.contains("this request only"), "{short}");

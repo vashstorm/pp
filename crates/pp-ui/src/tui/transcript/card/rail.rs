@@ -34,6 +34,7 @@ pub(super) fn paint_chrome(
                 status_color
             };
             let label = anatomy::tool_label(entry);
+            let mcp = label == palette::MCP_LABEL;
             let (subject, meta) = anatomy::subject_and_meta(entry, icons, None);
             let mut left = Vec::new();
             if !left_pad.is_empty() {
@@ -51,10 +52,10 @@ pub(super) fn paint_chrome(
                         .add_modifier(Modifier::BOLD),
                 ),
             ]);
-            if !subject.is_empty() {
+            if !subject.is_empty() && !mcp {
                 left.push(Span::raw("  "));
-                left.extend(subject);
             }
+            left.extend(subject);
             let mut right = Vec::new();
             if !meta.is_empty() {
                 right.push(Span::styled(

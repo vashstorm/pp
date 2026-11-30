@@ -1,9 +1,18 @@
 use pp_config::config::IconMode;
 use pp_core::model::ThinkLevel;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+use serde_json::Value;
 use std::borrow::Cow;
 
 use super::themes;
+
+pub(super) const MCP_LABEL: &str = "mcp";
+const MCP_SEPARATOR: &str = " · ";
+
+fn is_mcp_tool(name: &str) -> bool {
+    name == "mcp_call" || name.starts_with("mcp__")
+}
 
 pub(super) fn accent() -> Color {
     themes::palette().accent
@@ -273,7 +282,7 @@ pub(super) fn classic2_tool_theme(name: &str) -> ClassicToolTheme {
         "plan_search" => p.syntax_function,
         "plan_find" => p.status_directory,
         "plan_submit" => p.added,
-        name if name.starts_with("mcp__") => p.mcp_title,
+        name if is_mcp_tool(name) => p.mcp_title,
         _ => p.accent,
     };
     let base_bg = if name == "eval" { p.eval_bg } else { p.tool_bg };
@@ -298,7 +307,7 @@ pub(super) fn tool_accent(name: &str) -> Color {
         "ask" => p.ask_title,
         "task" => p.status_subagents,
         "todo" | "plan_submit" => p.todo_title,
-        name if name.starts_with("mcp__") => p.mcp_title,
+        name if is_mcp_tool(name) => p.mcp_title,
         _ => p.activity,
     }
 }
@@ -325,7 +334,7 @@ pub(super) fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "plan_find" => "\u{f018b}",
             "plan_submit" => "\u{f012c}",
             "todo" => "\u{f0756}",
-            name if name.starts_with("mcp__") => "\u{f06a5}",
+            name if is_mcp_tool(name) => "\u{f06a5}",
             _ => "\u{f1064}",
         },
         IconMode::Ascii => match name {
@@ -346,7 +355,7 @@ pub(super) fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "plan_find" => "*",
             "plan_submit" => "P",
             "todo" => "#",
-            name if name.starts_with("mcp__") => "@",
+            name if is_mcp_tool(name) => "@",
             _ => "$",
         },
     }
@@ -392,8 +401,8 @@ pub(super) fn tool_label(name: &str) -> Cow<'_, str> {
         "plan_find" => "Plan find".into(),
         "plan_submit" => "Plan submit".into(),
         "lsp" => "LSP".into(),
-        _ => match mcp_display_parts(name) {
-            Some((server, tool)) => format!("MCP {server} {tool}").into(),
+        _ => match mcp_display_parts(name, &Value::Null) {
+            Some((server, tool)) => mcp_label(&server, &tool).into(),
             None => capitalized_name(name),
         },
     }
@@ -407,11 +416,52 @@ fn capitalized_name(name: &str) -> Cow<'_, str> {
     name
 }
 
-/// Split the separately colored server name and tool name out of an MCP card name.
-pub(super) fn mcp_display_parts(name: &str) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
+pub(super) fn mcp_display_parts<'a>(
+    name: &'a str,
+    arguments: &'a Value,
+) -> Option<(Cow<'a, str>, Cow<'a, str>)> {
+    let (server, tool) = if name == "mcp_call" {
+        let target = arguments["tool"].as_str()?.trim();
+        split_mcp_name(target).unwrap_or_else(|| {
+            let server = arguments["server"]
+                .as_str()
+                .map(str::trim)
+                .filter(|server| !server.is_empty())
+                .unwrap_or("?");
+            (server, target)
+        })
+    } else {
+        split_mcp_name(name)?
+    };
+    (!tool.is_empty()).then(|| (mcp_name_text(server), mcp_name_text(tool)))
+}
+
+fn split_mcp_name(name: &str) -> Option<(&str, &str)> {
     let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
-    (!server.is_empty() && !tool.is_empty())
-        .then(|| (pp_core::text::display_text(server), capitalized_name(tool)))
+    (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
+}
+
+fn mcp_name_text(name: &str) -> Cow<'_, str> {
+    let name = pp_core::text::display_text(name);
+    if name.contains(['\n', '\t']) {
+        return name.replace(['\n', '\t'], " ").into();
+    }
+    name
+}
+
+pub(super) fn mcp_label(server: &str, tool: &str) -> String {
+    format!("{MCP_LABEL}{MCP_SEPARATOR}{server}{MCP_SEPARATOR}{tool}")
+}
+
+pub(super) fn mcp_target_spans(server: Cow<'_, str>, tool: Cow<'_, str>) -> [Span<'static>; 4] {
+    let title = Style::default().add_modifier(Modifier::BOLD);
+    let separator = Style::default().fg(activity());
+    [
+        Span::styled(MCP_SEPARATOR, separator),
+        Span::styled(server.into_owned(), title.fg(mcp_server())),
+        Span::styled(MCP_SEPARATOR, separator),
+        Span::styled(tool.into_owned(), title.fg(mcp_tool())),
+    ]
 }
 
 // Thinking levels use Nerd Font icons throughout and the status bar and role panel share the same glyph set; ASCII mode uses step characters.

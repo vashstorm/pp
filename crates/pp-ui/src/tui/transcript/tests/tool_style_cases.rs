@@ -250,7 +250,7 @@ fn new_styles_align_body_columns_and_right_status_consistently() {
         );
 
         if let Some(status_col) = expected_status_col {
-            for needle in ["2 files", "Bash", "Theme::ALL", "Edit", "memory search"] {
+            for needle in ["2 files", "Bash", "Theme::ALL", "Edit", "memory · search"] {
                 let row = text
                     .lines()
                     .position(|l| {
