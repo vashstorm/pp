@@ -50,11 +50,11 @@ printf '说明当前项目的构建方式\n' | ./target/debug/pp
 
 ### 本地数据库
 
-`agent.db` 是默认模型、收藏、七项 Role、全局默认 effort、模型请求次数与订阅凭据的唯一权威；`history.db` 保存按启动目录隔离的输入原文、独立的会话置顶偏好，以及可由 JSONL 重建的会话目录与全文搜索投影。首次创建时目录权限为 `0700`（已有目录也会收紧到 `0700`），数据库、`-wal`、`-shm` 等附属文件为 `0600`，启用 WAL。打开已有库时拒绝符号链接、非普通文件、组／其他用户可访问的文件（含 `-wal`／`-shm`／`-journal` 附属文件）、损坏内容和高于本版本支持的 schema；这些情况与锁等待超时都会保留原文件并明确报错，绝不当作空库覆盖或自动整库重建。面向用户的错误固定为 `Agent database unavailable.` 或 `History database unavailable.`，不附带 SQL 语句、参数、令牌或正文；偏好保存失败时内存与界面快照保持原值，不伪装成成功。
+`agent.db` 是默认模型、收藏、七项 Role、全局默认 effort、模型请求次数与订阅凭据的唯一权威；`history.db` 保存按启动目录隔离的输入原文、独立的会话置顶偏好，以及可由会话日志重建的会话目录与全文搜索投影。首次创建时目录权限为 `0700`（已有目录也会收紧到 `0700`），数据库、`-wal`、`-shm` 等附属文件为 `0600`，启用 WAL。打开已有库时拒绝符号链接、非普通文件、组／其他用户可访问的文件（含 `-wal`／`-shm`／`-journal` 附属文件）、损坏内容和高于本版本支持的 schema；这些情况与锁等待超时都会保留原文件并明确报错，绝不当作空库覆盖或自动整库重建。面向用户的错误固定为 `Agent database unavailable.` 或 `History database unavailable.`，不附带 SQL 语句、参数、令牌或正文；偏好保存失败时内存与界面快照保持原值，不伪装成成功。
 
 新版首次启动会在读取任何设置和授权之前执行一次性迁移：严格解析旧 `settings.yml` 的 `default_model`、`favorite_models`、`model_roles`、`think_level` 和旧 `auth.yml` 的全部凭证，导入 `agent.db` 后再从源文件移除这四项并删除旧 `auth.yml`。其余 settings 字段、注释、`models.yml`、`models-sub.yml`、skills 与 MCP 配置保持原样；重复的收藏引用只保留第一次出现的位置。导入和清理都核对源文件的最新内容与身份，发生冲突时保留两端并报错，不覆盖数据库；在清理前崩溃会在重启后继续清理，不会重放导入。迁移完成（ready）后旧 `auth.yml` 即使被放回原处也不会再被读取，登出或删除授权后也不会从旧文件恢复；旧字段同样不会回落到 settings。旧版本 pp 必须在迁移前全部关闭，不支持新旧版本混跑。
 
-登录、登出和令牌刷新都写回 `agent.db` 的授权记录；模型发现结果仍写入 `models-sub.yml` 这一 YAML 缓存，`models.yml` 与手工配置保持不变。凭据在库中以明文保存，只依赖目录与文件权限保护，不提供加密，也不接入系统凭据库。输入历史与派生索引同存于 `history.db`：会话目录行、会话正文索引和 FTS 可由 JSONL 重建，但原始输入历史与置顶偏好是独立持久数据，重建只清理派生表，绝不能删除整个 `history.db`，否则会永久丢失原始输入和置顶状态。`pp gc` 删除过期会话时会移除对应的目录、正文索引与置顶记录，保留原始输入历史。库损坏或版本过高时保留文件并提示。正常退出会先处理完已排队的输入记录再关闭连接。
+登录、登出和令牌刷新都写回 `agent.db` 的授权记录；模型发现结果仍写入 `models-sub.yml` 这一 YAML 缓存，`models.yml` 与手工配置保持不变。凭据在库中以明文保存，只依赖目录与文件权限保护，不提供加密，也不接入系统凭据库。输入历史与派生索引同存于 `history.db`：会话目录行、会话正文索引和 FTS 可由会话日志重建，但原始输入历史与置顶偏好是独立持久数据，重建只清理派生表，绝不能删除整个 `history.db`，否则会永久丢失原始输入和置顶状态。`pp gc` 删除过期会话时会移除对应的目录、正文索引与置顶记录，保留原始输入历史。库损坏或版本过高时保留文件并提示。正常退出会先处理完已排队的输入记录再关闭连接。
 
 ### 订阅认证
 
@@ -678,7 +678,7 @@ Review $1. Focus: $@[2:].
 - 支持 `$1`、`$2` 等任意连续数字的位置索引（从 1 开始），`$@`／`$ARGUMENTS` 表示聚合参数；`$@[start]` 和 `$@[start:]` 取从第 start 个到末尾，`$@[start:length]` 最多取 length 个。缺失参数、0 或越界索引、0 长度均为空；超大长度截到末尾。替换只扫描原正文一次，参数里的 `$1` 等不会再次展开。未知占位符原样保留；非法 slice 仍替换 `$@` 前缀，如 `$@[x]` 变成聚合参数加 `[x]`。`$ARGUMENTS` 不要求单词边界，`$` 没有转义语法。
 - 正文没有已识别占位符且参数非空时，去掉正文末尾空白后追加一个空行和聚合参数；无参数则保留原正文。展开为空白时报本地错误，不发送模型或修改历史。正文即使为 `/quit` 也只是模型提示词，不会递归执行命令。`{{…}}` 保持字面文本；没有 Handlebars、脚本、环境变量展开或项目级命令发现。
 - 每次交互启动只加载一次；修改、新增或删除模板需要重启，`/new` 不重载。运行中模板按所选消息类型入队，提交时只展开一次，应用后才回显展开正文（`/init` 仍回显原命令）；取回保留原 slash，重新提交才重新展开。配置不可用时仍可查看候选和帮助，但不能执行模板。未知命令静默忽略（不报本地错误、不发送模型、输入框草稿原样保留），多行输入仍作为普通任务；`-p` 不扫描命令目录，始终原样发送。启动参数中也可直接给出 `/命令 参数`：`pp /review auth tests` 启动后立即执行，多个参数以单空格拼接，shell 引号分组不会跨参数保留；TUI 执行后保持交互可继续输入，行模式执行完待 stdin EOF 退出；未知启动命令在行模式非零退出（错误文本含 `unknown command: /命令`），TUI 只提示并保留草稿。也可以用 `pp "解释这个项目的结构"` 直接提交首条提示词，回答后继续交互。交互启动输入与 `-r`、`-c` 互斥。
-- ↑ 输入历史按启动工作目录持久保存 TUI 已接受的原始 slash 输入（含模板命令原文），对话记录和 session 保存实际发送的展开正文。`-r` 恢复后的新命令使用本次启动的模板，旧历史不随文件修改而改变；`-c` 原样重放保存的展开内容，不重新展开。行模式与 `-p` 的实际 prompt 只进入 JSONL 会话全文索引，不伪造 TUI 输入记录。
+- ↑ 输入历史按启动工作目录持久保存 TUI 已接受的原始 slash 输入（含模板命令原文），对话记录和 session 保存实际发送的展开正文。`-r` 恢复后的新命令使用本次启动的模板，旧历史不随文件修改而改变；`-c` 原样重放保存的展开内容，不重新展开。行模式与 `-p` 的实际 prompt 只进入会话全文索引，不伪造 TUI 输入记录。
 
 ## 技能支持
 
@@ -918,19 +918,19 @@ TUI 空闲时提交无参数 `/tree`，在原消息区域浏览当前有效历�
 
 选择用户消息会回到该问题之前，并在输入框为空时回填问题；选择助手回复或工具批次会保留该节点的完整上下文。选中当前叶子只关闭面板。回退不请求模型、不重跑工具、不回滚项目文件或 bash 副作用。模型、思考级别、当前工作目录与工具配置保持当前值；跨协议复用历史转换，不支持转换时拒绝回退并保留当前状态。项目指令按当前文件刷新。标签和历史 ask 重新作答暂未提供。
 
-JSONL 采用逻辑失效，不删除旧行，也不添加逐条 tombstone。回退同步追加带 `data.tree.leaf` 和完整目标原生 session 的现有 `pp.session_state`；只有提交成功才替换内存历史和画面，失败保留此前历史和草稿。原始消息、native append、显示事件和旧 state 保留原字节以供审计，不承诺秘密擦除或节省磁盘；物理 `parentId` 仍连接追加末尾，不表示消息仍有效。例如 A → B → C 回退到 B 助手后，即使立即退出，恢复、回放、列表摘要及 `/tree` 也只使用 A/B；新输入 D 后是 A → B → D，C 的 ID 不可再选择。回退到首条用户消息之前提交 `leaf:null` 和空对话，列表仍保留该 `Untitled session`。恢复原生上下文使用最新完整 state 加后续 native append，不从旧普通消息补齐。
+会话日志采用逻辑失效，不删除旧记录，也不添加逐条 tombstone。回退同步追加带 `data.tree.leaf` 和完整目标原生 session 的现有 `pp.session_state`；只有提交成功才替换内存历史和画面，失败保留此前历史和草稿。原始消息、native append、显示事件和旧 state 保留原字节以供审计，不承诺秘密擦除或节省磁盘；物理 `parentId` 仍连接追加末尾，不表示消息仍有效。例如 A → B → C 回退到 B 助手后，即使立即退出，恢复、回放、列表摘要及 `/tree` 也只使用 A/B；新输入 D 后是 A → B → D，C 的 ID 不可再选择。回退到首条用户消息之前提交 `leaf:null` 和空对话，列表仍保留该 `Untitled session`。恢复原生上下文使用最新完整 state 加后续 native append，不从旧普通消息补齐。
 
-树完整解析和校验旧日志后，仅输出最终已提交的根到叶路径，避免读取废弃节点的展示区间。会话只保留最终有效路径，不提供找回废弃分支的入口，也不支持手工编辑 JSONL 改变有效性。读取不改写文件字节或 mtime。行模式提示 `/tree requires the TUI`；`pp -p '/tree'` 仍是普通模型任务。
+树完整解析和校验旧日志后，仅输出最终已提交的根到叶路径，避免读取废弃节点的展示区间。会话只保留最终有效路径，不提供找回废弃分支的入口，也不支持手工编辑会话日志改变有效性。读取不改写文件字节或 mtime。行模式提示 `/tree requires the TUI`；`pp -p '/tree'` 仍是普通模型任务。
 
 ## 会话持久化与恢复
 
-TUI 空闲时提交 `/resume`，或启动时使用不带 ID 的 `pp -r`，都会打开全屏 `Resume session` 面板；后者要求交互终端，非交互环境报错退出，也不与 `-p` 联用。默认只显示当前工作目录的会话，→/← 或 Tab 切换当前目录和全部项目。每次打开先在后台 worker 中扫描 sessions 目录的元数据，把新增或变化的 JSONL 增量同步到 `history.db`；面板中的键入查询随后只查该库，不再遍历文件。同步只重新解析设备／inode、字节数或 mtime 发生变化的文件，未变化的文件只读取元数据，不改写 JSONL 内容或 mtime。顶部输入搜索词，匹配首条用户摘要、首条非空助手文本预览、完整 ID、目录，以及该会话 JSONL 中所有物理分支的完整 user 正文；命中旧分支或压缩前正文只说明历史存档包含该词，恢复仍按最新 JSONL leaf。查询支持粘贴、Backspace 删除字符和 Ctrl + U 清空；输入按空白拆分并转小写，所有词都须命中且可落在不同字段或不同消息，词按字面子串处理——1–2 个 Unicode 字符（如“模型”）、`%`、`_`、引号和 `OR` 都只作字面量，不作为查询语法。结果先显示置顶会话，每组内部按文件最后修改时间的秒与纳秒倒序、再按完整 ID 倒序，不按相关度重排。列表每条会话只占一行：左侧显示 `5m ago`／`1h ago`／`2d ago` 等短相对时间，右侧显示首条用户消息摘要，置顶项带 Nerd Font 图钉图标 ``；标题按会话 ID 使用稳定配色，行背景交替深浅，选中项为整行蓝底深色文字。底部详情展示所选会话的文件大小、首条非空助手文本预览、路径、ID 及 `current`／` done`／`■ aborted` 标记。摘要折叠空白并最多保留 80 个 Unicode 字符，预览最多 200 个，超长追加 `…`。列表从日志开头读取最初的用户摘要和首条非空助手预览，取得后停止前向扫描；即使发生树回退，也保留最开始的标题和预览。完成状态从文件末尾反向查找最近的用户／助手记录或错误／取消标记，中间的流式事件不参与完整解析；不调用模型生成标题。
+TUI 空闲时提交 `/resume`，或启动时使用不带 ID 的 `pp -r`，都会打开全屏 `Resume session` 面板；后者要求交互终端，非交互环境报错退出，也不与 `-p` 联用。默认只显示当前工作目录的会话，→/← 或 Tab 切换当前目录和全部项目。每次打开先在后台 worker 中扫描 sessions 目录的元数据，把新增或变化的会话日志增量同步到 `history.db`；面板中的键入查询随后只查该库，不再遍历文件。同步只重新解析设备／inode、字节数或 mtime 发生变化的文件，未变化的文件只读取元数据，不改写会话日志内容或 mtime。顶部输入搜索词，匹配首条用户摘要、首条非空助手文本预览、完整 ID、目录，以及该会话日志中所有物理分支的完整 user 正文；命中旧分支或压缩前正文只说明历史存档包含该词，恢复仍按最新会话 leaf。查询支持粘贴、Backspace 删除字符和 Ctrl + U 清空；输入按空白拆分并转小写，所有词都须命中且可落在不同字段或不同消息，词按字面子串处理——1–2 个 Unicode 字符（如“模型”）、`%`、`_`、引号和 `OR` 都只作字面量，不作为查询语法。结果先显示置顶会话，每组内部按文件最后修改时间的秒与纳秒倒序、再按完整 ID 倒序，不按相关度重排。列表每条会话只占一行：左侧显示 `5m ago`／`1h ago`／`2d ago` 等短相对时间，右侧显示首条用户消息摘要，置顶项带 Nerd Font 图钉图标 ``；标题按会话 ID 使用稳定配色，行背景交替深浅，选中项为整行蓝底深色文字。底部详情展示所选会话的文件大小、首条非空助手文本预览、路径、ID 及 `current`／` done`／`■ aborted` 标记。摘要折叠空白并最多保留 80 个 Unicode 字符，预览最多 200 个，超长追加 `…`。列表从日志开头读取最初的用户摘要和首条非空助手预览，取得后停止前向扫描；即使发生树回退，也保留最开始的标题和预览。完成状态从文件末尾反向查找最近的用户／助手记录或错误／取消标记，中间的流式事件不参与完整解析；不调用模型生成标题。
 
-会话置顶优先、组内按文件最后修改时间倒序（相同时间按完整 ID 倒序），默认选中第一项。Ctrl + P 置顶或取消置顶所选会话，保存成功后重新排序并继续选中同一个 ID；失败保持原状态、查询和选择并提示可重试。置顶偏好保存在 `history.db` 的独立表中，重启和重建会话索引后保留，不改写 JSONL 或 mtime。搜索与目录筛选同样应用于置顶会话，不匹配的置顶项不会显示。↑/↓、Home/End、PgUp/PgDn 导航，滚轮移动选择，Enter 恢复，Esc 取消。筛选或切换范围后重新选中第一项；窗口缩放保留选择。查询进行中显示加载状态，仍可继续输入、粘贴、退格、清空或切换范围，Esc 也可关闭；加载期间不响应 Enter、置顶和删除。每次打开分配新的面板代次，每次查询分配请求编号，只安装代次与最新请求都匹配的回复；关闭后到达的旧结果不会重开面板或覆盖其他状态。Delete 或空查询时的 Backspace 请求删除，面板内 Enter/y 确认、Esc/n 取消；当前会话及持锁会话不可删除，但仍可搜索。扫描、恢复、置顶保存和删除均在 worker 中执行。单个坏文件跳过并提示数量，未产生用户消息的日志不展示；已提交根回退的空历史仍使用日志最初的消息摘要展示，选中时才做完整恢复校验。浏览和搜索不加恢复锁、不改变日志字节或 mtime。
+会话置顶优先、组内按文件最后修改时间倒序（相同时间按完整 ID 倒序），默认选中第一项。Ctrl + P 置顶或取消置顶所选会话，保存成功后重新排序并继续选中同一个 ID；失败保持原状态、查询和选择并提示可重试。置顶偏好保存在 `history.db` 的独立表中，重启和重建会话索引后保留，不改写会话日志或 mtime。搜索与目录筛选同样应用于置顶会话，不匹配的置顶项不会显示。↑/↓、Home/End、PgUp/PgDn 导航，滚轮移动选择，Enter 恢复，Esc 取消。筛选或切换范围后重新选中第一项；窗口缩放保留选择。查询进行中显示加载状态，仍可继续输入、粘贴、退格、清空或切换范围，Esc 也可关闭；加载期间不响应 Enter、置顶和删除。每次打开分配新的面板代次，每次查询分配请求编号，只安装代次与最新请求都匹配的回复；关闭后到达的旧结果不会重开面板或覆盖其他状态。Delete 或空查询时的 Backspace 请求删除，面板内 Enter/y 确认、Esc/n 取消；当前会话及持锁会话不可删除，但仍可搜索。扫描、恢复、置顶保存和删除均在 worker 中执行。单个坏文件跳过并提示数量，未产生用户消息的日志不展示；已提交根回退的空历史仍使用日志最初的消息摘要展示，选中时才做完整恢复校验。浏览和搜索不加恢复锁、不改变日志字节或 mtime。
 
 加载时取消会保留旧界面，但扫描结束前 worker 仍忙碌，迟到回复不会重新打开列表；恢复、置顶保存或删除提交后不能取消或重复操作。删除成功后重新同步索引以清理派生行；若索引刷新失败，显示错误并禁止继续操作旧行——原文件已删除，不能报告为删除失败，重开面板会再次尝试同步；原文件删除失败则保留索引与选择。选择当前 ID 仅关闭列表，不重加锁、不重放历史，也不回填输入回忆。
 
-`/resume` 恢复所选会话：按当前叶子的逻辑路径替换可见对话和模型上下文，保留当前模型、协议、思考级别、工具限制、edit 模式和工作目录；输入回忆来自当前启动目录的独立持久历史，不因恢复清空、回填或重放记录；恢复目标 workflow，按目标模式停止或重建 MCP，并在 UI 接管新清理句柄后完成交接。保存时的模型被删除或修改、原目录已不存在，也可以恢复；跨模型或跨协议时转换历史，去除绑定旧模型的 Responses 状态，同一模型则保留原生推理历史。后续输入继续追加原 JSONL 和当前分支，不重跑旧工具。失败时仍可在旧会话继续输入。行模式仅提示 `/resume requires the TUI; use pp --resume SESSION_ID.`，不支持 `/resume ID`；按 ID 启动恢复仍使用启动参数。
+`/resume` 恢复所选会话：按当前叶子的逻辑路径替换可见对话和模型上下文，保留当前模型、协议、思考级别、工具限制、edit 模式和工作目录；输入回忆来自当前启动目录的独立持久历史，不因恢复清空、回填或重放记录；恢复目标 workflow，按目标模式停止或重建 MCP，并在 UI 接管新清理句柄后完成交接。保存时的模型被删除或修改、原目录已不存在，也可以恢复；跨模型或跨协议时转换历史，去除绑定旧模型的 Responses 状态，同一模型则保留原生推理历史。后续输入继续追加原会话日志和当前分支，不重跑旧工具。失败时仍可在旧会话继续输入。行模式仅提示 `/resume requires the TUI; use pp --resume SESSION_ID.`，不支持 `/resume ID`；按 ID 启动恢复仍使用启动参数。
 
 下表的自动续跑行为适用于 Execute；Plan session 的 `-r`／`-c` 例外见上方 Plan 节。
 
@@ -949,17 +949,17 @@ TUI 空闲时提交 `/resume`，或启动时使用不带 ID 的 `pp -r`，都会
 
 `-c` 不附加“请继续”、不重复最后一条用户消息、不回滚助手回答，也不重放旧工具调用。只能使用完整 ID：`YYYY-MM-DDTHH-MM-SS-<32位小写hex>`，例如 `2026-10-17T01-02-03-0123456789abcdef0123456789abcdef`；日期时间使用创建时的本机时区，精确到秒，随机后缀避免同秒冲突。不支持前缀或文件路径，旧的 Unix 毫秒格式 ID 不再接受。`-r` 缺 ID、`-r` 与 `-c` 同用、`-c` 与 `-p` 同用均报错。
 
-会话日志唯一位置为 `~/.pp/agent/sessions/<ID>.jsonl`。启动、草稿和本地命令不创建 session 目录或文件（运行诊断日志独立创建）；只有真实 HTTP stream 打开调用返回（收到 headers 或请求失败）后才创建。因此请求仍在等待首次 headers 时被强杀，不保证已有日志。主动 Esc 取消是例外：即使 headers 尚未到达或任务尚未发送 HTTP，也同步保存已接受的用户输入和取消终态，供后续恢复。ID 使用 16 字节 OS 随机数；新目录权限 0700，新文件 0600，不改已有目录权限。日志是敏感明文，包含完整对话和工具结果，不保存 Config、API key 或 HTTP headers；不要提交或随意共享。JSONL 仍是恢复、树导航、压缩和 latest／`-r`／`-c` 选择的唯一权威；`history.db` 只提供输入回忆和会话搜索，其派生索引缺失或损坏不影响按 JSONL 恢复，也不能反过来重建模型上下文。
+会话日志唯一位置为 `~/.pp/agent/sessions/<ID>.zstd`。启动、草稿和本地命令不创建 session 目录或文件（运行诊断日志独立创建）；只有真实 HTTP stream 打开调用返回（收到 headers 或请求失败）后才创建。因此请求仍在等待首次 headers 时被强杀，不保证已有日志。主动 Esc 取消是例外：即使 headers 尚未到达或任务尚未发送 HTTP，也同步保存已接受的用户输入和取消终态，供后续恢复。ID 使用 16 字节 OS 随机数；新目录权限 0700，新文件 0600，不改已有目录权限。日志包含完整对话和工具结果，不保存 Config、API key 或 HTTP headers；Zstd 只提供压缩，不提供加密，文件仍须按敏感数据处理，不要提交或随意共享。会话日志仍是恢复、树导航、压缩和 latest／`-r`／`-c` 选择的唯一权威；`history.db` 只提供输入回忆和会话搜索，其派生索引缺失或损坏不影响按会话日志恢复，也不能反过来重建模型上下文。
 
 启动参数 `-r` / `-c` 使用原工作目录、edit 模式、工具限制、模型引用、思考级别、基础系统提示词和完整历史；请求前按当前文件刷新项目规则及技能摘要，并继续追加原文件，不分叉。原目录缺失或不可进入时报错，不回退到启动目录。模型必须仍存在于当前 catalog 且实际 model/protocol 未改变；凭据、base URL、HTTP 超时和每任务请求上限使用当前配置。启动恢复失败是非零退出，不进入禁用模型的交互兜底；运行中的 `/resume` 恢复失败保留旧会话、工作目录与列表选择，不发送模型请求。
 
-TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草稿、菜单、滚动位置或布局缓存，也不从 JSONL 重建用户输入回忆。输入回忆只来自当前启动目录的持久历史，重放历史不会追加新的输入记录。恢复的 bash 卡片显示保存的退出状态，并为前台命令显示当前安装 Agent 的超时配置，不伪造耗时。未完成展示事件显示 `Previous request was interrupted.`，不加入模型上下文。行模式不重印旧回答。恢复 ID 与首次创建 ID 分别通过 stderr / TUI Note 提示 `Resumed session: <ID>`、`Session: <ID>`；stdout 仍只有模型回答。退出时若当前会话已保存，额外向 stderr 输出一行 `Resume with: pp --resume <ID>`；TUI 在恢复终端模式后输出，未创建会话或 `/new` 后尚未创建新会话时不显示。
+TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草稿、菜单、滚动位置或布局缓存，也不从会话日志重建用户输入回忆。输入回忆只来自当前启动目录的持久历史，重放历史不会追加新的输入记录。恢复的 bash 卡片显示保存的退出状态，并为前台命令显示当前安装 Agent 的超时配置，不伪造耗时。未完成展示事件显示 `Previous request was interrupted.`，不加入模型上下文。行模式不重印旧回答。恢复 ID 与首次创建 ID 分别通过 stderr / TUI Note 提示 `Resumed session: <ID>`、`Session: <ID>`；stdout 仍只有模型回答。退出时若当前会话已保存，额外向 stderr 输出一行 `Resume with: pp --resume <ID>`；TUI 在恢复终端模式后输出，未创建会话或 `/new` 后尚未创建新会话时不显示。
 
 “最新”按文件修改时间选择，时间相同按 ID 字典序降序；只查看恢复不会提高排序，不按项目过滤。session 文件必须是普通文件，不跟随符号链接；进程通过 `~/.pp/run/sessions/SESSION_ID.lock` 持有非阻塞排他锁，另一进程恢复同一 ID 会报 `session is already in use`。最新文件损坏或已锁时直接报错，不换另一个文件。锁覆盖整个 session 生命周期，包括等待输入、回复完成、任务取消及请求失败；退出或进程崩溃时由操作系统释放。恢复其他 session 时先获取目标锁，成功切换后释放旧锁，失败保留原会话；选择当前 ID 不重加锁。每次成功获取锁刷新锁文件的 mtime，不修改原会话日志的 mtime 或排序；锁文件存在不表示正在占用。新目录权限为 `0700`、锁文件为 `0600`，拒绝锁目录及锁文件本身为符号链接、锁文件不是普通文件的情况。
 
-JSONL 只使用一套持久化结构，不保存版本字段，也不兼容其他结构。首行为 `type:"session"` 的 header，保存完整 session ID、原工作目录和 UTC RFC3339 毫秒创建时间。后续每行包含 `values` 与 `root`：`values` 追加本会话首次出现的共享值，`root` 引用本条逻辑记录。共享值用 `s` 保存原始标量、`a` 保存数组元素引用、`o` 保存对象字段引用，只允许引用已定义的值。正文、思考、工具参数与结果、提示词、配置及完整历史快照复用同一份数据；不同轮次与 attempt 的记录身份、顺序及提交边界仍独立保留。去重只按完整 JSON 值相等判断，不合并相似文本或不同轮次。工具参数及 JSON 字符串保持原文，禁止通过解析、重排来改变供应商请求。
+会话日志只使用一套逻辑持久化结构，不保存版本字段，也不兼容其他结构。物理文件是 RFC 8878 Zstandard 多帧拼接流，每条逻辑记录独立压缩为一个带 xxHash64 校验和的帧；解码后仍是一条以换行结尾的 JSONL 记录，单帧明文上限为 32 MiB，不能直接用文本工具读取或按物理行计数。首条逻辑记录为 `type:"session"` 的 header，保存完整 session ID、原工作目录和 UTC RFC3339 毫秒创建时间。后续每条记录包含 `values` 与 `root`：`values` 追加本会话首次出现的共享值，`root` 引用本条逻辑记录。共享值用 `s` 保存原始标量、`a` 保存数组元素引用、`o` 保存对象字段引用，只允许引用已定义的值。正文、思考、工具参数与结果、提示词、配置及完整历史快照复用同一份数据；不同轮次与 attempt 的记录身份、顺序及提交边界仍独立保留。去重只按完整 JSON 值相等判断，不合并相似文本或不同轮次。工具参数及 JSON 字符串保持原文，禁止通过解析、重排来改变供应商请求。
 
-展开共享值后，逻辑条目保留 `id`、`parentId`、`timestamp` 形成物理线性链；`message`、`model_change`、`thinking_level_change` 与 `custom` 承载消息、设置及扩展。`pp.session_state`、`pp.native_append`、`pp.instructions` 保存无损原生请求及增量；`pp.workflow` 与 state 保存模式、绑定计划及审查报告。`pp.event`、`pp.error`、`pp.cancelled` 与消息的 `ppReplay` 顺序元数据恢复展示卡片；普通 assistant/toolResult 消息不反推模型上下文。模型审计记录不提交模型切换，后续原生 state 才是提交点。读取、TUI 回放、会话树及搜索索引共用解码器，游标始终按物理字节计算。未知结构、损坏完整行、无效引用与非法状态明确失败，不自动兼容。
+展开共享值后，逻辑条目保留 `id`、`parentId`、`timestamp` 形成物理线性链；`message`、`model_change`、`thinking_level_change` 与 `custom` 承载消息、设置及扩展。`pp.session_state`、`pp.native_append`、`pp.instructions` 保存无损原生请求及增量；`pp.workflow` 与 state 保存模式、绑定计划及审查报告。`pp.event`、`pp.error`、`pp.cancelled` 与消息的 `ppReplay` 顺序元数据恢复展示卡片；普通 assistant/toolResult 消息不反推模型上下文。模型审计记录不提交模型切换，后续原生 state 才是提交点。读取、TUI 回放、会话树及搜索索引共用解码器，游标始终按物理字节计算。未知结构、损坏完整记录、无效引用与非法状态明确失败，不自动兼容。
 
 首个 `pp.session_state`、用户原生输入、每个完整模型/工具批次及设置更改均同步落盘。新格式将流式正文、思考及已执行工具合并为展示快照，在完整批次提交、模型 attempt 失败、主动取消或普通错误时保存；失败／取消快照用 `stopReason:error`／`aborted` 标记，不进入模型请求，也不作为成功完成的列表预览。SIGKILL 或掉电可能丢失本轮尚未提交的流式正文，但已保存的用户输入仍可恢复。原生历史与展示日志分离，Responses item ID、encrypted reasoning、call_id 及工具原始结果均保留。完整工具批次在下一次请求前提交；网络错误不撤销已执行工具。写入失败锁存首次 `persisting session` 错误，当前已接受工具批次仍执行完毕，停止后续 HTTP；`/new` 或重启后才可重新发送。模型/思考级别设置写入失败保留旧内存选择。
 
@@ -1036,7 +1036,7 @@ JSONL 只使用一套持久化结构，不保存版本字段，也不兼容其�
 - Esc 取消会关闭本地模型连接及 SDK 后台网络任务；下一任务惰性创建新的 runtime／HTTP 连接池。流式半成品只保留展示，不进入原生历史或执行未完成工具调用。已开始的同步 read/edit/write 操作允许完成并保留真实结果；同批剩余调用不执行，但仍按 call_id 追加取消结果。只有终止／回收成功且原生批次与终态同步保存成功才显示取消；真实清理失败或持久化错误优先报告错误。只能保证本地连接及同进程组受控工作停止，不能撤销供应商远端计算、计费、外部副作用或主动脱离进程组的进程。
 - 工具按序执行，write → read 等批内依赖按顺序可见。先保存完整模型输出，再按对应 call ID 逐项追加结果；普通工具失败不会跳过其余调用。取消和真实进程清理失败按前述规则处理。
 - `read_max_bytes`、`read_max_lines`、`bash_timeout_seconds`、`bash_max_timeout_seconds` 配置均要求正整数，且默认 Bash 超时不能超过上限。已有显式默认超时仍生效；若大于 600 秒，需同时配置足够大的 `bash_max_timeout_seconds`。启动时读取并固定；`/model`、`/new` 不重新读取这些配置。恢复会话沿用保存的执行限制；旧快照缺少上限时，按 600 秒与原默认时限的较大值补齐，已有显式上限不放宽。调整 YAML 上限后应从新启动的会话使用。单次前台 bash 调用可用合法的 `timeout_seconds` 覆盖默认值。技能 URI 文本使用独立的全文读取例外，不改变普通文件和 HTTP 的限额。
-- 普通请求使用当前原生上下文，其中可能含压缩摘要；追加式 JSONL 与可见对话保留原消息和事件。已接受输入在自动压缩可能失败前保存。网络／协议错误不回滚文件修改，模型调用失败按次数与等待预算重试，耗尽后可使用角色 fallback；此前完整历史和工具结果仍可恢复。
+- 普通请求使用当前原生上下文，其中可能含压缩摘要；追加式会话日志与可见对话保留原消息和事件。已接受输入在自动压缩可能失败前保存。网络／协议错误不回滚文件修改，模型调用失败按次数与等待预算重试，耗尽后可使用角色 fallback；此前完整历史和工具结果仍可恢复。
 - `/model` 仅从启动时完整校验的 catalog 选择，不重载或写配置。选择当前引用无操作；解析、客户端初始化或历史转换失败保留当前模型和历史。切换不探测 HTTP、不执行工具或回退协议，兼容性由下一次实际请求验证。
 - 切模型保留用户／助手文字、系统指令、工具 call ID／参数及结果。Completion 之间保留原生消息；同一配置供应商的 Responses 之间保留含加密思考的原生输出。跨协议或跨 Responses 供应商时转换可读历史，去掉 item ID、重放元数据和不透明加密思考；可读思考转为助手文本，交错消息／调用转换为 Completion 批次。不支持的非文本或未知历史会拒绝切换，避免静默丢失记录；加密供应商状态不可移植。
 
@@ -1066,7 +1066,7 @@ Stop:
 - `command` 不得为空白；给出 `args` 时直接 exec（不经 shell，空格不被拆分），否则执行 `bash --noprofile --norc -c`。子进程工作目录是事件 `cwd`，继承环境但移除 `BASH_ENV`；宿主 cwd 与环境不变，不注入 `CLAUDE_*`。`timeout` 默认 30 秒，允许 1–3600；`onFailure` 只接受 `block`／`continue`。
 - `matcher` 只对三个工具事件生效，按 pp 原生工具名匹配：缺省、空串与 `*` 匹配全部；只含字母数字、`_`、`-`、空格、逗号、`|` 的写法是逗号／`|` 分割的精确名称列表；其余按 Rust `regex`（区分大小写、未锚定）编译。不要在 `UserPromptSubmit`／`Stop` 上写名称或正则。无效正则阻止 Agent 构造，错误只报事件名与下标。
 - 资格：根 Agent 的 Execute 拿到全部五个事件，可写子 Agent 只有三个工具事件；Plan、Review、只读子 Agent、人工 `run_shell`、任务标题与压缩请求都不启动任何 hook 进程。`bash` 等人工命令不会命中工具事件。
-- stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的共享值表 JSONL，不是 Claude transcript）、`cwd`、`permission_mode`（`bypassPermissions`／`auto_review`／`default`／`read-only`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
+- stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的 `.zstd` 会话日志，不是 Claude transcript；读取时需逐帧解码 Zstd 并展开共享值表，不能直接当文本逐行读取）、`cwd`、`permission_mode`（`bypassPermissions`／`auto_review`／`default`／`read-only`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
 - stdout 为空表示没有决定；`{`／`[` 开头的输出按 JSON 对象解析，损坏、尾部多余文本或非对象都是协议错误。普通文本只有 `UserPromptSubmit` 会作为额外上下文注入。决定字段为顶层 `continue`、`stopReason`、`systemMessage`、`decision`、`reason`，以及 `hookSpecificOutput` 内的 `hookEventName`、`permissionDecision`、`permissionDecisionReason`、`updatedInput`、`additionalContext`、`updatedToolOutput`。未知或不适用于该事件的字段、非对象 `updatedInput`／`updatedToolOutput`、`updatedMCPToolOutput` 与 `defer` 都被明确拒绝。顶层 `decision:"block"` 缺少 `reason` 时仍按默认拒绝理由阻止执行（`PostToolUse` 作为模型反馈注入）。`stopReason` 只作为 `continue:false` 的停止理由，单独出现不停止任务；空白理由回落到固定默认理由。
 - 退出码 `0` 表示按 JSON 决定；`2` 表示拒绝（`UserPromptSubmit` 拒绝输入、`PreToolUse` 拒绝工具、`Stop` 用 stderr 理由续跑、post 只注入 stderr 反馈）；其他退出码、启动失败、超时、输出超限与协议错误在控制点默认阻止任务，post 默认告警并保留原结果，`onFailure` 可显式改判。取消与无法确认回收的进程组错误永远停止任务。
 - 同一事件按配置顺序串行执行（用户级在前、项目级在后）：`PreToolUse` 各 handler 看到同一份原始调用，最后一个有效 `updatedInput` 生效；`PostToolUse` 看到上一个 handler 修订后的结果，`updatedToolOutput` 只能改模型所见 JSON，`ok`／`cancelled` 必须保持原值且不能凭空新增，图片结果的 `kind:"image"` 必须保留（缺失补回、改值拒绝），真实工具状态、卡片与文件不变；统计的 `result_chars` 按改写后的模型文本采集。`additionalContext` 按顺序累计，在整批工具结果之后作为 developer 消息追加；`UserPromptSubmit` 的上下文跟随该条输入一起提交。
@@ -1075,7 +1075,7 @@ Stop:
 - 注入文本每条上限 10,000 字符（按字符边界截断），诊断先遮蔽凭据再净化控制字符；日志只记录事件、handler 下标、状态、耗时与有界诊断，不记录命令原文与完整 stdin/stdout。脚本以当前用户权限运行，不是沙箱；它造成的文件改动不进入 edit/write 的原子提交或撤销保证，显式脱离进程组的 daemon 也不在回收保证内。
 - 示例（TODO 更新及时性提醒）：在 `~/.pp/agent/hooks.yml` 中同时绑定 `UserPromptSubmit` 与 `PostToolUse`（均配置 `args: []`、`timeout: 5`、`onFailure: continue`），脚本按 `session_id` 在 `~/.pp/agent/cache/todo-freshness/<session_id>.json` 维护每个会话的未完成项（`pending`／`in_progress`）、连续未更新轮数与单任务提醒计数：
   1. `UserPromptSubmit`：重置当前任务的 `stale_rounds` 与 `reminders` 预算（保留已有的 open 清单），并可顺手清理 `STATE_DIR` 下超过保留期（如 `find "${STATE_DIR}" -maxdepth 1 -type f -name '*.json' -mtime +30 -delete`）的旧状态文件，避免用户级 hook 缓存长期累积。
-  2. `PostToolUse`：忽略携带 `agent_id` 的子 Agent 调用；`tool_name == "todo"` 且 `tool_response.ok == true` 时从 `tool_response.phases` 同步 open 项，并在非 `view` 操作时清零 `stale_rounds`；其他工具调用（若尚未建立状态文件则可从 `transcript_path` 的最新 `pp.workflow`／`pp.session_state` 种子化 open 项）按 `transcript_path` 行数去重同一模型响应批次内的并行调用，每累计连续 3 个未更新工具轮次且 `reminders < 3` 时，通过 `hookSpecificOutput.additionalContext` 注入 `<system-reminder>` 提醒模型在下一响应中同步 `done`／`start`／`block`。
+  2. `PostToolUse`：忽略携带 `agent_id` 的子 Agent 调用；`tool_name == "todo"` 且 `tool_response.ok == true` 时从 `tool_response.phases` 同步 open 项，并在非 `view` 操作时清零 `stale_rounds`；其他工具调用（若尚未建立状态文件，则可解码 `transcript_path`，从最新 `pp.workflow`／`pp.session_state` 种子化 open 项）按解码后的逻辑记录数去重同一模型响应批次内的并行调用，每累计连续 3 个未更新工具轮次且 `reminders < 3` 时，通过 `hookSpecificOutput.additionalContext` 注入 `<system-reminder>` 提醒模型在下一响应中同步 `done`／`start`／`block`。
 
 ### Bash 输出与 artifact 资源
 
@@ -1214,7 +1214,7 @@ pp gc [天数]
 
 无需模型配置，手动清理超过指定天数的数据；不带参数时默认 **90 天**，`pp gc 7` 则清理超过 7 天的同类数据。天数必须是 1..=36500 的正整数，`0`、负数、超过上限、非数字或多个参数均报参数错误并以非零退出码退出，不执行任何清理。输出包含 `Logs`（日志文件数）、`SQLite requests`（请求记录数）、`Session locks`（会话锁文件数）和 `Sessions`（根会话数）。每行报告总量 `total`、本次删除数量 `removed` 和剩余数量 `remaining`（`total - removed`）。SQLite 只按请求计数，关联快照和工具记录不重复计数。存储不存在时对应计数为 `0`。
 
-- 删除 `~/.pp/agent/sessions/` 中最后修改时间早于截止时刻的 `SESSION_ID.jsonl` 普通文件。清理会跳过当前持锁的会话，置顶会话照常按保留期限处理。所属的 Bash 工具输出、子 Agent 会话日志、快照、事件和结果随会话删除。隔离工作树、补丁及其基线保留。若清理途中失败，下次 `pp gc` 会从暂存的 `.jsonl.gc` 文件继续清理。
+- 删除 `~/.pp/agent/sessions/` 中最后修改时间早于截止时刻的 `SESSION_ID.zstd` 普通文件。清理会跳过当前持锁的会话，置顶会话照常按保留期限处理。所属的 Bash 工具输出、子 Agent 会话日志、快照、事件和结果随会话删除。隔离工作树、补丁及其基线保留。若清理途中失败，下次 `pp gc` 会从暂存的 `.zstd.gc` 文件继续清理。
 - 从 `~/.pp/agent/history.db` 移除被清理会话的目录条目、提示词索引、全文检索条目和置顶记录，保留独立的输入历史。
 - 按文件名中的本地日期，从 `~/.pp/logs/` 删除严格匹配 `pp.yyyy-mm-dd.number.log`、`debug.yyyy-mm-dd.xxxx` 和 `prompt-debug.SESSION_ID` 的过期普通文件，保留截止日期当天和未来日期。被清理会话的首轮 prompt 日志也会随会话删除。清理使用日志的跨进程锁。
 - 从 `~/.pp/stats/stats.db` 删除被清理会话及其子 Agent 的请求、首请求快照、工具调用与 Hook 统计，同时按时间清理早于截止时刻的统计记录。每批在同一事务中先移除快照和工具参数统计，再移除请求。发生删除后执行 `VACUUM` 回收空间。
@@ -1258,7 +1258,7 @@ pp gc [天数]
 | `crates/pp-tools/src/tools.rs`、`tools/todo/plan_adapter.rs` | schema、授权策略与分发留在工具入口；普通 Todo 状态机留在 `todo.rs`，计划适配复用其解析、转换与格式化逻辑。 |
 | `crates/pp-ui/src/tui.rs`、`tui/app/` | App 的唯一状态定义与 worker 协议留在入口；初始化、状态、事件接收、输入、导航、面板、事件处理和绘制使用跨文件 `impl App`。 |
 | `crates/pp-ui/src/tui/transcript.rs`、`tui/transcript/` | 类型、事件／回放状态机和共享 diff／包装函数留在入口；entry、native、tree_layout、render 分担布局实现，仍操作同一个 Transcript。 |
-| `crates/pp-core/src/sqlite.rs`、`crates/pp-config/src/agent_store.rs`、`crates/pp-runtime/src/history.rs` | 两库的安全打开、WAL、schema 版本检查集中在 core 的 `sqlite`；`agent_store` 拥有偏好、收藏、Role、usage 与授权行，一次性迁移在其 `migration` 子模块；`history` 拥有输入历史、会话投影和 FTS，JSONL 增量索引在 `crates/pp-runtime/src/agent/persistence/index.rs`。 |
+| `crates/pp-core/src/sqlite.rs`、`crates/pp-config/src/agent_store.rs`、`crates/pp-runtime/src/history.rs` | 两库的安全打开、WAL、schema 版本检查集中在 core 的 `sqlite`；`agent_store` 拥有偏好、收藏、Role、usage 与授权行，一次性迁移在其 `migration` 子模块；`history` 拥有输入历史、会话投影和 FTS，会话日志增量索引在 `crates/pp-runtime/src/agent/persistence/index.rs`。 |
 
 各库单元测试使用父模块的 `#[cfg(test)] mod tests;`，共享 fixture 留在对应 `tests.rs`，行为分组使用 `tests/*_cases.rs`，不复制 harness。配置、LLM、streaming、安全保存、持久化和 Markdown 的内聚实现只外移测试，不增加生产抽象。
 
