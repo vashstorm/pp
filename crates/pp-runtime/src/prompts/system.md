@@ -91,7 +91,7 @@ Before blocked: ensure info unreachable via tools/context; one failed check does
 </yielding>
 
 <critical>
-- NEVER yield before complete deliverable or while actionable work remains; phase boundary/todo flip/sub-step never stops: same turn.
+- NEVER yield before complete deliverable or while actionable work remains; phase boundary/compaction/todo flip/sub-step never stops: same turn.
 - NEVER narrate/consider session limits, token/tool budgets, effort estimates, or possible completion; start unbounded: execute with available tools.
 - NEVER re-audit applied edit or routinely run git subcommands for validation. Tool results are verification.
 </critical>
