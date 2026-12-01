@@ -237,8 +237,9 @@ impl TranscriptEntry {
         };
         let path = display_path(self.cwd.as_deref(), path);
         let icons = crate::tui::themes::current_icons();
+        let icon = card::classic_title_icon(palette::tool_icon_for(tool, icons));
         let mut spans = vec![
-            Span::styled(format!("{} {label}: ", palette::tool_icon(tool)), style),
+            Span::styled(format!("{icon}{label}: "), style),
             Span::styled(palette::file_icon(path, icons), meta),
             Span::styled(pp_core::text::display_text(path).into_owned(), style),
         ];
@@ -346,62 +347,40 @@ impl TranscriptEntry {
         ]
     }
 
-    fn read_header(&self, count: usize) -> Line<'static> {
-        let icons = crate::tui::themes::current_icons();
-        let (icon, color) = match self.status {
-            EntryStatus::Running => (self.read_clock, palette::accent()),
-            EntryStatus::Complete => (palette::done_icon(icons), palette::added()),
-            EntryStatus::Failed => (palette::fail_icon(icons), palette::removed()),
-        };
-        if crate::tui::themes::current_tool_style() == pp_config::config::ToolStyle::Classic2 {
-            let mut spans = vec![
-                Span::raw("  "),
-                Span::styled(
-                    format!("{} Read", palette::tool_icon("read")),
-                    Style::default().fg(palette::read_summary_title()),
-                ),
-            ];
-            if count > 1 {
-                spans.push(Span::styled(
-                    format!(" ({count})"),
-                    Style::default().fg(palette::read_summary_meta()),
-                ));
-            }
-            spans.push(Span::styled(format!(" {icon}"), Style::default().fg(color)));
-            Line::from(spans)
-        } else {
-            let mut header = Line::from(vec![
-                Span::raw("  "),
-                Span::styled(icon, Style::default().fg(color)),
-                Span::styled(" Read", Style::default().fg(palette::read_summary_title())),
-            ]);
-            if count > 1 {
-                header.spans.push(Span::styled(
-                    format!(" ({count})"),
-                    Style::default().fg(palette::read_summary_meta()),
-                ));
-            }
-            header
-        }
-    }
-
     pub(super) fn read_summary(entries: &[Self]) -> Vec<Line<'static>> {
         // While reads in the group are still unfinished, the group head follows that entry's clock frame.
         let status_entry = entries
             .iter()
             .find(|entry| entry.status == EntryStatus::Running)
             .unwrap_or(&entries[0]);
-        let mut header = status_entry.read_header(entries.len());
-        let mut rows = Vec::with_capacity(entries.len() + 1);
+        let icons = crate::tui::themes::current_icons();
+        let icon = card::classic_title_icon(palette::tool_icon_for("read", icons));
+        let meta = Style::default().fg(palette::read_summary_meta());
+        let mut header = vec![
+            Span::raw("  "),
+            Span::styled(
+                format!("{icon}Read"),
+                Style::default().fg(palette::read_summary_title()),
+            ),
+        ];
         if entries.len() == 1 {
-            header.spans.push(Span::styled(
-                " · ",
-                Style::default().fg(palette::read_summary_meta()),
-            ));
-            header.spans.extend(entries[0].read_path_spans());
-            rows.push(header);
+            header.push(Span::styled(" · ", meta));
+            header.extend(entries[0].read_path_spans());
         } else {
-            rows.push(header);
+            header.push(Span::styled(format!(" ({})", entries.len()), meta));
+        }
+        let (status, color) = match status_entry.status {
+            EntryStatus::Running => (status_entry.read_clock, palette::accent()),
+            EntryStatus::Complete => (palette::done_icon(icons), palette::added()),
+            EntryStatus::Failed => (palette::fail_icon(icons), palette::removed()),
+        };
+        header.push(Span::styled(
+            format!(" {status}"),
+            Style::default().fg(color),
+        ));
+        let mut rows = Vec::with_capacity(entries.len() + 1);
+        rows.push(Line::from(header));
+        if entries.len() > 1 {
             for (index, entry) in entries.iter().enumerate() {
                 let mut spans = vec![Span::styled(
                     if index + 1 == entries.len() {
@@ -409,7 +388,7 @@ impl TranscriptEntry {
                     } else {
                         "    ├─ "
                     },
-                    Style::default().fg(palette::read_summary_meta()),
+                    meta,
                 )];
                 spans.extend(entry.read_path_spans());
                 rows.push(Line::from(spans));

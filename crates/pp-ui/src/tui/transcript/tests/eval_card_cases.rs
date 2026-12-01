@@ -128,10 +128,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         transcript.invalidate_theme();
         let buffer = render(&mut transcript, 90, 14);
         let text = screen(&buffer);
-        let expected_header = format!(
-            "╭─ {} {} · done · lang check",
-            case.nerd_icon, case.expected_label
-        );
+        let expected_header = format!("╭─ {} {} · lang check", case.nerd_icon, case.expected_label);
         assert!(text.contains(&expected_header), "{text}");
         assert_eq!(text.matches("lang check").count(), 1, "{text}");
         if case.expected_label != "Eval" {
@@ -159,7 +156,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         crate::tui::themes::set_active(prev.0, pp_config::config::IconMode::Ascii);
         transcript.invalidate_theme();
         let ascii_text = screen(&render(&mut transcript, 90, 14));
-        let expected_ascii = format!("╭─ {} {} · done", case.ascii_icon, case.expected_label);
+        let expected_ascii = format!("╭─ {}{} · lang check", case.ascii_icon, case.expected_label);
         assert!(ascii_text.contains(&expected_ascii), "{ascii_text}");
         if case.expected_label != "Eval" {
             assert!(!ascii_text.contains("Eval · "), "{ascii_text}");
@@ -178,7 +175,10 @@ fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_e
         json!({"language": "py", "code": "x = 1", "reset": true, "timeout_seconds": 25}),
     );
     let running_text = screen(&render(&mut transcript, 90, 12));
-    assert!(running_text.contains("Python · running"), "{running_text}");
+    assert!(
+        running_text.lines().next().unwrap().contains(" Python ─"),
+        "{running_text}"
+    );
     assert!(!running_text.contains("Eval · "), "{running_text}");
     assert!(running_text.contains("├─ Output ─"), "{running_text}");
     assert!(running_text.contains("Elapsed:"), "{running_text}");
@@ -218,7 +218,10 @@ fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_e
     });
     let fail_buf = render(&mut failed, 100, 16);
     let fail_text = screen(&fail_buf);
-    assert!(fail_text.contains("· failed"), "{fail_text}");
+    assert!(
+        fail_text.lines().next().unwrap().contains(" Python ─"),
+        "{fail_text}"
+    );
     assert_eq!(fail_buf[(0, 0)].fg, palette::removed());
     assert_eq!(
         fail_text
@@ -290,7 +293,7 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
         live.progress(event);
     }
     let folded = screen(&render(&mut live, 90, 30));
-    assert!(folded.contains("Python · done · long cell"), "{folded}");
+    assert!(folded.contains("Python · long cell"), "{folded}");
     assert!(
         folded.contains("earlier lines (Ctrl + O to expand)"),
         "{folded}"
@@ -314,7 +317,7 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
     );
     let replayed_folded = screen(&render(&mut replayed, 90, 30));
     assert!(
-        replayed_folded.contains("Python · done · long cell"),
+        replayed_folded.contains("Python · long cell"),
         "{replayed_folded}"
     );
     assert!(!replayed_folded.contains("Eval · "), "{replayed_folded}");
@@ -330,9 +333,9 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
     for classic in [ToolStyle::Classic, ToolStyle::Classic2] {
         themes::set_active_appearance(theme, IconMode::Ascii, classic);
         replayed.invalidate_theme();
-        let narrow = screen(&render(&mut replayed, 30, 30));
+        let narrow = screen(&render(&mut replayed, 24, 30));
         let header = narrow.lines().next().unwrap();
-        assert!(header.contains("Python · done · long"), "{narrow}");
+        assert!(header.contains("Python · long"), "{narrow}");
         assert!(header.contains('…') && header.ends_with('╮'), "{narrow}");
         assert!(!narrow.contains("long cell"), "{narrow}");
     }

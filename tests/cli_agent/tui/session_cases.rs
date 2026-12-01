@@ -21,8 +21,9 @@ fn tui_session_resume_replays_history_without_request() {
     // No welcome page; tool cards replay the saved exit state without faking a wall duration.
     let text = pty.parser.screen().contents();
     assert!(!text.contains("▄▄▄██▀▀██"));
+    assert!(text.contains("\u{ebca} Bash"), "{text}");
     assert!(text.contains("print(\"tool-out\")"));
-    assert!(text.contains("Read · tui-read.txt"));
+    assert!(text.contains("\u{f0219} Read · tui-read.txt"), "{text}");
     assert!(text.contains("tool-out"));
     assert!(text.contains("Timeout: 60s"));
     assert!(!text.contains("Exit:"));

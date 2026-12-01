@@ -243,8 +243,13 @@ fn scenario_read_group_cache_and_status_clock_animation() {
             transcript.entries.last_mut().unwrap().started = Some(started);
         }
         let initial = render(&mut transcript, 80, 20);
-        let (icon_x, icon_y) = (2, 0);
-        assert_eq!(initial[(icon_x, icon_y)].symbol(), "\u{f1456}");
+        let status_column = |buffer: &Buffer| {
+            (0..buffer.area.width)
+                .rfind(|&column| buffer[(column, 0)].symbol() != " ")
+                .unwrap()
+        };
+        assert_eq!(initial[(2, 0)].symbol(), "\u{f0219}");
+        assert_eq!(initial[(status_column(&initial), 0)].symbol(), "\u{f1456}");
         let count = if paths.len() > 1 {
             format!("Read ({})", paths.len())
         } else {
@@ -254,28 +259,23 @@ fn scenario_read_group_cache_and_status_clock_animation() {
         assert!(!screen(&initial).contains("Read (1)"));
         transcript.tick(started + Duration::from_millis(120));
         let next = render(&mut transcript, 80, 20);
-        assert_eq!(next[(icon_x, icon_y)].symbol(), "\u{f144b}");
-        assert_eq!(next[(icon_x + 1, icon_y)].symbol(), " ");
-        assert_eq!(next[(icon_x + 2, icon_y)].symbol(), "R");
+        assert_eq!(next[(status_column(&next), 0)].symbol(), "\u{f144b}");
         if paths.len() == 2 {
             transcript.progress(AgentEvent::ToolFinished {
                 id: "one".into(),
                 result: json!({"ok":true,"content":"body"}),
             });
-            assert_eq!(
-                render(&mut transcript, 80, 20)[(icon_x, icon_y)].symbol(),
-                "\u{f144b}"
-            );
+            let partial = render(&mut transcript, 80, 20);
+            assert_eq!(partial[(status_column(&partial), 0)].symbol(), "\u{f144b}");
         }
         transcript.progress(AgentEvent::ToolFinished {
             id: paths.last().unwrap().to_string(),
             result: json!({"ok":true,"content":"body"}),
         });
         let complete = render(&mut transcript, 80, 20);
-        assert_eq!(complete[(icon_x, icon_y)].symbol(), "\u{f00c}");
-        assert_eq!(complete[(icon_x, icon_y)].fg, palette::added());
-        assert_eq!(complete[(icon_x + 1, icon_y)].symbol(), " ");
-        assert_eq!(complete[(icon_x + 2, icon_y)].symbol(), "R");
+        let status = &complete[(status_column(&complete), 0)];
+        assert_eq!(status.symbol(), "\u{f00c}");
+        assert_eq!(status.fg, palette::added());
         assert!(!screen(&complete).contains("Read (1)"));
         assert!(!transcript.tick(started + Duration::from_secs(2)));
         assert_eq!(screen(&complete), screen(&render(&mut transcript, 80, 20)));
@@ -304,7 +304,7 @@ fn scenario_read_summary_colors_wrapping_and_replay() {
     let buffer = render(&mut transcript, 80, 10);
     let text = screen(&buffer);
     assert!(
-        text.contains("  \u{f00c} Read · dir/a:2 file.rs:3-4 · truncated"),
+        text.contains("Read · dir/a:2 file.rs:3-4 · truncated \u{f00c}"),
         "{text}"
     );
     assert!(!text.contains(" · ok"));
@@ -344,7 +344,7 @@ fn scenario_read_summary_colors_wrapping_and_replay() {
         [
             "  before",
             "",
-            "  \u{f00c} Read (4)",
+            "  \u{f0219} Read (4) \u{f00c}",
             "    ├─ src/tools.rs:184-707",
             "    ├─ src/agent/plan_workflow.rs:1-315",
             "    ├─ src/events.rs:1-170",
@@ -354,7 +354,7 @@ fn scenario_read_summary_colors_wrapping_and_replay() {
         ]
     );
     assert_eq!(grouped.entries[1].layout.as_ref().unwrap().height, 5);
-    assert_eq!(buffer[(2, 2)].fg, palette::added());
+    assert_eq!(buffer[(13, 2)].fg, palette::added());
     assert_eq!(buffer[(9, 2)].fg, palette::read_summary_meta());
     for row in 1..8 {
         for col in 0..80 {

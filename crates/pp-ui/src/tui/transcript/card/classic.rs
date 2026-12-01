@@ -1,8 +1,17 @@
 use super::super::*;
-use pp_config::config::ToolStyle;
+use pp_config::config::{IconMode, ToolStyle};
 
 const CLASSIC2_INSET: u16 = 3;
 const SHELL_STATUS_GUTTER: u16 = 2;
+
+pub(in crate::tui) fn title_icon(icon: &str) -> String {
+    let columns: usize = match crate::tui::themes::current_icons() {
+        IconMode::Nerd => 2,
+        IconMode::Ascii => 1,
+    };
+    let padding = columns.saturating_sub(Span::raw(icon).width());
+    format!("{icon}{}", " ".repeat(padding))
+}
 
 fn classic2_inset(width: u16) -> u16 {
     CLASSIC2_INSET.min(width.saturating_sub(1) / 2)
@@ -266,71 +275,54 @@ pub(super) fn paint_chrome(
             ratatui::text::Line::from(spans)
                 .render(Rect::new(area.x + 2, row, area.width - 4, 1), buffer);
         }
-        if bash && matches!(line.source(), Some(Source::Top)) && area.width > 4 {
-            let (status, color) = match entry.status {
-                EntryStatus::Running => ("running", palette::accent()),
-                EntryStatus::Complete => ("done", palette::added()),
-                EntryStatus::Failed => ("failed", palette::removed()),
-            };
-            let title = if entry.tool.as_deref() == Some("bash_task") {
-                "Bash task"
-            } else {
-                "Bash"
-            };
-            let (title_text, title_color) = if classic2 {
+        if (bash || eval) && matches!(line.source(), Some(Source::Top)) && area.width > 4 {
+            let base_style = Style::default().bg(card_bg);
+            let icons = crate::tui::themes::current_icons();
+            let eval_lang;
+            let (icon, title, icon_style, title_style) = if eval {
+                eval_lang =
+                    tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref());
+                let style = base_style.add_modifier(Modifier::BOLD);
                 (
-                    format!(" {} {title} ", palette::tool_icon(tool_name)),
-                    palette::classic2_tool_theme(tool_name).title,
+                    eval_lang.icon(icons),
+                    eval_lang.label(),
+                    style.fg(eval_lang.icon_color()),
+                    style.fg(eval_lang.accent()),
                 )
             } else {
-                (format!(" {title} "), palette::bash_title())
+                let title = if tool_name == "bash_task" {
+                    "Bash task"
+                } else {
+                    "Bash"
+                };
+                let title_color = if classic2 {
+                    palette::classic2_tool_theme(tool_name).title
+                } else {
+                    palette::bash_title()
+                };
+                let style = base_style.fg(title_color);
+                let icon = match (tool_name, icons) {
+                    ("bash", IconMode::Nerd) => "\u{ebca}",
+                    _ => palette::tool_icon_for(tool_name, icons),
+                };
+                (icon, title, style, style)
             };
-            ratatui::text::Line::from(vec![
-                Span::styled(title_text, Style::default().fg(title_color).bg(card_bg)),
-                Span::styled(
-                    format!("· {status} "),
-                    Style::default().fg(color).bg(card_bg),
-                ),
-            ])
-            .render(Rect::new(area.x + 2, row, area.width - 4, 1), buffer);
-        } else if eval && matches!(line.source(), Some(Source::Top)) && area.width > 4 {
-            let lang = tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref());
-            let icons = super::super::super::themes::current_icons();
-            let (_, color, status) = super::anatomy::status_info(entry, icons);
             let mut header = Line::from(vec![
-                Span::styled(
-                    format!(" {}", lang.icon(icons)),
-                    Style::default()
-                        .fg(lang.icon_color())
-                        .bg(card_bg)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!(" {} ", lang.label()),
-                    Style::default()
-                        .fg(lang.accent())
-                        .bg(card_bg)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!("· {status} "),
-                    Style::default().fg(color).bg(card_bg),
-                ),
+                Span::styled(format!(" {}", title_icon(icon)), icon_style),
+                Span::styled(format!("{title} "), title_style),
             ]);
             let width = area.width - 4;
             let separator = "· ";
             let budget = usize::from(width)
                 .saturating_sub(header.width() + Span::raw(separator).width() + 1);
-            if budget > 0
+            if eval
+                && budget > 0
                 && let Some(description) = super::anatomy::eval_description(entry)
             {
                 let description = tool_display::clip(&description, budget, true);
                 header.spans.push(Span::styled(
                     format!("{separator}{description} "),
-                    Style::default()
-                        .fg(palette::eval_title())
-                        .bg(card_bg)
-                        .add_modifier(Modifier::BOLD),
+                    title_style.fg(palette::eval_title()),
                 ));
             }
             header.render(Rect::new(area.x + 2, row, width, 1), buffer);

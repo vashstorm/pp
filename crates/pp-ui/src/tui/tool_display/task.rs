@@ -1,7 +1,7 @@
 //! Lay out the dispatch card from the Task call arguments and the returned snapshot.
 
 use super::*;
-use crate::tui::transcript::card::anatomy::compose_header;
+use crate::tui::transcript::card::{anatomy::compose_header, classic_title_icon};
 use pp_config::config::IconMode;
 use ratatui::style::{Color, Stylize};
 
@@ -59,7 +59,7 @@ pub(in crate::tui) fn header(
     color: Color,
 ) -> Vec<Line<'static>> {
     let title = Span::styled(
-        format!("{} Task", palette::tool_icon("task")),
+        format!("{}Task", classic_title_icon(palette::tool_icon("task"))),
         Style::default()
             .fg(palette::tool_accent("task"))
             .add_modifier(Modifier::BOLD),

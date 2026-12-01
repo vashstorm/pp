@@ -13,6 +13,7 @@ mod styled;
 pub(in crate::tui) mod tone;
 
 pub(super) use anatomy::ReadItem;
+pub(in crate::tui) use classic::title_icon as classic_title_icon;
 
 #[derive(Clone, Copy)]
 pub(in crate::tui) enum CardSurface {
