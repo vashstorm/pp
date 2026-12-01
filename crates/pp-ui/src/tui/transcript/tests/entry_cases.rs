@@ -91,9 +91,13 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
                 u16::try_from(line[..start].chars().count()).expect("title row width is bounded");
             buffer[(column, row)].fg
         };
-        assert_eq!(color_at("mcp ·"), palette::mcp_title());
+        let theme = palette::classic_tool_theme(name);
+        assert_eq!(color_at("mcp ·"), theme.title);
         assert_eq!(color_at(server), palette::mcp_server());
-        assert_eq!(color_at("search_graph"), palette::mcp_tool());
+        assert_eq!(
+            color_at("search_graph"),
+            card::tone::mix_rgb(theme.title, theme.icon, 1, 2)
+        );
     }
 
     {
@@ -356,9 +360,15 @@ fn scenario_read_summary_colors_wrapping_and_replay() {
     assert_eq!(grouped.entries[1].layout.as_ref().unwrap().height, 5);
     assert_eq!(buffer[(13, 2)].fg, palette::added());
     assert_eq!(buffer[(9, 2)].fg, palette::read_summary_meta());
+    let read_bg = palette::classic_tool_theme("read").bg;
     for row in 1..8 {
+        let expected_bg = if (2..7).contains(&row) {
+            read_bg
+        } else {
+            Color::Reset
+        };
         for col in 0..80 {
-            assert_eq!(buffer[(col, row)].bg, Color::Reset);
+            assert_eq!(buffer[(col, row)].bg, expected_bg);
             assert!(!buffer[(col, row)].modifier.contains(Modifier::BOLD));
         }
         if (3..7).contains(&row) {

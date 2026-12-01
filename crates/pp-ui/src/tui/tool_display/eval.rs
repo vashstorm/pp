@@ -68,14 +68,6 @@ impl EvalLang {
         }
     }
 
-    pub(in crate::tui) fn icon_color(&self) -> Color {
-        match self {
-            Self::Python => palette::eval_py_icon(),
-            Self::JavaScript => palette::eval_js_icon(),
-            Self::Other(_) | Self::Unknown => palette::eval_title(),
-        }
-    }
-
     pub(in crate::tui) fn highlight_token(&self) -> Option<&str> {
         match self {
             Self::Python => Some("python"),

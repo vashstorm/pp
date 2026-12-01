@@ -63,13 +63,15 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
             assert_eq!(rows[2], "└─ *399│ function applyEntry() {");
             assert!(text.contains("   *634│ function formatSummary() {"));
             assert!(!text.contains("abc123") && !text.contains(" · ok"));
-            assert_eq!(buffer[(0, 0)].fg, palette::rg_border());
-            assert_eq!(buffer[(2, 1)].fg, palette::search_title());
+            let theme = palette::classic_tool_theme("rg");
+            assert_eq!(buffer[(0, 0)].fg, theme.border);
+            assert_eq!(buffer[(2, 1)].fg, theme.icon);
+            assert_eq!(buffer[(4, 1)].fg, theme.title);
             assert_eq!(buffer[(10, 1)].fg, palette::rg_text());
             assert_eq!(buffer[(2, 2)].fg, palette::rg_meta());
             assert_eq!(buffer[(2, 3)].fg, palette::rg_title());
             for y in 0..8 {
-                assert_eq!(buffer[(99, y)].bg, palette::rg_bg());
+                assert_eq!(buffer[(99, y)].bg, theme.bg);
                 assert!(
                     !buffer[(0, y)]
                         .modifier
@@ -183,7 +185,7 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
             .position(|line| line.contains("cannot search path"))
             .unwrap() as u16;
         assert_eq!(buffer[(0, row)].fg, palette::removed());
-        assert_eq!(buffer[(0, row)].bg, palette::rg_bg());
+        assert_eq!(buffer[(0, row)].bg, palette::classic_tool_theme("rg").bg);
     }
 }
 

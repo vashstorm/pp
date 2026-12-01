@@ -175,7 +175,7 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 | `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，含带图标的 `General · Roles · Themes · Skills`，选中页签高亮且不加方括号，支持 `←/→` 与顶部点击切换；`/config` 和 `/settings` 为别名）。侧栏可见时，`General` 页默认聚焦左侧栏第一行。 |
 | `/roles`、`/agents` | 打开模型角色设置页，或打开 Agent Hub（也可用 `⌥ + A / Alt + A`） |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 打开本地统计页面，复用 `pp stats` 的服务 |
-| `/themes [nerd\|ascii] [THEME] [TOOL_STYLE]` | 打开设置面板的 Themes 页（`nerd` / `ascii` 图标风格、20 套配色主题与 6 套工具卡片风格 `classic` / `rail` / `slab` / `badge` / `hanging` / `ledger` 独立选择、预览和保存），或直接传参应用并保存到 `settings.yml`（`/theme` 别名） |
+| `/themes [nerd\|ascii] [THEME] [TOOL_STYLE]` | 打开设置面板的 Themes 页（`nerd` / `ascii` 图标风格、20 套配色主题与 7 套工具卡片风格 `classic` / `classic2` / `rail` / `slab` / `badge` / `hanging` / `ledger` 独立选择、预览和保存），或直接传参应用并保存到 `settings.yml`（`/theme` 别名）。`classic` 和 `classic2` 按工具区分卡片配色，同一工具的标题图标与名称使用同色系的不同深浅。 |
 | `/model`（`/models`）、`/effort` | 切换模型与思考档位，保留历史 |
 | `/init` | 创建或更新当前项目的 `AGENTS.md` |
 | `/plan [prompt]` | 切换 Plan 模式待命，可查看当前计划或附带任务立即发送，批准后执行（仅终端界面） |

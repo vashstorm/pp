@@ -13,7 +13,8 @@ mod styled;
 pub(in crate::tui) mod tone;
 
 pub(super) use anatomy::ReadItem;
-pub(in crate::tui) use classic::title_icon as classic_title_icon;
+pub(super) use classic::entry_tool_name;
+pub(in crate::tui) use classic::title_spans as classic_title_spans;
 
 #[derive(Clone, Copy)]
 pub(in crate::tui) enum CardSurface {
@@ -101,7 +102,7 @@ pub(super) fn build_non_classic_layout(
 
 pub(in crate::tui) fn surface_bg(surface: CardSurface) -> Option<Color> {
     match current_style() {
-        style if is_classic(style) => Some(classic::surface_bg(surface, style)),
+        style if is_classic(style) => Some(palette::classic_tool_theme(surface.tool_name()).bg),
         ToolStyle::Slab => Some(tone::slab_body_bg(crate::tui::themes::palette())),
         _ => None,
     }
@@ -117,7 +118,7 @@ pub(in crate::tui) fn surface_style(surface: CardSurface, fg: Color) -> Style {
 
 pub(in crate::tui) fn contrast_bg_fg(highlight_bg: Color) -> Color {
     match current_style() {
-        ToolStyle::Classic | ToolStyle::Classic2 => palette::edit_bg(),
+        ToolStyle::Classic | ToolStyle::Classic2 => palette::classic_tool_theme("edit").bg,
         ToolStyle::Slab => tone::slab_body_bg(crate::tui::themes::palette()),
         ToolStyle::Rail | ToolStyle::Badge | ToolStyle::Hanging | ToolStyle::Ledger => {
             tone::contrast_fg(
@@ -135,10 +136,10 @@ pub(in crate::tui) fn contrast_bg_fg(highlight_bg: Color) -> Color {
 pub(super) fn entry_background(entry: &TranscriptEntry) -> Option<Color> {
     let style = current_style();
     if !is_tool_card(entry) || is_classic(style) {
-        return classic::background(entry, style);
+        return classic::background(entry);
     }
     match style {
-        ToolStyle::Classic | ToolStyle::Classic2 => classic::background(entry, style),
+        ToolStyle::Classic | ToolStyle::Classic2 => classic::background(entry),
         ToolStyle::Slab => Some(tone::slab_body_bg(crate::tui::themes::palette())),
         ToolStyle::Rail | ToolStyle::Badge | ToolStyle::Hanging | ToolStyle::Ledger => None,
     }

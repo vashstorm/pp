@@ -507,11 +507,13 @@ fn scenario_edit_card_reference_layout_colors_inline_changes_and_narrow_widths()
     );
     assert!(rows[4].contains("-165│"), "{text}");
     assert!(rows[6].starts_with('╰') && rows[6].ends_with('╯'), "{text}");
-    assert_eq!(buffer[(0, 0)].fg, palette::edit_border());
-    assert_eq!(buffer[(4, 0)].fg, palette::edit_title());
+    let theme = palette::classic_tool_theme("edit");
+    assert_eq!(buffer[(0, 0)].fg, theme.border);
+    assert_eq!(buffer[(2, 0)].fg, theme.icon);
+    assert_eq!(buffer[(4, 0)].fg, theme.title);
     assert_eq!(buffer[(14, 1)].fg, palette::edit_keyword());
     assert_eq!(buffer[(6, 2)].fg, palette::edit_added());
-    assert_eq!(buffer[(6, 2)].bg, palette::edit_bg());
+    assert_eq!(buffer[(6, 2)].bg, theme.bg);
     let highlighted: String = (0..130)
         .filter(|&x| buffer[(x, 5)].bg == palette::edit_added())
         .map(|x| buffer[(x, 5)].symbol())
