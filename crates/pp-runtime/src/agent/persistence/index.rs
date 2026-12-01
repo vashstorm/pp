@@ -297,15 +297,19 @@ fn project_contents(
     cancellation: &CancellationToken,
     diagnostics: &mut Vec<String>,
 ) -> Result<Step> {
+    use pp_core::session_jsonl::DecodedRecord;
     // fd-bounded read: anything the file gains after opening never enters this projection.
     let mut reader =
         pp_core::session_jsonl::Reader::new(BufReader::new(file.take(current.bytes as u64)));
     let mut line = Vec::new();
-    if reader.read_record(&mut line).is_err() {
-        diagnostics.push(format!("{id}: session file could not be read"));
-        return Ok(Step::Invalid);
-    }
-    let header = match summary::header(&line, id) {
+    let header_value = match reader.read_value(&mut line) {
+        Ok(DecodedRecord::Header { value, .. }) => value,
+        _ => {
+            diagnostics.push(format!("{id}: session file could not be read"));
+            return Ok(Step::Invalid);
+        }
+    };
+    let header = match summary::header_value(header_value, id) {
         Ok(header) => header,
         Err(error) => {
             diagnostics.push(format!("{id}: {error}"));
@@ -351,9 +355,27 @@ fn project_contents(
     let mut done = false;
     loop {
         line.clear();
-        let count = match reader.read_record(&mut line) {
-            Ok(0) => break,
-            Ok(count) => count,
+        let mut non_message_status: Option<bool> = None;
+        let (count, value) = match reader.read_filtered_value(&mut line, |storage, root| {
+            let Some(kind) = storage.object_str_field(root, "type") else {
+                return true;
+            };
+            if kind == "message" || !storage.object_has_valid_opt_str_field(root, "customType") {
+                return true;
+            }
+            non_message_status = match storage.object_str_field(root, "customType") {
+                Some("pp.error" | "pp.cancelled") => Some(false),
+                _ => None,
+            };
+            false
+        }) {
+            Ok(DecodedRecord::Eof) => break,
+            Ok(DecodedRecord::Incomplete(_)) => {
+                done = false;
+                break;
+            }
+            Ok(DecodedRecord::Entry { bytes, value }) => (bytes, value),
+            Ok(DecodedRecord::Header { .. }) => unreachable!(),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData && head.has_summary() => {
                 done = false;
                 diagnostics.push(format!(
@@ -366,15 +388,13 @@ fn project_contents(
                 return Ok(Step::Invalid);
             }
         };
-        // An incomplete trailing line at the boundary does not enter the index; the
-        // metadata change after completion triggers a rebuild.
-        if !line.ends_with(b"\n") {
-            done = false;
-            break;
-        }
         // Per-line cancellation boundary: the transaction rolls back on drop when returning.
         cancellation::check(cancellation)?;
-        match summary::classify(&line) {
+        let classified = match value {
+            Some(v) => summary::classify_value(v),
+            None => Ok(Classified::Other(non_message_status)),
+        };
+        match classified {
             Ok(record) => {
                 if let Some(status) = record.status() {
                     done = status;

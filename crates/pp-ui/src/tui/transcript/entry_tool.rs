@@ -59,9 +59,20 @@ impl TranscriptEntry {
         if self.footer == footer && self.footer_warning == footer_warning {
             return false;
         }
+        // Running bash/eval cards render `Source::Bottom` directly from `entry.footer` on draw;
+        // updating `Elapsed: Ns` keeps the layout intact when the footer slot already exists.
+        let keep_layout = self.layout.is_some()
+            && self.status == EntryStatus::Running
+            && matches!(self.kind, EntryKind::Bash | EntryKind::Eval)
+            && !self.footer.is_empty()
+            && !footer.is_empty()
+            && self.footer_warning == footer_warning
+            && card::current_style() != pp_config::config::ToolStyle::Hanging;
         self.footer = footer;
         self.footer_warning = footer_warning;
-        self.layout = None;
+        if !keep_layout {
+            self.layout = None;
+        }
         true
     }
 
@@ -176,7 +187,7 @@ impl TranscriptEntry {
 
     /// Argument preview of a file tool being generated: the body is the uncommitted JSON chunks.
     pub(super) fn is_argument_preview(&self) -> bool {
-        matches!(self.body, EntryBody::ArgumentsPreview { .. })
+        matches!(self.body, EntryBody::ArgumentsPreview(_))
     }
 
     /// A committed `edit` card and an in-progress `write` preview share the file card title;
@@ -228,12 +239,9 @@ impl TranscriptEntry {
         );
         let meta = style.fg(palette::edit_meta());
         let label = if tool == "write" { "Write" } else { "Edit" };
-        let preview_path;
-        let path = if self.is_argument_preview() {
-            preview_path = super::preview::path(&self.text);
-            preview_path.as_str()
-        } else {
-            self.edit_path()
+        let path = match &self.body {
+            EntryBody::ArgumentsPreview(state) => state.path(),
+            _ => self.edit_path(),
         };
         let path = display_path(self.cwd.as_deref(), path);
         let icons = crate::tui::themes::current_icons();

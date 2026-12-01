@@ -49,8 +49,10 @@ fn auth_client_reloads_credentials_headers_and_observes_logout() {
         generation: String::new(),
     });
     let cancellation = CancellationToken::new();
+    client.ensure_ready().unwrap();
     client.prepare_auth(&cancellation, "user", true).unwrap();
-    let sdk = client.client.config();
+    let initial_http_builds = client.http_builds;
+    let sdk = &client.sdk_config;
     assert_eq!(sdk.api_base(), "https://api.business.githubcopilot.com");
     assert_eq!(sdk.headers()["authorization"], "Bearer first-github-token");
     assert_eq!(sdk.headers()["x-initiator"], "user");
@@ -62,7 +64,8 @@ fn auth_client_reloads_credentials_headers_and_observes_logout() {
         .access_token = "second-github-token".into();
     store.save(&path).unwrap();
     client.prepare_auth(&cancellation, "agent", false).unwrap();
-    let headers = client.client.config().headers();
+    assert_eq!(client.http_builds, initial_http_builds);
+    let headers = client.sdk_config.headers();
     assert_eq!(headers["authorization"], "Bearer second-github-token");
     assert_eq!(headers["x-initiator"], "agent");
     assert!(!headers.contains_key("copilot-vision-request"));
@@ -94,7 +97,7 @@ fn auth_client_reloads_credentials_headers_and_observes_logout() {
         generation: "gen-opencode".into(),
     });
     client.prepare_auth(&cancellation, "user", false).unwrap();
-    let sdk = client.client.config();
+    let sdk = &client.sdk_config;
     assert_eq!(sdk.api_base(), "https://opencode.ai/zen/go/v1");
     assert_eq!(sdk.headers()["authorization"], "Bearer sk-opencode-fixture");
     assert_eq!(sdk.headers()["x-opencode-session"], "pp-opencode-session");

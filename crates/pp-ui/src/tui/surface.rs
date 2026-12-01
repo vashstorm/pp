@@ -178,6 +178,7 @@ pub(super) struct Surface<W: Write> {
     cursor: Option<Position>,
     graphics: Vec<Rect>,
     graphics_cleanup: GraphicsCleanup,
+    output_buf: Vec<u8>,
 }
 
 impl<W: Write> Surface<W> {
@@ -192,6 +193,7 @@ impl<W: Write> Surface<W> {
             cursor: None,
             graphics: Vec::new(),
             graphics_cleanup: GraphicsCleanup::default(),
+            output_buf: Vec::new(),
         }
     }
 
@@ -267,7 +269,6 @@ impl<W: Write> Surface<W> {
         } else {
             self.previous.as_deref()
         };
-        let unknown = Buffer::empty(buffer.area);
         let previous = previous.filter(|old| old.area == buffer.area);
         // Graphics are erased from the physical screen first, then scrolling and diffing are computed from the same state.
         let cleaned = previous.filter(|_| clear_graphics && !switch).map(|old| {
@@ -304,7 +305,10 @@ impl<W: Write> Surface<W> {
             }
             next
         });
-        let previous = previous.unwrap_or(&unknown);
+        let unknown = previous.is_none().then(|| Buffer::empty(buffer.area));
+        let previous = previous
+            .or(unknown.as_ref())
+            .expect("empty buffer exists whenever previous is absent");
         let next = forced.as_ref().unwrap_or(&buffer);
         let was_alternate = self.alternate;
         let started = self.started;
@@ -315,8 +319,9 @@ impl<W: Write> Surface<W> {
         if clear_graphics || structural || redraw || !cursor_known || self.cursor != cursor {
             // The backend's positioning and visibility methods flush; write to memory first so the synchronous-update
             // end sequence and the full frame commit together, avoiding several real writer flushes mid-frame.
-            let mut output = Vec::new();
-            output.sync_update(|writer| -> io::Result<()> {
+            let mut output = std::mem::take(&mut self.output_buf);
+            output.clear();
+            let frame_write = output.sync_update(|writer| -> io::Result<()> {
                 if clear_graphics {
                     cleanup.clear(writer)?;
                 }
@@ -396,13 +401,22 @@ impl<W: Write> Surface<W> {
                     }
                 }
                 Backend::flush(&mut backend)
-            })??;
-            if alternate {
-                // A failure after a partial write may already have entered the alternate screen; exit cleanup must still attempt a restore.
-                ALTERNATE_ACTIVE.store(true, Ordering::SeqCst);
+            });
+            let result = (|| -> io::Result<()> {
+                frame_write??;
+                if alternate {
+                    // A failure after a partial write may already have entered the alternate screen; exit cleanup must still attempt a restore.
+                    ALTERNATE_ACTIVE.store(true, Ordering::SeqCst);
+                }
+                self.writer.write_all(&output)?;
+                self.writer.flush()
+            })();
+            output.clear();
+            if output.capacity() > 1024 * 1024 {
+                output.shrink_to(256 * 1024);
             }
-            self.writer.write_all(&output)?;
-            self.writer.flush()?;
+            self.output_buf = output;
+            result?;
         }
         // The main-screen frame's diff baseline shares the same full-frame buffer as main, so it is copied once.
         let main_area = buffer.area;

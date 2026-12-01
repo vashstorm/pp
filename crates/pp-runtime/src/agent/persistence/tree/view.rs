@@ -15,24 +15,30 @@ fn replay_range(
     let mut projector = replay::Projector::default();
     while offset < end {
         line.clear();
-        let count = reader.read_record(line)?;
-        ensure!(
-            count > 0 && line.ends_with(b"\n"),
-            "incomplete session tree replay"
-        );
+        let (count, value) = match reader.read_value(line)? {
+            pp_core::session_jsonl::DecodedRecord::Header { bytes, value }
+            | pp_core::session_jsonl::DecodedRecord::Entry {
+                bytes,
+                value: Some(value),
+            } => (bytes, value),
+            _ => anyhow::bail!("incomplete session tree replay"),
+        };
         let previous = offset;
         offset += count as u64;
         if previous < start {
             continue;
         }
-        let value: serde_json::Value = serde_json::from_slice(line)
-            .map_err(|_| anyhow::anyhow!("invalid session tree replay"))?;
         if value["type"] == "session" {
             continue;
         }
+        let message_value = if value["type"] == "message" && value["message"]["role"] != "user" {
+            value.get("message").cloned()
+        } else {
+            None
+        };
         let entry: Entry = serde_json::from_value(value)
             .map_err(|_| anyhow::anyhow!("invalid session tree replay"))?;
-        projector.feed(&entry.payload, line)?;
+        projector.feed_message_value(&entry.payload, message_value)?;
     }
     records.extend(projector.finish()?);
     Ok(())

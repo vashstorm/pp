@@ -25,7 +25,7 @@ impl Transcript {
                 String::new(),
                 Some(tool.to_owned()),
             );
-            entry.body = EntryBody::ArgumentsPreview { truncated: false };
+            entry.body = EntryBody::ArgumentsPreview(Box::default());
             entry.cwd = self.cwd.clone();
             entry.status = EntryStatus::Running;
             entry.expanded = self.tools_expanded;
@@ -34,10 +34,10 @@ impl Transcript {
             self.entries.len() - 1
         });
         let entry = &mut self.entries[entry_index];
-        let EntryBody::ArgumentsPreview { truncated } = &mut entry.body else {
+        let EntryBody::ArgumentsPreview(state) = &mut entry.body else {
             return;
         };
-        if *truncated {
+        if state.truncated {
             return;
         }
         if tool == "edit" {
@@ -47,15 +47,17 @@ impl Transcript {
             }
             if end > 0 {
                 entry.text.push_str(&text[..end]);
+                state.advance(&entry.text);
                 entry.layout = None;
             }
             if end < text.len() {
-                *truncated = true;
+                state.truncated = true;
                 entry.layout = None;
             }
         } else {
             // The `write` preview has no byte limit: the body accumulates in full and only tail folding in `layout` limits the line count.
             entry.text.push_str(text);
+            state.advance(&entry.text);
             entry.layout = None;
         }
     }
@@ -73,8 +75,476 @@ impl Transcript {
     }
 }
 
+/// Incremental JSON string extractor for streaming `edit`/`write` arguments.
+/// Complete strings and already-decoded prefixes of the trailing open string are retained across
+/// chunks so preview rendering avoids O(N^2) re-scanning and full-buffer decoding.
+#[derive(Default)]
+pub(super) struct PreviewState {
+    pub(super) truncated: bool,
+    cursor: usize,
+    pending_key: Option<String>,
+    pending_closed: Option<PendingClosed>,
+    open: Option<OpenString>,
+    aborted: bool,
+    fields: Vec<(String, String)>,
+    content: Option<String>,
+    locked_path: Option<String>,
+}
+
+struct PendingClosed {
+    after_quote: usize,
+    prev_key: Option<String>,
+    text: String,
+    relevant: bool,
+}
+
+struct OpenString {
+    key: Option<String>,
+    collect: bool,
+    content_start: usize,
+    decode_cursor: usize,
+    decoded: String,
+}
+
+enum OpenStep {
+    NeedMore,
+    Invalid,
+    Closed {
+        close: usize,
+        decoded: Option<String>,
+    },
+}
+
+impl OpenString {
+    fn new(key: Option<String>, collect: bool, content_start: usize) -> Self {
+        Self {
+            key,
+            collect,
+            content_start,
+            decode_cursor: content_start,
+            decoded: String::new(),
+        }
+    }
+
+    fn advance(&mut self, bytes: &[u8], raw: &str) -> OpenStep {
+        while self.decode_cursor < bytes.len() {
+            if !self.collect {
+                match bytes[self.decode_cursor] {
+                    b'"' => {
+                        return OpenStep::Closed {
+                            close: self.decode_cursor,
+                            decoded: None,
+                        };
+                    }
+                    b'\\' => {
+                        if self.decode_cursor + 1 >= bytes.len() {
+                            return OpenStep::NeedMore;
+                        }
+                        self.decode_cursor += 2;
+                    }
+                    _ => {
+                        let rest = &bytes[self.decode_cursor..];
+                        let len = rest
+                            .iter()
+                            .position(|&b| b == b'"' || b == b'\\')
+                            .unwrap_or(rest.len());
+                        self.decode_cursor += len;
+                    }
+                }
+                continue;
+            }
+
+            let rest = &bytes[self.decode_cursor..];
+            let next_special = rest
+                .iter()
+                .position(|&b| b == b'"' || b == b'\\' || b < 0x20);
+            let plain_len = next_special.unwrap_or(rest.len());
+            if plain_len > 0 {
+                self.decoded
+                    .push_str(&raw[self.decode_cursor..self.decode_cursor + plain_len]);
+                self.decode_cursor += plain_len;
+            }
+            if next_special.is_none() {
+                return OpenStep::NeedMore;
+            }
+
+            let byte = bytes[self.decode_cursor];
+            if byte == b'"' {
+                return OpenStep::Closed {
+                    close: self.decode_cursor,
+                    decoded: Some(std::mem::take(&mut self.decoded)),
+                };
+            }
+            if byte < 0x20 {
+                if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                    return OpenStep::NeedMore;
+                }
+                return OpenStep::Invalid;
+            }
+
+            if self.decode_cursor + 1 >= bytes.len() {
+                return OpenStep::NeedMore;
+            }
+            match bytes[self.decode_cursor + 1] {
+                b'"' => {
+                    self.decoded.push('"');
+                    self.decode_cursor += 2;
+                }
+                b'\\' => {
+                    self.decoded.push('\\');
+                    self.decode_cursor += 2;
+                }
+                b'/' => {
+                    self.decoded.push('/');
+                    self.decode_cursor += 2;
+                }
+                b'b' => {
+                    self.decoded.push('\x08');
+                    self.decode_cursor += 2;
+                }
+                b'f' => {
+                    self.decoded.push('\x0c');
+                    self.decode_cursor += 2;
+                }
+                b'n' => {
+                    self.decoded.push('\n');
+                    self.decode_cursor += 2;
+                }
+                b'r' => {
+                    self.decoded.push('\r');
+                    self.decode_cursor += 2;
+                }
+                b't' => {
+                    self.decoded.push('\t');
+                    self.decode_cursor += 2;
+                }
+                b'u' => {
+                    if self.decode_cursor + 6 > bytes.len() {
+                        return OpenStep::NeedMore;
+                    }
+                    let Some(code) =
+                        parse_hex4(&bytes[self.decode_cursor + 2..self.decode_cursor + 6])
+                    else {
+                        if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                            return OpenStep::NeedMore;
+                        }
+                        return OpenStep::Invalid;
+                    };
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        if self.decode_cursor + 6 >= bytes.len() {
+                            return OpenStep::NeedMore;
+                        }
+                        if bytes[self.decode_cursor + 6] != b'\\' {
+                            if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                                return OpenStep::NeedMore;
+                            }
+                            return OpenStep::Invalid;
+                        }
+                        if self.decode_cursor + 7 >= bytes.len() {
+                            return OpenStep::NeedMore;
+                        }
+                        if bytes[self.decode_cursor + 7] != b'u' {
+                            if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                                return OpenStep::NeedMore;
+                            }
+                            return OpenStep::Invalid;
+                        }
+                        if self.decode_cursor + 12 > bytes.len() {
+                            return OpenStep::NeedMore;
+                        }
+                        let Some(low) =
+                            parse_hex4(&bytes[self.decode_cursor + 8..self.decode_cursor + 12])
+                        else {
+                            if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                                return OpenStep::NeedMore;
+                            }
+                            return OpenStep::Invalid;
+                        };
+                        if !(0xDC00..=0xDFFF).contains(&low) {
+                            if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                                return OpenStep::NeedMore;
+                            }
+                            return OpenStep::Invalid;
+                        }
+                        let scalar = 0x10000
+                            + (((u32::from(code) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+                        let ch = char::from_u32(scalar).expect("valid Unicode scalar value");
+                        self.decoded.push(ch);
+                        self.decode_cursor += 12;
+                    } else if (0xDC00..=0xDFFF).contains(&code) {
+                        if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                            return OpenStep::NeedMore;
+                        }
+                        return OpenStep::Invalid;
+                    } else {
+                        let ch = char::from_u32(u32::from(code))
+                            .expect("non-surrogate u16 is a valid char");
+                        self.decoded.push(ch);
+                        self.decode_cursor += 6;
+                    }
+                }
+                _ => {
+                    if can_trim_incomplete_tail(bytes, self.decode_cursor) {
+                        return OpenStep::NeedMore;
+                    }
+                    return OpenStep::Invalid;
+                }
+            }
+        }
+        OpenStep::NeedMore
+    }
+}
+
+fn can_trim_incomplete_tail(bytes: &[u8], pos: usize) -> bool {
+    bytes.len() - pos <= 12 && !bytes[pos..].contains(&b'"')
+}
+
+fn next_non_ws(bytes: &[u8], start: usize) -> Option<usize> {
+    bytes[start..]
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|offset| start + offset)
+}
+
+fn parse_hex4(bytes: &[u8]) -> Option<u16> {
+    let mut value = 0u16;
+    for &b in bytes {
+        let nibble = match b {
+            b'0'..=b'9' => u16::from(b - b'0'),
+            b'a'..=b'f' => u16::from(b - b'a') + 10,
+            b'A'..=b'F' => u16::from(b - b'A') + 10,
+            _ => return None,
+        };
+        value = (value << 4) | nibble;
+    }
+    Some(value)
+}
+
+fn is_path_key(key: &str) -> bool {
+    matches!(key, "path" | "file_path" | "filePath")
+}
+
+fn extract_input_path(value: &str) -> Option<&str> {
+    value.lines().find_map(|line| {
+        line.strip_prefix('[')
+            .and_then(|line| line.rsplit_once('#'))
+            .map(|(path, _)| path)
+    })
+}
+
+fn is_relevant_key(key: &str) -> bool {
+    is_path_key(key) || key == "content" || field_style(key).is_some()
+}
+
+impl PreviewState {
+    pub(super) fn advance(&mut self, raw: &str) {
+        if self.aborted {
+            return;
+        }
+        let bytes = raw.as_bytes();
+        loop {
+            if let Some(pending) = self.pending_closed.take() {
+                let Some(next) = next_non_ws(bytes, pending.after_quote) else {
+                    self.pending_closed = Some(pending);
+                    break;
+                };
+                if bytes[next] == b':' {
+                    self.pending_key = Some(pending.text);
+                    self.cursor = next + 1;
+                } else {
+                    if let Some(field_key) = pending.prev_key
+                        && pending.relevant
+                    {
+                        self.record_closed_field(field_key, pending.text);
+                    }
+                    self.cursor = pending.after_quote;
+                }
+                continue;
+            }
+
+            if let Some(mut open) = self.open.take() {
+                match open.advance(bytes, raw) {
+                    OpenStep::NeedMore => {
+                        self.open = Some(open);
+                        break;
+                    }
+                    OpenStep::Invalid => {
+                        self.aborted = true;
+                        break;
+                    }
+                    OpenStep::Closed { close, decoded } => {
+                        let next = next_non_ws(bytes, close + 1);
+                        if next.is_some_and(|idx| bytes[idx] == b':') {
+                            let Some(key_str) = decoded.or_else(|| {
+                                serde_json::from_str::<String>(&raw[open.content_start - 1..=close])
+                                    .ok()
+                            }) else {
+                                self.aborted = true;
+                                break;
+                            };
+                            self.pending_key = Some(key_str);
+                            self.cursor = next.expect("colon already found") + 1;
+                            continue;
+                        }
+                        if next.is_none() {
+                            let Some(text) = decoded.or_else(|| {
+                                serde_json::from_str::<String>(&raw[open.content_start - 1..=close])
+                                    .ok()
+                            }) else {
+                                self.aborted = true;
+                                break;
+                            };
+                            self.pending_closed = Some(PendingClosed {
+                                after_quote: close + 1,
+                                prev_key: open.key.take(),
+                                text,
+                                relevant: open.collect,
+                            });
+                            break;
+                        }
+                        let Some(field_key) = open.key.take() else {
+                            self.cursor = close + 1;
+                            continue;
+                        };
+                        if let Some(value) = decoded {
+                            self.record_closed_field(field_key, value);
+                        }
+                        self.cursor = close + 1;
+                        continue;
+                    }
+                }
+            }
+
+            while self.cursor < bytes.len() && bytes[self.cursor] != b'"' {
+                self.cursor += 1;
+            }
+            if self.cursor >= bytes.len() {
+                break;
+            }
+            let key = self.pending_key.take();
+            let collect = key.as_deref().is_none_or(is_relevant_key);
+            self.open = Some(OpenString::new(key, collect, self.cursor + 1));
+            self.cursor += 1;
+        }
+    }
+
+    fn record_closed_field(&mut self, key: String, value: String) {
+        if self.locked_path.is_none() {
+            if is_path_key(&key) {
+                self.locked_path = Some(value.clone());
+            } else if key == "input"
+                && let Some(path) = extract_input_path(&value)
+            {
+                self.locked_path = Some(path.to_owned());
+            }
+        }
+        if key == "content" && self.content.is_none() {
+            self.content = Some(value.clone());
+        }
+        if field_style(&key).is_some() {
+            self.fields.push((key, value));
+        }
+    }
+
+    pub(super) fn path(&self) -> &str {
+        if let Some(path) = &self.locked_path {
+            return path;
+        }
+        if let Some(pending) = &self.pending_closed
+            && pending.relevant
+            && let Some(key) = pending.prev_key.as_deref()
+        {
+            if is_path_key(key) {
+                return &pending.text;
+            }
+            if key == "input"
+                && let Some(path) = extract_input_path(&pending.text)
+            {
+                return path;
+            }
+        }
+        if let Some(open) = &self.open
+            && let Some(key) = open.key.as_deref()
+        {
+            if is_path_key(key) {
+                return &open.decoded;
+            }
+            if key == "input"
+                && let Some(path) = extract_input_path(&open.decoded)
+            {
+                return path;
+            }
+        }
+        ""
+    }
+
+    pub(super) fn layout(&self, tool: &str, width: u16, expanded: bool) -> Vec<Line<'static>> {
+        let base = match super::card::surface_bg(super::card::CardSurface::from_file_tool(tool)) {
+            Some(bg) => Style::default().bg(bg),
+            None => Style::default(),
+        };
+        if tool == "write" {
+            let content = self
+                .content
+                .as_deref()
+                .or_else(|| {
+                    self.pending_closed
+                        .as_ref()
+                        .filter(|p| p.relevant && p.prev_key.as_deref() == Some("content"))
+                        .map(|p| p.text.as_str())
+                })
+                .or_else(|| {
+                    self.open
+                        .as_ref()
+                        .filter(|open| open.key.as_deref() == Some("content"))
+                        .map(|open| open.decoded.as_str())
+                })
+                .unwrap_or("");
+            return super::tool_display::write_body(
+                content,
+                width,
+                expanded,
+                base.fg(palette::edit_added()),
+            );
+        }
+
+        let pending_field = self.pending_closed.as_ref().and_then(|pending| {
+            let key = pending.relevant.then_some(pending.prev_key.as_deref())??;
+            field_style(key)?;
+            Some((key, pending.text.as_str()))
+        });
+        let trailing = self.open.as_ref().and_then(|open| {
+            let key = open.key.as_deref()?;
+            field_style(key)?;
+            Some((key, open.decoded.as_str()))
+        });
+        let fields_iter = self
+            .fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .chain(pending_field)
+            .chain(trailing);
+        layout_edit_fields(fields_iter, width, expanded, self.truncated, base)
+    }
+}
+
+#[cfg(test)]
+fn fields(raw: &str) -> Vec<(String, String)> {
+    let mut fields = Vec::new();
+    scan_fields(
+        raw,
+        |_| true,
+        |key, value| {
+            fields.push((key, value));
+            std::ops::ControlFlow::<()>::Continue(())
+        },
+    );
+    fields
+}
+
 /// Extract JSON strings only. On a value that is not closed yet only the complete prefix is decoded, leaving escape sequences and surrogate pairs
 /// for later chunks; JSON is never completed just to trigger tool execution.
+#[cfg(test)]
 fn scan_fields<T>(
     raw: &str,
     mut accept_key: impl FnMut(&str) -> bool,
@@ -139,41 +609,15 @@ fn scan_fields<T>(
     None
 }
 
-#[cfg(test)]
-fn fields(raw: &str) -> Vec<(String, String)> {
-    let mut fields = Vec::new();
-    scan_fields(
-        raw,
-        |_| true,
-        |key, value| {
-            fields.push((key, value));
-            std::ops::ControlFlow::<()>::Continue(())
-        },
-    );
-    fields
-}
-
 /// Extract the display path only; arguments that are not closed yet are never interpreted as an executable call.
+#[cfg(test)]
 pub(super) fn path(raw: &str) -> String {
-    scan_fields(
-        raw,
-        |key| matches!(key, "path" | "file_path" | "filePath" | "input"),
-        |key, value| match key.as_str() {
-            "path" | "file_path" | "filePath" => std::ops::ControlFlow::Break(value),
-            "input" => match value.lines().find_map(|line| {
-                line.strip_prefix('[')
-                    .and_then(|line| line.rsplit_once('#'))
-                    .map(|(path, _)| path.to_owned())
-            }) {
-                Some(path) => std::ops::ControlFlow::Break(path),
-                None => std::ops::ControlFlow::Continue(()),
-            },
-            _ => std::ops::ControlFlow::Continue(()),
-        },
-    )
-    .unwrap_or_default()
+    let mut state = PreviewState::default();
+    state.advance(raw);
+    state.path().to_owned()
 }
 
+#[cfg(test)]
 fn partial_string(raw: &str) -> Option<String> {
     // The longest incomplete tail is one UTF-16 surrogate pair (two six-byte escapes).
     for trim in 0..=12.min(raw.len().saturating_sub(1)) {
@@ -220,6 +664,7 @@ fn row(prefix: &str, color: Color, text: &str, base: Style) -> Line<'static> {
     )
 }
 
+#[cfg(test)]
 pub(super) fn layout(
     raw: &str,
     tool: &str,
@@ -227,37 +672,29 @@ pub(super) fn layout(
     expanded: bool,
     truncated: bool,
 ) -> Vec<Line<'static>> {
-    let base = match super::card::surface_bg(super::card::CardSurface::from_file_tool(tool)) {
-        Some(bg) => Style::default().bg(bg),
-        None => Style::default(),
+    let mut state = PreviewState {
+        truncated,
+        ..PreviewState::default()
     };
-    if tool == "write" {
-        let content = scan_fields(
-            raw,
-            |key| key == "content",
-            |_, value| std::ops::ControlFlow::Break(value),
-        );
-        return super::tool_display::write_body(
-            content.as_deref().unwrap_or(""),
-            width,
-            expanded,
-            base.fg(palette::edit_added()),
-        );
-    }
-    let mut fields = Vec::new();
-    scan_fields(
-        raw,
-        |key| field_style(key).is_some(),
-        |key, value| {
-            fields.push((key, value));
-            std::ops::ControlFlow::<()>::Continue(())
-        },
-    );
+    state.advance(raw);
+    state.layout(tool, width, expanded)
+}
+
+fn layout_edit_fields<'a, I>(
+    fields: I,
+    width: u16,
+    expanded: bool,
+    truncated: bool,
+    base: Style,
+) -> Vec<Line<'static>>
+where
+    I: Iterator<Item = (&'a str, &'a str)> + DoubleEndedIterator,
+{
     let hint = || Line::styled(LIMIT_HINT, base.fg(palette::muted()));
     if expanded {
         // Expanded: materialize every line forward, `Ctrl + O` needs the full body.
         let mut rows = Vec::new();
-        for (key, value) in &fields {
+        for (key, value) in fields {
             let Some((prefix, color)) = field_style(key) else {
                 continue;
             };
@@ -281,11 +718,8 @@ pub(super) fn layout(
         rows.push(hint());
     }
     let mut lines = fields
-        .iter()
+        .filter_map(|(key, value)| field_style(key).map(|style| (key, value, style)))
         .rev()
-        .filter_map(|(key, value)| {
-            field_style(key).map(|style| (key.as_str(), value.as_str(), style))
-        })
         .flat_map(|(key, value, (prefix, color))| {
             value
                 .strip_suffix('\n')
@@ -324,7 +758,17 @@ mod tests {
     #[test]
     fn arguments_preview_decodes_partial_escapes_and_surrogate_pairs() {
         let raw = r#"{"path":"demo.rs","edits":[{"oldText":"old\\text","newText":"中\n\"new\"\t\uD83D\uDE42"}]}"#;
+        let mut incremental = PreviewState::default();
         for end in (0..=raw.len()).filter(|end| raw.is_char_boundary(*end)) {
+            incremental.advance(&raw[..end]);
+            let mut oneshot = PreviewState::default();
+            oneshot.advance(&raw[..end]);
+            assert_eq!(incremental.path(), oneshot.path(), "path mismatch at {end}");
+            assert_eq!(
+                incremental.layout("edit", 80, false),
+                oneshot.layout("edit", 80, false),
+                "layout mismatch at {end}"
+            );
             let values = fields(&raw[..end]);
             if let Some((_, value)) = values.iter().find(|(key, _)| key == "newText") {
                 assert!("中\n\"new\"\t🙂".starts_with(value), "{end}: {value:?}");
@@ -340,5 +784,16 @@ mod tests {
             "alias.rs"
         );
         assert!(field_style("old_string").is_some() && field_style("new_string").is_some());
+
+        let write_raw = r#"{"path":"out.txt","content":"line1\nline2\nline3\n"}"#;
+        let mut inc_write = PreviewState::default();
+        for end in (0..=write_raw.len()).filter(|end| write_raw.is_char_boundary(*end)) {
+            inc_write.advance(&write_raw[..end]);
+            assert_eq!(
+                inc_write.layout("write", 80, false),
+                layout(&write_raw[..end], "write", 80, false, false),
+                "write layout mismatch at {end}"
+            );
+        }
     }
 }

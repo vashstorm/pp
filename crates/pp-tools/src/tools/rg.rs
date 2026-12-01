@@ -295,10 +295,9 @@ pub(in crate::tools) fn run_with_policy(
                 byte_cut = true;
                 break;
             }
-            if !budget.allows(&content, &text)? {
+            if !budget.try_push(&mut content, &text)? {
                 break;
             }
-            content.push_str(&text);
             emitted += 1;
             if output_mode == OutputMode::Count {
                 visible_matches += file.matches;
@@ -357,10 +356,9 @@ pub(in crate::tools) fn run_with_policy(
             byte_cut = true;
             break;
         }
-        if !budget.allows(&content, &header)? {
+        if !budget.try_push(&mut content, &header)? {
             break;
         }
-        content.push_str(&header);
         let mut seen = Vec::new();
         let mut last = None;
         for row in &file.rows {
@@ -387,10 +385,9 @@ pub(in crate::tools) fn run_with_policy(
                 byte_cut = true;
                 break;
             }
-            if !budget.allows(&content, &text)? {
+            if !budget.try_push(&mut content, &text)? {
                 break;
             }
-            content.push_str(&text);
             emitted += 1;
             if !row.truncated {
                 seen.push(row.number..row.number + 1);
@@ -469,18 +466,14 @@ pub(in crate::tools) fn run_with_policy(
         } else {
             "No matches found"
         };
-        if budget.allows(&content, text)? {
-            content.push_str(text);
-        }
+        let _ = budget.try_push(&mut content, text)?;
     }
     if output_mode == OutputMode::Count {
         let text = format!(
             "\nTotal{}: {total}",
             if count_complete { "" } else { " (partial)" }
         );
-        if budget.allows(&content, &text)? {
-            content.push_str(&text);
-        }
+        let _ = budget.try_push(&mut content, &text)?;
     }
     if budget.enabled() {
         for (index, note) in notes.iter().enumerate() {
@@ -492,10 +485,9 @@ pub(in crate::tools) fn run_with_policy(
                 "\n"
             };
             let text = format!("{separator}{note}");
-            if content.len() + text.len() > MAX_OUTPUT || !budget.allows(&content, &text)? {
+            if content.len() + text.len() > MAX_OUTPUT || !budget.try_push(&mut content, &text)? {
                 break;
             }
-            content.push_str(&text);
         }
     } else if !notes.is_empty() {
         content.push_str("\n\n");

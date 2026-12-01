@@ -106,17 +106,21 @@ impl Tree {
         let mut tools = Vec::new();
         loop {
             line.clear();
-            let count = reader.read_record(&mut line)?;
-            if count == 0 || !line.ends_with(b"\n") {
-                break;
-            }
+            let (count, entry) = match reader.read_value(&mut line)? {
+                pp_core::session_jsonl::DecodedRecord::Eof
+                | pp_core::session_jsonl::DecodedRecord::Incomplete(_) => break,
+                pp_core::session_jsonl::DecodedRecord::Header { bytes, value }
+                | pp_core::session_jsonl::DecodedRecord::Entry {
+                    bytes,
+                    value: Some(value),
+                } => (bytes, value),
+                pp_core::session_jsonl::DecodedRecord::Entry { value: None, .. } => unreachable!(),
+            };
             offset += count as u64;
-            let entry: serde_json::Value = serde_json::from_slice(&line)
-                .map_err(|_| anyhow::anyhow!("invalid session tree record"))?;
-            let custom = entry["customType"].as_str().unwrap_or_default();
+            let custom = entry["customType"].as_str().unwrap_or_default().to_owned();
             let data = &entry["data"];
             let mut node = None;
-            match custom {
+            match custom.as_str() {
                 "pp.session_state" => {
                     if let Some(session) = data.get("session").filter(|v| !v.is_null()) {
                         protocol = Some(
@@ -240,15 +244,19 @@ impl Tree {
                     _ => {}
                 }
             }
-            if entry["type"] == "session" {
+            let entry_id = node
+                .as_ref()
+                .and_then(|_| entry["id"].as_str().map(str::to_owned));
+            let is_session = entry["type"] == "session";
+            let is_state_or_append = entry["type"] != "message"
+                && !matches!(custom.as_str(), "pp.event" | "pp.error" | "pp.cancelled");
+            if is_session {
                 header = Some(
-                    serde_json::from_value::<Header>(entry.clone())
+                    serde_json::from_value::<Header>(entry)
                         .map_err(|_| anyhow::anyhow!("invalid session tree header"))?,
                 );
-            } else if entry["type"] != "message"
-                && !matches!(custom, "pp.event" | "pp.error" | "pp.cancelled")
-            {
-                let saved: Entry = serde_json::from_slice(&line)
+            } else if is_state_or_append {
+                let saved: Entry = serde_json::from_value(entry)
                     .map_err(|_| anyhow::anyhow!("invalid session tree record"))?;
                 // Plan handoff writes the user message immediately before the native snapshot;
                 // ordinary input is ordered the other way around.
@@ -287,10 +295,7 @@ impl Tree {
                 };
             }
             if let Some((kind, text)) = node {
-                let id = entry["id"]
-                    .as_str()
-                    .context("missing session tree ID")?
-                    .to_owned();
+                let id = entry_id.context("missing session tree ID")?;
                 ensure!(!ids.contains_key(&id), "duplicate session tree ID");
                 if kind == Kind::User {
                     let before_len = checkpoint

@@ -117,7 +117,10 @@ impl Agent {
             if should_prune {
                 self.persist_pending_input(user.take())?;
                 pruned_since_progress = true;
-                if self.prune_history(false)?.is_some() {
+                if self
+                    .prune_history_with_before(false, Some(usage.estimated_tokens))?
+                    .is_some()
+                {
                     estimate.invalidate();
                     cancellation::check(cancellation)?;
                     continue;
@@ -281,7 +284,7 @@ impl Agent {
                     let mut recovered = false;
                     if overflow_stage == 0 {
                         overflow_stage = 1;
-                        if self.prune_history(true)?.is_some() {
+                        if self.prune_history_with_before(true, None)?.is_some() {
                             recovered = true;
                         }
                     }

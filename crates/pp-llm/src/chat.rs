@@ -75,6 +75,11 @@ impl OpenAiClient {
             sent = true;
             Ok(())
         };
+        let mut prepared_wire: Option<(
+            auth::WireRequest<'_, CreateChatCompletionRequest>,
+            &'static str,
+            bool,
+        )> = None;
         loop {
             if cancellation.is_cancelled() && attempts.attempt > 0 {
                 self.finish_backoff(&mut attempts, &request.model, "chat-completions", emit);
@@ -87,6 +92,7 @@ impl OpenAiClient {
             let outcome = match precheck(attempts.attempt) {
                 Ok(()) => self.complete_attempt(
                     request,
+                    &mut prepared_wire,
                     cancellation,
                     &mut once_sent,
                     emit,
@@ -158,9 +164,14 @@ impl OpenAiClient {
         }
     }
 
-    fn complete_attempt(
+    fn complete_attempt<'a>(
         &mut self,
-        request: &CreateChatCompletionRequest,
+        request: &'a CreateChatCompletionRequest,
+        prepared_wire: &mut Option<(
+            auth::WireRequest<'a, CreateChatCompletionRequest>,
+            &'static str,
+            bool,
+        )>,
         cancellation: &CancellationToken,
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
@@ -168,9 +179,16 @@ impl OpenAiClient {
     ) -> Result<CompletionTurn> {
         self.ensure_ready()?;
         let provider = self.auth.as_ref().map(|auth| auth.provider);
-        let mut wire = auth::wire_request(request, provider)?;
-        inject_completion_reasoning(&mut wire, &self.completion_reasoning, provider)?;
-        let (initiator, has_images) = auth::request_metadata(&wire);
+        if prepared_wire.is_none() {
+            let mut wire = auth::wire_request(request, provider)?;
+            inject_completion_reasoning(&mut wire, &self.completion_reasoning, provider)?;
+            let (initiator, has_images) = auth::request_metadata(&wire);
+            *prepared_wire = Some((wire, initiator, has_images));
+        }
+        let (wire, initiator, has_images) = {
+            let (wire, initiator, has_images) = prepared_wire.as_ref().expect("just inserted");
+            (wire, *initiator, *has_images)
+        };
         self.prepare_auth(cancellation, initiator, has_images)?;
         let new_request = attempts.attempt == 1 || !attempts.pending_open;
         let had_pending = attempts.pending_open;
@@ -222,7 +240,10 @@ impl OpenAiClient {
             }
             emit(event);
         };
-        let client = &self.client;
+        let client = self
+            .client
+            .as_ref()
+            .expect("ensure_ready initializes client");
         let runtime = self
             .runtime
             .as_ref()
@@ -241,7 +262,7 @@ impl OpenAiClient {
             let opened = cancellation
                 .run_until_cancelled(async {
                     attempted = true;
-                    chat.create_stream_byot::<_, ChatEvent>(&wire).await
+                    chat.create_stream_byot::<_, ChatEvent>(wire).await
                 })
                 .await;
             // Persist the accepted request exactly once, before judging the

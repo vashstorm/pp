@@ -333,7 +333,7 @@ fn run_with_timeout(
         !args.pattern.trim().is_empty() && !args.pattern.contains('\0'),
         "pattern must be non-empty and contain no NUL bytes"
     );
-    compile(&args.pattern)?;
+    let compiled = compile(&args.pattern)?;
     let path = args.path.as_deref().unwrap_or(".");
     ensure!(
         !path.trim().is_empty() && !path.contains('\0'),
@@ -345,17 +345,44 @@ fn run_with_timeout(
         "path must be an existing directory; put the glob in pattern"
     );
     let target = parse_target(&directory, &args.pattern);
+    let precompiled = (target.pattern == args.pattern).then_some(compiled);
     let deadline = Instant::now() + timeout;
-    search(cwd, args, target, token, requested, limit, policy, || {
-        Instant::now() >= deadline
-    })
+    search_with_matcher(
+        cwd,
+        args,
+        target,
+        precompiled,
+        token,
+        requested,
+        limit,
+        policy,
+        || Instant::now() >= deadline,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn search(
     cwd: &Path,
     args: Args,
     target: Target,
+    token: &CancellationToken,
+    requested: f64,
+    limit: usize,
+    policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    expired: impl FnMut() -> bool,
+) -> Result<Value> {
+    search_with_matcher(
+        cwd, args, target, None, token, requested, limit, policy, expired,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_with_matcher(
+    cwd: &Path,
+    args: Args,
+    target: Target,
+    precompiled: Option<GlobMatcher>,
     token: &CancellationToken,
     requested: f64,
     limit: usize,
@@ -376,7 +403,10 @@ fn search(
     };
     if let Some(metadata) = metadata {
         ensure!(metadata.is_dir(), "glob search path is not a directory");
-        let matcher = compile(&target.pattern)?;
+        let matcher = match precompiled {
+            Some(matcher) => matcher,
+            None => compile(&target.pattern)?,
+        };
         let walk_root = fs::canonicalize(&root).context("cannot resolve glob search path")?;
         if let Some(policy) = &policy {
             policy.check_read(&walk_root)?;

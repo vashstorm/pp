@@ -151,6 +151,29 @@ pub(super) fn context(id: u64, epoch: u64) {
         });
     CONTEXT.with(|c| c.set((id, epoch, 0)));
 }
+
+pub(super) fn context_block(block: usize) {
+    CONTEXT.with(|c| {
+        let (id, epoch, _) = c.get();
+        if id != 0 {
+            c.set((id, epoch, block));
+        }
+    });
+}
+
+pub(super) fn could_highlight(lang: Option<&str>, line_count: usize) -> bool {
+    let Some(lang) = lang.filter(|l| !l.is_empty()) else {
+        return false;
+    };
+    if line_count > MAX_LINES {
+        return false;
+    }
+    let syntaxes = syntaxes();
+    syntaxes
+        .find_syntax_by_token(lang)
+        .or_else(|| syntaxes.find_syntax_by_token(&lang.to_lowercase()))
+        .is_some()
+}
 struct Cached {
     context: Option<(u64, u64, usize)>,
     theme: UiTheme,

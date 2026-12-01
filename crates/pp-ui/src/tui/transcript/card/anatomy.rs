@@ -300,12 +300,9 @@ pub(super) fn subject_and_meta(
     }
 
     if entry.has_file_header() {
-        let preview_path;
-        let path = if entry.is_argument_preview() {
-            preview_path = super::super::preview::path(&entry.text);
-            preview_path.as_str()
-        } else {
-            entry.edit_path()
+        let path = match &entry.body {
+            EntryBody::ArgumentsPreview(state) => state.path(),
+            _ => entry.edit_path(),
         };
         let path = super::super::entry_tool::display_path(entry.cwd.as_deref(), path);
         let file_icon = palette::file_icon(path, icons);

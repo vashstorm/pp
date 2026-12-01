@@ -67,8 +67,6 @@ pub(super) struct LazyWalk {
     cwd: PathBuf,
     matcher: Option<GlobMatcher>,
     raw_plain: bool,
-    exclude: Vec<GlobMatcher>,
-    exclusions: Vec<String>,
     token: CancellationToken,
     deadline: Instant,
     aborted: bool,
@@ -95,20 +93,6 @@ impl Iterator for LazyWalk {
             if let Some(m) = &self.matcher
                 && !m.is_match(rel)
                 && !(self.raw_plain && path.file_name().is_some_and(|n| m.is_match(n)))
-            {
-                continue;
-            }
-            if !self.exclude.is_empty()
-                && self.exclude.iter().zip(&self.exclusions).any(|(m, e)| {
-                    if e.contains('/') {
-                        path.strip_prefix(&self.cwd)
-                            .unwrap_or(path)
-                            .ancestors()
-                            .any(|candidate| m.is_match(candidate))
-                    } else {
-                        rel.components().any(|c| m.is_match(c.as_os_str()))
-                    }
-                })
             {
                 continue;
             }
@@ -537,8 +521,7 @@ pub(super) fn parse_paths(
             .as_ref()
             .is_some_and(|p| p.can_contain_denied_read(&root));
         let matcher = pat.as_deref().map(glob).transpose()?;
-        let exclude: Vec<_> = exclusions.iter().map(|e| glob(e)).collect::<Result<_>>()?;
-        let filter_exclude = exclude.clone();
+        let filter_exclude: Vec<_> = exclusions.iter().map(|e| glob(e)).collect::<Result<_>>()?;
         let filter_patterns = exclusions.clone();
         let filter_root = root.clone();
         let filter_cwd = cwd.to_owned();
@@ -605,8 +588,6 @@ pub(super) fn parse_paths(
             cwd: cwd.to_owned(),
             matcher,
             raw_plain: !raw.contains('/'),
-            exclude,
-            exclusions: exclusions.clone(),
             token: token.clone(),
             deadline,
             aborted: false,

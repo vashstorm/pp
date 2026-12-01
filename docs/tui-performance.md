@@ -85,6 +85,27 @@ Completions provider、隔离 HOME、release 二进制）：进程 CPU 0.84–0.
 最后一个正文标记与代码块标记，无 panic、无错误行。该负载与上文 1500 分片基线不可比，只作为 160×48
 真实终端覆盖证据，不作为前后对比。
 
+## 第四轮改动与复测
+
+本轮面向交互帧与流式预览消除了多项 $O(N)$ / $O(N^2)$ 热路径：
+
+- **流式文件参数增量预览（`PreviewState`）**：`EntryBody::ArgumentsPreview` 在流式分片到达时增量维护已闭合键与尾部未闭合字符串的解码状态，`path()` 直接借用切片（`file_header` 与 `card/anatomy` 均复用），不再每分片／每帧重扫并整段 `partial_string` 解码。
+- **折行行数与尾行计数（`count_wrapped_rows` / `apply_footer`）**：`tool_display::wrapped_rows` 委托 `transcript::count_wrapped_rows` 直接计数而不再分配临时 `Vec<Line>`；运行中 `Bash`/`Eval` 仅更新页脚时保留已缓存的 `self.layout`。
+- **Markdown 增量代码块高亮上下文与缓存**：`MarkdownDocument::updated_tail` 在 `parse_streaming_from` 前注入稳定前缀已可高亮代码块数作为 `highlight::context_block` 偏移，避免第 1+ 块覆写第 0 块高亮缓存；`end_code` 合并制表符展开到单次字符串构造，省去两份中间 `Vec<String>`。
+- **菜单绘制、事件去噪与表面缓冲**：`SelectionMenu::draw` 缓存最大标签宽度（仅在 `items_mut`/`with_label_suffixes` 失效）并只为可见窗口 `[offset..end]` 构造行；`App::handle_inner` 对不会响应悬停的 5 类浮层提前忽略 `MouseEventKind::Moved`；`Surface::paint_images` 延迟分配全屏空白基线并跨帧复用 `output_buf`（超 1 MiB 回缩）。
+
+### 微基准与真实 PTY 复测
+
+| 用例 / 探针 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `SelectionMenu::draw`（5,000 项 × 200 帧，release） | 468,750 µs | 44,910 µs | −90.4% |
+| `tail_output`（20,000 行 × 10 次，release） | 948,226 µs | 111,988 µs | −88.2% |
+| 流式 `write` `PreviewState`（64 KiB 按 64 B 分块 + `path` + `layout`，release） | 76,562 µs | 21,809 µs | −71.5% |
+| `tui_runtime_responsiveness`（`protocol=response code=false`）`input_p95_ms` / `esc_ms` | 25 / 23 ms | 25 / 11 ms | Esc −52.2% |
+| `tui_runtime_responsiveness`（`protocol=response code=true`）`input_p95_ms` / `esc_ms` | 25 / 25 ms | 24 / 12 ms | Esc −52.0% |
+
+> 说明：微基准临时探针已在验证后移除；工作区全量 `nextest`（975 项）通过 972 项，仅有的 3 项失败均源于未推送的上游局部提交（`9bee522` 引入 `/setup` 导致 `setting_general_tabs_persist_revert_and_geometry` 命中两项、`605cde1`/`f6188a4` 引入工具卡片背景与色相调整导致 `tool_folding_omp_read_default_summary_resume_and_native_scrollback` 与 `transcript_blocks_diff_replace_edit_and_write_cards` 颜色断言失效）。
+
 ## 本机测量
 
 使用 release 构建、160×48 PTY、隔离 HOME 和回环模拟模型服务。负载为 400 段含中文和样式的文本、100 行 Rust 代码，随后发送 1500 个分片，分片间隔约 2ms。优化前使用既有 33ms 刷新间隔，优化后设为 30 FPS；交替运行三组，取中位数。CPU 时间包含进程启动及取消收尾，输出量覆盖流式阶段及退出。

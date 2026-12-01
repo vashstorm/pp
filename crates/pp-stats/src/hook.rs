@@ -143,6 +143,7 @@ impl Store {
         let mut buckets = BTreeMap::<i64, HookCounters>::new();
         let mut events = BTreeMap::<String, EventGroup>::new();
         let mut projects = BTreeMap::<String, ProjectGroup>::new();
+        let mut bucket_cache = crate::range::BucketCache::default();
 
         while let Some(row) = rows.next()? {
             let timestamp: i64 = row.get(0)?;
@@ -155,7 +156,7 @@ impl Store {
             let modified = row.get::<_, i64>(7)? != 0;
             let duration_ms: f64 = row.get(8)?;
 
-            let slot = range.bucket(timestamp)?;
+            let slot = bucket_cache.bucket(range, timestamp)?;
             summary.push(&status, modified, duration_ms, timestamp);
             if !session_file.is_empty() {
                 summary_sessions.insert(session_file.clone());

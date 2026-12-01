@@ -11,10 +11,23 @@ use serde::Deserialize;
 /// Validate and return the session header from the first journal line (with its complete
 /// trailing newline): kind must be session, the version must be supported, id must match the
 /// file name, cwd must be absolute and the timestamp must parse.
+#[cfg(test)]
 pub(super) fn header(line: &[u8], id: &str) -> Result<Header> {
     ensure!(line.ends_with(b"\n"), "incomplete session header");
     let header: Header =
         serde_json::from_slice(line).map_err(|_| anyhow::anyhow!("invalid session header"))?;
+    validate_header(&header, id)?;
+    Ok(header)
+}
+
+pub(super) fn header_value(value: serde_json::Value, id: &str) -> Result<Header> {
+    let header: Header =
+        serde_json::from_value(value).map_err(|_| anyhow::anyhow!("invalid session header"))?;
+    validate_header(&header, id)?;
+    Ok(header)
+}
+
+fn validate_header(header: &Header, id: &str) -> Result<()> {
     ensure!(
         header.kind == "session",
         "first record must be a session header"
@@ -25,7 +38,7 @@ pub(super) fn header(line: &[u8], id: &str) -> Result<Header> {
         "session working directory must be absolute"
     );
     parse_timestamp(&header.timestamp)?;
-    Ok(header)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -93,16 +106,28 @@ pub(super) enum Classified {
 }
 
 /// Classify one complete record line according to the listing summary rules.
+#[cfg(test)]
 pub(super) fn classify(line: &[u8]) -> Result<Classified> {
     let entry: SummaryEntry =
         serde_json::from_slice(line).map_err(|_| anyhow::anyhow!("invalid session record"))?;
+    Ok(classify_entry(entry))
+}
+
+/// Classify one already-expanded record value according to the listing summary rules.
+pub(super) fn classify_value(value: serde_json::Value) -> Result<Classified> {
+    let entry: SummaryEntry =
+        serde_json::from_value(value).map_err(|_| anyhow::anyhow!("invalid session record"))?;
+    Ok(classify_entry(entry))
+}
+
+fn classify_entry(entry: SummaryEntry) -> Classified {
     if matches!(entry.custom_type.as_str(), "pp.error" | "pp.cancelled") {
-        return Ok(Classified::Other(Some(false)));
+        return Classified::Other(Some(false));
     }
     if entry.kind != "message" {
-        return Ok(Classified::Other(None));
+        return Classified::Other(None);
     }
-    Ok(match entry.message {
+    match entry.message {
         Some(SummaryMessage::User { content }) => Classified::User(content),
         Some(SummaryMessage::Assistant { stop_reason, .. })
             if matches!(stop_reason.as_str(), "aborted" | "error") =>
@@ -134,7 +159,7 @@ pub(super) fn classify(line: &[u8]) -> Result<Classified> {
             Classified::Assistant(content, stop_reason == "stop")
         }
         _ => Classified::Other(None),
-    })
+    }
 }
 
 impl Classified {

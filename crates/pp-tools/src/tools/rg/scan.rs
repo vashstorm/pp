@@ -270,7 +270,6 @@ where
         token,
         deadline,
     };
-    let mut bytes = None;
     let found = if metadata.len() <= MAX_FILE || !target.explicit || multiline {
         buffer.clear();
         let reserve = metadata.len().min(MAX_FILE) as usize;
@@ -284,12 +283,6 @@ where
         }
         .take(MAX_FILE)
         .read_to_end(buffer)?;
-        if capture_snapshot
-            && metadata.len() <= MAX_FILE
-            && let Ok(s) = std::str::from_utf8(buffer)
-        {
-            bytes = Some(Arc::<str>::from(s));
-        }
         searcher.search_slice(matcher, buffer, &mut collector)
     } else {
         searcher.search_reader(
@@ -307,6 +300,11 @@ where
     if collector.matches == 0 {
         return Ok((None, large_warning));
     }
+    let bytes = if capture_snapshot && metadata.len() <= MAX_FILE {
+        std::str::from_utf8(buffer).ok().map(Arc::<str>::from)
+    } else {
+        None
+    };
     let matches = collector.matches;
     let rows = if collect_rows {
         let matched: Vec<usize> = collector

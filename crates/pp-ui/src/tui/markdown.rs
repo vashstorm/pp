@@ -261,6 +261,14 @@ impl MarkdownDocument {
             })
             .max()
             .unwrap_or(0);
+        let code_base = self.blocks[..split]
+            .iter()
+            .filter(|block| match block {
+                Block::Code(cb) => highlight::could_highlight(cb.lang.as_deref(), cb.lines.len()),
+                _ => false,
+            })
+            .count();
+        highlight::context_block(code_base);
         let parsed = parse_streaming_from(source, base, streaming, group_base);
         let mut blocks = std::mem::take(&mut self.blocks);
         let mut block_top_starts = std::mem::take(&mut self.block_top_starts);
@@ -913,5 +921,34 @@ mod cache_tests {
             }
             previous = source;
         }
+    }
+
+    #[test]
+    fn incremental_tail_update_preserves_prior_code_block_highlight_cache() {
+        let first = "```rust\nlet first = 1;\n```\n\n```rust\nlet second = 2;\n";
+        let second = "```rust\nlet first = 1;\n```\n\n```rust\nlet second = 2;\nlet third = 3;\n";
+        highlight_context(9001, 1);
+        let mut doc = parse_streaming(first, true);
+        highlight_context(9001, 1);
+        doc.update(first, second, true);
+        highlight_context(9001, 1);
+        let reparsed = parse_streaming(second, true);
+        let (
+            Block::Code(first_code),
+            Block::Code(second_code),
+            Block::Code(reparsed_first),
+            Block::Code(reparsed_second),
+        ) = (
+            &doc.blocks[0],
+            &doc.blocks[1],
+            &reparsed.blocks[0],
+            &reparsed.blocks[1],
+        )
+        else {
+            panic!("expected code blocks");
+        };
+        assert!(Arc::ptr_eq(&first_code.lines, &reparsed_first.lines));
+        assert!(Arc::ptr_eq(&second_code.lines, &reparsed_second.lines));
+        release_highlight_context(9001);
     }
 }

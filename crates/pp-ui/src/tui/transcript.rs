@@ -50,7 +50,7 @@ mod wrap;
 pub(super) use diff::diff_layout_styled;
 pub(super) use layout::{EntryLayout, LayoutContent, LayoutLine};
 use tool_result::{background_status, tool_result};
-pub(super) use wrap::{block_line, visit_wrapped_rows, wrap_block};
+pub(super) use wrap::{block_line, count_wrapped_rows, visit_wrapped_rows, wrap_block};
 
 static NEXT_NATIVE_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -130,9 +130,7 @@ pub(super) enum Source {
 
 enum EntryBody {
     Plain,
-    ArgumentsPreview {
-        truncated: bool,
-    },
+    ArgumentsPreview(Box<preview::PreviewState>),
     Markdown(super::markdown::MarkdownDocument),
     Diff(FileDiff),
     Ask(AskBlock),

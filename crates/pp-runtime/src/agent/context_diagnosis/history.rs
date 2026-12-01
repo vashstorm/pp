@@ -290,7 +290,7 @@ impl ProtocolKind {
 /// does not need a second copy of the vector to be compared later.
 pub(super) struct MessageIds {
     pub ids: Vec<MessageId>,
-    pub fingerprint: u64,
+    pub reasoning_fingerprint: u64,
 }
 
 impl MessageIds {
@@ -318,29 +318,27 @@ impl MessageIdFingerprint {
 }
 
 pub(super) fn message_ids(session: &Session) -> MessageIds {
-    let mut fingerprint = MessageIdFingerprint::default();
-    let mut push = |id: MessageId| {
-        fingerprint.push(id);
-        id
-    };
+    let mut reasoning_fingerprint = MessageIdFingerprint::default();
     let ids = match session {
-        Session::Completion(request) => request
-            .messages
-            .iter()
-            .map(|message| push(chat_message_id(message)))
-            .collect(),
+        Session::Completion(request) => request.messages.iter().map(chat_message_id).collect(),
         // Text input has no per-item granularity; consistent with the existing history classification, it yields no entries.
         Session::Response(request) => match &request.input {
             InputParam::Text(_) => Vec::new(),
             InputParam::Items(items) => items
                 .iter()
-                .map(|item| push(response_item_id(item)))
+                .map(|item| {
+                    let id = response_item_id(item);
+                    if matches!(item, InputItem::Item(Item::Reasoning(_))) {
+                        reasoning_fingerprint.push(id);
+                    }
+                    id
+                })
                 .collect(),
         },
     };
     MessageIds {
         ids,
-        fingerprint: fingerprint.finish(),
+        reasoning_fingerprint: reasoning_fingerprint.finish(),
     }
 }
 

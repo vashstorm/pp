@@ -359,11 +359,13 @@ impl Capture {
         self.metadata.complete
     }
 
-    /// Elided byte count: for a live capture this follows the window's current render.
+    /// Elided byte count: for a live capture this matches the window's current artifact render.
     pub(super) fn elided_bytes(&self) -> u64 {
         self.window
             .as_ref()
-            .map_or(self.metadata.elided_bytes, |window| window.render(true).1)
+            .map_or(self.metadata.elided_bytes, |window| {
+                window.elided_bytes(true)
+            })
     }
 
     #[cfg(test)]

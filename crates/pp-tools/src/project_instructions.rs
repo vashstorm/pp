@@ -129,6 +129,10 @@ impl State {
         let Some(root) = self.root(directory) else {
             return Vec::new();
         };
+        Self::chain_sources_with_root(directory, root)
+    }
+
+    fn chain_sources_with_root(directory: &Path, root: PathBuf) -> Vec<RuleSource> {
         let mut directories = Vec::new();
         for parent in directory.ancestors() {
             directories.push(parent);
@@ -151,13 +155,14 @@ impl State {
         let mut found = BTreeMap::new();
         let mut roots = BTreeSet::new();
         for directory in &self.directories {
-            if let Some(root) = self.root(directory) {
-                roots.insert(root);
-            }
-            for source in self.chain_sources(directory) {
+            let Some(root) = self.root(directory) else {
+                continue;
+            };
+            for source in Self::chain_sources_with_root(directory, root.clone()) {
                 // When several activated chains cover the same file, the latter decides the owning root, matching the existing order.
                 found.insert(source.path.clone(), source);
             }
+            roots.insert(root);
         }
         let mut sources: Vec<RuleSource> = found.into_values().collect();
         sources.sort_by(|left, right| {

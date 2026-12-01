@@ -173,6 +173,10 @@ impl App {
             return self.handle_permission_overlay_event(event, dirty);
         }
         if let Some(wizard) = &mut self.first_setting {
+            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
+            {
+                return false;
+            }
             if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
             {
                 return matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press);
@@ -213,6 +217,10 @@ impl App {
             return false;
         }
         if self.ask_panel.is_none() && self.subagent_panel.is_some() {
+            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
+            {
+                return false;
+            }
             if let Event::Key(key) = &event
                 && key.code == KeyCode::Char('c')
                 && key.modifiers.contains(KeyModifiers::CONTROL)
@@ -233,6 +241,10 @@ impl App {
             return false;
         }
         if let Some(panel) = &mut self.auth_panel {
+            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
+            {
+                return false;
+            }
             if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
             {
                 if let Some(token) = &self.auth_cancellation {
@@ -249,6 +261,10 @@ impl App {
             return self.handle_settings_event(event, dirty);
         }
         if let Some(panel) = &mut self.context_panel {
+            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
+            {
+                return false;
+            }
             self.escape_tap.reset();
             if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
             {
@@ -262,6 +278,10 @@ impl App {
         // The abandon confirmation owns the input; paste, mouse and global shortcuts cannot
         // bypass it.
         if let Some(panel) = &mut self.plan_leave_confirmation {
+            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
+            {
+                return false;
+            }
             if let Event::Key(key) = event {
                 if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                     return key.kind == KeyEventKind::Press;

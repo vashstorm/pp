@@ -27,9 +27,27 @@ const PRUNED_OUTPUT_MARKER: &str = "[Pruned tool output:";
 /// Text placeholder left after an old image is removed.
 const IMAGE_OMITTED_PLACEHOLDER: &str = "[Image omitted; re-read if needed]";
 
-struct CallHint {
-    tool: String,
-    target: Option<String>,
+struct CallHint<'a> {
+    tool: &'a str,
+    arguments: &'a str,
+    parsed: Option<Option<String>>,
+}
+
+impl<'a> CallHint<'a> {
+    fn new(tool: &'a str, arguments: &'a str) -> Self {
+        Self {
+            tool,
+            arguments,
+            parsed: None,
+        }
+    }
+
+    fn target(&mut self) -> Option<&str> {
+        let arguments = self.arguments;
+        self.parsed
+            .get_or_insert_with(|| extract_target_hint(arguments))
+            .as_deref()
+    }
 }
 
 fn extract_target_hint(arguments: &str) -> Option<String> {
@@ -58,7 +76,7 @@ fn boundary_cutoff(boundaries: &[usize], keep_exchanges: usize) -> usize {
 }
 
 /// Compress oversized old tool output into a lightweight stub, keeping `ok`, the tool name, the path/command and the `artifact://` reference.
-fn prune_tool_output_text(raw: &str, hint: Option<&CallHint>) -> Option<String> {
+fn prune_tool_output_text(raw: &str, hint: Option<&mut CallHint<'_>>) -> Option<String> {
     if raw.len() < MIN_PRUNE_OUTPUT_BYTES || raw.contains(PRUNED_OUTPUT_MARKER) {
         return None;
     }
@@ -75,8 +93,8 @@ fn prune_tool_output_text(raw: &str, hint: Option<&CallHint>) -> Option<String> 
     let mut note = format!("{PRUNED_OUTPUT_MARKER} {} bytes", raw.len());
     if let Some(hint) = hint {
         note.push_str("; tool=");
-        note.push_str(&hint.tool);
-        if let Some(target) = &hint.target {
+        note.push_str(hint.tool);
+        if let Some(target) = hint.target() {
             note.push_str(" (");
             note.push_str(target);
             note.push(')');
@@ -164,6 +182,127 @@ fn omit_function_output_images(parts: &[r::InputContent]) -> Option<String> {
     Some(text)
 }
 
+fn retain_skipping_indices<T>(items: &mut Vec<T>, remove_indices: &[usize]) {
+    if remove_indices.is_empty() {
+        return;
+    }
+    let mut pos = 0usize;
+    let mut next_drop = remove_indices.iter().copied().peekable();
+    items.retain(|_| {
+        let drop = next_drop.peek() == Some(&pos);
+        if drop {
+            next_drop.next();
+        }
+        pos += 1;
+        !drop
+    });
+}
+
+fn has_completion_prune_candidate(
+    request: &c::CreateChatCompletionRequest,
+    aggressive: bool,
+) -> bool {
+    let Ok(boundaries) = completion_boundaries(&request.messages) else {
+        return false;
+    };
+    let keep = if aggressive {
+        AGGRESSIVE_KEEP_EXCHANGES
+    } else {
+        PRUNE_KEEP_EXCHANGES
+    };
+    let tool_cutoff = boundary_cutoff(&boundaries, keep);
+    let image_cutoff = boundary_cutoff(&boundaries, IMAGE_KEEP_EXCHANGES);
+    if tool_cutoff == 0 && image_cutoff == 0 {
+        return false;
+    }
+    for (index, message) in request.messages.iter().enumerate() {
+        if index == 0 {
+            continue;
+        }
+        if index < image_cutoff {
+            if tool_images::chat_id(message).is_some() {
+                return true;
+            }
+            if let c::ChatCompletionRequestMessage::User(user) = message
+                && let c::ChatCompletionRequestUserMessageContent::Array(parts) = &user.content
+                && parts.iter().any(|part| {
+                    matches!(
+                        part,
+                        c::ChatCompletionRequestUserMessageContentPart::ImageUrl(_)
+                    )
+                })
+            {
+                return true;
+            }
+        }
+        if index < tool_cutoff
+            && let c::ChatCompletionRequestMessage::Tool(tool_msg) = message
+            && let c::ChatCompletionRequestToolMessageContent::Text(text) = &tool_msg.content
+            && text.len() >= MIN_PRUNE_OUTPUT_BYTES
+            && !text.contains(PRUNED_OUTPUT_MARKER)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_response_prune_candidate(request: &r::CreateResponse, aggressive: bool) -> bool {
+    let items = match &request.input {
+        r::InputParam::Items(items) => items.as_slice(),
+        r::InputParam::Text(_) => return false,
+    };
+    let Ok(boundaries) = response_boundaries(items) else {
+        return false;
+    };
+    let keep = if aggressive {
+        AGGRESSIVE_KEEP_EXCHANGES
+    } else {
+        PRUNE_KEEP_EXCHANGES
+    };
+    let tool_cutoff = boundary_cutoff(&boundaries, keep);
+    let image_cutoff = boundary_cutoff(&boundaries, IMAGE_KEEP_EXCHANGES);
+    if tool_cutoff == 0 && image_cutoff == 0 {
+        return false;
+    }
+    for (index, item) in items.iter().enumerate() {
+        if index < tool_cutoff && matches!(item, r::InputItem::Item(r::Item::Reasoning(_))) {
+            return true;
+        }
+        if index < image_cutoff {
+            let has_image = match item {
+                r::InputItem::EasyMessage(msg) => matches!(
+                    &msg.content,
+                    r::EasyInputContent::ContentList(parts)
+                        if parts.iter().any(|p| matches!(p, r::InputContent::InputImage(_)))
+                ),
+                r::InputItem::Item(r::Item::Message(r::MessageItem::Input(msg))) => msg
+                    .content
+                    .iter()
+                    .any(|p| matches!(p, r::InputContent::InputImage(_))),
+                r::InputItem::Item(r::Item::FunctionCallOutput(output)) => matches!(
+                    &output.output,
+                    r::FunctionCallOutput::Content(parts)
+                        if parts.iter().any(|p| matches!(p, r::InputContent::InputImage(_)))
+                ),
+                _ => false,
+            };
+            if has_image {
+                return true;
+            }
+        }
+        if index < tool_cutoff
+            && let r::InputItem::Item(r::Item::FunctionCallOutput(output)) = item
+            && let r::FunctionCallOutput::Text(text) = &output.output
+            && text.len() >= MIN_PRUNE_OUTPUT_BYTES
+            && !text.contains(PRUNED_OUTPUT_MARKER)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn prune_completion(
     request: &mut c::CreateChatCompletionRequest,
     aggressive: bool,
@@ -179,24 +318,25 @@ fn prune_completion(
     if tool_cutoff == 0 && image_cutoff == 0 {
         return Ok(false);
     }
-    let mut call_hints: HashMap<String, CallHint> = HashMap::new();
+    let mut raw_hints: HashMap<String, (String, String)> = HashMap::new();
     for message in &request.messages[..tool_cutoff] {
         if let c::ChatCompletionRequestMessage::Assistant(assistant) = message
             && let Some(calls) = &assistant.tool_calls
         {
             for call in calls {
                 if let c::ChatCompletionMessageToolCalls::Function(func) = call {
-                    call_hints.insert(
+                    raw_hints.insert(
                         func.id.clone(),
-                        CallHint {
-                            tool: func.function.name.clone(),
-                            target: extract_target_hint(&func.function.arguments),
-                        },
+                        (func.function.name.clone(), func.function.arguments.clone()),
                     );
                 }
             }
         }
     }
+    let mut hint_cache: HashMap<String, CallHint<'_>> = raw_hints
+        .iter()
+        .map(|(id, (tool, args))| (id.clone(), CallHint::new(tool, args)))
+        .collect();
     let mut changed = false;
     let mut remove_indices = Vec::new();
     for (index, message) in request.messages.iter_mut().enumerate() {
@@ -232,17 +372,13 @@ fn prune_completion(
             && let c::ChatCompletionRequestMessage::Tool(tool_msg) = message
             && let c::ChatCompletionRequestToolMessageContent::Text(text) = &mut tool_msg.content
             && let Some(pruned) =
-                prune_tool_output_text(text, call_hints.get(&tool_msg.tool_call_id))
+                prune_tool_output_text(text, hint_cache.get_mut(&tool_msg.tool_call_id))
         {
             *text = pruned;
             changed = true;
         }
     }
-    if !remove_indices.is_empty() {
-        for index in remove_indices.into_iter().rev() {
-            request.messages.remove(index);
-        }
-    }
+    retain_skipping_indices(&mut request.messages, &remove_indices);
     Ok(changed)
 }
 
@@ -259,18 +395,19 @@ fn prune_response(request: &mut r::CreateResponse, aggressive: bool) -> Result<b
     if tool_cutoff == 0 && image_cutoff == 0 {
         return Ok(false);
     }
-    let mut call_hints: HashMap<String, CallHint> = HashMap::new();
+    let mut raw_hints: HashMap<String, (String, String)> = HashMap::new();
     for item in &items[..tool_cutoff] {
         if let r::InputItem::Item(r::Item::FunctionCall(call)) = item {
-            call_hints.insert(
+            raw_hints.insert(
                 call.call_id.clone(),
-                CallHint {
-                    tool: call.name.clone(),
-                    target: extract_target_hint(&call.arguments),
-                },
+                (call.name.clone(), call.arguments.clone()),
             );
         }
     }
+    let mut hint_cache: HashMap<String, CallHint<'_>> = raw_hints
+        .iter()
+        .map(|(id, (tool, args))| (id.clone(), CallHint::new(tool, args)))
+        .collect();
     let mut changed = false;
     let mut remove_indices = Vec::new();
     for (index, item) in items.iter_mut().enumerate() {
@@ -308,29 +445,39 @@ fn prune_response(request: &mut r::CreateResponse, aggressive: bool) -> Result<b
             && let r::InputItem::Item(r::Item::FunctionCallOutput(output)) = item
             && let r::FunctionCallOutput::Text(text) = &mut output.output
         {
-            let hint = output.call_id.as_deref().and_then(|id| call_hints.get(id));
+            let hint = output
+                .call_id
+                .as_deref()
+                .and_then(|id| hint_cache.get_mut(id));
             if let Some(pruned) = prune_tool_output_text(text, hint) {
                 *text = pruned;
                 changed = true;
             }
         }
     }
-    if !remove_indices.is_empty() {
-        for index in remove_indices.into_iter().rev() {
-            items.remove(index);
-        }
-    }
+    retain_skipping_indices(items, &remove_indices);
     Ok(changed)
 }
 
 impl Agent {
     /// Batch-prune the historical context cheaply: no model call, committed transactionally to the journal, fully rolled back on failure.
     /// Returning `Ok(Some((before_tokens, after_tokens)))` means context space was freed successfully.
-    pub(in crate::agent) fn prune_history(
+    pub(in crate::agent) fn prune_history_with_before(
         &mut self,
         aggressive: bool,
+        known_before_tokens: Option<u64>,
     ) -> Result<Option<(u64, u64)>> {
-        let before_tokens = self.context_usage()?.estimated_tokens;
+        let has_candidate = match &self.session {
+            Session::Completion(request) => has_completion_prune_candidate(request, aggressive),
+            Session::Response(request) => has_response_prune_candidate(request, aggressive),
+        };
+        if !has_candidate {
+            return Ok(None);
+        }
+        let before_tokens = match known_before_tokens {
+            Some(tokens) => tokens,
+            None => self.context_usage()?.estimated_tokens,
+        };
         let backup = self.session.clone();
         let changed = match &mut self.session {
             Session::Completion(request) => prune_completion(request, aggressive),

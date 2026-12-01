@@ -111,7 +111,56 @@ impl Storage {
         })
     }
 
-    pub fn decode(&mut self, line: &[u8]) -> io::Result<Value> {
+    fn validate_tree(&self, id: usize, depth: usize) -> io::Result<()> {
+        if depth > 128 {
+            return Err(invalid());
+        }
+        match self.nodes.get(id).ok_or_else(invalid)? {
+            Node::Scalar(_) => Ok(()),
+            Node::Array(ids) => {
+                for &child in ids {
+                    self.validate_tree(child, depth + 1)?;
+                }
+                Ok(())
+            }
+            Node::Object(ids) => {
+                for &child in ids.values() {
+                    self.validate_tree(child, depth + 1)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn object_str_field(&self, id: usize, key: &str) -> Option<&str> {
+        let Node::Object(fields) = self.nodes.get(id)? else {
+            return None;
+        };
+        let &child = fields.get(key)?;
+        let Node::Scalar(Value::String(text)) = self.nodes.get(child)? else {
+            return None;
+        };
+        Some(text.as_str())
+    }
+
+    pub fn object_has_valid_opt_str_field(&self, id: usize, key: &str) -> bool {
+        let Some(Node::Object(fields)) = self.nodes.get(id) else {
+            return false;
+        };
+        let Some(&child) = fields.get(key) else {
+            return true;
+        };
+        matches!(
+            self.nodes.get(child),
+            Some(Node::Scalar(Value::String(_) | Value::Null))
+        )
+    }
+
+    pub fn decode_with<T>(
+        &mut self,
+        line: &[u8],
+        f: impl FnOnce(&Self, usize) -> io::Result<T>,
+    ) -> io::Result<T> {
         let record: Record = serde_json::from_slice(line).map_err(|_| invalid())?;
         let first = self.nodes.len();
         let result = (|| {
@@ -129,12 +178,16 @@ impl Storage {
                     return Err(invalid());
                 }
             }
-            self.expand(record.root, 0)
+            f(self, record.root)
         })();
         if result.is_err() {
             self.truncate(first);
         }
         result
+    }
+
+    pub fn decode(&mut self, line: &[u8]) -> io::Result<Value> {
+        self.decode_with(line, |storage, root| storage.expand(root, 0))
     }
 
     fn truncate(&mut self, count: usize) {
@@ -144,6 +197,14 @@ impl Storage {
             !ids.is_empty()
         });
     }
+}
+
+/// Result of decoding one record via [`Reader::read_filtered_value`] / [`Reader::read_value`].
+pub enum DecodedRecord {
+    Eof,
+    Incomplete(usize),
+    Header { bytes: usize, value: Value },
+    Entry { bytes: usize, value: Option<Value> },
 }
 
 /// Decodes shared-value session JSONL records across concatenated single-record frames,
@@ -165,6 +226,56 @@ impl<R: BufRead> Reader<R> {
             storage: Storage::default(),
             header: false,
         }
+    }
+
+    pub fn read_filtered_value(
+        &mut self,
+        line: &mut Vec<u8>,
+        mut should_expand: impl FnMut(&Storage, usize) -> bool,
+    ) -> io::Result<DecodedRecord> {
+        let count = self.reader.read_line(line)?;
+        if count == 0 {
+            return Ok(DecodedRecord::Eof);
+        }
+        if !line.ends_with(b"\n") {
+            return Ok(DecodedRecord::Incomplete(count));
+        }
+        if !self.header {
+            let value: Value = serde_json::from_slice(line).map_err(|_| invalid())?;
+            if value["type"] == "checkpoint" || value.get("version").is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unsupported session format",
+                ));
+            }
+            if value["type"] != "session" {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "first record must be a session header",
+                ));
+            }
+            self.header = true;
+            Ok(DecodedRecord::Header {
+                bytes: count,
+                value,
+            })
+        } else {
+            let value = self.storage.decode_with(line, |storage, root| {
+                if should_expand(storage, root) {
+                    storage.expand(root, 0).map(Some)
+                } else {
+                    storage.validate_tree(root, 0).map(|()| None)
+                }
+            })?;
+            Ok(DecodedRecord::Entry {
+                bytes: count,
+                value,
+            })
+        }
+    }
+
+    pub fn read_value(&mut self, line: &mut Vec<u8>) -> io::Result<DecodedRecord> {
+        self.read_filtered_value(line, |_, _| true)
     }
 
     pub fn read_record(&mut self, line: &mut Vec<u8>) -> io::Result<usize> {
@@ -326,5 +437,67 @@ mod tests {
         assert!(trunc_reader.read_record(&mut line).unwrap() > 0);
         assert!(!line.ends_with(b"\n"));
         assert_eq!(trunc_reader.physical_position(), whole_len);
+    }
+
+    #[test]
+    fn filtered_value_skips_expansion_and_rolls_back_bad_trees() {
+        use std::io::{BufReader, Cursor};
+        let mut writer = Storage::default();
+        let mut encoder = crate::jsonl_frame::FrameEncoder::new();
+        let header = serde_json::json!({"type":"session","id":"s1","cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"});
+        let mut raw = serde_json::to_vec(&header).unwrap();
+        raw.push(b'\n');
+        let mut stream = encoder.encode(&raw).unwrap().to_vec();
+
+        let state = serde_json::json!({"type":"custom","customType":"pp.session_state","data":{"nested":[1,2,3]}});
+        let msg = serde_json::json!({"type":"message","message":{"role":"user","content":"hi"}});
+        for rec in [&state, &msg] {
+            let mut raw = writer.encode(rec).unwrap();
+            raw.push(b'\n');
+            stream.extend_from_slice(encoder.encode(&raw).unwrap());
+        }
+
+        let mut reader = Reader::new(BufReader::new(Cursor::new(stream.as_slice())));
+        let mut line = Vec::new();
+        assert!(matches!(
+            reader.read_value(&mut line).unwrap(),
+            DecodedRecord::Header { .. }
+        ));
+        let mut saw_custom = None;
+        assert!(matches!(
+            reader
+                .read_filtered_value(&mut line, |storage, root| {
+                    saw_custom = storage
+                        .object_str_field(root, "customType")
+                        .map(str::to_owned);
+                    false
+                })
+                .unwrap(),
+            DecodedRecord::Entry { value: None, .. }
+        ));
+        assert_eq!(saw_custom.as_deref(), Some("pp.session_state"));
+        match reader
+            .read_filtered_value(&mut line, |storage, root| {
+                storage.object_str_field(root, "type") == Some("message")
+            })
+            .unwrap()
+        {
+            DecodedRecord::Entry { value: Some(v), .. } => assert_eq!(v, msg),
+            _ => panic!("expected expanded message"),
+        }
+        assert!(matches!(
+            reader.read_value(&mut line).unwrap(),
+            DecodedRecord::Eof
+        ));
+
+        // Corrupt root reference must fail even when expansion is skipped.
+        let mut storage = Storage::default();
+        let bad = br#"{"values":[{"s":"ok"}],"root":99}"#;
+        assert!(
+            storage
+                .decode_with(bad, |s, r| s.validate_tree(r, 0))
+                .is_err()
+        );
+        assert_eq!(storage.nodes.len(), 0);
     }
 }

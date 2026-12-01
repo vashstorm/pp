@@ -98,6 +98,7 @@ pub(super) struct SelectionMenu<T> {
     scrollbar: bool,
     single_column: bool,
     left_padding: u16,
+    cached_label_width: Option<u16>,
 }
 
 pub(super) enum MenuEvent<T> {
@@ -125,6 +126,7 @@ impl<T: Copy> SelectionMenu<T> {
             scrollbar: false,
             single_column: false,
             left_padding: 0,
+            cached_label_width: None,
         }
     }
 
@@ -180,6 +182,7 @@ impl<T: Copy> SelectionMenu<T> {
 
     pub(super) fn with_label_suffixes(mut self, suffixes: Vec<Option<&'static str>>) -> Self {
         self.label_suffixes = suffixes;
+        self.cached_label_width = None;
         self
     }
 
@@ -211,6 +214,7 @@ impl<T: Copy> SelectionMenu<T> {
     }
 
     pub(super) fn items_mut(&mut self) -> &mut [MenuItem<T>] {
+        self.cached_label_width = None;
         &mut self.items
     }
 
@@ -335,23 +339,43 @@ impl<T: Copy> SelectionMenu<T> {
         let label_width = if self.single_column {
             rows_area.width
         } else {
-            self.items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    2 + item.icon.map_or(0, |icon| Line::from(icon).width() + 1)
-                        + Line::from(item.label.as_str()).width()
-                        + self
-                            .label_suffixes
-                            .get(index)
-                            .and_then(|suffix| *suffix)
-                            .map_or(0, |suffix| Line::from(suffix).width())
-                })
-                .max()
-                .unwrap_or(0)
-                .min(usize::from(area.width / 2)) as u16
+            let raw_width = *self.cached_label_width.get_or_insert_with(|| {
+                self.items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        2 + item.icon.map_or(0, |icon| Line::from(icon).width() + 1)
+                            + Line::from(item.label.as_str()).width()
+                            + self
+                                .label_suffixes
+                                .get(index)
+                                .and_then(|suffix| *suffix)
+                                .map_or(0, |suffix| Line::from(suffix).width())
+                    })
+                    .max()
+                    .unwrap_or(0)
+                    .min(usize::from(u16::MAX)) as u16
+            });
+            raw_width.min(area.width / 2)
         };
-        let rows = self.items.iter().enumerate().map(|(index, item)| {
+        let visible_rows = usize::from(rows_area.height);
+        let mut offset = self.selection.offset();
+        if visible_rows == 0 {
+            offset = 0;
+        } else {
+            if let Some(selected) = selected {
+                if selected >= offset.saturating_add(visible_rows) {
+                    offset = selected + 1 - visible_rows;
+                } else if selected < offset {
+                    offset = selected;
+                }
+            }
+            offset = offset.min(self.items.len().saturating_sub(1));
+        }
+        *self.selection.offset_mut() = offset;
+        let end = offset.saturating_add(visible_rows).min(self.items.len());
+        let rows = (offset..end).map(|index| {
+            let item = &self.items[index];
             let active = selected == Some(index);
             let emphasis = if active {
                 self.style.selected
@@ -414,7 +438,9 @@ impl<T: Copy> SelectionMenu<T> {
         };
         let table =
             Table::new(rows, widths).column_spacing(8.min(area.width.saturating_sub(label_width)));
-        frame.render_stateful_widget(table, rows_area, &mut self.selection);
+        let mut visible_state = TableState::default().with_offset(0);
+        visible_state.select(selected.and_then(|idx| idx.checked_sub(offset)));
+        frame.render_stateful_widget(table, rows_area, &mut visible_state);
         if let Some(area) = scrollbar_area {
             let mut state =
                 ScrollbarState::new(self.items.len().saturating_sub(self.page_size) + 1)

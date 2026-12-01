@@ -181,13 +181,13 @@ impl McpManager {
         let _removed = {
             let mut state = self.lock_state();
             let removed = state.servers.remove(name);
+            state.tools.retain(|_, tool| tool.server != name);
             if removed.is_some() {
                 state.publish_tools_change();
                 if let Some(entry) = state.directory.entries.get_mut(name) {
                     entry.status = "not connected";
                 }
             }
-            state.tools.retain(|_, tool| tool.server != name);
             removed
         };
         self.prune_connections();

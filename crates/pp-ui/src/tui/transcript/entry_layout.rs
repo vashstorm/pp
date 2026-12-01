@@ -295,20 +295,19 @@ impl TranscriptEntry {
             && eval_has_output;
         if tool_body {
             self.push_tool_body_lines(width, &mut lines);
-        } else if let EntryBody::ArgumentsPreview { truncated } = self.body {
+        } else if let EntryBody::ArgumentsPreview(state) = &self.body {
             lines.extend(
-                super::preview::layout(
-                    &self.text,
-                    self.tool.as_deref().unwrap_or_default(),
-                    width,
-                    self.expanded || self.display.full,
-                    truncated,
-                )
-                .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                state
+                    .layout(
+                        self.tool.as_deref().unwrap_or_default(),
+                        width,
+                        self.expanded || self.display.full,
+                    )
+                    .into_iter()
+                    .map(|line| LayoutLine {
+                        content: LayoutContent::Styled(line),
+                        height: 1,
+                    }),
             );
         } else if let EntryBody::Markdown(document) = &self.body {
             // Plain thinking text inherits gray while keeping the semantic span colors and modifiers such as bold.
@@ -743,20 +742,19 @@ impl TranscriptEntry {
             {
                 self.push_tool_body_lines(width, &mut output_lines);
             }
-        } else if let EntryBody::ArgumentsPreview { truncated } = self.body {
+        } else if let EntryBody::ArgumentsPreview(state) = &self.body {
             output_lines.extend(
-                super::preview::layout(
-                    &self.text,
-                    self.tool.as_deref().unwrap_or_default(),
-                    width,
-                    self.expanded || self.display.full,
-                    truncated,
-                )
-                .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                state
+                    .layout(
+                        self.tool.as_deref().unwrap_or_default(),
+                        width,
+                        self.expanded || self.display.full,
+                    )
+                    .into_iter()
+                    .map(|line| LayoutLine {
+                        content: LayoutContent::Styled(line),
+                        height: 1,
+                    }),
             );
         } else if let EntryBody::Diff(diff) = &self.body {
             output_lines.extend(
