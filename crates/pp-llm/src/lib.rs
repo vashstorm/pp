@@ -40,8 +40,12 @@ enum UsageStore {
 
 pub struct OpenAiClient {
     auth: Option<pp_config::auth::Config>,
-    client: Client<OpenAIConfig>,
+    sdk_config: OpenAIConfig,
+    http: Option<reqwest::Client>,
+    client: Option<Client<OpenAIConfig>>,
     runtime: Option<Runtime>,
+    #[cfg(test)]
+    http_builds: usize,
     read_http: Option<reqwest::Client>,
     search_http: Option<reqwest::Client>,
     request_timeout: Duration,
@@ -87,10 +91,9 @@ impl OpenAiClient {
             return false;
         }
         self.auth.is_some()
-            || (self.client.config().api_base() == config.base_url.as_str().trim_end_matches('/')
+            || (self.sdk_config.api_base() == config.base_url.as_str().trim_end_matches('/')
                 && self
-                    .client
-                    .config()
+                    .sdk_config
                     .headers()
                     .get(reqwest::header::AUTHORIZATION)
                     .is_some_and(|header| {
@@ -113,9 +116,18 @@ impl OpenAiClient {
     /// Install mock scripts and rebuild the model HTTP connection bypassing system proxies; dev builds only.
     #[cfg(debug_assertions)]
     pub fn set_mock_scripts(&mut self, scripts: MockScripts) -> Result<()> {
-        // Finish the fallible connection rebuild first, then switch state; on failure the client is left unchanged.
-        let client = build_client(self.client.config().clone(), self.request_timeout, true)?;
-        self.client = client;
+        if self.runtime.is_some() {
+            let http = build_http_client(self.request_timeout, true)?;
+            #[cfg(test)]
+            {
+                self.http_builds += 1;
+            }
+            self.client = Some(build_sdk_client(http.clone(), self.sdk_config.clone()));
+            self.http = Some(http);
+        } else {
+            self.http = None;
+            self.client = None;
+        }
         self.mock_scripts = Some(scripts);
         self.mock_script_pending = true;
         // Construction may already have installed a real stats context; mock runs write no stats database.
@@ -231,15 +243,14 @@ impl OpenAiClient {
             .with_api_base(config.base_url.as_str().trim_end_matches('/'))
             .with_org_id("")
             .with_project_id("");
-        let client = build_client(sdk_config, request_timeout, false)?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| anyhow::anyhow!("initializing model runtime failed"))?;
         Ok(Self {
             auth: config.auth.clone(),
-            client,
-            runtime: Some(runtime),
+            sdk_config,
+            http: None,
+            client: None,
+            runtime: None,
+            #[cfg(test)]
+            http_builds: 0,
             read_http: None,
             search_http: None,
             request_timeout,
@@ -260,31 +271,41 @@ impl OpenAiClient {
         })
     }
 
-    /// Rebuilds the runtime and HTTP pool for the first request after
-    /// `cancel_pending_io` retired them. Both are replaced together so no
-    /// connection outlives the runtime that created it; ordinary requests
-    /// never reconstruct anything.
-    fn ensure_ready(&mut self) -> Result<()> {
-        if self.runtime.is_some() {
-            return Ok(());
+    fn ensure_runtime(&mut self) -> Result<()> {
+        if self.runtime.is_none() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| anyhow::anyhow!("initializing model runtime failed"))?;
+            self.runtime = Some(runtime);
         }
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| anyhow::anyhow!("initializing model runtime failed"))?;
-        // Mock client rebuilds bypass system proxies too; plain clients keep the existing proxy behavior.
-        #[cfg(debug_assertions)]
-        let bypass_proxy = self.mock_scripts.is_some();
-        #[cfg(not(debug_assertions))]
-        let bypass_proxy = false;
-        let client = build_client(
-            self.client.config().clone(),
-            self.request_timeout,
-            bypass_proxy,
-        )?;
-        self.client = client;
-        self.read_http = None;
-        self.runtime = Some(runtime);
+        Ok(())
+    }
+
+    /// Lazily initializes (or rebuilds after `cancel_pending_io`) the runtime and HTTP pool;
+    /// ordinary requests reuse both without reconstructing anything.
+    fn ensure_ready(&mut self) -> Result<()> {
+        self.ensure_runtime()?;
+        if self.http.is_none() || self.client.is_none() {
+            // Mock client rebuilds bypass system proxies too; plain clients keep the existing proxy behavior.
+            #[cfg(debug_assertions)]
+            let bypass_proxy = self.mock_scripts.is_some();
+            #[cfg(not(debug_assertions))]
+            let bypass_proxy = false;
+            let http = match &self.http {
+                Some(existing) => existing.clone(),
+                None => {
+                    let built = build_http_client(self.request_timeout, bypass_proxy)?;
+                    #[cfg(test)]
+                    {
+                        self.http_builds += 1;
+                    }
+                    built
+                }
+            };
+            self.client = Some(build_sdk_client(http.clone(), self.sdk_config.clone()));
+            self.http = Some(http);
+        }
         Ok(())
     }
 
@@ -294,7 +315,7 @@ impl OpenAiClient {
         initiator: &str,
         has_images: bool,
     ) -> Result<()> {
-        let Some(auth) = &self.auth else {
+        let Some(auth) = self.auth.clone() else {
             return Ok(());
         };
         // auth.path is agent.db; startup and auth::service already ran the one-time migration,
@@ -311,10 +332,10 @@ impl OpenAiClient {
             credential.generation == auth.generation,
             "Authorization changed; use /model to reselect the model before continuing."
         );
-        if credential
-            .expires_at
-            .is_some_and(|expiry| expiry <= pp_config::auth::now().saturating_add(60))
+        if let Some(expires_at) = credential.expires_at
+            && expires_at <= pp_config::auth::now().saturating_add(60)
         {
+            self.ensure_runtime()?;
             let renewed = self
                 .runtime
                 .as_ref()
@@ -373,10 +394,15 @@ impl OpenAiClient {
                 .with_header(name.clone(), value.as_bytes())
                 .map_err(|_| anyhow::anyhow!("invalid auth request header"))?;
         }
-        if self.client.config().api_base() != sdk.api_base()
-            || self.client.config().headers() != sdk.headers()
+        if self.sdk_config.api_base() != sdk.api_base()
+            || self.sdk_config.headers() != sdk.headers()
         {
-            self.client = build_client(sdk, self.request_timeout, false)?;
+            self.sdk_config = sdk;
+            if let Some(http) = &self.http {
+                // Reuse the underlying reqwest::Client (TLS & HTTP/2 keep-alive pool) across per-request header changes
+                // such as GitHub Copilot's `x-initiator: user|agent`.
+                self.client = Some(build_sdk_client(http.clone(), self.sdk_config.clone()));
+            }
         }
         Ok(())
     }
@@ -389,6 +415,8 @@ impl OpenAiClient {
     pub fn cancel_pending_io(&mut self) {
         self.read_http = None;
         self.search_http = None;
+        self.client = None;
+        self.http = None;
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
         }
@@ -402,7 +430,7 @@ impl OpenAiClient {
     ) -> Result<crate::http::HttpResponse> {
         use crate::http::HttpResponse;
         use crate::http::MAX_INPUT_BYTES;
-        self.ensure_ready()?;
+        self.ensure_runtime()?;
         let url = reqwest::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid read URL"))?;
         anyhow::ensure!(
             matches!(url.scheme(), "http" | "https")
@@ -490,7 +518,7 @@ impl OpenAiClient {
         allow_external_network: bool,
         cancellation: &CancellationToken,
     ) -> Result<web_search::WebSearchResponse> {
-        self.ensure_ready()?;
+        self.ensure_runtime()?;
         if self.search_http.is_none() {
             self.search_http = Some(build_search_http_client()?);
         }
@@ -576,11 +604,7 @@ fn elapsed_millis(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-fn build_client(
-    sdk_config: OpenAIConfig,
-    timeout: Duration,
-    bypass_proxy: bool,
-) -> Result<Client<OpenAIConfig>> {
+fn build_http_client(timeout: Duration, bypass_proxy: bool) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         // Limit only the connect and consecutive idle waits; steady generation has no total duration cap.
         .connect_timeout(timeout)
@@ -591,9 +615,12 @@ fn build_client(
         // The embedded mock server listens on loopback only and must not be intercepted by user proxy env vars.
         builder = builder.no_proxy();
     }
-    let http = builder
+    builder
         .build()
-        .map_err(|_| anyhow::anyhow!("initializing HTTP client failed"))?;
+        .map_err(|_| anyhow::anyhow!("initializing HTTP client failed"))
+}
+
+fn build_sdk_client(http: reqwest::Client, sdk_config: OpenAIConfig) -> Client<OpenAIConfig> {
     // Keep the raw HTTP failure in diagnostics and pass only recognized classifications to callers.
     let service = tower::ServiceBuilder::new()
         .and_then(|mut response: reqwest::Response| async move {
@@ -653,7 +680,7 @@ fn build_client(
             }
         })
         .service(ReqwestService::new(http.clone()));
-    Ok(Client::build(http, sdk_config).with_http_service(service))
+    Client::build(http, sdk_config).with_http_service(service)
 }
 
 #[cfg(test)]

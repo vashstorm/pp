@@ -188,6 +188,7 @@ pub(super) fn hash_text(text: &str) -> u64 {
 #[derive(Default)]
 pub(super) struct DiagnosisCache {
     history: Option<history::HistoryState>,
+    tools_hash: Option<sections::CachedToolsHash>,
     sections: Option<(sections::SectionFingerprint, ClassifiedSections)>,
     thinking: Option<(ThinkingKey, ThinkingSnapshot)>,
 }
@@ -463,8 +464,13 @@ impl Agent {
             .map_err(|_| anyhow!("skill registry unavailable"))?
             .headers();
         let mcp_origins = self.tools.mcp.tool_origins(self.tools.mcp_access());
-        let fingerprint =
-            sections::SectionFingerprint::of(self, actual_system, &skill_headers, &mcp_origins);
+        let fingerprint = sections::SectionFingerprint::of(
+            self,
+            actual_system,
+            &skill_headers,
+            &mcp_origins,
+            &mut cache.tools_hash,
+        );
         let sections = match &cache.sections {
             Some((key, sections)) if *key == fingerprint => sections.clone(),
             _ => {
@@ -478,7 +484,7 @@ impl Agent {
 
         let thinking_key = ThinkingKey {
             items: match &self.session {
-                Session::Response(_) => ids.fingerprint,
+                Session::Response(_) => ids.reasoning_fingerprint,
                 // Chat Completions thinking comes from the replay records, so it keys on an empty identity list.
                 Session::Completion(_) => history::MessageIds::empty_fingerprint(),
             },

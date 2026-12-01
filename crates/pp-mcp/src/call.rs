@@ -59,32 +59,41 @@ impl McpManager {
         cancellation: &CancellationToken,
         proxy: bool,
     ) -> Result<Value> {
-        // Short critical section: resolve the tool, validate access and clone the server handle plus that server's definition snapshot;
+        // Short critical section: resolve the tool, validate access and clone the server handle plus that server's shared definition snapshot;
         // afterwards we block on the server lock and never wait on the network or a process while holding the state lock.
         let (server, server_name, original_name, expected) = {
-            let state = self.lock_state();
-            let tool = state.tools.get(name).context("unknown tool")?;
-            ensure!(
-                access == Access::Full || read_only_tool(&state, tool),
-                "MCP tool is not authorized for read-only access"
-            );
+            let mut state = self.lock_state();
+            let (server_name, original_name, allowed) = {
+                let tool = state.tools.get(name).context("unknown tool")?;
+                (
+                    tool.server.clone(),
+                    tool.original_name.clone(),
+                    access == Access::Full || read_only_tool(&state, tool),
+                )
+            };
+            ensure!(allowed, "MCP tool is not authorized for read-only access");
             let server = state
                 .servers
-                .get(&tool.server)
+                .get(&server_name)
                 .cloned()
                 .context("MCP server is not connected")?;
-            let expected: BTreeMap<String, RemoteTool> = state
-                .tools
-                .iter()
-                .filter(|(_, other)| other.server == tool.server)
-                .map(|(name, other)| (name.clone(), other.clone()))
-                .collect();
-            (
-                server,
-                tool.server.clone(),
-                tool.original_name.clone(),
-                expected,
-            )
+            let expected = if let Some(cached) = state.server_tool_snapshots.get(&server_name) {
+                Arc::clone(cached)
+            } else {
+                let snapshot: Arc<BTreeMap<String, RemoteTool>> = Arc::new(
+                    state
+                        .tools
+                        .iter()
+                        .filter(|(_, other)| other.server == server_name)
+                        .map(|(tool_name, other)| (tool_name.clone(), other.clone()))
+                        .collect(),
+                );
+                state
+                    .server_tool_snapshots
+                    .insert(server_name.clone(), Arc::clone(&snapshot));
+                snapshot
+            };
+            (server, server_name, original_name, expected)
         };
         let arguments: Value = serde_json::from_str(arguments)
             .map_err(|_| anyhow::anyhow!("invalid MCP tool arguments"))?;

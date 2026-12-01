@@ -162,6 +162,8 @@ pub(crate) struct State {
     connect_token: Option<CancellationToken>,
     // Monotonic revision of the tool table and tool definitions; only publishing changes bumps it, reads never do.
     tools_revision: u64,
+    // Lazily cached per-server definition snapshots cleared on every published tool table change.
+    server_tool_snapshots: BTreeMap<String, Arc<BTreeMap<String, RemoteTool>>>,
 }
 
 impl State {
@@ -169,6 +171,7 @@ impl State {
     // rebuilding and deep-comparing the definition list on every turn.
     pub(crate) fn publish_tools_change(&mut self) {
         self.tools_revision += 1;
+        self.server_tool_snapshots.clear();
     }
 }
 

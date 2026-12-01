@@ -659,12 +659,41 @@ pub(super) struct SectionFingerprint {
     render: u64,
 }
 
+#[derive(Clone, PartialEq)]
+enum CachedTools {
+    Completion(Option<Vec<ChatCompletionTools>>),
+    Response(Option<Vec<Tool>>),
+}
+
+impl CachedTools {
+    fn from_session(session: &Session) -> Self {
+        match session {
+            Session::Completion(request) => Self::Completion(request.tools.clone()),
+            Session::Response(request) => Self::Response(request.tools.clone()),
+        }
+    }
+
+    fn matches(&self, session: &Session) -> bool {
+        match (self, session) {
+            (Self::Completion(cached), Session::Completion(request)) => *cached == request.tools,
+            (Self::Response(cached), Session::Response(request)) => *cached == request.tools,
+            _ => false,
+        }
+    }
+}
+
+pub(super) struct CachedToolsHash {
+    tools: CachedTools,
+    hash: u64,
+}
+
 impl SectionFingerprint {
     pub(super) fn of(
         agent: &Agent,
         actual_system: &str,
         headers: &[pp_config::skills::SkillHeader],
         mcp_origins: &BTreeMap<String, (String, String)>,
+        tools_cache: &mut Option<CachedToolsHash>,
     ) -> Self {
         let mut instructions = FingerprintWriter::default();
         for (path, content) in &agent.reported_project_load {
@@ -680,19 +709,32 @@ impl SectionFingerprint {
             skills.text(&header.description);
         }
 
+        let schema_hash = match tools_cache {
+            Some(cached) if cached.tools.matches(&agent.session) => cached.hash,
+            _ => {
+                let mut schema = FingerprintWriter::default();
+                match &agent.session {
+                    Session::Completion(request) => {
+                        for tool in request.tools.as_deref().unwrap_or_default() {
+                            let _ = serde_json::to_writer(&mut schema, tool);
+                        }
+                    }
+                    Session::Response(request) => {
+                        for tool in request.tools.as_deref().unwrap_or_default() {
+                            let _ = serde_json::to_writer(&mut schema, tool);
+                        }
+                    }
+                }
+                let hash = schema.finish();
+                *tools_cache = Some(CachedToolsHash {
+                    tools: CachedTools::from_session(&agent.session),
+                    hash,
+                });
+                hash
+            }
+        };
         let mut tools = FingerprintWriter::default();
-        match &agent.session {
-            Session::Completion(request) => {
-                for tool in request.tools.as_deref().unwrap_or_default() {
-                    let _ = serde_json::to_writer(&mut tools, tool);
-                }
-            }
-            Session::Response(request) => {
-                for tool in request.tools.as_deref().unwrap_or_default() {
-                    let _ = serde_json::to_writer(&mut tools, tool);
-                }
-            }
-        }
+        tools.number(schema_hash);
         for (name, (server, original)) in mcp_origins {
             tools.text(name);
             tools.text(server);

@@ -568,32 +568,38 @@ impl<'a> Builder<'a> {
 
     fn end_code(&mut self, end: usize) {
         let Some(code) = self.code.take() else { return };
-        let mut lines: Vec<String> = Vec::new();
-        for raw in code.buf.split_terminator('\n') {
-            let raw = raw.strip_suffix('\r').unwrap_or(raw);
-            lines.push(display_text(raw).into_owned());
-        }
         // Tab expansion moves into the parse phase: once spans exist a String can no longer be expanded.
-        let expanded: Vec<String> = lines.iter().map(|l| expand_tabs(l, TAB_STOP)).collect();
-        let text = expanded.join("\n");
+        let mut text = String::with_capacity(code.buf.len());
+        let mut has_lines = false;
+        for raw in code.buf.split_terminator('\n') {
+            if has_lines {
+                text.push('\n');
+            }
+            has_lines = true;
+            let raw = raw.strip_suffix('\r').unwrap_or(raw);
+            let displayed = display_text(raw);
+            let expanded = expand_tabs(&displayed, TAB_STOP);
+            text.push_str(&expanded);
+        }
         let lines: Arc<Vec<Arc<Vec<Span<'static>>>>> = match self
             .highlight_code
             .then(|| highlight::highlight(code.lang.as_deref(), &text))
             .flatten()
         {
             Some(spans) => spans,
-            None => Arc::new(
-                expanded
-                    .into_iter()
+            None => Arc::new(if has_lines {
+                text.split('\n')
                     .map(|line| {
                         Arc::new(if line.is_empty() {
                             Vec::new()
                         } else {
-                            vec![Span::styled(line, Style::new().fg(code_block()))]
+                            vec![Span::styled(line.to_owned(), Style::new().fg(code_block()))]
                         })
                     })
-                    .collect(),
-            ),
+                    .collect()
+            } else {
+                Vec::new()
+            }),
         };
         let closed = !code.fenced
             || match code.content_end {

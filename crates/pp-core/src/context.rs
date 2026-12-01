@@ -118,14 +118,28 @@ pub fn estimate_bytes(value: &impl Serialize) -> Result<u64> {
     Ok(count.bytes)
 }
 
-#[derive(Default)]
 struct EstimateCount {
     bytes: u64,
     string: bool,
     escaped: bool,
-    prefix: Vec<u8>,
+    prefix: [u8; 81],
+    prefix_len: usize,
     candidate: bool,
     image: bool,
+}
+
+impl Default for EstimateCount {
+    fn default() -> Self {
+        Self {
+            bytes: 0,
+            string: false,
+            escaped: false,
+            prefix: [0; 81],
+            prefix_len: 0,
+            candidate: false,
+            image: false,
+        }
+    }
 }
 
 impl Write for EstimateCount {
@@ -148,7 +162,7 @@ impl Write for EstimateCount {
                     self.bytes = self.bytes.saturating_add((rel + 1) as u64);
                     self.string = true;
                     self.candidate = true;
-                    self.prefix.clear();
+                    self.prefix_len = 0;
                     i += rel + 1;
                 } else {
                     self.bytes = self.bytes.saturating_add((bytes.len() - i) as u64);
@@ -190,14 +204,16 @@ impl Write for EstimateCount {
                 self.string = false;
                 continue;
             }
-            self.prefix.push(b);
+            self.prefix[self.prefix_len] = b;
+            self.prefix_len += 1;
+            let prefix = &self.prefix[..self.prefix_len];
             let initial = b"data:image/";
-            if self.prefix.len() <= initial.len() {
-                self.candidate = initial.starts_with(&self.prefix);
-            } else if self.prefix.ends_with(b";base64,") {
+            if prefix.len() <= initial.len() {
+                self.candidate = initial.starts_with(prefix);
+            } else if prefix.ends_with(b";base64,") {
                 self.image = true;
                 self.bytes = self.bytes.saturating_add(4096 * 3);
-            } else if self.prefix.len() > 80 {
+            } else if prefix.len() > 80 {
                 self.candidate = false;
             }
         }

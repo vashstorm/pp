@@ -302,26 +302,9 @@ fn logical_lines(text: &str) -> impl DoubleEndedIterator<Item = &str> {
     text.into_iter().flat_map(|text| text.split('\n'))
 }
 
-/// Counting that matches the `wrap` line count exactly: common log lines take the fast length path, everything else wraps per grapheme without keeping lines.
+/// Counting that matches the `wrap` line count exactly without allocating per hidden line.
 fn wrapped_rows(line: &str, width: u16) -> usize {
-    if line.len() <= usize::from(width)
-        && line
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
-    {
-        return 1;
-    }
-    let mut rows = 0;
-    visit_wrapped_rows(
-        block_line(line.to_owned(), Style::default()),
-        width,
-        "",
-        |_| {
-            rows += 1;
-            true
-        },
-    );
-    rows
+    super::transcript::count_wrapped_rows(line, width)
 }
 
 pub(super) fn tail_output(

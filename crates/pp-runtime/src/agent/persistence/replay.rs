@@ -258,7 +258,29 @@ pub(super) struct Projector {
 }
 
 impl Projector {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn feed(&mut self, payload: &Payload, line: &[u8]) -> Result<()> {
+        let message = if matches!(payload, Payload::Message { .. })
+            && !matches!(
+                payload,
+                Payload::Message {
+                    message: SavedMessage::User { .. }
+                }
+            ) {
+            #[derive(Deserialize)]
+            struct Record {
+                message: Value,
+            }
+            let record: Record = serde_json::from_slice(line)
+                .map_err(|_| anyhow::anyhow!("invalid replay message"))?;
+            Some(record.message)
+        } else {
+            None
+        };
+        self.feed_message_value(payload, message)
+    }
+
+    pub fn feed_message_value(&mut self, payload: &Payload, message: Option<Value>) -> Result<()> {
         match payload {
             Payload::Custom {
                 custom: Custom::State(_),
@@ -270,13 +292,8 @@ impl Projector {
                 self.records.push(ReplayRecord::User(content.clone()));
             }
             Payload::Message { .. } => {
-                #[derive(Deserialize)]
-                struct Record {
-                    message: Value,
-                }
-                let record: Record = serde_json::from_slice(line)
-                    .map_err(|_| anyhow::anyhow!("invalid replay message"))?;
-                self.messages.push(record.message);
+                self.messages
+                    .push(message.ok_or_else(|| anyhow::anyhow!("invalid replay message"))?);
             }
             Payload::Custom {
                 custom: Custom::Event { event },

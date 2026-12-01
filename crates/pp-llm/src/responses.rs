@@ -83,6 +83,8 @@ impl OpenAiClient {
             sent = true;
             Ok(())
         };
+        let mut prepared_wire: Option<(auth::WireRequest<'_, CreateResponse>, &'static str, bool)> =
+            None;
         loop {
             if cancellation.is_cancelled() && attempts.attempt > 0 {
                 self.finish_backoff(
@@ -98,9 +100,14 @@ impl OpenAiClient {
                 emit(AgentEvent::AssistantStarted);
             }
             let outcome = match precheck(attempts.attempt) {
-                Ok(()) => {
-                    self.respond_attempt(request, cancellation, &mut once_sent, emit, &mut attempts)
-                }
+                Ok(()) => self.respond_attempt(
+                    request,
+                    &mut prepared_wire,
+                    cancellation,
+                    &mut once_sent,
+                    emit,
+                    &mut attempts,
+                ),
                 Err(error) => Err(error),
             };
             if let Err(error) = &outcome
@@ -172,17 +179,25 @@ impl OpenAiClient {
         }
     }
 
-    fn respond_attempt(
+    fn respond_attempt<'a>(
         &mut self,
-        request: &CreateResponse,
+        request: &'a CreateResponse,
+        prepared_wire: &mut Option<(auth::WireRequest<'a, CreateResponse>, &'static str, bool)>,
         cancellation: &CancellationToken,
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
         attempts: &mut RequestAttempts,
     ) -> Result<ResponseTurn> {
         self.ensure_ready()?;
-        let wire = auth::wire_request(request, self.auth.as_ref().map(|auth| auth.provider))?;
-        let (initiator, has_images) = auth::request_metadata(&wire);
+        if prepared_wire.is_none() {
+            let wire = auth::wire_request(request, self.auth.as_ref().map(|auth| auth.provider))?;
+            let (initiator, has_images) = auth::request_metadata(&wire);
+            *prepared_wire = Some((wire, initiator, has_images));
+        }
+        let (wire, initiator, has_images) = {
+            let (wire, initiator, has_images) = prepared_wire.as_ref().expect("just inserted");
+            (wire, *initiator, *has_images)
+        };
         self.prepare_auth(cancellation, initiator, has_images)?;
         // pending is consumed once; the first request carries the script and later native-tool continuation turns and retries attach none.
         #[cfg(debug_assertions)]
@@ -238,7 +253,10 @@ impl OpenAiClient {
             }
             emit(event);
         };
-        let client = &self.client;
+        let client = self
+            .client
+            .as_ref()
+            .expect("ensure_ready initializes client");
         let runtime = self
             .runtime
             .as_ref()
@@ -258,14 +276,12 @@ impl OpenAiClient {
                     #[cfg(debug_assertions)]
                     if let Some(script) = &mock_script {
                         let body = MockWire {
-                            wire: &wire,
+                            wire,
                             mock_script: script.as_ref(),
                         };
                         return responses.create_stream_byot::<_, ResponseEvent>(body).await;
                     }
-                    responses
-                        .create_stream_byot::<_, ResponseEvent>(&wire)
-                        .await
+                    responses.create_stream_byot::<_, ResponseEvent>(wire).await
                 })
                 .await;
             if let Err(error) = on_request_sent() {

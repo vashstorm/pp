@@ -223,6 +223,44 @@ PTY 负载下需要真实终端复测；上一轮执行环境禁止创建伪终�
 机制、探针数值与真实 PTY 复测记录在 `docs/tui-performance.md` 的“第二轮改动与复测”一节；本文件只保留
 启动、每轮与工具路径的数字。
 
+## 5. 第四轮优化（序列化、工具、运行时与统计库）
+
+本轮针对进程内编码、解码、大输出窗口、配置解析、请求准备及本地统计写入做了低风险优化（release 构建、隔离 HOME、同机 `--test-threads=1` 三次取中位数）。
+
+### `-p` 冷启动（`PP_PERF_TRACE=1`，暖 HOME，回环 Chat SSE）
+
+| 阶段 | 优化前 | 优化后 |
+| --- | ---: | ---: |
+| `agent_db_ready` | 1.01 ms | 0.86 ms |
+| `settings_ready` | 1.11 ms | 0.94 ms |
+| `skills_ready` | 2.22 ms | 2.06 ms |
+| `tools_ready` | 2.31 ms | 2.13 ms |
+| `sandbox_ready` | 2.34 ms | 2.15 ms |
+| `mcp_connect_started` | 126.36 ms | 123.35 ms |
+| `lsp_installed` | 126.37 ms | 123.36 ms |
+| `bootstrap_ready` | 126.55 ms | 123.55 ms |
+| `request_ready` | 126.86 ms | 123.80 ms |
+| `wall_ms` | 155.70 ms | 152.28 ms |
+
+`OpenAiClient::new` 将 Tokio runtime 与 `reqwest::Client` 初始化延迟至 `ensure_ready()`，仅构造而未发请求的分支（如 TUI 空闲打开或 `/stats` 等本地路径）不再触发 TLS 初始化；`-p hi` 单轮路径仍会经 `ensure_ready()` 建连，且 `sandbox_ready` 到 `mcp_connect_started` 之间的 ~121 ms 固定耗时仍在热路径内。
+
+### 微基准对比（临时探针已移除，同机 release 三次中位数）
+
+| 探针（负载） | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `SessionJsonl::Reader` 过滤读（120 条：20 用户 + 100 大状态快照） | 16,938 µs | 773 µs | −95.4% |
+| `pp-mcp` `json_value` 单遍严格 JSON 解析（778,985 B） | 12,417 µs | 324 µs | −97.4% |
+| `pp-stats` WAL `synchronous = NORMAL` 写入 60 条 | 11,662 µs | 3,285 µs | −71.8% |
+| `pp-stats` 5k 行 `analytics + projects` 聚合（含 `BucketCache`） | 12,941 µs | 12,294 µs | −5.0% |
+| `pp-tools` `rg::budget::Budget::try_push` 增量字节预算（700 行） | 29,629 µs | 18,459 µs | −37.7% |
+| `pp-workspace` `output::Window::render(true)` × 20（120k 行） | 63,971 µs | 29,577 µs | −53.8% |
+
+同轮其余确定性改进：
+- **输出窗口与工具**：`output::Window` 改用 O(1) 头尾 UTF-8 边界裁剪、`VecDeque::as_slices()` 与零分配 `elided_bytes()`；`rg/scan.rs` 在确认命中前延迟 UTF-8/`Arc` 转换，`rg/paths.rs` 与 `glob.rs` 消除重复排除与重复编译，项目指令 `State::sources()` 去重两次 `root()` 调用。
+- **MCP 与 LSP**：`pp-mcp` 缓存各服务工具表快照、`json_value` 用单遍 `StrictJsonValue` 替代 `yaml::parse` 全树构图；`pp-lsp` `DiscoveryContext` 跨服务器复用 `PATH`/本地 bin/root marker 探测并移除重复 timeout 解析。
+- **LLM 与运行时**：`EstimateCount.prefix` 改用栈数组 `[u8; 81]`；`pp-runtime` 会话索引与投影移除逐行 `to_vec()` 并跳过非消息记录树展开；`CachedToolsHash` 缓存工具定义哈希、`MessageIds.reasoning_fingerprint` 直接用 `Item::Reasoning` 键控；`prune` 前置候选预检、惰性解析 `CallHint::target()`、`retain_skipping_indices` 与 `cutoff`/`known_before_tokens` 复用；`pp-llm` 重试复用已编码请求体、认证刷新复用 `reqwest::Client`。
+- **统计库约束**：`pp-stats` 单独在本地 `stats.db`（WAL 模式）启用 `PRAGMA synchronous = NORMAL`，`pp-core` 打开 `agent.db`/`history.db` 维持 `synchronous = FULL` 不变。
+
 ## 未验证边界
 
 - 上一轮执行沙盒拒绝创建伪终端（`openpty: Operation not permitted`），当时 TUI 首帧时间、流式每帧 CPU 与

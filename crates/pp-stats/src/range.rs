@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{Local, TimeZone};
+use chrono::{Local, TimeZone, Timelike};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Range {
@@ -43,17 +43,42 @@ impl Range {
         };
         now.saturating_sub(hours * 3600000)
     }
-    pub(crate) fn bucket(self, timestamp: i64) -> Result<i64> {
-        Ok(match self {
-            Self::Hour => timestamp.div_euclid(300_000) * 300_000,
-            Self::Day => timestamp.div_euclid(3_600_000) * 3_600_000,
-            _ => Local
-                .timestamp_millis_opt(timestamp)
-                .single()
-                .and_then(|d| d.date_naive().and_hms_opt(0, 0, 0))
-                .and_then(|d| d.and_local_timezone(Local).earliest())
-                .context("invalid local date")?
-                .timestamp_millis(),
+}
+
+/// Caches local day start and hour per 15-minute UTC window across row loops.
+#[derive(Default)]
+pub(crate) struct BucketCache {
+    cached_quarter: Option<(i64, i64, u32)>,
+}
+
+impl BucketCache {
+    pub(crate) fn local_day_and_hour(&mut self, timestamp: i64) -> Result<(i64, u32)> {
+        let quarter = timestamp.div_euclid(900_000);
+        if let Some((cached_q, day_start, hour)) = self.cached_quarter
+            && cached_q == quarter
+        {
+            return Ok((day_start, hour));
+        }
+        let local = Local
+            .timestamp_millis_opt(timestamp)
+            .single()
+            .context("invalid request timestamp")?;
+        let day_start = local
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .and_then(|d| d.and_local_timezone(Local).earliest())
+            .context("invalid local date")?
+            .timestamp_millis();
+        let hour = local.hour();
+        self.cached_quarter = Some((quarter, day_start, hour));
+        Ok((day_start, hour))
+    }
+
+    pub(crate) fn bucket(&mut self, range: Range, timestamp: i64) -> Result<i64> {
+        Ok(match range {
+            Range::Hour => timestamp.div_euclid(300_000) * 300_000,
+            Range::Day => timestamp.div_euclid(3_600_000) * 3_600_000,
+            _ => self.local_day_and_hour(timestamp)?.0,
         })
     }
 }

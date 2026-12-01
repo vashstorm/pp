@@ -172,6 +172,7 @@ impl Store {
         let rows = statement.query_map(params![range.since(now), now], row)?;
         let mut summary = Aggregate::default();
         let mut projects = BTreeMap::<String, Project>::new();
+        let mut buckets = crate::range::BucketCache::default();
         for r in rows {
             let r = r?;
             let cost = r.cost();
@@ -179,7 +180,7 @@ impl Store {
             projects.entry(r.cwd.clone()).or_default().push(
                 &r,
                 cost.as_ref(),
-                range.bucket(r.timestamp)?,
+                buckets.bucket(range, r.timestamp)?,
             )?;
         }
         Ok(
@@ -203,6 +204,7 @@ impl Store {
         let mut partial = 0u64;
         let mut requests_by_key = BTreeMap::<String, (String, String, String)>::new();
         let mut model_meta = BTreeMap::<String, (String, String)>::new();
+        let mut bucket_cache = crate::range::BucketCache::default();
         // Each tool call of the same request occupies its own row and is ordered adjacently by id; token
         // and cost are split evenly by the call count once a batch is assembled.
         let mut push_request = |r: RequestRow, calls: &[(String, u64)]| -> Result<()> {
@@ -220,7 +222,7 @@ impl Store {
                 .entry(r.model_reference.clone())
                 .or_insert_with(|| (r.model.clone(), r.provider.clone()));
             partial += u64::from(r.status != "ok");
-            let timestamp = range.bucket(r.timestamp)?;
+            let timestamp = bucket_cache.bucket(range, r.timestamp)?;
             let cost = r.cost().map(|c| c.total());
             for (name, args_chars) in calls {
                 all.push(&r, *args_chars, count, timestamp, cost);
@@ -274,7 +276,7 @@ impl Store {
             let key: Option<String> = tool_row.get(1)?;
             let status: String = tool_row.get(2)?;
             let duration: f64 = tool_row.get(3)?;
-            let slot = range.bucket(tool_row.get(4)?)?;
+            let slot = bucket_cache.bucket(range, tool_row.get(4)?)?;
             let result_chars = tool_row
                 .get::<_, Option<i64>>(5)?
                 .map(u64::try_from)

@@ -1,6 +1,5 @@
 use super::{COLUMNS, CostSnapshot, Range, RateSnapshot, RequestRow, Store, row};
 use anyhow::Result;
-use chrono::{Local, TimeZone, Timelike};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -120,12 +119,8 @@ struct Group {
     hours: BTreeMap<u32, Aggregate>,
 }
 impl Group {
-    fn value(&self) -> Value {
-        let mut value = self.totals.value();
-        value["buckets"] = series(&self.buckets);
-        value["daily"] = series(&self.daily);
-        value["models"] = json!(self.models.len());
-        value["hours"] = json!(
+    fn hours_value(&self) -> Value {
+        json!(
             (0..24)
                 .map(|hour| {
                     let mut v = self
@@ -137,7 +132,14 @@ impl Group {
                     v
                 })
                 .collect::<Vec<_>>()
-        );
+        )
+    }
+    fn value(&self) -> Value {
+        let mut value = self.totals.value();
+        value["buckets"] = series(&self.buckets);
+        value["daily"] = series(&self.daily);
+        value["models"] = json!(self.models.len());
+        value["hours"] = self.hours_value();
         value
     }
     fn push(
@@ -177,31 +179,11 @@ impl Store {
         let mut providers = BTreeMap::<String, Group>::new();
         let mut names = BTreeMap::new();
         let mut model_rates = BTreeMap::<String, Option<RateSnapshot>>::new();
-        let mut cached_quarter: Option<(i64, i64, u32)> = None;
+        let mut buckets = crate::range::BucketCache::default();
         for r in rows {
             let r = r?;
             let day = r.timestamp.div_euclid(86_400_000) * 86_400_000;
-            let quarter = r.timestamp.div_euclid(900_000);
-            let (local_day_start, hour) = match cached_quarter {
-                Some((cached_q, cached_day, cached_hour)) if cached_q == quarter => {
-                    (cached_day, cached_hour)
-                }
-                _ => {
-                    let local = Local
-                        .timestamp_millis_opt(r.timestamp)
-                        .single()
-                        .ok_or_else(|| anyhow::anyhow!("invalid request timestamp"))?;
-                    let day_start = local
-                        .date_naive()
-                        .and_hms_opt(0, 0, 0)
-                        .and_then(|d| d.and_local_timezone(Local).earliest())
-                        .map(|d| d.timestamp_millis())
-                        .ok_or_else(|| anyhow::anyhow!("invalid local date"))?;
-                    let hour = local.hour();
-                    cached_quarter = Some((quarter, day_start, hour));
-                    (day_start, hour)
-                }
-            };
+            let (local_day_start, hour) = buckets.local_day_and_hour(r.timestamp)?;
             let bucket = match range {
                 Range::Hour => r.timestamp.div_euclid(300_000) * 300_000,
                 Range::Day => r.timestamp.div_euclid(3_600_000) * 3_600_000,
@@ -258,7 +240,7 @@ impl Store {
             })
             .collect();
         Ok(
-            json!({"summary":all.totals.value(),"buckets":series(&all.buckets),"daily":series(&all.daily),"hours":all.value()["hours"],"models":model_values,"providers":provider_values,"active_days":all.daily.len(),"range":range.label(),"updated_at":now}),
+            json!({"summary":all.totals.value(),"buckets":series(&all.buckets),"daily":series(&all.daily),"hours":all.hours_value(),"models":model_values,"providers":provider_values,"active_days":all.daily.len(),"range":range.label(),"updated_at":now}),
         )
     }
 }

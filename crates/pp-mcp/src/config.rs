@@ -183,9 +183,101 @@ fn remote_config(
 }
 
 fn json_value(text: &str) -> Result<Value> {
-    // JSON covers syntax boundaries and YAML mapping parsing rejects duplicate keys at every level.
-    let _: Value = serde_json::from_str(text).map_err(|_| anyhow::anyhow!(INVALID))?;
-    pp_config::yaml::parse(text, "MCP").map_err(|_| anyhow::anyhow!(INVALID))
+    struct StrictJsonValue(Value);
+
+    impl<'de> Deserialize<'de> for StrictJsonValue {
+        fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            use serde::de::{self, MapAccess, SeqAccess, Visitor};
+            use std::fmt;
+
+            struct ValueVisitor;
+
+            impl<'de> Visitor<'de> for ValueVisitor {
+                type Value = StrictJsonValue;
+
+                fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    formatter.write_str("a JSON value without duplicate keys")
+                }
+
+                fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::Bool(v)))
+                }
+
+                fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::Number(v.into())))
+                }
+
+                fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::Number(v.into())))
+                }
+
+                fn visit_f64<E: de::Error>(self, v: f64) -> std::result::Result<Self::Value, E> {
+                    serde_json::Number::from_f64(v)
+                        .map(|n| StrictJsonValue(Value::Number(n)))
+                        .ok_or_else(|| E::custom("non-finite number"))
+                }
+
+                fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::String(v.to_owned())))
+                }
+
+                fn visit_string<E>(self, v: String) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::String(v)))
+                }
+
+                fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::Null))
+                }
+
+                fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                    Ok(StrictJsonValue(Value::Null))
+                }
+
+                fn visit_some<D2: serde::Deserializer<'de>>(
+                    self,
+                    deserializer: D2,
+                ) -> std::result::Result<Self::Value, D2::Error> {
+                    StrictJsonValue::deserialize(deserializer)
+                }
+
+                fn visit_seq<A: SeqAccess<'de>>(
+                    self,
+                    mut seq: A,
+                ) -> std::result::Result<Self::Value, A::Error> {
+                    let mut items = Vec::new();
+                    while let Some(elem) = seq.next_element::<StrictJsonValue>()? {
+                        items.push(elem.0);
+                    }
+                    Ok(StrictJsonValue(Value::Array(items)))
+                }
+
+                fn visit_map<A: MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> std::result::Result<Self::Value, A::Error> {
+                    let mut object = serde_json::Map::new();
+                    while let Some(key) = map.next_key::<String>()? {
+                        let value = map.next_value::<StrictJsonValue>()?.0;
+                        if object.insert(key, value).is_some() {
+                            return Err(de::Error::custom("duplicate key"));
+                        }
+                    }
+                    Ok(StrictJsonValue(Value::Object(object)))
+                }
+            }
+
+            deserializer.deserialize_any(ValueVisitor)
+        }
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    let parsed =
+        StrictJsonValue::deserialize(&mut deserializer).map_err(|_| anyhow::anyhow!(INVALID))?;
+    deserializer.end().map_err(|_| anyhow::anyhow!(INVALID))?;
+    Ok(parsed.0)
 }
 fn read_native(path: &Path) -> Result<Native> {
     match fs::read_to_string(path) {

@@ -126,11 +126,10 @@ impl Config {
     /// non-default config directory cannot accidentally read the developer's personal configuration.
     pub(crate) fn load_with(cwd: &Path, user: Option<&Path>) -> Result<Self> {
         let layers = layer_paths(cwd, user);
-        let mut merged = merge_layers(&layers)?;
+        let (mut merged, idle_timeout_ms) = merge_layers(&layers)?;
         let definitions: Vec<ServerDefinition> =
             merged.drain(..).map(|entry| entry.definition).collect();
         let discovered = discover(cwd, &definitions);
-        let idle_timeout_ms = read_idle_timeout(&layers)?;
         Ok(Self {
             servers: discovered,
             definitions,
@@ -160,20 +159,6 @@ impl Config {
             .filter(|server| !crate::adapters::is_adapter(&server.name))
             .collect()
     }
-}
-
-fn read_idle_timeout(paths: &LayerPaths) -> Result<Option<u64>> {
-    let mut idle = None;
-    for path in paths.iter() {
-        let Some(text) = read_source(path)? else {
-            continue;
-        };
-        let raw = parse_raw(&text, path)?;
-        if let Some(value) = raw.get("idleTimeoutMs") {
-            idle = Some(expect_u64(value, "idleTimeoutMs", path)?);
-        }
-    }
-    Ok(idle)
 }
 
 /// Configuration layer order: user → project; the built-in layer is added separately at the merge entry point.
@@ -266,22 +251,25 @@ struct MergedEntry {
 }
 
 /// Merge the built-in → user → project definitions.
-fn merge_layers(paths: &LayerPaths) -> Result<Vec<MergedEntry>> {
+fn merge_layers(paths: &LayerPaths) -> Result<(Vec<MergedEntry>, Option<u64>)> {
     // The built-in layer comes from the process-level cache: only the field tables are cloned here, the 53 definitions are not re-parsed.
     let mut entries: Vec<LayerEntry> = builtin_entries()?.to_vec();
+    let mut idle_timeout_ms = None;
     for path in paths.iter() {
         let Some(text) = read_source(path)? else {
             continue;
         };
         let source = Source::new(path.display().to_string(), &text);
-        apply_layer(&mut entries, &source)?;
+        if let Some(idle) = apply_layer(&mut entries, &source)? {
+            idle_timeout_ms = Some(idle);
+        }
     }
     let mut merged = Vec::new();
     for (name, fields, source) in entries {
         let definition = finish_definition(&name, &fields, &source)?;
         merged.push(MergedEntry { definition });
     }
-    Ok(merged)
+    Ok((merged, idle_timeout_ms))
 }
 
 struct Source {
@@ -302,9 +290,9 @@ impl Source {
     }
 }
 
-fn apply_layer(entries: &mut Vec<LayerEntry>, source: &Source) -> Result<()> {
+fn apply_layer(entries: &mut Vec<LayerEntry>, source: &Source) -> Result<Option<u64>> {
     let raw = parse_raw(&source.text, source.path())?;
-    let (servers, _) = split_layer(&raw, source)?;
+    let (servers, idle) = split_layer(&raw, source)?;
     for (name, value) in servers {
         validate_server_shape(&name, &value, source)?;
         match entries
@@ -323,7 +311,7 @@ fn apply_layer(entries: &mut Vec<LayerEntry>, source: &Source) -> Result<()> {
     for (name, fields, label) in entries.iter() {
         finish_definition(name, fields, label)?;
     }
-    Ok(())
+    Ok(idle)
 }
 
 fn split_layer(raw: &Raw, source: &Source) -> Result<(RawFields, Option<u64>)> {
@@ -590,13 +578,6 @@ enum Raw {
 }
 
 impl Raw {
-    fn get(&self, key: &str) -> Option<&Raw> {
-        match self {
-            Raw::Object(entries) => entries.iter().find(|(name, _)| name == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-
     fn as_bool(&self) -> Option<bool> {
         match self {
             Raw::Bool(value) => Some(*value),
@@ -752,17 +733,125 @@ fn classify_json_error(error: &serde_json::Error) -> String {
 // Local discovery
 // =============================================================================
 
+struct DiscoveryContext<'a> {
+    cwd: &'a Path,
+    entries: Option<Vec<String>>,
+    markers: std::collections::HashMap<String, bool>,
+    local_bins: Vec<PathBuf>,
+    path_dirs: Vec<PathBuf>,
+}
+
+impl<'a> DiscoveryContext<'a> {
+    fn new(cwd: &'a Path) -> Self {
+        let mut ctx = Self {
+            cwd,
+            entries: None,
+            markers: std::collections::HashMap::new(),
+            local_bins: Vec::new(),
+            path_dirs: std::env::var_os("PATH")
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+        };
+        ctx.local_bins = ctx.compute_local_bin_dirs();
+        ctx
+    }
+
+    fn has_marker(&mut self, marker: &str) -> bool {
+        if let Some(&cached) = self.markers.get(marker) {
+            return cached;
+        }
+        let matched = if marker.contains('*') {
+            let listing = self.entries.get_or_insert_with(|| {
+                fs::read_dir(self.cwd)
+                    .map(|dir| {
+                        dir.filter_map(|entry| entry.ok())
+                            .filter_map(|entry| entry.file_name().into_string().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+            globset::GlobBuilder::new(marker)
+                .literal_separator(true)
+                .build()
+                .is_ok_and(|glob| {
+                    let pattern = glob.compile_matcher();
+                    listing.iter().any(|entry| pattern.is_match(entry))
+                })
+        } else {
+            fs::symlink_metadata(self.cwd.join(marker)).is_ok()
+        };
+        self.markers.insert(marker.to_owned(), matched);
+        matched
+    }
+
+    fn has_any_marker(&mut self, markers: &[impl AsRef<str>]) -> bool {
+        markers
+            .iter()
+            .any(|marker| self.has_marker(marker.as_ref()))
+    }
+
+    fn compute_local_bin_dirs(&mut self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        if self.has_any_marker(NODE_ROOT_MARKERS) {
+            dirs.push(self.cwd.join("node_modules/.bin"));
+        }
+        if self.has_any_marker(PYTHON_ROOT_MARKERS) {
+            for bin in [
+                ".venv/bin",
+                ".venv/Scripts",
+                "venv/bin",
+                "venv/Scripts",
+                ".env/bin",
+                ".env/Scripts",
+            ] {
+                dirs.push(self.cwd.join(bin));
+            }
+        }
+        if self.has_any_marker(RUBY_ROOT_MARKERS) {
+            dirs.push(self.cwd.join("vendor/bundle/bin"));
+            dirs.push(self.cwd.join("bin"));
+        }
+        if self.has_any_marker(GO_ROOT_MARKERS) {
+            dirs.push(self.cwd.join("bin"));
+        }
+        dirs
+    }
+
+    fn resolve_command(&self, command: &str) -> Option<PathBuf> {
+        if command.contains('/') {
+            let path = Path::new(command);
+            let candidate = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                self.cwd.join(path)
+            };
+            return is_executable_file(&candidate).then_some(candidate);
+        }
+        for dir in &self.local_bins {
+            let candidate = dir.join(command);
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+        self.path_dirs
+            .iter()
+            .map(|dir| dir.join(command))
+            .find(|candidate| is_executable_file(candidate))
+    }
+}
+
 /// Filter to servers whose root marker matched and whose executable can be resolved.
 pub(crate) fn discover(cwd: &Path, definitions: &[ServerDefinition]) -> Vec<ServerDefinition> {
+    let mut ctx = DiscoveryContext::new(cwd);
     let mut servers = Vec::new();
     for definition in definitions {
         if definition.disabled {
             continue;
         }
-        if !has_root_markers(cwd, &definition.root_markers) {
+        if !ctx.has_any_marker(&definition.root_markers) {
             continue;
         }
-        let Some(resolved) = resolve_command(&definition.command, cwd) else {
+        let Some(resolved) = ctx.resolve_command(&definition.command) else {
             continue;
         };
         let mut found = definition.clone();
@@ -773,38 +862,6 @@ pub(crate) fn discover(cwd: &Path, definitions: &[ServerDefinition]) -> Vec<Serv
     servers
 }
 
-pub(crate) fn has_root_markers(cwd: &Path, markers: &[String]) -> bool {
-    let mut entries: Option<Vec<String>> = None;
-    for marker in markers {
-        if marker.contains('*') {
-            let listing = entries.get_or_insert_with(|| {
-                fs::read_dir(cwd)
-                    .map(|dir| {
-                        dir.filter_map(|entry| entry.ok())
-                            .filter_map(|entry| entry.file_name().into_string().ok())
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            });
-            let pattern = match globset::GlobBuilder::new(marker)
-                .literal_separator(true)
-                .build()
-            {
-                Ok(glob) => glob.compile_matcher(),
-                Err(_) => continue,
-            };
-            if listing.iter().any(|entry| pattern.is_match(entry)) {
-                return true;
-            }
-            continue;
-        }
-        if fs::symlink_metadata(cwd.join(marker)).is_ok() {
-            return true;
-        }
-    }
-    false
-}
-
 fn is_executable_file(path: &Path) -> bool {
     // `metadata` follows symlinks: a launcher symlink pointing to an executable regular file is usable, but
     // this only relaxes "resolving the executable", never any write restriction.
@@ -812,54 +869,6 @@ fn is_executable_file(path: &Path) -> bool {
         Ok(metadata) => metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
         Err(_) => false,
     }
-}
-
-fn local_bin_dirs(cwd: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut check = |markers: &[&str], bin: &str| {
-        let markers: Vec<String> = markers.iter().map(|marker| (*marker).to_owned()).collect();
-        if has_root_markers(cwd, &markers) {
-            dirs.push(cwd.join(bin));
-        }
-    };
-    check(NODE_ROOT_MARKERS, "node_modules/.bin");
-    for bin in [
-        ".venv/bin",
-        ".venv/Scripts",
-        "venv/bin",
-        "venv/Scripts",
-        ".env/bin",
-        ".env/Scripts",
-    ] {
-        check(PYTHON_ROOT_MARKERS, bin);
-    }
-    check(RUBY_ROOT_MARKERS, "vendor/bundle/bin");
-    check(RUBY_ROOT_MARKERS, "bin");
-    check(GO_ROOT_MARKERS, "bin");
-    dirs
-}
-
-/// Resolve the server command: workspace-local bin directories first, then PATH.
-pub(crate) fn resolve_command(command: &str, cwd: &Path) -> Option<PathBuf> {
-    if command.contains('/') {
-        let path = Path::new(command);
-        let candidate = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            cwd.join(path)
-        };
-        return is_executable_file(&candidate).then_some(candidate);
-    }
-    for dir in local_bin_dirs(cwd) {
-        let candidate = dir.join(command);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(command))
-        .find(|candidate| is_executable_file(candidate))
 }
 
 /// Keep only one TypeScript server: when the package shipping `tsc` lacks `lib/tsserver.js`

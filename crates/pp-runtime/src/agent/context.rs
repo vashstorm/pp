@@ -472,10 +472,14 @@ fn summarize_completion_request(
     request: &CreateChatCompletionRequest,
     journal: &mut SessionJournal,
     spec: &SummarySpec<'_>,
+    pre_estimated: Option<u64>,
     cancellation: &CancellationToken,
 ) -> Result<String> {
     if let Some(window) = spec.context_window {
-        let estimated = estimate_tokens(request)?;
+        let estimated = match pre_estimated {
+            Some(tokens) => tokens,
+            None => estimate_tokens(request)?,
+        };
         ensure!(
             u128::from(estimated) + u128::from(spec.output_limit) <= u128::from(window),
             "cannot compact: summary request exceeds context window"
@@ -507,10 +511,14 @@ fn summarize_response_request(
     request: &CreateResponse,
     journal: &mut SessionJournal,
     spec: &SummarySpec<'_>,
+    pre_estimated: Option<u64>,
     cancellation: &CancellationToken,
 ) -> Result<String> {
     if let Some(window) = spec.context_window {
-        let estimated = estimate_tokens(request)?;
+        let estimated = match pre_estimated {
+            Some(tokens) => tokens,
+            None => estimate_tokens(request)?,
+        };
         ensure!(
             u128::from(estimated) + u128::from(spec.output_limit) <= u128::from(window),
             "cannot compact: summary request exceeds context window"
@@ -602,21 +610,32 @@ fn compact_completion(
     ));
     let mut dropped_tools = None;
     let mut original_system = None;
+    let mut pre_estimated = None;
     if let Some(window) = spec.context_window
         && request.tools.is_some()
         && let Ok(estimated) = estimate_tokens(&*request)
-        && u128::from(estimated) + u128::from(spec.output_limit) > u128::from(window)
     {
-        dropped_tools = request.tools.take();
-        request.tool_choice = None;
-        if let Some(system) = spec.fallback_system_without_tools
-            && let Some(ChatCompletionRequestMessage::System(message)) =
-                request.messages.first_mut()
-        {
-            original_system = Some(std::mem::replace(&mut message.content, system.into()));
+        if u128::from(estimated) + u128::from(spec.output_limit) > u128::from(window) {
+            dropped_tools = request.tools.take();
+            request.tool_choice = None;
+            if let Some(system) = spec.fallback_system_without_tools
+                && let Some(ChatCompletionRequestMessage::System(message)) =
+                    request.messages.first_mut()
+            {
+                original_system = Some(std::mem::replace(&mut message.content, system.into()));
+            }
+        } else {
+            pre_estimated = Some(estimated);
         }
     }
-    let result = summarize_completion_request(client, &*request, journal, spec, cancellation);
+    let result = summarize_completion_request(
+        client,
+        &*request,
+        journal,
+        spec,
+        pre_estimated,
+        cancellation,
+    );
     // Restore the stashed controls before judging the outcome.
     if let Some(tools) = dropped_tools {
         request.tools = Some(tools);
@@ -754,18 +773,29 @@ fn compact_response(
     let mut dropped_tools = None;
     let mut dropped_choice = None;
     let mut original_system = None;
+    let mut pre_estimated = None;
     if let Some(window) = spec.context_window
         && request.tools.is_some()
         && let Ok(estimated) = estimate_tokens(&*request)
-        && u128::from(estimated) + u128::from(spec.output_limit) > u128::from(window)
     {
-        dropped_tools = request.tools.take();
-        dropped_choice = request.tool_choice.take();
-        if let Some(system) = spec.fallback_system_without_tools {
-            original_system = Some(request.instructions.replace(system.to_owned()));
+        if u128::from(estimated) + u128::from(spec.output_limit) > u128::from(window) {
+            dropped_tools = request.tools.take();
+            dropped_choice = request.tool_choice.take();
+            if let Some(system) = spec.fallback_system_without_tools {
+                original_system = Some(request.instructions.replace(system.to_owned()));
+            }
+        } else {
+            pre_estimated = Some(estimated);
         }
     }
-    let result = summarize_response_request(client, &*request, journal, spec, cancellation);
+    let result = summarize_response_request(
+        client,
+        &*request,
+        journal,
+        spec,
+        pre_estimated,
+        cancellation,
+    );
     // Restore the stashed controls before judging the outcome.
     if let Some(tools) = dropped_tools {
         request.tools = Some(tools);
@@ -880,29 +910,36 @@ impl Agent {
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<CompactionOutcome> {
-        if self.compaction_cutoff()?.is_none() {
+        let Some(cutoff) = self.compaction_cutoff()? else {
             return Ok(CompactionOutcome::Unchanged);
-        }
-        self.refresh_instructions()?;
+        };
+        let changed = self.refresh_instructions_changed()?;
         self.persist_pending_input(None)?;
         self.continue_task_status();
-        self.compact_impl(false, cancellation, emit)
+        self.compact_impl_with_cutoff(false, (!changed).then_some(cutoff), cancellation, emit)
     }
 
-    /// Shared compaction core. The automatic pre-request trigger calls this
-    /// after the original session and the accepted input have been saved with
-    /// `journal.sent`; the temporary summary request is only ever checked
-    /// against the journal, never recorded into it. Manual cancellation
-    /// retires the network runtime and returns `Cancelled` without touching
-    /// the task journal; automatic cancellation propagates so the existing
-    /// task-cancel path stays in charge.
     pub(super) fn compact_impl(
         &mut self,
         automatic: bool,
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<CompactionOutcome> {
-        let Some(cutoff) = self.compaction_cutoff()? else {
+        self.compact_impl_with_cutoff(automatic, None, cancellation, emit)
+    }
+
+    fn compact_impl_with_cutoff(
+        &mut self,
+        automatic: bool,
+        precomputed_cutoff: Option<usize>,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<CompactionOutcome> {
+        let cutoff = match precomputed_cutoff {
+            Some(cutoff) => Some(cutoff),
+            None => self.compaction_cutoff()?,
+        };
+        let Some(cutoff) = cutoff else {
             if automatic {
                 bail!("cannot compact: retained context exceeds automatic threshold");
             }

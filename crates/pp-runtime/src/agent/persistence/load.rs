@@ -3,7 +3,6 @@ use super::*;
 use anyhow::ensure;
 use async_openai::types::chat::ChatCompletionRequestMessage;
 use pp_core::session_jsonl::Reader as SessionReader;
-use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::BufReader;
@@ -68,6 +67,7 @@ fn load_with_options(
         "saved session is not a regular file: {}",
         path.display()
     );
+    use pp_core::session_jsonl::DecodedRecord;
     let mut reader = SessionReader::new(BufReader::new(&file));
     let mut line = Vec::new();
     let mut line_number = 0;
@@ -80,39 +80,34 @@ fn load_with_options(
     let mut has_tree = false;
     loop {
         line.clear();
-        let count = reader.read_record(&mut line).with_context(|| {
+        let decoded = reader.read_value(&mut line).with_context(|| {
             format!(
                 "reading session {} line {}",
                 path.display(),
                 line_number + 1
             )
         })?;
-        if count == 0 {
-            break;
-        }
-        line_number += 1;
-        if !line.ends_with(b"\n") {
-            truncated = true;
-            break;
-        }
+        let value = match decoded {
+            DecodedRecord::Eof => break,
+            DecodedRecord::Incomplete(_) => {
+                truncated = true;
+                break;
+            }
+            DecodedRecord::Header { value, .. }
+            | DecodedRecord::Entry {
+                value: Some(value), ..
+            } => {
+                line_number += 1;
+                value
+            }
+            DecodedRecord::Entry { value: None, .. } => unreachable!(),
+        };
         let result = (|| -> Result<()> {
             if header.is_none() {
-                #[derive(Deserialize)]
-                struct Kind<'a> {
-                    #[serde(borrow, rename = "type")]
-                    kind: &'a str,
-                }
-                let kind: Kind<'_> = serde_json::from_slice(&line)
-                    .map_err(|_| anyhow::anyhow!("first record must be a session header"))?;
-                ensure!(
-                    kind.kind != "checkpoint",
-                    "unsupported legacy session format"
-                );
-                ensure!(
-                    kind.kind == "session",
-                    "first record must be a session header"
-                );
-                let saved: Header = serde_json::from_slice(&line)
+                let kind = value["type"].as_str().unwrap_or_default();
+                ensure!(kind != "checkpoint", "unsupported legacy session format");
+                ensure!(kind == "session", "first record must be a session header");
+                let saved: Header = serde_json::from_value(value)
                     .map_err(|_| anyhow::anyhow!("invalid session record"))?;
                 ensure!(
                     saved.kind == "session",
@@ -127,7 +122,16 @@ fn load_with_options(
                 header = Some(saved);
                 return Ok(());
             }
-            let entry: Entry = serde_json::from_slice(&line)
+            let message_value = if include_replay
+                && !has_tree
+                && value["type"] == "message"
+                && value["message"]["role"] != "user"
+            {
+                value.get("message").cloned()
+            } else {
+                None
+            };
+            let entry: Entry = serde_json::from_value(value)
                 .map_err(|_| anyhow::anyhow!("invalid session record"))?;
             ensure!(
                 !entry.id.is_empty() && !used_ids.contains(&entry.id) && entry.parent_id == tail,
@@ -135,7 +139,7 @@ fn load_with_options(
             );
             parse_timestamp(&entry.timestamp)?;
             if include_replay && !has_tree {
-                projector.feed(&entry.payload, &line)?;
+                projector.feed_message_value(&entry.payload, message_value)?;
             }
             if let Payload::Custom {
                 custom: Custom::State(state),
