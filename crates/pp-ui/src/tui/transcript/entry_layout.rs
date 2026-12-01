@@ -197,16 +197,18 @@ impl TranscriptEntry {
                     }),
             );
         } else if matches!(self.kind, EntryKind::Diff | EntryKind::Ask) {
-            let (status, color) = match self.status {
-                EntryStatus::Running => ("running", palette::accent()),
-                EntryStatus::Complete => ("ok", palette::added()),
-                EntryStatus::Failed => ("failed", palette::removed()),
-            };
             let mut header = self.tool_title(&self.title);
-            header.spans.push(Span::styled(
-                format!(" · {status}"),
-                Style::default().fg(color),
-            ));
+            if self.kind == EntryKind::Diff {
+                let (status, color) = match self.status {
+                    EntryStatus::Running => ("running", palette::accent()),
+                    EntryStatus::Complete => ("ok", palette::added()),
+                    EntryStatus::Failed => ("failed", palette::removed()),
+                };
+                header.spans.push(Span::styled(
+                    format!(" · {status}"),
+                    Style::default().fg(color),
+                ));
+            }
             lines.extend(
                 wrap_block(header, width, "")
                     .into_iter()
