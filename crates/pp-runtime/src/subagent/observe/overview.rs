@@ -1,15 +1,13 @@
 //! Lightweight event reads dedicated to the Hub overview/Activity: stream past and merge high-frequency deltas so bulk per-token fragments never reach the UI.
 
-use super::{Binding, EventCursor, ObservedEntry, ObservedRecord, lock};
+use super::{Binding, EventCursor, ObservedEntry, ObservedRecord, PagedFrameReader, lock};
 use anyhow::{Context, Result, ensure};
 use pp_core::events::AgentEvent;
-use pp_core::jsonl_frame::{LineReader, find_next_magic, has_complete_record};
 use pp_core::model::{ModelSource, ThinkLevel};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufReader, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 
 /// Soft read cap per overview page (physical bytes).
@@ -265,7 +263,7 @@ impl Binding {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
         let path = super::events_log_path(&directory, agent_id);
-        let mut file = match File::open(&path) {
+        let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(OverviewPage::default());
@@ -278,75 +276,23 @@ impl Binding {
             .metadata()
             .with_context(|| format!("inspecting {}", path.display()))?;
         let (device, inode, length) = (metadata.dev(), metadata.ino(), metadata.len());
-        if length == 0 {
-            return Ok(OverviewPage {
-                cursor: Some(EventCursor {
-                    device,
-                    inode,
-                    offset: 0,
-                }),
-                reset: cursor
-                    .is_some_and(|c| c.device != device || c.inode != inode || length < c.offset),
-                ..Default::default()
-            });
-        }
-        let mut reset = false;
-        let mut start = 0u64;
-        if let Some(cursor) = cursor {
-            if cursor.device != device || cursor.inode != inode || length < cursor.offset {
-                reset = true;
-            } else {
-                start = cursor.offset;
-            }
-        }
-        if start > length {
-            start = 0;
-            reset = true;
-        }
+        let mut reader = PagedFrameReader::open(&file, device, inode, length, cursor)?;
         let mut entries = Vec::new();
         let mut warnings = Vec::new();
         let mut last_activity_ms: Option<u64> = None;
         let mut runs: BTreeMap<String, RunCoalesce> = BTreeMap::new();
-        let mut consumed = 0u64;
-        let mut capped = false;
-        if start < length {
-            file.seek(SeekFrom::Start(start))?;
-            let mut reader = LineReader::new(BufReader::with_capacity(64 * 1024, &file));
+        if length > 0 {
             let mut line_buf = Vec::with_capacity(4096);
             loop {
                 if entries.len() >= OVERVIEW_PAGE_ENTRIES
-                    || (consumed >= OVERVIEW_PAGE_BYTES && !entries.is_empty())
+                    || (reader.page_bytes() >= OVERVIEW_PAGE_BYTES && !entries.is_empty())
                 {
-                    capped = true;
+                    reader.mark_capped();
                     break;
                 }
-                let position = start + consumed;
-                line_buf.clear();
-                let read = match reader.read_line(&mut line_buf) {
-                    Ok(read) => read,
-                    Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
-                        warnings.push(format!("unreadable record at byte {position}"));
-                        match find_next_magic(&file, position + 1, length, super::MAX_RECORD_BYTES)?
-                        {
-                            Some(next) => {
-                                consumed = next - start;
-                                file.seek(SeekFrom::Start(next))?;
-                                reader =
-                                    LineReader::new(BufReader::with_capacity(64 * 1024, &file));
-                                continue;
-                            }
-                            None => {
-                                consumed = length - start;
-                                break;
-                            }
-                        }
-                    }
-                    Err(err) => return Err(err.into()),
+                let Some(position) = reader.next_record(&mut line_buf, &mut warnings)? else {
+                    break;
                 };
-                if read == 0 || !line_buf.ends_with(b"\n") {
-                    break;
-                }
-                consumed += read as u64;
                 let parsed =
                     serde_json::from_slice::<OverviewLine>(&line_buf[..line_buf.len() - 1]);
                 let line = match parsed {
@@ -529,19 +475,11 @@ impl Binding {
             state.flush_all(&mut entries);
         }
         entries.sort_by_key(|entry| entry.start_offset);
-        let offset = start + consumed;
-        let mut has_more = capped && offset < length;
-        if !has_more && offset < length {
-            has_more = has_complete_record(&file, offset, length, super::MAX_RECORD_BYTES)?;
-        }
+        let (cursor, reset, has_more) = reader.finish()?;
         Ok(OverviewPage {
             entries,
             last_activity_ms,
-            cursor: Some(EventCursor {
-                device,
-                inode,
-                offset,
-            }),
+            cursor: Some(cursor),
             reset,
             has_more,
             warnings,

@@ -30,7 +30,7 @@ use std::{
     disable_version_flag = true,
     args_conflicts_with_subcommands = true,
     about = "Minimal coding agent using OpenAI-compatible Responses or Chat Completions",
-    after_help = "Modes:\n  pp 'task'             start an interactive session with this prompt\n  pp -p 'task'          run one task non-interactively and exit\n  pp -p -r ID 'task'    resume session ID and run a new non-interactive prompt\n  pp -p -c 'task'       continue the latest session non-interactively\n  pp -r [SESSION_ID]    open the resume picker, or resume a saved session by ID\n  pp -c [SESSION_ID]    continue a saved session\n  pp /COMMAND           run a slash command immediately after startup\n  pp                    interactive session (TUI on a terminal, line mode otherwise)\n\nUse `/login` and `/logout` in the TUI to manage subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to remove data older than the given days (default 90)."
+    after_help = "Modes:\n  pp 'task'             start an interactive session with this prompt\n  pp -p 'task'          run one task non-interactively and exit\n  pp -p -r ID 'task'    resume session ID and run a new non-interactive prompt\n  pp -p -c 'task'       continue the latest session non-interactively\n  pp -r [SESSION_ID]    open the resume picker, or resume a saved session by ID\n  pp -c [SESSION_ID]    continue a saved session\n  pp /COMMAND           run a slash command immediately after startup\n  pp                    interactive session (TUI on a terminal, line mode otherwise)\n\nUse `/login` and `/logout` in the TUI to manage subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to remove data older than the given days (default 90) and recompress kept session logs."
 )]
 struct Args {
     #[command(subcommand)]
@@ -190,7 +190,7 @@ impl From<SandboxModeCli> for pp_config::config::SandboxMode {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Remove expired sessions and related data, old logs, statistics, and unused locks (default 90 days, max 36500)
+    /// Remove expired sessions and related data, old logs, statistics, and unused locks, and recompress kept multi-frame sessions (default 90 days, max 36500)
     Gc {
         // 100-year cap: far below the earliest year chrono DateTime can represent, so the cutoff arithmetic cannot overflow.
         #[arg(
@@ -414,6 +414,13 @@ fn run_gc(days: u32) -> Result<()> {
     }
     if orphans > 0 {
         writeln!(stdout, "Orphans: sessions={orphans}")?;
+    }
+    if sessions.recompressed_files > 0 {
+        writeln!(
+            stdout,
+            "Recompressed: sessions={}, files={}",
+            sessions.recompressed_sessions, sessions.recompressed_files
+        )?;
     }
     Ok(())
 }

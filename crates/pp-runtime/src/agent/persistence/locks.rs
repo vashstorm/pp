@@ -16,6 +16,25 @@ pub(super) struct SessionLock {
     _file: File,
 }
 
+/// Exclusive maintenance lock that removes the lock file on drop only when it created it.
+pub(super) struct EphemeralLock {
+    _file: File,
+    cleanup: Option<(PathBuf, u64, u64)>,
+}
+
+impl Drop for EphemeralLock {
+    fn drop(&mut self) {
+        if let Some((path, dev, ino)) = self.cleanup.take()
+            && let Ok(current) = fs::symlink_metadata(&path)
+            && current.is_file()
+            && current.dev() == dev
+            && current.ino() == ino
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 pub fn directory() -> Result<PathBuf> {
     Ok(pp_config::config::global_dir()?
         .with_file_name("run")
@@ -71,6 +90,66 @@ impl SessionLock {
                     if current.dev() == metadata.dev() && current.ino() == metadata.ino() =>
                 {
                     return Ok(Some(Self { _file: file }));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).context("checking session lock file"),
+            }
+        }
+    }
+
+    /// Acquires an exclusive lock for non-destructive maintenance without refreshing an existing
+    /// lock file's mtime or leaving behind a newly created lock file.
+    pub(super) fn try_open_ephemeral(dir: &Path, id: &str) -> Result<Option<EphemeralLock>> {
+        validate_id(id)?;
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .context("creating session lock directory")?;
+        ensure!(
+            fs::symlink_metadata(dir)?.is_dir(),
+            "session lock directory must be a directory, not a symlink"
+        );
+        let path = dir.join(format!("{id}.lock"));
+        loop {
+            let (file, created) = match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+                .open(&path)
+            {
+                Ok(file) => (file, false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+                        .open(&path)
+                    {
+                        Ok(file) => (file, true),
+                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(err) => return Err(err).context("opening session lock file"),
+                    }
+                }
+                Err(error) => return Err(error).context("opening session lock file"),
+            };
+            let metadata = file.metadata()?;
+            ensure!(metadata.is_file(), "session lock is not a regular file");
+            if !try_lock(&file)? {
+                return Ok(None);
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(current)
+                    if current.dev() == metadata.dev() && current.ino() == metadata.ino() =>
+                {
+                    let cleanup = created.then(|| (path, metadata.dev(), metadata.ino()));
+                    return Ok(Some(EphemeralLock {
+                        _file: file,
+                        cleanup,
+                    }));
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -282,5 +361,44 @@ mod tests {
         fs::create_dir(&target).unwrap();
         symlink(&target, &dir).unwrap();
         assert!(gc_in(&dir, SystemTime::now()).is_err());
+    }
+
+    #[test]
+    fn ephemeral_lock_cleans_created_file_but_preserves_existing_lock_and_mtime() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("locks");
+        let missing_id = id(0);
+        let missing_path = dir.join(format!("{missing_id}.lock"));
+        let eph = SessionLock::try_open_ephemeral(&dir, &missing_id)
+            .unwrap()
+            .expect("acquired ephemeral lock");
+        assert!(missing_path.is_file());
+        assert!(
+            SessionLock::try_open_ephemeral(&dir, &missing_id)
+                .unwrap()
+                .is_none()
+        );
+        drop(eph);
+        assert!(!missing_path.exists());
+
+        let existing_id = id(1);
+        let existing_path = dir.join(format!("{existing_id}.lock"));
+        drop(SessionLock::acquire(&dir, &existing_id).unwrap());
+        let old = UNIX_EPOCH + Duration::from_secs(42);
+        modified(&existing_path, old);
+        let eph = SessionLock::try_open_ephemeral(&dir, &existing_id)
+            .unwrap()
+            .expect("acquired existing lock");
+        assert!(
+            SessionLock::try_open_ephemeral(&dir, &existing_id)
+                .unwrap()
+                .is_none()
+        );
+        drop(eph);
+        assert!(existing_path.is_file());
+        assert_eq!(
+            fs::metadata(&existing_path).unwrap().modified().unwrap(),
+            old
+        );
     }
 }

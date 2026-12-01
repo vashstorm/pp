@@ -1126,4 +1126,77 @@ fn delta_coalescing_boundaries_flush_and_failure_bounds() {
             .unwrap();
         assert!(history["history"].as_str().unwrap().contains("zstd-done"));
     }
+
+    {
+        // Whole-file single-frame recompressed `.events.zst` supports multi-page reads,
+        // overview coalescing, follow-up single-record appends, and reset on inode replacement.
+        let home = tempfile::tempdir().unwrap();
+        let binding = binding(home.path(), "a1");
+        let count = super::PAGE_ENTRIES + 25;
+        for seq in 1..=count {
+            observe(
+                &binding,
+                "a1",
+                "r1",
+                1,
+                seq as u64,
+                AgentEvent::ToolStarted {
+                    id: format!("c{seq}"),
+                    name: "read".into(),
+                    arguments: "{}".into(),
+                },
+            );
+        }
+        binding.flush_observations();
+        let path = super::events_log_path(&binding.directory(), "a1");
+        let multi = fs::read(&path).unwrap();
+        let mut single = Vec::new();
+        pp_core::jsonl_frame::recompress_to_single_frame(
+            std::io::BufReader::new(std::io::Cursor::new(&multi)),
+            &mut single,
+        )
+        .unwrap();
+        let tmp = binding.directory().join("a1.events.zst.tmp");
+        fs::write(&tmp, &single).unwrap();
+        fs::rename(&tmp, &path).unwrap();
+
+        let page1 = binding.read_events("a1", None).unwrap();
+        assert_eq!(page1.entries.len(), super::PAGE_ENTRIES);
+        assert!(page1.has_more);
+        let c1 = page1.cursor.unwrap();
+        assert_eq!(c1.frame_offset, 0);
+        assert!(c1.frame_skip > 0);
+
+        let page2 = binding.read_events("a1", Some(&c1)).unwrap();
+        assert_eq!(page2.entries.len(), 25);
+        assert!(!page2.has_more);
+        assert!(!page2.reset);
+        assert_eq!(page2.entries[0].start_offset, c1.offset);
+        let c2 = page2.cursor.unwrap();
+        assert_eq!(c2.frame_offset, single.len() as u64);
+        assert_eq!(c2.frame_skip, 0);
+
+        let overview = binding.read_overview_events("a1", None).unwrap();
+        assert!(!overview.has_more);
+        assert!(!overview.entries.is_empty());
+
+        // Appending a follow-up event after gc recompression seeks straight to `frame_offset`.
+        observe(
+            &binding,
+            "a1",
+            "r2",
+            2,
+            1,
+            AgentEvent::AssistantFinished {
+                text: "after-recompress".into(),
+            },
+        );
+        let page3 = binding.read_events("a1", Some(&c2)).unwrap();
+        assert_eq!(page3.entries.len(), 1);
+        assert_eq!(page3.entries[0].start_offset, c2.offset);
+        assert!(matches!(
+            page3.entries[0].record.event,
+            Some(AgentEvent::AssistantFinished { ref text }) if text == "after-recompress"
+        ));
+    }
 }

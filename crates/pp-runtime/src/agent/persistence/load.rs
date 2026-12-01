@@ -71,7 +71,6 @@ fn load_with_options(
     let mut reader = SessionReader::new(BufReader::new(&file));
     let mut line = Vec::new();
     let mut line_number = 0;
-    let mut offset = 0;
     let mut truncated = false;
     let mut header: Option<Header> = None;
     let mut checkpoint: Option<Checkpoint> = None;
@@ -156,7 +155,6 @@ fn load_with_options(
             Ok(())
         })();
         result.with_context(|| format!("loading session {} line {line_number}", path.display()))?;
-        offset += count as u64;
     }
     ensure!(
         header.is_some(),
@@ -180,6 +178,7 @@ fn load_with_options(
         Session::Completion(request) => request.model.clone(),
         Session::Response(request) => request.model.clone().unwrap_or_default(),
     };
+    let physical_offset = reader.physical_position();
     let storage = reader.into_storage();
     let mut replay = projector.finish()?;
     if has_tree {
@@ -200,7 +199,7 @@ fn load_with_options(
                 created_at_ms,
                 file,
                 _lock: session_lock,
-                truncate_to: truncated.then_some(offset),
+                truncate_to: truncated.then_some(physical_offset),
                 header_written: true,
                 tail,
                 used_ids,

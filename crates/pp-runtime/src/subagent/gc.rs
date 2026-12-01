@@ -52,15 +52,18 @@ fn is_session_record(name: &str) -> bool {
     if name == "registry.json" {
         return true;
     }
-    [
-        ("a", ".events.zst"),
-        ("a", ".session.json"),
-        ("r", ".result.json"),
-    ]
-    .iter()
-    .any(|(prefix, suffix)| {
-        name.strip_prefix(prefix)
-            .and_then(|name| name.strip_suffix(suffix))
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
-    })
+    is_events_log_name(name)
+        || [("a", ".session.json"), ("r", ".result.json")]
+            .iter()
+            .any(|(prefix, suffix)| is_numbered_record(name, prefix, suffix))
+}
+
+pub(crate) fn is_events_log_name(name: &str) -> bool {
+    is_numbered_record(name, "a", ".events.zst")
+}
+
+fn is_numbered_record(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(suffix))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
