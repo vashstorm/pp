@@ -379,6 +379,7 @@ fn scenario_classic_tool_colors_are_distinct_and_readable_in_all_themes() {
     for theme in Theme::ALL {
         themes::set_active_appearance(theme, IconMode::Nerd, ToolStyle::Classic);
         let mut titles = std::collections::HashSet::new();
+        let mut icons = std::collections::HashSet::new();
         let mut borders = std::collections::HashSet::new();
         let mut backgrounds = std::collections::HashSet::new();
         for name in tool_names {
@@ -388,6 +389,10 @@ fn scenario_classic_tool_colors_are_distinct_and_readable_in_all_themes() {
                 "duplicate title: {theme:?} {name}"
             );
             assert!(
+                icons.insert(colors.icon),
+                "duplicate icon: {theme:?} {name}"
+            );
+            assert!(
                 borders.insert(colors.border),
                 "duplicate border: {theme:?} {name}"
             );
@@ -395,10 +400,16 @@ fn scenario_classic_tool_colors_are_distinct_and_readable_in_all_themes() {
                 backgrounds.insert(colors.bg),
                 "duplicate background: {theme:?} {name}"
             );
-            let title_contrast = card::tone::contrast_ratio(colors.icon, colors.title).unwrap();
+            let (Color::Rgb(ir, ig, ib), Color::Rgb(tr, tg, tb)) = (colors.icon, colors.title)
+            else {
+                panic!("expected RGB title colors: {theme:?} {name}");
+            };
+            let icon_chroma = ir.max(ig).max(ib) - ir.min(ig).min(ib);
+            let color_distance = ir.abs_diff(tr).max(ig.abs_diff(tg)).max(ib.abs_diff(tb));
+            assert!(icon_chroma >= 35, "near-neutral icon: {theme:?} {name}");
             assert!(
-                title_contrast >= 1.25,
-                "low icon-to-title contrast ({title_contrast:.2}): {theme:?} {name}"
+                color_distance >= 30,
+                "icon and name are too similar: {theme:?} {name}"
             );
             for fg in [colors.icon, colors.title] {
                 let contrast = card::tone::contrast_ratio(fg, colors.bg).unwrap();

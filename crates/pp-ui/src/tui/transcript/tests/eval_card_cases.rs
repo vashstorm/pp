@@ -129,12 +129,15 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         let (label_col, label_row) = col_of(&text, case.expected_label);
         let icon_color = buffer[(icon_col, top_row)].fg;
         let name_color = buffer[(label_col, label_row)].fg;
-        let title_contrast = card::tone::contrast_ratio(icon_color, name_color).unwrap();
-        assert!(
-            title_contrast >= 1.25,
-            "low icon-to-title contrast ({title_contrast:.2}): {}",
-            case.expected_label
-        );
+        assert_ne!(icon_color, name_color, "{}", case.expected_label);
+        for fg in [icon_color, name_color] {
+            let contrast = card::tone::contrast_ratio(fg, theme.bg).unwrap();
+            assert!(
+                contrast >= 4.5,
+                "low header contrast ({contrast:.2}): {}",
+                case.expected_label
+            );
+        }
         language_colors.insert(case.arg_lang, (icon_color, name_color));
         let (kw_col, kw_row) = col_of(&text, case.keyword);
         assert_eq!(kw_row, top_row + 1, "{text}");

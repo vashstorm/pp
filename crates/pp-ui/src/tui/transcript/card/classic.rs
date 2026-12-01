@@ -242,7 +242,10 @@ pub(super) fn paint_chrome(
                     tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref());
                 let style = base_style.add_modifier(Modifier::BOLD);
                 let (title, icon) = if eval_lang == tool_display::EvalLang::JavaScript {
-                    palette::classic_title_colors(Color::Rgb(231, 211, 110))
+                    palette::classic_title_colors(
+                        Color::Rgb(231, 211, 110),
+                        Color::Rgb(166, 160, 255),
+                    )
                 } else {
                     (theme.title, theme.icon)
                 };

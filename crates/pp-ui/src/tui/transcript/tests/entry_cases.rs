@@ -96,7 +96,7 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
         assert_eq!(color_at(server), palette::mcp_server());
         assert_eq!(
             color_at("search_graph"),
-            card::tone::mix_rgb(theme.title, theme.icon, 1, 2)
+            palette::classic_mcp_target_color(theme.title)
         );
     }
 

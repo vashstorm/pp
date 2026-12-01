@@ -5,7 +5,7 @@ use ratatui::text::Span;
 use serde_json::Value;
 use std::borrow::Cow;
 
-use super::themes;
+use super::{themes, transcript::card::tone::mix_rgb};
 
 pub(super) const MCP_LABEL: &str = "mcp";
 const MCP_SEPARATOR: &str = " · ";
@@ -212,52 +212,47 @@ pub(super) struct ClassicToolTheme {
     pub bg: Color,
 }
 
-pub(super) fn classic_title_colors(accent: Color) -> (Color, Color) {
-    use super::transcript::card::tone::mix_rgb;
+fn classic_light_background() -> bool {
+    matches!(themes::palette().tool_bg, Color::Rgb(r, g, b) if r.min(g).min(b) >= 128)
+}
 
-    // Shift the icon farther toward neutral ink for a stronger lightness difference within the same hue.
-    let light = matches!(themes::palette().tool_bg, Color::Rgb(r, g, b) if r.min(g).min(b) >= 128);
-    let ink = if light {
-        Color::Rgb(0, 0, 0)
+pub(super) fn classic_title_colors(title: Color, icon: Color) -> (Color, Color) {
+    if classic_light_background() {
+        let shade = |color| mix_rgb(color, Color::Rgb(0, 0, 0), 7, 12);
+        (shade(title), shade(icon))
     } else {
-        Color::Rgb(255, 255, 255)
-    };
-    let title = if light {
-        mix_rgb(accent, ink, 7, 12)
-    } else {
-        accent
-    };
-    (title, mix_rgb(title, ink, 3, 5))
+        (title, icon)
+    }
 }
 
 pub(super) fn classic_tool_theme(name: &str) -> ClassicToolTheme {
-    use super::transcript::card::tone::mix_rgb;
+    use Color::Rgb;
 
     let p = themes::palette();
-    // Keep tool hues distinct even in themes that reuse the same color for several roles.
-    let accent = match name {
-        "read" => Color::Rgb(137, 190, 249),
-        "edit" => Color::Rgb(252, 194, 103),
-        "write" => Color::Rgb(178, 210, 115),
-        "bash" => Color::Rgb(249, 157, 93),
-        "bash_task" => Color::Rgb(246, 142, 126),
-        "eval" => Color::Rgb(160, 168, 252),
-        "rg" => Color::Rgb(105, 220, 166),
-        "find" => Color::Rgb(222, 185, 226),
-        "glob" => Color::Rgb(204, 170, 235),
-        "web_search" => Color::Rgb(100, 201, 239),
-        "ask" => Color::Rgb(249, 171, 194),
-        "task" => Color::Rgb(187, 146, 252),
-        "todo" => Color::Rgb(199, 194, 102),
-        "wait" => Color::Rgb(242, 132, 210),
-        "lsp" => Color::Rgb(136, 165, 247),
-        "plan_search" => Color::Rgb(95, 193, 183),
-        "plan_find" => Color::Rgb(155, 179, 198),
-        "plan_submit" => Color::Rgb(135, 201, 124),
-        name if is_mcp_tool(name) => Color::Rgb(211, 149, 178),
-        _ => Color::Rgb(187, 189, 195),
+    // Each pair assigns the name and the icon independent colors.
+    let (title, icon) = match name {
+        "read" => (Rgb(137, 190, 249), Rgb(255, 166, 76)),
+        "edit" => (Rgb(252, 194, 103), Rgb(86, 194, 255)),
+        "write" => (Rgb(178, 210, 115), Rgb(255, 145, 216)),
+        "bash" => (Rgb(249, 157, 93), Rgb(73, 221, 179)),
+        "bash_task" => (Rgb(246, 142, 126), Rgb(145, 172, 255)),
+        "eval" => (Rgb(160, 168, 252), Rgb(255, 211, 69)),
+        "rg" => (Rgb(105, 220, 166), Rgb(211, 154, 255)),
+        "find" => (Rgb(222, 185, 226), Rgb(119, 220, 89)),
+        "glob" => (Rgb(204, 170, 235), Rgb(255, 157, 111)),
+        "web_search" => (Rgb(100, 201, 239), Rgb(255, 139, 151)),
+        "ask" => (Rgb(249, 171, 194), Rgb(73, 216, 244)),
+        "task" => (Rgb(187, 146, 252), Rgb(118, 223, 137)),
+        "todo" => (Rgb(199, 194, 102), Rgb(255, 140, 181)),
+        "wait" => (Rgb(242, 132, 210), Rgb(176, 222, 70)),
+        "lsp" => (Rgb(136, 165, 247), Rgb(255, 192, 56)),
+        "plan_search" => (Rgb(95, 193, 183), Rgb(255, 174, 99)),
+        "plan_find" => (Rgb(155, 179, 198), Rgb(226, 220, 83)),
+        "plan_submit" => (Rgb(135, 201, 124), Rgb(75, 215, 230)),
+        name if is_mcp_tool(name) => (Rgb(211, 149, 178), Rgb(114, 216, 152)),
+        _ => (Rgb(187, 189, 195), Rgb(99, 191, 255)),
     };
-    let (title, icon) = classic_title_colors(accent);
+    let (title, icon) = classic_title_colors(title, icon);
     let (base_bg, base_border) = if name == "eval" {
         (p.eval_bg, p.eval_border)
     } else {
@@ -271,6 +266,15 @@ pub(super) fn classic_tool_theme(name: &str) -> ClassicToolTheme {
         border,
         bg,
     }
+}
+
+pub(super) fn classic_mcp_target_color(title: Color) -> Color {
+    let ink = if classic_light_background() {
+        Color::Rgb(0, 0, 0)
+    } else {
+        Color::Rgb(255, 255, 255)
+    };
+    mix_rgb(title, ink, 2, 5)
 }
 
 pub(super) fn tool_accent(name: &str) -> Color {
