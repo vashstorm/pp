@@ -572,7 +572,10 @@ fn scenario_ask_card_lifecycle_and_details() {
             _ => transcript.fail(),
         }
         let text = screen(&render(&mut transcript, 80, 30));
-        assert!(!text.contains("Ask · running"));
+        assert!(
+            text.lines().any(|line| line.trim_end().ends_with(" Ask")),
+            "the ask card title must end at its label: {text}"
+        );
         let expected = if outcome == "invalid" {
             "invalid ask response"
         } else {
