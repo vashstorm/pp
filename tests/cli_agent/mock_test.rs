@@ -308,7 +308,7 @@ fn mock_test_normal_agent_session_roles_and_stats_survive_each_scenario() {
         ["keep.txt"],
         "mock runs must not add project files"
     );
-    no_more(&server);
+    no_more_after_exit(&server);
 }
 
 // Hand-rolled Responses client: reads the chunked SSE directly until the terminating chunk, without relying on the

@@ -4,7 +4,7 @@
 //! verify that reclamation after SIGKILL waits with a bound, that waiters are woken, and that records keep
 //! their real state.
 
-mod integration {
+mod tests {
     use super::super::super::process::{CellInner, ProcessCell, ProcessRecord};
     use super::super::super::state::GroupRecord;
     use super::super::{GRACE, KILL_ABANDONED, Phase, State};

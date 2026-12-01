@@ -1361,7 +1361,11 @@ fi"#,
             let worker = Arc::clone(&server);
             let handle = std::thread::spawn(move || {
                 let mut count = 0;
-                while let Ok(Some(request)) = worker.recv_timeout(Duration::from_secs(10)) {
+                for _ in 0..9 {
+                    let request = worker
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap()
+                        .expect("initial request + 8 hook continuations");
                     count += 1;
 
                     final_for(&serving, request, "The build completed successfully.", true);
@@ -1377,6 +1381,10 @@ fi"#,
                 "{error:#}"
             );
             assert_eq!(requests, 9, "initial request + 8 hook continuations");
+            assert!(
+                server.try_recv().unwrap().is_none(),
+                "the continuation limit must reject another model request"
+            );
         }
     }
 

@@ -322,6 +322,14 @@ fn no_more(server: &TestServer) {
     );
 }
 
+fn no_more_after_exit(server: &TestServer) {
+    // An exited CLI cannot produce a late request; snapshot the already captured queue instead of sleeping.
+    assert!(
+        server.try_recv().unwrap().is_none(),
+        "unexpected extra model request after process exit"
+    );
+}
+
 fn authorization(request: &CapturedRequest) -> String {
     request
         .headers()

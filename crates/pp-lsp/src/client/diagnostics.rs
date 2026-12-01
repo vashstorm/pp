@@ -610,7 +610,6 @@ mod integration {
     use super::super::fixtures::*;
     use super::*;
     use pp_core::lsp_report::ReportStatus;
-    use serde_json::{Value, json};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -679,6 +678,12 @@ mod integration {
             client.shutdown().unwrap();
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
 
     #[test]
     fn lsp_client_diagnostics_cache_progress_and_related_docs() {
@@ -755,50 +760,61 @@ mod integration {
             assert!(full_items(&json!({"kind": "full", "items": "invalid"})).is_err());
         }
     }
+}
 
-    #[test]
-    fn lsp_client_wait_push_reuses_fresh_cached_report_when_not_resynced() {
-        let (_dir, client) = fixture_client(&[]);
-        let uri = "file:///cached.fixture";
-        let diag: Diagnostic = serde_json::from_value(json!({
-            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
-            "message": "cached error"
-        }))
-        .unwrap();
-        client.diagnostics.publish(uri, Some(2), vec![diag]);
-        let seq_before = client.diagnostics.seq();
+#[cfg(test)]
+mod wait {
+    mod integration {
+        use super::super::super::fixtures::*;
+        use super::super::*;
+        use pp_core::lsp_report::ReportStatus;
+        use serde_json::json;
+        use std::time::{Duration, Instant};
 
-        let outcome = client
-            .wait_push(
-                PushTarget {
-                    uri,
-                    expected: 2,
-                    seq_before,
-                    synced: false,
-                    opened_at: Instant::now(),
-                },
-                Instant::now() + Duration::from_secs(5),
-                &CancellationToken::new(),
-            )
+        #[test]
+        fn lsp_client_wait_push_reuses_fresh_cached_report_when_not_resynced() {
+            let (_dir, client) = fixture_client(&[]);
+            let uri = "file:///cached.fixture";
+            let diag: Diagnostic = serde_json::from_value(json!({
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                "message": "cached error"
+            }))
             .unwrap();
-        assert_eq!(outcome.status, ReportStatus::ReportedIssues);
-        assert_eq!(outcome.diagnostics.as_ref().map(Vec::len), Some(1));
+            client.diagnostics.publish(uri, Some(2), vec![diag]);
+            let seq_before = client.diagnostics.seq();
 
-        // When a new sync happened, a newer push must be awaited even if a stale cache with the same version exists; it must not be misused.
-        let stale_outcome = client
-            .wait_push(
-                PushTarget {
-                    uri,
-                    expected: 2,
-                    seq_before,
-                    synced: true,
-                    opened_at: Instant::now(),
-                },
-                Instant::now() + Duration::from_millis(20),
-                &CancellationToken::new(),
-            )
-            .unwrap();
-        assert_eq!(stale_outcome.status, ReportStatus::Unreported);
-        client.shutdown().unwrap();
+            let outcome = client
+                .wait_push(
+                    PushTarget {
+                        uri,
+                        expected: 2,
+                        seq_before,
+                        synced: false,
+                        opened_at: Instant::now(),
+                    },
+                    Instant::now() + Duration::from_secs(5),
+                    &CancellationToken::new(),
+                )
+                .unwrap();
+            assert_eq!(outcome.status, ReportStatus::ReportedIssues);
+            assert_eq!(outcome.diagnostics.as_ref().map(Vec::len), Some(1));
+
+            // When a new sync happened, a newer push must be awaited even if a stale cache with the same version exists; it must not be misused.
+            let stale_outcome = client
+                .wait_push(
+                    PushTarget {
+                        uri,
+                        expected: 2,
+                        seq_before,
+                        synced: true,
+                        opened_at: Instant::now(),
+                    },
+                    Instant::now() + Duration::from_millis(20),
+                    &CancellationToken::new(),
+                )
+                .unwrap();
+            assert_eq!(stale_outcome.status, ReportStatus::Unreported);
+            client.shutdown().unwrap();
+        }
     }
 }

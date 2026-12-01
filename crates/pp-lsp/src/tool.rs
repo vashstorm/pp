@@ -536,4 +536,4 @@ fn project_aware(definition: &ServerDefinition) -> bool {
 
 #[cfg(test)]
 #[path = "tool/tests.rs"]
-mod integration;
+mod tests;

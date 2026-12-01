@@ -234,7 +234,7 @@ impl Client {
 }
 
 #[cfg(test)]
-mod integration {
+mod tests {
     use super::*;
 
     #[test]
