@@ -14,6 +14,38 @@ fn gc_counts(output: &Output) -> Vec<Vec<u64>> {
 }
 
 #[test]
+fn gc_reports_progress_before_log_cleanup_finishes() {
+    use crate::streaming::{LiveCli, Pipe};
+    use rustix::fs::{FlockOperation, flock};
+
+    let home = tempfile::tempdir().unwrap();
+    let logs = home.path().join(".pp/logs");
+    fs::create_dir_all(&logs).unwrap();
+    let expired = logs.join("pp.2000-01-01.1.log");
+    fs::write(&expired, "expired log").unwrap();
+    let lock = fs::File::create(logs.join(".lock")).unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+
+    let mut cli = LiveCli::new(Cli::spawn(home.path(), &["gc"], &[]));
+    cli.wait_for(Pipe::Stderr, "[6/6] Cleaning logs");
+    let progress = cli.text(Pipe::Stderr);
+    for (line, stage) in progress.lines().zip(1..=6) {
+        assert!(line.starts_with(&format!("[{stage}/6]")), "{progress}");
+    }
+    assert!(expired.is_file());
+
+    drop(lock);
+    let output = cli.finish();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!expired.exists());
+    assert_eq!(gc_counts(&output)[0], [1, 1, 0]);
+}
+
+#[test]
 fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sessions() {
     use pp_config::config::HookEvent;
     use pp_core::cancellation::CancellationToken;

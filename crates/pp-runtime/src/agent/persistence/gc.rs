@@ -23,6 +23,16 @@ pub struct GarbageCollection {
     pub recompressed_files: u64,
 }
 
+pub enum GcProgress {
+    SessionProcessed {
+        checked: u64,
+        removed: u64,
+        recompressed: u64,
+    },
+    SweepingOrphans,
+    CleaningLocks,
+}
+
 enum StatsPurge<'a> {
     Batch(&'a mut pp_stats::GarbageCollection),
     Immediate(&'a pp_stats::Database),
@@ -114,6 +124,7 @@ pub(super) fn purge_session_data_for_delete(
 pub fn gc(
     cutoff: SystemTime,
     stats: &mut pp_stats::GarbageCollection,
+    mut progress: impl FnMut(GcProgress),
 ) -> Result<GarbageCollection> {
     let agent = pp_config::config::global_dir()?;
     let root = agent.parent().context("missing pp data directory")?;
@@ -155,25 +166,34 @@ pub fn gc(
                     }
                     Err(error) => errors.push((id.to_owned(), error)),
                 }
-                continue;
-            }
-            match clean_expired_session(&mut ctx, &lock_dir, id, staged, &path, &metadata, cutoff) {
-                Ok(true) => {
-                    expired_removed += 1;
-                    removed.insert(id.to_owned());
+            } else {
+                match clean_expired_session(
+                    &mut ctx, &lock_dir, id, staged, &path, &metadata, cutoff,
+                ) {
+                    Ok(true) => {
+                        expired_removed += 1;
+                        removed.insert(id.to_owned());
+                    }
+                    Ok(false) => {}
+                    Err(error) => errors.push((id.to_owned(), error)),
                 }
-                Ok(false) => {}
-                Err(error) => errors.push((id.to_owned(), error)),
             }
+            progress(GcProgress::SessionProcessed {
+                checked: total,
+                removed: expired_removed,
+                recompressed: recompressed_sessions,
+            });
         }
     }
 
+    progress(GcProgress::SweepingOrphans);
     let orphans = sweep_orphans(&mut ctx, &lock_dir, &present, &mut removed, &mut errors)?;
     if let Some(history) = &mut ctx.history
         && let Err(error) = history.compact(ctx.history_changed)
     {
         errors.push(("history.db".to_owned(), error));
     }
+    progress(GcProgress::CleaningLocks);
     let locks = locks::gc(&lock_dir, cutoff, &removed).context("cleaning session lock files")?;
     finish_errors(errors)?;
     Ok(GarbageCollection {
