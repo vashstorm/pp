@@ -6,7 +6,7 @@ const SHELL_STATUS_GUTTER: u16 = 2;
 
 fn title_icon(icon: &str) -> String {
     let columns: usize = match crate::tui::themes::current_icons() {
-        IconMode::Nerd => 2,
+        IconMode::Nerd | IconMode::Unicode => 2,
         IconMode::Ascii => 1,
     };
     let padding = columns.saturating_sub(Span::raw(icon).width());

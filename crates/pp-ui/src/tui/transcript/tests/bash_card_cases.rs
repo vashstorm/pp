@@ -347,4 +347,92 @@ fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {
     for width in [1, 2, 3, 4, 10] {
         render(&mut transcript, width, 8);
     }
+
+    // Redirect badges produced by pp-bash adapt to Unicode and ASCII without leaking PUA glyphs.
+    use pp_core::shell_display::{
+        ShellPresentation, ShellRow, ShellSegment, ShellState, ShellStyle, VERSION,
+    };
+    let mut redirect = Transcript::new();
+    tool(
+        &mut redirect,
+        "r1",
+        "bash",
+        json!({"command": "echo hi >/dev/null 2>/dev/null; echo x &>/dev/null"}),
+    );
+    let shell = ShellPresentation {
+        version: VERSION,
+        revision: 1,
+        running: false,
+        rows: vec![ShellRow {
+            depth: 0,
+            node: Some(0),
+            state: ShellState::Ok,
+            block: false,
+            meta: String::new(),
+            effects: String::new(),
+            segments: vec![
+                ShellSegment {
+                    text: "echo hi".into(),
+                    style: ShellStyle::Command,
+                    node: Some(0),
+                    state: ShellState::Ok,
+                    language: None,
+                },
+                ShellSegment {
+                    text: " 󱙍".into(),
+                    style: ShellStyle::Badge,
+                    node: Some(0),
+                    state: ShellState::Ok,
+                    language: None,
+                },
+                ShellSegment {
+                    text: " 󱒼".into(),
+                    style: ShellStyle::Badge,
+                    node: Some(0),
+                    state: ShellState::Ok,
+                    language: None,
+                },
+                ShellSegment {
+                    text: " 󰖁".into(),
+                    style: ShellStyle::Badge,
+                    node: Some(0),
+                    state: ShellState::Ok,
+                    language: None,
+                },
+            ],
+        }],
+    };
+    redirect.progress(AgentEvent::ToolFinished {
+        id: "r1".into(),
+        result: json!({"ok": true, "stdout": "", "exit_code": 0, "shell": shell}),
+    });
+    let prev = crate::tui::themes::current();
+    for (mode, expected) in [
+        (
+            pp_config::config::IconMode::Unicode,
+            ["⊘out", "⊘err", "⊘all"],
+        ),
+        (
+            pp_config::config::IconMode::Ascii,
+            [">/null", "2>/null", "&>/null"],
+        ),
+    ] {
+        crate::tui::themes::set_active(prev.0, mode);
+        redirect.invalidate_theme();
+        let text = screen(&render(&mut redirect, 100, 12));
+        for needle in expected {
+            assert!(
+                text.contains(needle),
+                "{mode:?} missing {needle:?}:\n{text}"
+            );
+        }
+        assert!(
+            !text
+                .chars()
+                .any(|ch| ('\u{e000}'..='\u{f8ff}').contains(&ch)
+                    || ('\u{f0000}'..='\u{10fffd}').contains(&ch)),
+            "{mode:?} leaked PUA glyph:\n{text}"
+        );
+    }
+    crate::tui::themes::set_active(prev.0, prev.1);
 }

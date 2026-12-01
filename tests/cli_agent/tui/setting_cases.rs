@@ -21,13 +21,15 @@ fn tui_setting_tabs_persist_general_and_revert_unsaved_theme() {
         read_settings(&settings_path).is_ok_and(|settings| settings.edit == EditMode::Hashline)
     });
 
-    // 2. Press `→` to move through Roles and Themes and preview ASCII (unsaved); after `←` returns to General the theme preview rolls back.
+    // 2. Press `→` to move through Roles and Themes and preview Unicode & ASCII (unsaved); after `←` returns to General the theme preview rolls back.
     pty.input("\x1b[C");
     pty.text("Model roles");
     pty.input("\x1b[C");
     pty.text("Themes — Icon Style");
     pty.input("\x1b[B");
-    pty.text("ASCII");
+    pty.text("Live Preview · Default (Unicode)");
+    pty.input("\x1b[B");
+    pty.text("Live Preview · Default (ASCII)");
     pty.input("\x1b[D");
     pty.text("Model roles");
     pty.input("\x1b[D");

@@ -25,7 +25,6 @@ pub(super) fn draw(
     area: Rect,
     p: &Palette,
     appearance: Appearance,
-    ascii: bool,
     scroll: &mut PreviewScroll,
     cache: &mut Option<PreviewCache>,
 ) {
@@ -95,7 +94,7 @@ pub(super) fn draw(
         p,
         appearance.tools.label(),
         appearance.icons.label(),
-        ascii,
+        appearance.icons,
         Some(scroll),
     );
 }

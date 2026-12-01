@@ -111,6 +111,7 @@ const LOGO: [(&str, &str); 7] = [
 fn session_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f489} ",
+        IconMode::Unicode => "▸ ",
         IconMode::Ascii => "> ",
     }
 }
@@ -118,6 +119,7 @@ fn session_icon(icons: IconMode) -> &'static str {
 fn keyboard_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f030c} ",
+        IconMode::Unicode => "⌘ ",
         IconMode::Ascii => "* ",
     }
 }

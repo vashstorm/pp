@@ -181,10 +181,10 @@ impl Panel {
         } else {
             palette::accent()
         };
-        let done_prefix = if crate::tui::themes::is_ascii() {
-            "+ TODO"
-        } else {
-            "\u{f00c} TODO"
+        let done_prefix = match crate::tui::themes::current_icons() {
+            pp_config::config::IconMode::Nerd => "\u{f00c} TODO",
+            pp_config::config::IconMode::Unicode => "✓ TODO",
+            pp_config::config::IconMode::Ascii => "+ TODO",
         };
         Line::from(vec![
             Span::styled(

@@ -1,4 +1,4 @@
-//! Theme palettes, the active icon mode (Nerd Font / ASCII) and the `/themes` per-category settings panel.
+//! Theme palettes, the active icon mode (Nerd Font / Unicode / ASCII) and the `/themes` per-category settings panel.
 use std::{
     cell::Cell,
     path::PathBuf,

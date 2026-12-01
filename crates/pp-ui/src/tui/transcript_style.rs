@@ -196,12 +196,14 @@ pub(super) fn waiting_clock(milliseconds: u128) -> &'static str {
         "\u{f1454}",
         "\u{f1455}",
     ];
+    const UNICODE_FRAMES: [&str; 4] = ["◴", "◷", "◶", "◵"];
     const ASCII_FRAMES: [&str; 4] = ["|", "/", "-", "\\"];
-    if themes::is_ascii() {
-        ASCII_FRAMES[(milliseconds / 120 % ASCII_FRAMES.len() as u128) as usize]
-    } else {
-        NERD_FRAMES[(milliseconds / 120 % NERD_FRAMES.len() as u128) as usize]
-    }
+    let frames: &[&str] = match themes::current_icons() {
+        IconMode::Nerd => &NERD_FRAMES,
+        IconMode::Unicode => &UNICODE_FRAMES,
+        IconMode::Ascii => &ASCII_FRAMES,
+    };
+    frames[(milliseconds / 120 % frames.len() as u128) as usize]
 }
 
 #[derive(Clone, Copy)]
@@ -301,8 +303,8 @@ pub(super) fn tool_accent(name: &str) -> Color {
     }
 }
 
-// Matches the bottom status bar: single-column Nerd Font private use glyphs by default; ASCII mode switches to printable ASCII characters.
-// rg takes the Font Awesome magnifier (nf-fa-search, U+F002); everything else uses Material Design glyphs.
+// Matches the bottom status bar: single-column Nerd Font private use glyphs by default; Unicode uses standard single-column BMP symbols; ASCII switches to printable ASCII characters.
+// rg takes the Font Awesome magnifier (nf-fa-search, U+F002); everything else in Nerd mode uses Material Design glyphs.
 pub(super) fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => match name {
@@ -325,6 +327,27 @@ pub(super) fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "todo" => "\u{f0756}",
             name if is_mcp_tool(name) => "\u{f06a5}",
             _ => "\u{f1064}",
+        },
+        IconMode::Unicode => match name {
+            "read" => "▤",
+            "edit" => "✎",
+            "write" => "⊞",
+            "bash" => "▸",
+            "bash_task" => "↠",
+            "eval" => "λ",
+            "rg" => "⌕",
+            "web_search" => "⊕",
+            "find" | "glob" => "✻",
+            "ask" => "?",
+            "task" => "◆",
+            "wait" => "◷",
+            "lsp" => "⌘",
+            "plan_search" => "⌖",
+            "plan_find" => "✧",
+            "plan_submit" => "⚑",
+            "todo" => "≡",
+            name if is_mcp_tool(name) => "◈",
+            _ => "▪",
         },
         IconMode::Ascii => match name {
             "read" => "R",
@@ -357,6 +380,7 @@ pub(super) fn tool_icon(name: &str) -> &'static str {
 pub(super) fn done_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f00c}",
+        IconMode::Unicode => "✓",
         IconMode::Ascii => "+",
     }
 }
@@ -364,6 +388,7 @@ pub(super) fn done_icon(icons: IconMode) -> &'static str {
 pub(super) fn fail_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f00d}",
+        IconMode::Unicode => "✗",
         IconMode::Ascii => "x",
     }
 }
@@ -375,6 +400,13 @@ pub(super) fn file_icon(path: &str, icons: IconMode) -> &'static str {
                 "\u{f1617} "
             } else {
                 "\u{f022e} "
+            }
+        }
+        IconMode::Unicode => {
+            if path.ends_with(".rs") {
+                "▪ "
+            } else {
+                "▫ "
             }
         }
         IconMode::Ascii => "- ",
@@ -457,7 +489,7 @@ pub(super) fn mcp_target_spans(
     ]
 }
 
-// Thinking levels use Nerd Font icons throughout and the status bar and role panel share the same glyph set; ASCII mode uses step characters.
+// Thinking levels use Nerd Font icons in Nerd mode, standard Unicode circle ladder in Unicode mode, and step characters in ASCII mode.
 pub(super) fn think_icon_for(level: ThinkLevel, icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => match level {
@@ -467,6 +499,14 @@ pub(super) fn think_icon_for(level: ThinkLevel, icons: IconMode) -> &'static str
             ThinkLevel::High => "\u{f0aa3}",
             ThinkLevel::Xhigh => "\u{f0aa5}",
             ThinkLevel::Max => "\u{f06d}",
+        },
+        IconMode::Unicode => match level {
+            ThinkLevel::None => "○",
+            ThinkLevel::Low => "◔",
+            ThinkLevel::Medium => "◑",
+            ThinkLevel::High => "◕",
+            ThinkLevel::Xhigh => "●",
+            ThinkLevel::Max => "★",
         },
         IconMode::Ascii => match level {
             ThinkLevel::None => ".",

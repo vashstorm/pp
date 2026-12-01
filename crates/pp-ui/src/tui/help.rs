@@ -508,6 +508,8 @@ fn push_help_lines(lines: &mut Vec<Line<'static>>, width: u16, block: &HelpBlock
         Style::default().fg(muted()),
     ));
     for &(display, meaning) in BASH_DISPLAY_ROWS {
+        let display =
+            crate::commands::bash_display_label(display, crate::tui::themes::current_icons());
         push_command_row(lines, display, meaning, width);
     }
 
@@ -757,5 +759,27 @@ mod tests {
             panel.handle(&key_event(KeyCode::Esc, KeyModifiers::NONE)),
             Action::Close
         ));
+
+        let prev = crate::tui::themes::current();
+        for (mode, needle) in [
+            (pp_config::config::IconMode::Unicode, "⊘out / ⊘err / ⊘all"),
+            (
+                pp_config::config::IconMode::Ascii,
+                ">/null / 2>/null / &>/null",
+            ),
+        ] {
+            crate::tui::themes::set_active(prev.0, mode);
+            let mut mode_panel = Panel::help(&files);
+            let full = render(&mut mode_panel, 100, 120);
+            assert!(full.contains(needle), "{mode:?}:\n{full}");
+            assert!(
+                !full
+                    .chars()
+                    .any(|ch| ('\u{e000}'..='\u{f8ff}').contains(&ch)
+                        || ('\u{f0000}'..='\u{10fffd}').contains(&ch)),
+                "{mode:?} help leaked PUA glyph:\n{full}"
+            );
+        }
+        crate::tui::themes::set_active(prev.0, prev.1);
     }
 }

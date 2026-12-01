@@ -252,13 +252,10 @@ impl App {
     }
 
     fn next_image_marker(&mut self) -> String {
+        let icons = crate::tui::themes::current_icons();
         loop {
             self.resources.next_image = self.resources.next_image.checked_add(1).unwrap_or(1);
-            let marker = format!(
-                "{} #{}",
-                crate::tui::attachment_edit::ICON,
-                self.resources.next_image
-            );
+            let marker = crate::tui::attachment_edit::marker(self.resources.next_image, icons);
             if !self.raw_input_text().contains(&marker)
                 && !self.resources.images.iter().any(|old| old.marker == marker)
             {

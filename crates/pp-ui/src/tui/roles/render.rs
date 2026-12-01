@@ -365,10 +365,10 @@ impl Panel {
                         if selected { gold() } else { text_fg() },
                     ));
                     if self.favorites.contains(&self.choices[index].reference) {
-                        let (fav_label, fav_icon) = if super::super::themes::is_ascii() {
-                            (" *", "*")
-                        } else {
-                            (" \u{f005}", "\u{f005}")
+                        let (fav_label, fav_icon) = match super::super::themes::current_icons() {
+                            pp_config::config::IconMode::Nerd => (" \u{f005}", "\u{f005}"),
+                            pp_config::config::IconMode::Unicode => (" ★", "★"),
+                            pp_config::config::IconMode::Ascii => (" *", "*"),
                         };
                         spans.push(Span::styled(
                             fav_label,

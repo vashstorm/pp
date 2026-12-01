@@ -102,11 +102,7 @@ pub(super) fn amount_field(
     display: &pp_config::config::CostDisplay,
 ) -> Option<Line<'static>> {
     let text = cost_amount(usd, display)?;
-    let icon = if themes::is_ascii() {
-        display.ascii_icon()
-    } else {
-        display.icon()
-    }?;
+    let icon = display.icon_for(themes::current_icons())?;
     Some(field(icon.encode_utf8(&mut [0; 4]), text, cost_color()))
 }
 
@@ -614,6 +610,26 @@ mod tests {
                 "{currency}"
             );
         }
+
+        let prev = crate::tui::themes::current();
+        crate::tui::themes::set_active(prev.0, pp_config::config::IconMode::Unicode);
+        for (currency, exchange_rate, icon, expected) in [
+            ("USD", 1.0, "$", "0.012"),
+            ("EUR", 0.9, "€", "0.011"),
+            ("CNY", 7.2, "¥", "0.086"),
+            ("KRW", 1300.0, "₩", "15.60"),
+        ] {
+            let display = pp_config::config::CostDisplay {
+                currency: currency.into(),
+                exchange_rate,
+            };
+            assert_eq!(
+                cost_field(&converted, &display).map(|line| line_text(&line)),
+                Some(format!("{icon} {expected}")),
+                "unicode {currency}"
+            );
+        }
+        crate::tui::themes::set_active(prev.0, prev.1);
         let unsupported = pp_config::config::CostDisplay {
             currency: "GBP".into(),
             exchange_rate: 1.0,

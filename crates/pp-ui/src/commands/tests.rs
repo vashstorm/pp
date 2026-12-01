@@ -90,11 +90,27 @@ fn slash_builtin_commands_parse_and_validate_usage() {
             }),
         ),
         (
+            "/theme unicode tokyonight",
+            Command::Themes(ThemeCommand {
+                theme: Some(Theme::TokyoNight),
+                icons: Some(IconMode::Unicode),
+                tools: None,
+            }),
+        ),
+        (
             "/themes dracula nerd",
             Command::Themes(ThemeCommand {
                 theme: Some(Theme::Dracula),
                 icons: Some(IconMode::Nerd),
                 tools: None,
+            }),
+        ),
+        (
+            "/themes unicode dracula ledger",
+            Command::Themes(ThemeCommand {
+                theme: Some(Theme::Dracula),
+                icons: Some(IconMode::Unicode),
+                tools: Some(ToolStyle::Ledger),
             }),
         ),
         (

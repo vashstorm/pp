@@ -173,7 +173,7 @@ fn push_task(
         .add_modifier(Modifier::BOLD);
     let detail = Style::default().fg(palette::muted());
     let marker = match crate::tui::themes::current_icons() {
-        IconMode::Nerd => "◆ ",
+        IconMode::Nerd | IconMode::Unicode => "◆ ",
         IconMode::Ascii => "* ",
     };
     let role = role.map(single_line).filter(|role| *role != name);

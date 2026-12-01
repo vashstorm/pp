@@ -240,7 +240,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &["/theme"],
         category: CommandCategory::Config,
-        usage: "/themes [nerd|ascii] [THEME] [TOOL_STYLE]",
+        usage: "/themes [nerd|unicode|ascii] [THEME] [TOOL_STYLE]",
         description: "Configure TUI icon style, color theme, and tool card style",
     },
     #[cfg(debug_assertions)]
@@ -668,21 +668,22 @@ pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<C
                 if let Some(parsed) = pp_config::config::IconMode::parse(word) {
                     ensure!(
                         icons.replace(parsed).is_none(),
-                        "usage: /themes [nerd|ascii] [THEME] [TOOL_STYLE]"
+                        "usage: /themes [nerd|unicode|ascii] [THEME] [TOOL_STYLE]"
                     );
                 } else if let Some(parsed) = pp_config::config::Theme::parse(word) {
                     ensure!(
                         theme.replace(parsed).is_none(),
-                        "usage: /themes [nerd|ascii] [THEME] [TOOL_STYLE]"
+                        "usage: /themes [nerd|unicode|ascii] [THEME] [TOOL_STYLE]"
                     );
                 } else if let Some(parsed) = pp_config::config::ToolStyle::parse(word) {
                     ensure!(
                         tools.replace(parsed).is_none(),
-                        "usage: /themes [nerd|ascii] [THEME] [TOOL_STYLE]"
+                        "usage: /themes [nerd|unicode|ascii] [THEME] [TOOL_STYLE]"
                     );
                 } else {
                     bail!(
-                        "usage: /themes [nerd|ascii] [THEME] [TOOL_STYLE] (icons: nerd, ascii; themes: {}; tools: {})",
+                        "usage: /themes [nerd|unicode|ascii] [THEME] [TOOL_STYLE] (icons: {}; themes: {}; tools: {})",
+                        pp_config::config::IconMode::ALL_NAMES,
                         pp_config::config::Theme::ALL_NAMES,
                         pp_config::config::ToolStyle::ALL_NAMES
                     );
@@ -790,6 +791,21 @@ pub(crate) const BASH_DISPLAY_ROWS: &[(&str, &str)] = &[
     ),
 ];
 pub(crate) const HELP_USAGE_COLUMN: usize = 28;
+
+pub(crate) fn bash_display_label(
+    display: &'static str,
+    icons: pp_config::config::IconMode,
+) -> &'static str {
+    if display == "󱙍 / 󱒼 / 󰖁" {
+        match icons {
+            pp_config::config::IconMode::Nerd => display,
+            pp_config::config::IconMode::Unicode => "⊘out / ⊘err / ⊘all",
+            pp_config::config::IconMode::Ascii => ">/null / 2>/null / &>/null",
+        }
+    } else {
+        display
+    }
+}
 
 fn spec_order(name: &str) -> usize {
     match name {

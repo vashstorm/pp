@@ -184,6 +184,7 @@ fn scenario_style_matrix_renders_across_widths_and_icon_modes_without_pua_in_asc
                         if matches!(style, ToolStyle::Classic | ToolStyle::Classic2) {
                             let (bash_icon, python_icon, gap) = match icons {
                                 IconMode::Nerd => ("\u{ebca}", "\u{f0320}", " "),
+                                IconMode::Unicode => ("▸", "π", " "),
                                 IconMode::Ascii => ("$", "P", ""),
                             };
                             for title in [
@@ -197,13 +198,13 @@ fn scenario_style_matrix_renders_across_widths_and_icon_modes_without_pua_in_asc
                             }
                         }
                     }
-                    if icons == IconMode::Ascii {
+                    if matches!(icons, IconMode::Unicode | IconMode::Ascii) {
                         assert!(
                             !text
                                 .chars()
                                 .any(|ch| ('\u{e000}'..='\u{f8ff}').contains(&ch)
-                                    || ('\u{f0000}'..='\u{ffffd}').contains(&ch)),
-                            "ASCII mode leaked PUA glyph in {style:?} width={width}:\n{text}"
+                                    || ('\u{f0000}'..='\u{10fffd}').contains(&ch)),
+                            "{icons:?} mode leaked PUA glyph in {style:?} width={width}:\n{text}"
                         );
                     }
                     if style == ToolStyle::Slab && width >= 40 {

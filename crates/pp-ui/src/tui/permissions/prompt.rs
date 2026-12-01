@@ -165,11 +165,10 @@ impl Prompt {
         }
         let palette = themes::palette();
         let title = Style::new().fg(palette.plan_mode).bold();
-        let heading = if themes::is_ascii() {
-            format!("! {TITLE}")
-        } else {
-            format!("\u{ed25} {TITLE}")
-        };
+        let heading = format!(
+            "{} {TITLE}",
+            crate::tui::statusline::permission_icon(themes::current_icons())
+        );
         let background = Style::new().bg(palette.panel_bg);
         let count = self.options().len();
         let bordered = area.width >= MIN_BORDER_WIDTH

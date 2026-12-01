@@ -47,8 +47,13 @@ fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     assert!(app.needs_alternate());
     let icons = draw(&mut app, 100, 32);
     assert!(icons.contains("Themes — Icon Style"), "{icons}");
-    assert!(icons.contains("Nerd Font") && icons.contains("ASCII"));
+    assert!(icons.contains("Nerd Font") && icons.contains("Unicode") && icons.contains("ASCII"));
 
+    app.handle(key(KeyCode::Down), &mut dirty);
+    assert_eq!(
+        crate::tui::themes::current(),
+        (Theme::Default, IconMode::Unicode)
+    );
     app.handle(key(KeyCode::Down), &mut dirty);
     assert_eq!(
         crate::tui::themes::current(),
@@ -120,7 +125,22 @@ fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_set
     type_command(&mut app, "/themes");
     assert!(app.themes_panel.is_some());
 
-    // The icon category saves directly without entering the color category.
+    // The icon category saves directly without entering the color category (Down x1 = Unicode, x2 = ASCII).
+    app.handle(key(KeyCode::Down), &mut dirty);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    wait_for_theme_save(&mut app);
+    let saved = read_settings(&settings_path).unwrap();
+    assert_eq!(
+        (saved.tui.theme, saved.tui.icons),
+        (Theme::Default, IconMode::Unicode)
+    );
+
+    let unicode_main = draw(&mut app, 100, 30);
+    assert!(unicode_main.contains("▤ Read ·"), "{unicode_main}");
+    assert!(unicode_main.contains("➤ · ◈"), "{unicode_main}");
+    assert!(!unicode_main.contains('\u{f00c}'), "{unicode_main}");
+
+    type_command(&mut app, "/themes");
     app.handle(key(KeyCode::Down), &mut dirty);
     app.handle(key(KeyCode::Enter), &mut dirty);
     wait_for_theme_save(&mut app);
@@ -133,6 +153,7 @@ fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_set
     type_command(&mut app, "/themes");
     draw(&mut app, 100, 32);
     // The icon category previews Nerd, then the color category is selected; saving the color must not commit the icon draft.
+    app.handle(key(KeyCode::Up), &mut dirty);
     app.handle(key(KeyCode::Up), &mut dirty);
     app.handle(key(KeyCode::Tab), &mut dirty);
     app.handle(key(KeyCode::Down), &mut dirty);

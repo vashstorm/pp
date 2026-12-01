@@ -96,10 +96,8 @@ impl State {
 
     pub fn set_images(&mut self, images: Vec<Image>) {
         for image in &images {
-            if let Some(number) = image
-                .marker
-                .rsplit_once('#')
-                .and_then(|(_, number)| number.parse::<u64>().ok())
+            if let Some(number) = super::attachment_edit::parse_marker_number(&image.marker)
+                .and_then(|number| number.parse::<u64>().ok())
             {
                 self.next_image = self.next_image.max(number);
             }
@@ -143,7 +141,7 @@ impl State {
                 .and_then(|s| s.strip_suffix(']'))
                 && let Ok(number) = number.parse::<u64>()
             {
-                let marker = format!("{} #{number}", super::attachment_edit::ICON);
+                let marker = super::attachment_edit::marker(number, super::themes::current_icons());
                 text = text.replacen(&image.marker, &marker, 1);
                 image.marker = marker;
                 self.next_image = self.next_image.max(number);

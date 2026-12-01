@@ -15,7 +15,7 @@
 
 ## 构建与运行
 
-需要支持 Rust Edition 2024 的稳定版工具链，支持 macOS/Linux，并要求 `bash` 位于 PATH 中。rg 和 glob 在进程内搜索，无需外部搜索程序；TUI 图标需要 Nerd Font，macOS 的 Option 快捷键需要终端启用 Alt/Meta。
+需要支持 Rust Edition 2024 的稳定版工具链，支持 macOS/Linux，并要求 `bash` 位于 PATH 中。rg 和 glob 在进程内搜索，无需外部搜索程序；TUI 默认使用 Nerd Font 图标（无 Nerd Font 可通过 `/themes unicode` 或 `ascii` 切换），macOS 的 Option 快捷键需要终端启用 Alt/Meta。
 
 `dev`、`test` 与 `release` 均使用默认 LLVM 后端，不再依赖 Cranelift 或 nightly 专属参数。链接器配置位于 `.cargo/config.toml`，而非 `Cargo.toml` 的 `[profile.*].rustflags`（后者仍为不稳定功能）。macOS ARM64 使用 PATH 中的 `ld64.lld`，需安装与当前 SDK 兼容的版本；Rust 自带 LLD 可能无法识别新版 SDK 的 TAPI 目标。本机已验证 LLD 23.1.5。Linux x86_64 GNU 在 Rust 1.90 及以上版本中默认使用工具链自带 LLD，仍需系统 C 工具链。可用 `cargo build --locked -vv` 查看实际 rustc 参数；若全部显示 `Fresh`，说明本次复用了缓存。
 
@@ -164,7 +164,7 @@ tools:
 
 `settings.yml` 会静默忽略顶层和各小节中的未知字段。YAML 格式、重复键和已支持字段的值仍会校验。`default_model`、`favorite_models`、`model_roles` 与 `think_level` 在首次迁移时导入 `agent.db`，之后重新写入 YAML 时会被忽略。默认模型与收藏通过 `/model` 的 Ctrl + S、Ctrl + F 保存，全局默认 effort 在 `/effort ` 菜单中用 ⌥ + S / Ctrl + S 保存。单独执行 `/effort LEVEL` 只切换当前会话档位。七项 Role 通过 `/roles` 配置。模型 Role 的运行时应用遵循下述安全边界规则，菜单的默认值保存仍不切换当前会话。
 
-会话费用默认以 USD 显示。可在 `settings.yml` 的顶层 `cost` 段设置 `currency` 和 `exchange_rate`，重启后生效。配置该段时两个字段均必填。`currency` 支持 `USD`、`EUR`、`JPY`、`KRW`、`CNY`、`BRL`，自动选用 Nerd Font Material Design 系列图标，依次为 `f01c1`、`f01ad`、`f07bc`、`f07bd`、`f07ba`、`f0b85`。`exchange_rate` 必须为正有限数，表示 1 USD 对应的目标货币金额。下面的汇率仅作示例。
+会话费用默认以 USD 显示。可在 `settings.yml` 的顶层 `cost` 段设置 `currency` 和 `exchange_rate`，重启后生效。配置该段时两个字段均必填。`currency` 支持 `USD`、`EUR`、`JPY`、`KRW`、`CNY`、`BRL`：`nerd` 模式自动选用 Material Design 系列图标（依次为 `f01c1`、`f01ad`、`f07bc`、`f07bd`、`f07ba`、`f0b85`），`unicode` 模式使用标准货币符号（`$`、`€`、`¥`、`₩`、`¥`、`$`），`ascii` 模式使用纯 ASCII 字符（`$`、`E`、`Y`、`W`、`Y`、`$`）。`exchange_rate` 必须为正有限数，表示 1 USD 对应的目标货币金额。下面的汇率仅作示例。
 
 ```yaml
 cost:
@@ -354,7 +354,7 @@ chmod 600 ~/.pp/agent/models.yml
 
 输入 `/themes` 打开设置面板的 Themes 页。Themes 的 `Icon Style` 与 `Color Theme` 是独立分类，没有先后步骤；右侧 ↑/↓ 预览、Enter 仅保存当前分类并关闭面板，另一项保持已保存值。切换分类保留各自草稿，但只预览当前分类，Esc 或离开 Themes 放弃未保存预览。
 
-主界面的运行提示、Read 摘要、Wait 卡片和子 Agent 面板共用 Nerd Font Material Design 单列十二帧描边时钟动画（`U+F1456` → `U+F144B`..`U+F1455`），每 120 毫秒切换一帧。Classic 和 Classic2 的工具标题统一以图标和名称开头。Nerd Font 模式为图标预留两列，ASCII 模式预留一列，名称紧接图标栏。MCP 使用插头图标，未知工具使用拼图图标。Read 摘要末尾显示时钟、绿色勾或红色叉，分组标题 `Read (N)` 显示读取条目数。图标随标题保留于运行、完成、失败、恢复及退出滚动历史中。
+主界面的运行提示、Read 摘要、Wait 卡片和子 Agent 面板在 `nerd` 模式下共用 Nerd Font Material Design 单列十二帧描边时钟动画（`U+F1456` → `U+F144B`..`U+F1455`），在 `unicode` 模式下使用标准四帧时钟动画（`◴ ◷ ◶ ◵`），在 `ascii` 模式下使用 `| / - \`，每 120 毫秒切换一帧。Classic 和 Classic2 的工具标题统一以图标和名称开头。Nerd Font 与 Unicode 模式为图标预留两列，ASCII 模式预留一列，名称紧接图标栏。MCP 使用插头／棱形图标，未知工具使用拼图／小方块图标。Read 摘要末尾显示时钟、勾或叉，分组标题 `Read (N)` 显示读取条目数。图标随标题保留于运行、完成、失败、恢复及退出滚动历史中。
 
 用户与助手使用各自的角色背景；助手正文采用 OMP 参考配色：深灰紫背景（`#282A35`）、近白正文与表格边框（`#F8F8F3`）、黄色标题与表头（`#E5E54D`）、绿色行内代码（`#56B97F`）、紫色粗体（`#AE48B6`）和金色列表符号（`#F4BF54`）。助手正文按 Markdown 渲染，fenced code block 按语言标签经 syntect 做语法高亮，read 始终隐藏正文，bash 等普通工具正文保持字面文本，edit、write 与 ask 使用各自的内容块。think 使用独立样式；其他工具保留正文与运行／完成／失败状态。工具采用低饱和度的标识色：Read 为雾蓝，Grep 为青绿，Glob 为灰蓝，Edit 为暖金，Write 为鼠尾草绿，Bash／Bash task 为沙金，Ask 为浅青，Todo／计划提交为灰紫，MCP 为淡玫瑰色。主题色集中在工具名称、图标和 Shell 提示符；Read 路径使用黄色，其余路径与正文使用中性灰，工具卡片共用深灰底色和灰色边框。Grep 与 Glob 左右各留两列内容边距。`Grep:` 标题显示模式、结构化匹配数／文件数和路径，路径放不下时另起一行；匹配正文以 `└─` 与后续缩进排列，浅蓝行号和浅灰匹配行与灰色上下文区分，行号右侧使用竖线分隔，多文件路径分组采用浅灰色。`Glob:` 标题显示匹配表达式和搜索目录（旧会话仍显示原搜索路径），目录层级由原始结果中的标题标记转换为缩进，目录使用浅蓝色，文件名使用浅灰色，路径前缀使用灰色。搜索失败时边框、状态和错误使用红色，旧 stdout 结果仍可展示；搜索卡片不使用 bash 计时 footer。Classic 和 Classic2 的 Bash 卡片顶边框显示工具图标和名称，沙金色 `$` 提示符与浅色命令分开着色，普通输出为浅灰色，运行中的 stderr 为金色，失败后的 stderr 与失败状态为红色；底部继续显示耗时和退出状态。自动加载的 `AGENTS.md` 与实际 `skill://` 读取沿用普通 read 的无边框摘要和分组机制，始终隐藏正文。提示为灰色，错误为红色；颜色输出仍遵循 `NO_COLOR`。
 

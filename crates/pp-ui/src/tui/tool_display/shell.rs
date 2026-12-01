@@ -125,7 +125,7 @@ fn layout_row(
             body.spans
                 .push(Span::styled("× ", Style::default().fg(palette::removed())));
         }
-        let text = safe(&segment.text);
+        let text = safe_segment(&segment.text, segment.style);
         let highlighted = document.map(<[Span<'static>]>::to_vec).or_else(|| {
             segment
                 .language
@@ -178,6 +178,22 @@ fn layout_row(
 
 fn safe(text: &str) -> String {
     pp_core::text::display_text(text).replace(['\n', '\r'], " ")
+}
+
+fn safe_segment(text: &str, style: ShellStyle) -> String {
+    let text = safe(text);
+    if style != ShellStyle::Badge {
+        return text;
+    }
+    match (text.as_str(), crate::tui::themes::current_icons()) {
+        (" 󱙍", pp_config::config::IconMode::Unicode) => " ⊘out".to_owned(),
+        (" 󱒼", pp_config::config::IconMode::Unicode) => " ⊘err".to_owned(),
+        (" 󰖁", pp_config::config::IconMode::Unicode) => " ⊘all".to_owned(),
+        (" 󱙍", pp_config::config::IconMode::Ascii) => " >/null".to_owned(),
+        (" 󱒼", pp_config::config::IconMode::Ascii) => " 2>/null".to_owned(),
+        (" 󰖁", pp_config::config::IconMode::Ascii) => " &>/null".to_owned(),
+        _ => text,
+    }
 }
 
 /// When a very narrow window cannot fit the two-column glyph, a single-column placeholder keeps the row inside the right edge.

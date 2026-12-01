@@ -587,7 +587,11 @@ fn handle_cli_themes(cmd: commands::ThemeCommand, stderr: &mut io::Stderr) -> Re
             current.tool_style.label(),
             current.tool_style.as_str()
         )?;
-        writeln!(stderr, "Available icons: nerd, ascii")?;
+        writeln!(
+            stderr,
+            "Available icons: {}",
+            pp_config::config::IconMode::ALL_NAMES
+        )?;
         writeln!(
             stderr,
             "Available themes: {}",

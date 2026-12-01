@@ -196,27 +196,18 @@ fn parse_reference_header(line: &str) -> Option<(&str, &str, &str)> {
 }
 
 fn extract_marker_number(marker: &str) -> Option<&str> {
-    if let Some((_, digits)) = marker.rsplit_once('#')
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-    {
-        return Some(digits);
-    }
-    if let Some(digits) = marker
-        .strip_prefix("[图片 ")
-        .and_then(|rest| rest.strip_suffix(']'))
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-    {
-        return Some(digits);
-    }
-    None
+    crate::tui::attachment_edit::parse_marker_number(marker)
 }
 
 fn badge_label(image: &UserImage<'_>, icons: IconMode) -> String {
-    if let Some(number) = image.number {
+    if let Some(number) = image.number
+        && let Ok(number) = number.parse::<u64>()
+    {
+        crate::tui::attachment_edit::marker(number, icons)
+    } else if let Some(number) = image.number {
         match icons {
-            IconMode::Nerd => format!("{} #{number}", crate::tui::attachment_edit::ICON),
+            IconMode::Nerd => format!("\u{f03e} #{number}"),
+            IconMode::Unicode => format!("▣ #{number}"),
             IconMode::Ascii => format!("[img #{number}]"),
         }
     } else {
@@ -348,7 +339,7 @@ fn format_attachment_rows(
     };
 
     let rail = match icons {
-        IconMode::Nerd => "▎ ",
+        IconMode::Nerd | IconMode::Unicode => "▎ ",
         IconMode::Ascii => "| ",
     };
     let rail_width = Span::raw(rail).width();
@@ -514,7 +505,7 @@ fn format_mime(mime: &str) -> Cow<'static, str> {
 
 fn format_dimensions((width, height): (u32, u32), icons: IconMode) -> String {
     match icons {
-        IconMode::Nerd => format!("{width}×{height}"),
+        IconMode::Nerd | IconMode::Unicode => format!("{width}×{height}"),
         IconMode::Ascii => format!("{width}x{height}"),
     }
 }

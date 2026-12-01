@@ -208,6 +208,29 @@ fn scenario_user_image_formats_ascii_wrap_and_plain_text_non_image() {
     }
 
     {
+        let prev = crate::tui::themes::current();
+        crate::tui::themes::set_active(prev.0, IconMode::Unicode);
+
+        let mut transcript = Transcript::new();
+        transcript.append(
+            "You",
+            "\u{f03e} #1 take a look\n\
+             \u{f03e} #1 Image: /tmp/shot.png\n\
+             Format: image/png\n\
+             Dimensions: 1720 x 320\n\
+             Bytes: 85170",
+        );
+
+        let text = readable_screen(&render(&mut transcript, 80, 6));
+        crate::tui::themes::set_active(prev.0, prev.1);
+
+        assert!(!text.contains('\u{f03e}'), "{text}");
+        assert!(text.contains("▣ #1 take a look"), "{text}");
+        assert!(text.contains("▎ ▣ #1"), "{text}");
+        assert!(text.contains("PNG · 1720×320 · 83.2 KB"), "{text}");
+    }
+
+    {
         let mut transcript = Transcript::new();
         let raw = "troubleshooting log:\nImage: foo.png\nFormat: not-a-mime\nDimensions: unknown";
         transcript.append("You", raw);
