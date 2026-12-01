@@ -106,6 +106,7 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
         ("unknown_tool", "Unknown_tool"),
     ];
     let mut nerd_icons = std::collections::HashSet::new();
+    let mut unicode_icons = std::collections::HashSet::new();
     for (name, label) in cases {
         let nerd_icon = match name {
             "bash" => "\u{ebca}",
@@ -125,6 +126,25 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
             }),
             "the icon must use a Nerd Font private use area glyph: {name}"
         );
+        let unicode_icon = if name == "eval" {
+            "π"
+        } else {
+            palette::tool_icon_for(name, IconMode::Unicode)
+        };
+        if name != "find" {
+            assert!(
+                unicode_icons.insert(unicode_icon),
+                "unicode tool icons must be distinct: {name}"
+            );
+        }
+        assert!(
+            !unicode_icon.chars().any(|glyph| {
+                ('\u{e000}'..='\u{f8ff}').contains(&glyph)
+                    || ('\u{f0000}'..='\u{10fffd}').contains(&glyph)
+            }),
+            "unicode icon must not use a PUA glyph: {name}"
+        );
+        assert_eq!(Line::raw(unicode_icon).width(), 1, "{name}");
         let ascii_icon = if name == "eval" {
             "P"
         } else {
@@ -133,6 +153,7 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
         for style in [ToolStyle::Classic, ToolStyle::Classic2] {
             for (icons, icon, spaces) in [
                 (IconMode::Nerd, nerd_icon, " "),
+                (IconMode::Unicode, unicode_icon, " "),
                 (IconMode::Ascii, ascii_icon, ""),
             ] {
                 themes::set_active_appearance(Theme::Default, icons, style);

@@ -588,10 +588,12 @@ impl View {
 
 fn card_frame(frame: &mut Frame, area: Rect, image: &Image) {
     let dimensions = image.dimensions();
+    let marker =
+        super::attachment_edit::display_marker(&image.marker, super::themes::current_icons());
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(attachment_color()))
-        .title_top(Line::from(format!(" {} ", image.marker)).centered())
+        .title_top(Line::from(format!(" {marker} ")).centered())
         .title_bottom(Line::from(format!(" {dimensions} ")).centered());
     frame.render_widget(block, area);
 }

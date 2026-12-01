@@ -399,7 +399,7 @@ impl Panel {
             return;
         }
         let p = super::themes::palette();
-        let ascii = super::themes::is_ascii();
+        let icons = super::themes::current_icons();
         frame.render_widget(Clear, area);
         frame.render_widget(
             Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
@@ -495,13 +495,13 @@ impl Panel {
                 .split(body);
             self.sidebar_area = cols[0];
             self.list_area = cols[2];
-            self.draw_sidebar(frame, cols[0], p, ascii);
+            self.draw_sidebar(frame, cols[0], p, icons);
             frame.render_widget(
                 Paragraph::new(vec![Line::from("│"); usize::from(cols[1].height)])
                     .style(Style::default().fg(p.panel_border)),
                 cols[1],
             );
-            self.draw_list(frame, cols[2], p, ascii);
+            self.draw_list(frame, cols[2], p, icons);
         } else {
             let narrow = Layout::default()
                 .direction(Direction::Vertical)
@@ -538,14 +538,20 @@ impl Panel {
                 narrow[0],
             );
             self.list_area = narrow[1];
-            self.draw_list(frame, narrow[1], p, ascii);
+            self.draw_list(frame, narrow[1], p, icons);
         }
 
         self.draw_detail(frame, detail_area, p);
         self.draw_footer(frame, footer_area, p);
     }
 
-    fn draw_sidebar(&self, frame: &mut Frame, area: Rect, p: &super::themes::Palette, ascii: bool) {
+    fn draw_sidebar(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        p: &super::themes::Palette,
+        icons: pp_config::config::IconMode,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -566,13 +572,21 @@ impl Panel {
         let items = [
             (
                 self.sources_tab,
-                if ascii { "S" } else { "\u{f048d}" },
+                match icons {
+                    pp_config::config::IconMode::Nerd => "\u{f048d}",
+                    pp_config::config::IconMode::Unicode => "◇",
+                    pp_config::config::IconMode::Ascii => "S",
+                },
                 "Sources",
                 sources_count,
             ),
             (
                 !self.sources_tab,
-                if ascii { "G" } else { "\u{f000e}" },
+                match icons {
+                    pp_config::config::IconMode::Nerd => "\u{f000e}",
+                    pp_config::config::IconMode::Unicode => "❖",
+                    pp_config::config::IconMode::Ascii => "G",
+                },
                 global_label,
                 skills_count,
             ),
@@ -613,7 +627,7 @@ impl Panel {
         frame: &mut Frame,
         area: Rect,
         p: &super::themes::Palette,
-        ascii: bool,
+        icons: pp_config::config::IconMode,
     ) {
         if area.is_empty() {
             return;
@@ -628,8 +642,16 @@ impl Panel {
             );
             return;
         }
-        let enabled_dot = if ascii { "*" } else { "\u{f0765}" };
-        let disabled_dot = if ascii { "o" } else { "\u{f0766}" };
+        let enabled_dot = match icons {
+            pp_config::config::IconMode::Nerd => "\u{f0765}",
+            pp_config::config::IconMode::Unicode => "●",
+            pp_config::config::IconMode::Ascii => "*",
+        };
+        let disabled_dot = match icons {
+            pp_config::config::IconMode::Nerd => "\u{f0766}",
+            pp_config::config::IconMode::Unicode => "○",
+            pp_config::config::IconMode::Ascii => "o",
+        };
         let visible = usize::from(area.height).max(1);
 
         if self.sources_tab {

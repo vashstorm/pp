@@ -53,60 +53,60 @@ fn green() -> Color {
     }
 }
 
-// Consistent with the status bar/transcript: Nerd Font Material Design icons and their ASCII placeholders are both one column wide.
+// Consistent with the status bar/transcript: Nerd Font, standard single-width Unicode, and ASCII icons are all one column wide.
 fn roles_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        "R"
-    } else {
-        "\u{f000e}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f000e}",
+        pp_config::config::IconMode::Unicode => "❖",
+        pp_config::config::IconMode::Ascii => "R",
     }
 }
 
 fn models_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        "M"
-    } else {
-        "\u{f0279}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f0279}",
+        pp_config::config::IconMode::Unicode => "◈",
+        pp_config::config::IconMode::Ascii => "M",
     }
 }
 
 fn provider_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        "P"
-    } else {
-        "\u{f048d}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f048d}",
+        pp_config::config::IconMode::Unicode => "◇",
+        pp_config::config::IconMode::Ascii => "P",
     }
 }
 
 fn enabled_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        "*"
-    } else {
-        "\u{f0765}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f0765}",
+        pp_config::config::IconMode::Unicode => "●",
+        pp_config::config::IconMode::Ascii => "*",
     }
 }
 
 fn disabled_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        "o"
-    } else {
-        "\u{f0766}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f0766}",
+        pp_config::config::IconMode::Unicode => "○",
+        pp_config::config::IconMode::Ascii => "o",
     }
 }
 
 fn fallback_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        ">"
-    } else {
-        "\u{f060d}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f060d}",
+        pp_config::config::IconMode::Unicode => "↳",
+        pp_config::config::IconMode::Ascii => ">",
     }
 }
 
 fn search_icon() -> &'static str {
-    if super::themes::is_ascii() {
-        "/"
-    } else {
-        "\u{f0349}"
+    match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => "\u{f0349}",
+        pp_config::config::IconMode::Unicode => "⌕",
+        pp_config::config::IconMode::Ascii => "/",
     }
 }
 

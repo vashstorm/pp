@@ -90,103 +90,126 @@ fn timer_color() -> Color {
 pub(super) fn app_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f1d9}",
+        IconMode::Unicode => "➤",
         IconMode::Ascii => ">",
     }
 }
 pub(super) fn model_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{ec19}",
+        IconMode::Unicode => "◈",
         IconMode::Ascii => "@",
     }
 }
-fn plan_icon(icons: IconMode) -> &'static str {
+pub(super) fn plan_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f0132}",
+        IconMode::Unicode => "⚑",
         IconMode::Ascii => "P",
     }
 }
 pub(super) fn directory_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f07c}",
+        IconMode::Unicode => "⌂",
         IconMode::Ascii => "/",
     }
 }
 pub(super) fn git_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f126}",
+        IconMode::Unicode => "⎇",
         IconMode::Ascii => "*",
     }
 }
 fn subagent_one_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f007}",
+        IconMode::Unicode => "◉",
         IconMode::Ascii => "&",
     }
 }
-fn subagent_two_icon(icons: IconMode) -> &'static str {
+pub(super) fn subagent_two_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f000e}",
+        IconMode::Unicode => "❖",
         IconMode::Ascii => "&",
     }
 }
 fn subagent_group_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f0c0}",
+        IconMode::Unicode => "❖",
         IconMode::Ascii => "G",
     }
 }
 fn speed_slow_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f0f86}",
+        IconMode::Unicode => "▂",
         IconMode::Ascii => "~",
     }
 }
 fn speed_medium_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f0f85}",
+        IconMode::Unicode => "▅",
         IconMode::Ascii => "=",
     }
 }
 pub(super) fn speed_fast_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f04c5}",
+        IconMode::Unicode => "█",
         IconMode::Ascii => "^",
     }
 }
 pub(super) fn io_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f04e2}",
+        IconMode::Unicode => "⇅",
         IconMode::Ascii => "%",
     }
 }
-fn cache_icon(icons: IconMode) -> &'static str {
+pub(super) fn cache_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f01bc}",
+        IconMode::Unicode => "⛁",
         IconMode::Ascii => "#",
     }
 }
 fn title_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f09a9}",
+        IconMode::Unicode => "✦",
         IconMode::Ascii => "*",
     }
 }
 pub(super) fn context_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{e62a}",
+        IconMode::Unicode => "◎",
         IconMode::Ascii => "c",
     }
 }
 pub(super) fn cost_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f01c1}",
-        IconMode::Ascii => "$",
+        IconMode::Unicode | IconMode::Ascii => "$",
     }
 }
 fn timer_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f051b}",
+        IconMode::Unicode => "◷",
         IconMode::Ascii => "t",
+    }
+}
+pub(super) fn permission_icon(icons: IconMode) -> &'static str {
+    match icons {
+        IconMode::Nerd => "\u{ed25}",
+        IconMode::Unicode => "▲",
+        IconMode::Ascii => "!",
     }
 }
 const ICON_WIDTH: usize = 2;
@@ -402,10 +425,7 @@ fn permission_field(mode: pp_config::config::PermissionMode) -> Span<'static> {
         PermissionMode::DangerFullAccess => ("Full Access", theme.error_border),
         PermissionMode::ReadOnly => ("Read Only", theme.plan_mode),
     };
-    let icon = match themes::current_icons() {
-        IconMode::Nerd => "\u{ed25}",
-        IconMode::Ascii => "!",
-    };
+    let icon = permission_icon(themes::current_icons());
     Span::styled(
         format!("{icon} {label}"),
         Style::default().fg(color).add_modifier(Modifier::BOLD),

@@ -9,15 +9,18 @@ use super::ToolStyle;
 pub enum IconMode {
     #[default]
     Nerd,
+    Unicode,
     Ascii,
 }
 
 impl IconMode {
-    pub const ALL: [Self; 2] = [Self::Nerd, Self::Ascii];
+    pub const ALL: [Self; 3] = [Self::Nerd, Self::Unicode, Self::Ascii];
+    pub const ALL_NAMES: &'static str = "nerd, unicode, ascii";
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Nerd => "nerd",
+            Self::Unicode => "unicode",
             Self::Ascii => "ascii",
         }
     }
@@ -25,6 +28,7 @@ impl IconMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Nerd => "Nerd Font",
+            Self::Unicode => "Unicode",
             Self::Ascii => "ASCII",
         }
     }
@@ -32,6 +36,7 @@ impl IconMode {
     pub const fn description(self) -> &'static str {
         match self {
             Self::Nerd => "Nerd Font glyphs and icons (default)",
+            Self::Unicode => "Standard Unicode symbols without Nerd Fonts",
             Self::Ascii => "Pure ASCII characters for terminals without Nerd Fonts",
         }
     }
@@ -39,6 +44,7 @@ impl IconMode {
     pub fn parse(input: &str) -> Option<Self> {
         match input.trim().to_ascii_lowercase().as_str() {
             "nerd" | "nerdfont" | "nerd-font" | "nerd_font" => Some(Self::Nerd),
+            "unicode" => Some(Self::Unicode),
             "ascii" => Some(Self::Ascii),
             _ => None,
         }
@@ -56,7 +62,7 @@ impl<'de> Deserialize<'de> for IconMode {
         let raw = String::deserialize(deserializer)?;
         Self::parse(&raw).ok_or_else(|| {
             serde::de::Error::custom(format!(
-                "unknown icon mode '{raw}'; expected 'nerd' or 'ascii'"
+                "unknown icon mode '{raw}'; expected 'nerd', 'unicode', or 'ascii'"
             ))
         })
     }
@@ -310,6 +316,14 @@ mod tests {
         assert_eq!(initial.max_fps, 60);
         assert!(!path.exists());
 
+        TuiSettings::save_appearance(&path, Theme::TokyoNight, IconMode::Unicode, ToolStyle::Rail)
+            .unwrap();
+        let saved = read_settings(&path).unwrap().tui;
+        assert_eq!(saved.theme, Theme::TokyoNight);
+        assert_eq!(saved.icons, IconMode::Unicode);
+        assert_eq!(saved.tool_style, ToolStyle::Rail);
+        assert_eq!(saved.max_fps, 60);
+
         TuiSettings::save_appearance(&path, Theme::TokyoNight, IconMode::Ascii, ToolStyle::Rail)
             .unwrap();
         let saved = read_settings(&path).unwrap().tui;
@@ -448,9 +462,18 @@ mod tests {
         ] {
             assert_eq!(Theme::parse(input), expected, "input: {input}");
         }
+        let listed: Vec<_> = IconMode::ALL.iter().map(|m| m.as_str()).collect();
+        assert_eq!(listed.join(", "), IconMode::ALL_NAMES);
+        for mode in IconMode::ALL {
+            assert_eq!(IconMode::parse(mode.as_str()), Some(mode));
+            assert!(!mode.label().is_empty());
+            assert!(!mode.description().is_empty());
+        }
         for (input, expected) in [
             ("nerd", Some(IconMode::Nerd)),
             ("Nerd-Font", Some(IconMode::Nerd)),
+            ("unicode", Some(IconMode::Unicode)),
+            ("UNICODE", Some(IconMode::Unicode)),
             ("ascii", Some(IconMode::Ascii)),
             ("ASCII", Some(IconMode::Ascii)),
             ("emoji", None),

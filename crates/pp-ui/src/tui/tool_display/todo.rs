@@ -52,10 +52,10 @@ pub(in crate::tui) fn todo_task_styles(
                 .add_modifier(Modifier::BOLD),
         ),
         TodoStatus::Completed => (
-            if crate::tui::themes::is_ascii() {
-                "[+]"
-            } else {
-                "[\u{f00c}]"
+            match crate::tui::themes::current_icons() {
+                pp_config::config::IconMode::Nerd => "[\u{f00c}]",
+                pp_config::config::IconMode::Unicode => "[✓]",
+                pp_config::config::IconMode::Ascii => "[+]",
             },
             palette::added(),
             Style::default().fg(palette::added()),

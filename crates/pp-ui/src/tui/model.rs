@@ -20,11 +20,16 @@ const LIST_ROWS: usize = 11;
 const HINT: &str = "Enter select · Esc cancel · ↑↓/PgUp/PgDn/Wheel · Tab complete · Ctrl + F favorite · Ctrl + S default";
 
 fn hint(width: u16) -> Line<'static> {
-    let ascii = super::themes::is_ascii();
-    let icons = if ascii {
-        [("*", "favorite"), ("#", "default"), ("+", "current")]
-    } else {
-        [("", "favorite"), ("", "default"), ("", "current")]
+    let icons = match super::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => {
+            [("", "favorite"), ("", "default"), ("", "current")]
+        }
+        pp_config::config::IconMode::Unicode => {
+            [("★", "favorite"), ("⚑", "default"), ("✓", "current")]
+        }
+        pp_config::config::IconMode::Ascii => {
+            [("*", "favorite"), ("#", "default"), ("+", "current")]
+        }
     };
     let mut legend = Vec::new();
     for (index, (icon, description)) in icons.into_iter().enumerate() {
@@ -117,7 +122,7 @@ impl Panel {
             }
             _ => (true, Reverse(0)),
         });
-        let ascii = super::themes::is_ascii();
+        let icons = super::themes::current_icons();
         let suffixes: Vec<_> = items
             .iter()
             .map(|item| match item.value {
@@ -125,15 +130,30 @@ impl Panel {
                     favorites.contains(&choices[index].reference),
                     default == Some(choices[index].reference.as_str()),
                     item.current,
+                    icons,
                 ) {
-                    (true, true, true) => Some(if ascii { " * # +" } else { "   " }),
-                    (true, true, false) => Some(if ascii { " * #" } else { "  " }),
-                    (true, false, true) => Some(if ascii { " * +" } else { "  " }),
-                    (true, false, false) => Some(if ascii { " *" } else { " " }),
-                    (false, true, true) => Some(if ascii { " # +" } else { "  " }),
-                    (false, true, false) => Some(if ascii { " #" } else { " " }),
-                    (false, false, true) => Some(if ascii { " +" } else { " " }),
-                    (false, false, false) => None,
+                    (true, true, true, pp_config::config::IconMode::Nerd) => Some("   "),
+                    (true, true, false, pp_config::config::IconMode::Nerd) => Some("  "),
+                    (true, false, true, pp_config::config::IconMode::Nerd) => Some("  "),
+                    (true, false, false, pp_config::config::IconMode::Nerd) => Some(" "),
+                    (false, true, true, pp_config::config::IconMode::Nerd) => Some("  "),
+                    (false, true, false, pp_config::config::IconMode::Nerd) => Some(" "),
+                    (false, false, true, pp_config::config::IconMode::Nerd) => Some(" "),
+                    (true, true, true, pp_config::config::IconMode::Unicode) => Some(" ★ ⚑ ✓"),
+                    (true, true, false, pp_config::config::IconMode::Unicode) => Some(" ★ ⚑"),
+                    (true, false, true, pp_config::config::IconMode::Unicode) => Some(" ★ ✓"),
+                    (true, false, false, pp_config::config::IconMode::Unicode) => Some(" ★"),
+                    (false, true, true, pp_config::config::IconMode::Unicode) => Some(" ⚑ ✓"),
+                    (false, true, false, pp_config::config::IconMode::Unicode) => Some(" ⚑"),
+                    (false, false, true, pp_config::config::IconMode::Unicode) => Some(" ✓"),
+                    (true, true, true, pp_config::config::IconMode::Ascii) => Some(" * # +"),
+                    (true, true, false, pp_config::config::IconMode::Ascii) => Some(" * #"),
+                    (true, false, true, pp_config::config::IconMode::Ascii) => Some(" * +"),
+                    (true, false, false, pp_config::config::IconMode::Ascii) => Some(" *"),
+                    (false, true, true, pp_config::config::IconMode::Ascii) => Some(" # +"),
+                    (false, true, false, pp_config::config::IconMode::Ascii) => Some(" #"),
+                    (false, false, true, pp_config::config::IconMode::Ascii) => Some(" +"),
+                    (false, false, false, _) => None,
                 },
                 _ => None,
             })
@@ -274,10 +294,10 @@ impl Panel {
         } else {
             search
         };
-        let search_icon = Line::from(if super::themes::is_ascii() {
-            "/ "
-        } else {
-            " "
+        let search_icon = Line::from(match super::themes::current_icons() {
+            pp_config::config::IconMode::Nerd => " ",
+            pp_config::config::IconMode::Unicode => "⌕ ",
+            pp_config::config::IconMode::Ascii => "/ ",
         });
         let prefix = (search_icon.width() as u16).min(inner.width.saturating_sub(1));
         frame.render_widget(search_icon, Rect::new(inner.x, inner.y, prefix, 1));

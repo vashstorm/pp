@@ -20,7 +20,6 @@ impl Panel {
         }
         let appearance = self.preview_appearance();
         let p = palette_for(appearance.theme);
-        let ascii = appearance.icons == IconMode::Ascii;
 
         frame.render_widget(Clear, area);
         frame.render_widget(
@@ -100,7 +99,7 @@ impl Panel {
                 ])
                 .split(body);
             self.sidebar_area = cols[0];
-            self.draw_sidebar(frame, cols[0], p, appearance.icons, ascii);
+            self.draw_sidebar(frame, cols[0], p, appearance.icons);
             frame.render_widget(
                 Paragraph::new(vec![Line::from("│"); usize::from(cols[1].height)])
                     .style(Style::default().fg(p.panel_border)),
@@ -122,37 +121,42 @@ impl Panel {
             narrow[1]
         };
 
-        self.draw_right(frame, right_area, p, appearance, ascii);
+        self.draw_right(frame, right_area, p, appearance);
         self.draw_footer(frame, footer_area, p);
     }
 
-    fn draw_sidebar(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        p: &Palette,
-        selected_icons: IconMode,
-        ascii: bool,
-    ) {
+    fn draw_sidebar(&self, frame: &mut Frame, area: Rect, p: &Palette, selected_icons: IconMode) {
         if area.is_empty() {
             return;
         }
         let items = [
             (
                 self.category == Category::IconMode,
-                if ascii { "I" } else { "\u{f0279}" },
+                match selected_icons {
+                    IconMode::Nerd => "\u{f0279}",
+                    IconMode::Unicode => "◈",
+                    IconMode::Ascii => "I",
+                },
                 "Icon Style",
                 selected_icons.as_str().to_owned(),
             ),
             (
                 self.category == Category::Theme,
-                if ascii { "T" } else { "\u{f09a9}" },
+                match selected_icons {
+                    IconMode::Nerd => "\u{f09a9}",
+                    IconMode::Unicode => "✦",
+                    IconMode::Ascii => "T",
+                },
                 "Color Theme",
                 Theme::ALL.len().to_string(),
             ),
             (
                 self.category == Category::Tools,
-                if ascii { "C" } else { "\u{f0ad}" },
+                match selected_icons {
+                    IconMode::Nerd => "\u{f0ad}",
+                    IconMode::Unicode => "⌘",
+                    IconMode::Ascii => "C",
+                },
                 "Tools",
                 ToolStyle::ALL.len().to_string(),
             ),
@@ -188,14 +192,7 @@ impl Panel {
         frame.render_widget(Paragraph::new(lines), area);
     }
 
-    fn draw_right(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        p: &Palette,
-        appearance: Appearance,
-        ascii: bool,
-    ) {
+    fn draw_right(&mut self, frame: &mut Frame, area: Rect, p: &Palette, appearance: Appearance) {
         if area.is_empty() {
             return;
         }
@@ -217,14 +214,13 @@ impl Panel {
                 area.bottom().saturating_sub(preview_y),
             );
             self.preview_area = preview_area;
-            self.draw_list(frame, list_area, p, ascii);
+            self.draw_list(frame, list_area, p, appearance.icons);
             if self.category == Category::Tools {
                 super::tools_preview::draw(
                     frame,
                     preview_area,
                     p,
                     appearance,
-                    ascii,
                     &mut self.preview_scroll,
                     &mut self.preview_cache,
                 );
@@ -234,7 +230,6 @@ impl Panel {
                     preview_area,
                     p,
                     appearance,
-                    ascii,
                     self.category,
                     &mut self.preview_scroll,
                     &mut self.preview_cache,
@@ -243,11 +238,11 @@ impl Panel {
         } else {
             self.preview_scroll.total = 0;
             self.preview_scroll.visible = 0;
-            self.draw_list(frame, area, p, ascii);
+            self.draw_list(frame, area, p, appearance.icons);
         }
     }
 
-    fn draw_list(&mut self, frame: &mut Frame, area: Rect, p: &Palette, ascii: bool) {
+    fn draw_list(&mut self, frame: &mut Frame, area: Rect, p: &Palette, icons: IconMode) {
         if area.is_empty() {
             self.list_area = area;
             return;
@@ -270,8 +265,16 @@ impl Panel {
         let scrollbar_area =
             has_scrollbar.then(|| Rect::new(area.right() - 1, area.y, 1, area.height));
         self.list_area = rows_area;
-        let saved_dot = if ascii { "*" } else { "\u{f0765}" };
-        let other_dot = if ascii { "o" } else { "\u{f0766}" };
+        let saved_dot = match icons {
+            IconMode::Nerd => "\u{f0765}",
+            IconMode::Unicode => "●",
+            IconMode::Ascii => "*",
+        };
+        let other_dot = match icons {
+            IconMode::Nerd => "\u{f0766}",
+            IconMode::Unicode => "○",
+            IconMode::Ascii => "o",
+        };
 
         match self.category {
             Category::IconMode => {
@@ -285,15 +288,14 @@ impl Panel {
                 {
                     let selected = idx == self.icon_index && !self.sidebar_focus;
                     let is_saved = mode == self.saved.icons;
-                    let mode_ascii = mode == IconMode::Ascii;
                     let row_bg = if selected { p.panel_alt_bg } else { p.panel_bg };
                     let marker = if selected { "❯ " } else { "  " };
                     let dot = if is_saved { saved_dot } else { other_dot };
                     let dot_color = if is_saved { p.added } else { p.muted };
-                    let sample = if mode_ascii {
-                        "> @ / * +"
-                    } else {
-                        "\u{f1d9} \u{ec19} \u{f07c} \u{f00c}"
+                    let sample = match mode {
+                        IconMode::Nerd => "\u{f1d9} \u{ec19} \u{f07c} \u{f00c}",
+                        IconMode::Unicode => "➤ ◈ ⌂ ✓",
+                        IconMode::Ascii => "> @ / * +",
                     };
                     let row_rect =
                         Rect::new(rows_area.x, rows_area.y + row as u16, rows_area.width, 1);
@@ -405,7 +407,7 @@ impl Panel {
                     let marker = if selected { "❯ " } else { "  " };
                     let dot = if is_saved { saved_dot } else { other_dot };
                     let dot_color = if is_saved { p.added } else { p.muted };
-                    let motif = tool_style_motif(style, ascii);
+                    let motif = tool_style_motif(style, icons == IconMode::Ascii);
                     let row_rect =
                         Rect::new(rows_area.x, rows_area.y + row as u16, rows_area.width, 1);
                     frame.render_widget(

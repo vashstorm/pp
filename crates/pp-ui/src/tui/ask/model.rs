@@ -132,21 +132,27 @@ pub(super) fn menu_items(
 }
 
 pub(in crate::tui) fn selection_icon(multi: bool, selected: bool) -> &'static str {
-    if crate::tui::themes::is_ascii() {
-        return match (multi, selected) {
+    match crate::tui::themes::current_icons() {
+        pp_config::config::IconMode::Nerd => match (multi, selected) {
+            // Use large outlined glyphs from the same family so the icon does not shrink through
+            // font fallback once selected.
+            (true, true) => "󰄲",
+            (true, false) => "󰄱",
+            (false, true) => "󰐾",
+            (false, false) => "󰐽",
+        },
+        pp_config::config::IconMode::Unicode => match (multi, selected) {
+            (true, true) => "▣",
+            (true, false) => "□",
+            (false, true) => "◉",
+            (false, false) => "○",
+        },
+        pp_config::config::IconMode::Ascii => match (multi, selected) {
             (true, true) => "[x]",
             (true, false) => "[ ]",
             (false, true) => "(o)",
             (false, false) => "( )",
-        };
-    }
-    // Use large outlined glyphs from the same family so the icon does not shrink through
-    // font fallback once selected.
-    match (multi, selected) {
-        (true, true) => "󰄲",
-        (true, false) => "󰄱",
-        (false, true) => "󰐾",
-        (false, false) => "󰐽",
+        },
     }
 }
 

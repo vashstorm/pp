@@ -141,7 +141,7 @@ pub(super) fn draw(buf: &mut Buffer, area: Rect, p: &Palette, appearance: Appear
         y = y.saturating_add(1);
         let ask_rect = Rect::new(inner_x, y, inner_w, 6);
         buf.set_style(ask_rect, Style::default().bg(p.ask_bg).fg(p.text));
-        let ask_icon = if ascii { "?" } else { "\u{f059}" };
+        let ask_icon = transcript_style::tool_icon_for("ask", icons);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -425,8 +425,8 @@ pub(super) fn draw(buf: &mut Buffer, area: Rect, p: &Palette, appearance: Appear
         y += 1;
     }
     if y < end {
-        let plan_icon = if ascii { "P" } else { "\u{f0132}" };
-        let perm_icon = if ascii { "!" } else { "\u{ed25}" };
+        let plan_icon = statusline::plan_icon(icons);
+        let perm_icon = statusline::permission_icon(icons);
         paint_row_buf(
             buf,
             Rect::new(inner_x, y, inner_w, 1),
@@ -472,7 +472,11 @@ pub(super) fn draw(buf: &mut Buffer, area: Rect, p: &Palette, appearance: Appear
         y += 1;
     }
     if y < end {
-        let star = if ascii { "*" } else { "\u{f005}" };
+        let star = match icons {
+            IconMode::Nerd => "\u{f005}",
+            IconMode::Unicode => "★",
+            IconMode::Ascii => "*",
+        };
         paint_row_buf(
             buf,
             Rect::new(inner_x, y, inner_w, 1),

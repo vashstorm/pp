@@ -475,14 +475,11 @@ impl Panel {
             .max()
             .unwrap_or(0)
             .max(8);
-        let ascii = super::themes::is_ascii();
-        let pin_icon = if ascii { "* " } else { " " };
-        let pinned_badge = if ascii {
-            "* pinned · "
-        } else {
-            " pinned · "
+        let (pin_icon, pinned_badge, done_badge) = match super::themes::current_icons() {
+            pp_config::config::IconMode::Nerd => (" ", " pinned · ", "\u{f00c} done"),
+            pp_config::config::IconMode::Unicode => ("⚑ ", "⚑ pinned · ", "✓ done"),
+            pp_config::config::IconMode::Ascii => ("* ", "* pinned · ", "+ done"),
         };
-        let done_badge = if ascii { "+ done" } else { "\u{f00c} done" };
         for (row, session) in self
             .sessions
             .iter()

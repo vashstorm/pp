@@ -49,9 +49,9 @@ fn current_model() -> Color {
 
 pub(super) fn model_icon_style(icon: &str) -> Style {
     let color = match icon {
-        "" | "*" => favorite(),
-        "" | "#" => default_model(),
-        "" | "+" => current_model(),
+        "" | "★" | "*" => favorite(),
+        "" | "⚑" | "#" => default_model(),
+        "" | "✓" | "+" => current_model(),
         _ => model_detail(),
     };
     Style::default().fg(color).add_modifier(Modifier::BOLD)

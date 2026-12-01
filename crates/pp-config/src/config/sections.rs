@@ -267,33 +267,47 @@ pub struct CostDisplay {
 }
 
 impl CostDisplay {
-    /// Supported display currencies and their Nerd Font / ASCII icons:
-    /// United States `f01c1` (`$`), Europe `f01ad` (`E`), Japan `f07bc` (`Y`), Korea `f07bd` (`W`), China `f07ba` (`Y`), Brazil `f0b85` (`$`).
-    const CURRENCY_ICONS: [(&'static str, char, char); 6] = [
-        ("USD", '\u{f01c1}', '$'),
-        ("EUR", '\u{f01ad}', 'E'),
-        ("JPY", '\u{f07bc}', 'Y'),
-        ("KRW", '\u{f07bd}', 'W'),
-        ("CNY", '\u{f07ba}', 'Y'),
-        ("BRL", '\u{f0b85}', '$'),
+    /// Supported display currencies and their Nerd Font / Unicode / ASCII icons:
+    /// United States `f01c1` (`$` / `$`), Europe `f01ad` (`€` / `E`), Japan `f07bc` (`¥` / `Y`), Korea `f07bd` (`₩` / `W`), China `f07ba` (`¥` / `Y`), Brazil `f0b85` (`$` / `$`).
+    const CURRENCY_ICONS: [(&'static str, char, char, char); 6] = [
+        ("USD", '\u{f01c1}', '$', '$'),
+        ("EUR", '\u{f01ad}', '€', 'E'),
+        ("JPY", '\u{f07bc}', '¥', 'Y'),
+        ("KRW", '\u{f07bd}', '₩', 'W'),
+        ("CNY", '\u{f07ba}', '¥', 'Y'),
+        ("BRL", '\u{f0b85}', '$', '$'),
     ];
 
     /// Nerd Font icon for the currency; unsupported currencies return `None` (configuration validation already rejects that value).
     pub fn icon(&self) -> Option<char> {
-        Self::CURRENCY_ICONS
-            .iter()
-            .find_map(|(code, icon, _)| (*code == self.currency).then_some(*icon))
+        self.icon_for(super::IconMode::Nerd)
+    }
+
+    /// Standard single-width Unicode icon for the currency; unsupported currencies return `None`.
+    pub fn unicode_icon(&self) -> Option<char> {
+        self.icon_for(super::IconMode::Unicode)
     }
 
     /// Plain ASCII icon for the currency; unsupported currencies return `None`.
     pub fn ascii_icon(&self) -> Option<char> {
+        self.icon_for(super::IconMode::Ascii)
+    }
+
+    /// Currency icon for the requested icon mode; unsupported currencies return `None`.
+    pub fn icon_for(&self, icons: super::IconMode) -> Option<char> {
         Self::CURRENCY_ICONS
             .iter()
-            .find_map(|(code, _, ascii)| (*code == self.currency).then_some(*ascii))
+            .find_map(|(code, nerd, unicode, ascii)| {
+                (*code == self.currency).then_some(match icons {
+                    super::IconMode::Nerd => *nerd,
+                    super::IconMode::Unicode => *unicode,
+                    super::IconMode::Ascii => *ascii,
+                })
+            })
     }
 
     pub fn currency_codes() -> impl Iterator<Item = &'static str> {
-        Self::CURRENCY_ICONS.iter().map(|(code, _, _)| *code)
+        Self::CURRENCY_ICONS.iter().map(|(code, _, _, _)| *code)
     }
 }
 

@@ -782,14 +782,16 @@ impl Transcript {
             entry.read_clock = palette::waiting_clock(0);
             if let Some(tool) = entry.tool.as_deref() {
                 let target_icon = palette::tool_icon_for(tool, current_icons);
-                let other_icons = match current_icons {
-                    pp_config::config::IconMode::Nerd => pp_config::config::IconMode::Ascii,
-                    pp_config::config::IconMode::Ascii => pp_config::config::IconMode::Nerd,
-                };
-                let old_icon = palette::tool_icon_for(tool, other_icons);
-                let old_prefix = format!("{old_icon} ");
-                if let Some(rest) = entry.title.strip_prefix(&old_prefix) {
-                    entry.title = format!("{target_icon} {rest}");
+                for other_icons in pp_config::config::IconMode::ALL {
+                    if other_icons == current_icons {
+                        continue;
+                    }
+                    let old_icon = palette::tool_icon_for(tool, other_icons);
+                    let old_prefix = format!("{old_icon} ");
+                    if let Some(rest) = entry.title.strip_prefix(&old_prefix) {
+                        entry.title = format!("{target_icon} {rest}");
+                        break;
+                    }
                 }
             }
         }

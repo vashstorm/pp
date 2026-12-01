@@ -319,11 +319,16 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
         app.handle(key(KeyCode::Left), &mut false);
         assert_eq!(app.active_settings_tab(), Some(settings::Tab::Roles));
 
-        // Pressing `→` switches to Themes and triggers an Icon Style preview change (default Nerd -> Down previews ASCII).
+        // Pressing `→` switches to Themes and triggers an Icon Style preview change (default Nerd -> Down previews Unicode, Down again previews ASCII).
         app.handle(key(KeyCode::Right), &mut false);
         assert_eq!(app.active_settings_tab(), Some(settings::Tab::Themes));
         let bar = draw(&mut app, 110, 30);
         assert!(bar.contains("\u{f1fc} Themes"), "{bar}");
+        app.handle(key(KeyCode::Down), &mut false);
+        assert_eq!(
+            crate::tui::themes::current(),
+            (Theme::Default, IconMode::Unicode)
+        );
         app.handle(key(KeyCode::Down), &mut false);
         assert_eq!(
             crate::tui::themes::current(),
@@ -658,6 +663,11 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
                     &mut false,
                 );
                 if tab == settings::Tab::Themes {
+                    app.handle(key(KeyCode::Down), &mut false);
+                    assert_eq!(
+                        crate::tui::themes::current(),
+                        (Theme::Default, IconMode::Unicode)
+                    );
                     app.handle(key(KeyCode::Down), &mut false);
                     assert_eq!(
                         crate::tui::themes::current(),

@@ -11,13 +11,11 @@ use ratatui::{
 };
 use std::time::Duration;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     frame: &mut Frame,
     area: Rect,
     p: &Palette,
     appearance: Appearance,
-    ascii: bool,
     category: Category,
     scroll: &mut PreviewScroll,
     cache: &mut Option<PreviewCache>,
@@ -67,7 +65,7 @@ pub(super) fn draw(
                 frame,
                 Rect::new(viewport.x, viewport.bottom() - 2, viewport.width, 1),
                 p,
-                ascii,
+                appearance.icons == IconMode::Ascii,
             );
             draw_status_bar(
                 frame,
@@ -131,7 +129,7 @@ pub(super) fn draw(
         p,
         appearance.theme.label(),
         appearance.icons.label(),
-        ascii,
+        appearance.icons,
         Some(scroll),
     );
 }
@@ -225,14 +223,18 @@ pub(super) fn draw_header_bar(
     p: &Palette,
     primary_label: &str,
     secondary_label: &str,
-    ascii: bool,
+    icons: IconMode,
     scroll: Option<&PreviewScroll>,
 ) {
     let width = usize::from(area.width);
     if width < 4 {
         return;
     }
-    let title_icon = if ascii { "*" } else { "\u{f09a9}" };
+    let title_icon = match icons {
+        IconMode::Nerd => "\u{f09a9}",
+        IconMode::Unicode => "✦",
+        IconMode::Ascii => "*",
+    };
     let mut left = vec![
         Span::styled("─ ", Style::default().fg(p.panel_border)),
         Span::styled(
@@ -430,14 +432,7 @@ fn draw_input_metrics_bar(frame: &mut Frame, area: Rect, p: &Palette, selected_i
         Span::styled("84.2 tok/s", Style::default().fg(p.status_speed).bg(bg)),
     ];
     let subagents = vec![Span::styled(
-        format!(
-            "{} 2",
-            if selected_icons == IconMode::Ascii {
-                "&"
-            } else {
-                "\u{f000e}"
-            }
-        ),
+        format!("{} 2", statusline::subagent_two_icon(selected_icons)),
         Style::default().fg(p.status_subagents).bg(bg),
     )];
     let ctx = vec![
@@ -457,14 +452,7 @@ fn draw_input_metrics_bar(frame: &mut Frame, area: Rect, p: &Palette, selected_i
         Span::styled("4K", Style::default().fg(p.status_output).bg(bg)),
     ];
     let cache = vec![Span::styled(
-        format!(
-            "{} 8K",
-            if selected_icons == IconMode::Ascii {
-                "R"
-            } else {
-                "\u{f0c7}"
-            }
-        ),
+        format!("{} 8K", statusline::cache_icon(selected_icons)),
         Style::default().fg(p.status_cache_read).bg(bg),
     )];
     let cost = vec![
@@ -558,13 +546,12 @@ fn draw_status_bar(frame: &mut Frame, area: Rect, p: &Palette, selected_icons: I
     }
     let bg = p.input_status_bg;
     let sep = || Span::styled(" · ", Style::default().fg(p.dim).bg(bg));
-    let ascii = selected_icons == IconMode::Ascii;
     let app_icon = statusline::app_icon(selected_icons);
     let model_icon = statusline::model_icon(selected_icons);
     let dir_icon = statusline::directory_icon(selected_icons);
     let git_icon = statusline::git_icon(selected_icons);
-    let perm_icon = if ascii { "!" } else { "\u{ed25}" };
-    let plan_icon = if ascii { "P" } else { "\u{f0132}" };
+    let perm_icon = statusline::permission_icon(selected_icons);
+    let plan_icon = statusline::plan_icon(selected_icons);
     let think_high = transcript_style::think_icon_for(ThinkLevel::High, selected_icons);
 
     let head = vec![

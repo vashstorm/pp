@@ -29,6 +29,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         keyword: &'a str,
         expected_label: &'a str,
         nerd_icon: &'a str,
+        unicode_icon: &'a str,
         ascii_icon: &'a str,
         highlighted: bool,
     }
@@ -40,6 +41,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             keyword: "def",
             expected_label: "Python",
             nerd_icon: "\u{f0320}",
+            unicode_icon: "π",
             ascii_icon: "P",
             highlighted: true,
         },
@@ -49,6 +51,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             keyword: "return",
             expected_label: "Python",
             nerd_icon: "\u{f0320}",
+            unicode_icon: "π",
             ascii_icon: "P",
             highlighted: true,
         },
@@ -58,6 +61,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             keyword: "const",
             expected_label: "JavaScript",
             nerd_icon: "\u{f031e}",
+            unicode_icon: "ƒ",
             ascii_icon: "J",
             highlighted: true,
         },
@@ -67,6 +71,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             keyword: "function",
             expected_label: "JavaScript",
             nerd_icon: "\u{f031e}",
+            unicode_icon: "ƒ",
             ascii_icon: "J",
             highlighted: true,
         },
@@ -76,6 +81,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             keyword: "local",
             expected_label: "lua",
             nerd_icon: "\u{f0169}",
+            unicode_icon: "λ",
             ascii_icon: "E",
             highlighted: false,
         },
@@ -85,6 +91,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             keyword: "1 + 1",
             expected_label: "Eval",
             nerd_icon: "\u{f0169}",
+            unicode_icon: "λ",
             ascii_icon: "E",
             highlighted: false,
         },
@@ -146,6 +153,16 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         } else {
             assert_eq!(buffer[(kw_col, kw_row)].bg, theme.bg);
         }
+
+        // In Unicode mode the language marker switches to π / ƒ / λ without Nerd Font glyphs.
+        crate::tui::themes::set_active(prev.0, pp_config::config::IconMode::Unicode);
+        transcript.invalidate_theme();
+        let unicode_text = screen(&render(&mut transcript, 90, 14));
+        let expected_unicode = format!(
+            "╭─ {} {} · lang check",
+            case.unicode_icon, case.expected_label
+        );
+        assert!(unicode_text.contains(&expected_unicode), "{unicode_text}");
 
         // In ASCII mode the language marker switches to the single characters P / J / E.
         crate::tui::themes::set_active(prev.0, pp_config::config::IconMode::Ascii);

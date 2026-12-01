@@ -64,7 +64,7 @@ Model-facing Bash results also include a recovery notice with a concrete `read` 
 
 ## Quick start
 
-`rg` and `glob` run in process without external search programs. TUI icons require a Nerd Font. On macOS, enable Alt/Meta in your terminal to use Option shortcuts.
+`rg` and `glob` run in process without external search programs. TUI icons default to Nerd Font, with built-in `unicode` and `ascii` modes for terminals without Nerd Fonts. On macOS, enable Alt/Meta in your terminal to use Option shortcuts.
 
 ### Configure a model
 
@@ -108,7 +108,7 @@ auto_compact: true
 auto_compact_threshold_percent: 80
 tui:
   theme: default      # default | tokyonight | catppuccin | dracula | nord | gruvbox | solarized-light | onedark | solarized-dark | monokai | rose-pine | rose-pine-dawn | kanagawa | everforest | gruvbox-light | catppuccin-latte | github-dark | github-light | ayu-dark | night-owl
-  icons: nerd         # nerd | ascii
+  icons: nerd         # nerd | unicode | ascii
   tool_style: classic # classic | rail | slab | badge | hanging | ledger
   desktop_notifications: background # background | always | off
 ```
@@ -192,7 +192,7 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 | `/setting [general\|roles\|themes\|skills]` | Open the unified Settings TUI (shown as `/setting (config)` in completion; `General · Roles · Themes · Skills` with icons and the active tab highlighted, switch tabs via `←/→` or click; `/config` and `/settings` aliases). `General` starts on the first sidebar row when the sidebar is visible. |
 | `/roles`, `/agents` | Open the Roles tab in the Setting TUI, or open Agent Hub (`⌥ + A / Alt + A`) |
 | `/stats [--host IP] [--port PORT] [--no-open]` | Open the local statistics page, using the same server as `pp stats` |
-| `/themes [nerd\|ascii] [THEME] [TOOL_STYLE]` | Open the Themes tab (independently select, preview, and save icon style `nerd` / `ascii`, one of 20 built-in color themes, or one of 7 tool card styles `classic` / `classic2` / `rail` / `slab` / `badge` / `hanging` / `ledger`), or apply directly and save to `settings.yml` (`/theme` alias). `classic` and `classic2` use distinct colors for different tools, with separate colors for each title icon and name. |
+| `/themes [nerd\|unicode\|ascii] [THEME] [TOOL_STYLE]` | Open the Themes tab (independently select, preview, and save icon style `nerd` / `unicode` / `ascii`, one of 20 built-in color themes, or one of 7 tool card styles `classic` / `classic2` / `rail` / `slab` / `badge` / `hanging` / `ledger`), or apply directly and save to `settings.yml` (`/theme` alias). `classic` and `classic2` use distinct colors for different tools, with separate colors for each title icon and name. |
 | `/model` (`/models`), `/effort` | Switch models and reasoning levels while keeping history |
 | `/init` | Create or update the current project's `AGENTS.md` |
 | `/plan [prompt]` | Toggle Plan mode standby; view the plan or send a planning task immediately; execute after approval (TUI only) |

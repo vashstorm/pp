@@ -25,15 +25,19 @@ pub(in crate::tui) fn sidebar_width(width: u16) -> u16 {
 }
 
 fn tab_label(tab: Tab) -> String {
-    let icon = match (crate::tui::themes::is_ascii(), tab) {
-        (false, Tab::General) => "\u{f013}",
-        (false, Tab::Roles) => "\u{f0c0}",
-        (false, Tab::Themes) => "\u{f1fc}",
-        (false, Tab::Skills) => "\u{f0e7}",
-        (true, Tab::General) => "*",
-        (true, Tab::Roles) => "@",
-        (true, Tab::Themes) => "~",
-        (true, Tab::Skills) => "+",
+    let icon = match (crate::tui::themes::current_icons(), tab) {
+        (pp_config::config::IconMode::Nerd, Tab::General) => "\u{f013}",
+        (pp_config::config::IconMode::Nerd, Tab::Roles) => "\u{f0c0}",
+        (pp_config::config::IconMode::Nerd, Tab::Themes) => "\u{f1fc}",
+        (pp_config::config::IconMode::Nerd, Tab::Skills) => "\u{f0e7}",
+        (pp_config::config::IconMode::Unicode, Tab::General) => "≡",
+        (pp_config::config::IconMode::Unicode, Tab::Roles) => "◈",
+        (pp_config::config::IconMode::Unicode, Tab::Themes) => "✦",
+        (pp_config::config::IconMode::Unicode, Tab::Skills) => "❖",
+        (pp_config::config::IconMode::Ascii, Tab::General) => "*",
+        (pp_config::config::IconMode::Ascii, Tab::Roles) => "@",
+        (pp_config::config::IconMode::Ascii, Tab::Themes) => "~",
+        (pp_config::config::IconMode::Ascii, Tab::Skills) => "+",
     };
     format!("{icon} {}", tab.label())
 }
