@@ -109,7 +109,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
     assert_ne!(eval_border(), bash_border());
 
     for case in cases {
-        let mut args = json!({"code": case.code, "title": "lang check"});
+        let mut args = json!({"code": case.code, "title": " lang\ncheck "});
         if let Some(lang) = case.arg_lang {
             args["language"] = json!(lang);
         }
@@ -128,8 +128,12 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         transcript.invalidate_theme();
         let buffer = render(&mut transcript, 90, 14);
         let text = screen(&buffer);
-        let expected_header = format!("╭─ {} {} · done", case.nerd_icon, case.expected_label);
+        let expected_header = format!(
+            "╭─ {} {} · done · lang check",
+            case.nerd_icon, case.expected_label
+        );
         assert!(text.contains(&expected_header), "{text}");
+        assert_eq!(text.matches("lang check").count(), 1, "{text}");
         if case.expected_label != "Eval" {
             assert!(!text.contains("Eval · "), "{text}");
         }
@@ -144,6 +148,7 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         let (label_col, label_row) = col_of(&text, case.expected_label);
         assert_eq!(buffer[(label_col, label_row)].fg, (case.expected_color)());
         let (kw_col, kw_row) = col_of(&text, case.keyword);
+        assert_eq!(kw_row, top_row + 1, "{text}");
         if case.highlighted {
             assert_eq!(buffer[(kw_col, kw_row)].fg, palette::syntax_keyword());
         } else {
@@ -285,7 +290,7 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
         live.progress(event);
     }
     let folded = screen(&render(&mut live, 90, 30));
-    assert!(folded.contains("▸ long cell"), "{folded}");
+    assert!(folded.contains("Python · done · long cell"), "{folded}");
     assert!(
         folded.contains("earlier lines (Ctrl + O to expand)"),
         "{folded}"
@@ -309,11 +314,36 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
     );
     let replayed_folded = screen(&render(&mut replayed, 90, 30));
     assert!(
-        replayed_folded.contains("Python · done"),
+        replayed_folded.contains("Python · done · long cell"),
         "{replayed_folded}"
     );
     assert!(!replayed_folded.contains("Eval · "), "{replayed_folded}");
     assert!(replayed_folded.contains("Cell #2"), "{replayed_folded}");
     assert!(replayed_folded.contains("out-17"), "{replayed_folded}");
     assert!(!replayed_folded.contains("out-00"), "{replayed_folded}");
+
+    use crate::tui::themes;
+    use pp_config::config::{IconMode, ToolStyle};
+
+    let (theme, icons) = themes::current();
+    let style = themes::current_tool_style();
+    for classic in [ToolStyle::Classic, ToolStyle::Classic2] {
+        themes::set_active_appearance(theme, IconMode::Ascii, classic);
+        replayed.invalidate_theme();
+        let narrow = screen(&render(&mut replayed, 30, 30));
+        let header = narrow.lines().next().unwrap();
+        assert!(header.contains("Python · done · long"), "{narrow}");
+        assert!(header.contains('…') && header.ends_with('╮'), "{narrow}");
+        assert!(!narrow.contains("long cell"), "{narrow}");
+    }
+    themes::set_active_appearance(theme, IconMode::Ascii, ToolStyle::Rail);
+    replayed.invalidate_theme();
+    let rail = screen(&render(&mut replayed, 90, 30));
+    assert_eq!(
+        row_of(&rail, "long cell"),
+        row_of(&rail, "Python"),
+        "{rail}"
+    );
+    assert_eq!(rail.matches("long cell").count(), 1, "{rail}");
+    themes::set_active_appearance(theme, icons, style);
 }
