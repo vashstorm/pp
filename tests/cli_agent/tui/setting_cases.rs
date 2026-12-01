@@ -1,5 +1,96 @@
 use super::*;
-use pp_config::config::{EditMode, IconMode, Theme, read_settings};
+use pp_config::config::{EditMode, IconMode, Theme, ToolStyle, read_settings};
+
+#[test]
+fn tui_first_setting_previews_then_saves_and_can_be_reopened() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let settings_path = config_path(root, "settings.yml");
+    let mut pty = Pty::start_with_args_in_alt_screen(root, root, &[]);
+    pty.wait_for("the first-run wizard", |screen| {
+        screen.alternate_screen() && screen.contents().contains("1/3  Icon Style")
+    });
+    let before = read_settings(&settings_path).unwrap();
+    pty.input("\x1b[B");
+    pty.text("Live Preview · Default (Unicode)");
+    pty.input("\r");
+    pty.text("2/3  Color Theme");
+    pty.input("\x1b[B");
+    pty.text("Live Preview · Tokyo Night (Unicode)");
+    pty.input("\r");
+    pty.text("3/3  Tools");
+    pty.input("\x1b[B");
+    pty.text("Live Preview · Classic2 (Unicode)");
+    pty.input("\r");
+    pty.text("Review Appearance");
+    pty.input("\x1b[D");
+    pty.text("Live Preview · Classic2 (Unicode)");
+    pty.input("\r");
+    pty.text("Review Appearance");
+    assert_eq!(read_settings(&settings_path).unwrap(), before);
+
+    pty.input("\r");
+    pty.ready();
+    let saved = read_settings(&settings_path).unwrap();
+    assert_eq!(saved.tui.icons, IconMode::Unicode);
+    assert_eq!(saved.tui.theme, Theme::TokyoNight);
+    assert_eq!(saved.tui.tool_style, ToolStyle::Classic2);
+    pty.input("\x03");
+    pty.finish();
+
+    let mut restarted = Pty::start_with_existing_files(root);
+    restarted.ready();
+    restarted.input("/first-setting\r");
+    restarted.text("Live Preview · Tokyo Night (Unicode)");
+    restarted.input("\x1b[B");
+    restarted.text("Live Preview · Tokyo Night (ASCII)");
+    restarted.input("\x1b");
+    restarted.ready();
+    assert_eq!(read_settings(&settings_path).unwrap(), saved);
+    restarted.input("\x03");
+    restarted.finish();
+}
+
+#[test]
+fn tui_first_setting_skip_is_remembered_after_init_config() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let init = std::process::Command::new(env!("CARGO_BIN_EXE_pp"))
+        .env("HOME", root)
+        .current_dir(root)
+        .arg("init-config")
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+
+    let mut first = Pty::start_with_args_in_alt_screen(root, root, &[]);
+    first.text("Esc skip");
+    first.input("\x1b[B");
+    first.text("Live Preview · Default (Unicode)");
+    first.input("\x1b");
+    first.ready();
+    assert_eq!(
+        read_settings(&config_path(root, "settings.yml"))
+            .unwrap()
+            .tui
+            .icons,
+        IconMode::Nerd
+    );
+    first.input("\x03");
+    first.finish();
+
+    let mut restarted = Pty::start_with_existing_files(root);
+    restarted.ready();
+    restarted.input("\x03");
+    restarted.finish();
+
+    let mut explicit = Pty::start_with_args_in_alt_screen(root, root, &["/first-setting"]);
+    explicit.text("Esc cancel");
+    explicit.input("\x1b");
+    explicit.ready();
+    explicit.input("\x03");
+    explicit.finish();
+}
 
 #[test]
 fn tui_setting_tabs_persist_general_and_revert_unsaved_theme() {

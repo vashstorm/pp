@@ -284,6 +284,12 @@ impl App {
             self.submit_setting_command(tab);
             return false;
         }
+        if matches!(command, Some(Command::FirstSetting)) {
+            self.remember_input();
+            self.clear_input();
+            self.open_first_setting(false);
+            return false;
+        }
         if let Some(Command::Themes(themes_command)) = command {
             self.submit_themes_command(themes_command);
             return false;
@@ -554,7 +560,9 @@ impl App {
                     self.clear_input();
                     self.open_roles();
                 }
-                Some(Command::Agents | Command::Setting(_)) => unreachable!("handled above"),
+                Some(Command::Agents | Command::Setting(_) | Command::FirstSetting) => {
+                    unreachable!("handled above")
+                }
                 Some(Command::Shell(_)) => unreachable!("handled before the state match"),
                 #[cfg(debug_assertions)]
                 Some(

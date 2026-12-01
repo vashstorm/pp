@@ -194,6 +194,12 @@ pub fn run(
     let mut initial_quit = false;
     if let Some(command) = initial_command {
         initial_quit = app.submit_initial_command(&command);
+    } else if options.first_setting_pending
+        && !auto_continue
+        && !open_resume
+        && app.session_id.is_none()
+    {
+        app.open_first_setting(true);
     }
     let mut workspace = WorkspaceStatus::new(cwd)?;
     app.renderer = Some(render_worker::Worker::start().context("starting layout worker")?);
@@ -644,6 +650,7 @@ struct App {
     pending_max_fps: Option<u16>,
     themes_worker: themes::Worker,
     themes_panel: Option<themes::Panel>,
+    first_setting: Option<themes::Wizard>,
     session_panel: Option<sessions::Panel>,
     tree_panel: Option<tree::Panel>,
     context_panel: Option<context_panel::Panel>,

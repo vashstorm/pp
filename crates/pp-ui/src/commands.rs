@@ -76,6 +76,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         description: "Open Settings TUI (/config, /settings)",
     },
     CommandSpec {
+        name: "/first-setting",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Config,
+        usage: "/first-setting",
+        description: "Open the guided appearance setup",
+    },
+    CommandSpec {
         name: "/permissions",
         display_label: None,
         aliases: &[],
@@ -472,6 +480,7 @@ pub(crate) enum Command<'a> {
     Resume,
     Tree,
     Setting(SettingTab),
+    FirstSetting,
     Roles,
     Agents,
     PlanList,
@@ -545,6 +554,10 @@ pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<C
         }
         "/resume" => Command::Resume,
         "/tree" => Command::Tree,
+        "/first-setting" => {
+            ensure!(argument.is_empty(), "usage: /first-setting");
+            Command::FirstSetting
+        }
         "/setting" | "/settings" | "/config" => {
             let tab = match argument {
                 "" | "general" => SettingTab::General,

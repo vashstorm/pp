@@ -172,6 +172,16 @@ impl App {
         if self.permission_overlay.is_some() {
             return self.handle_permission_overlay_event(event, dirty);
         }
+        if let Some(wizard) = &mut self.first_setting {
+            if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+            {
+                return matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press);
+            }
+            let action = wizard.handle(event);
+            self.apply_first_setting_action(action);
+            *dirty = true;
+            return false;
+        }
         let input_focused = self.completion_input_focused();
         if input_focused && let Some(panel) = &mut self.help_panel {
             match panel.handle(&event) {

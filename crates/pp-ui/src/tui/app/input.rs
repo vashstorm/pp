@@ -11,6 +11,7 @@ impl App {
         self.auth_panel.is_none()
             && self.permission_overlay.is_none()
             && self.active_settings_tab().is_none()
+            && self.first_setting.is_none()
             && self.ask_panel.is_none()
             && self.subagent_panel.is_none()
             && self.model_panel.is_none()

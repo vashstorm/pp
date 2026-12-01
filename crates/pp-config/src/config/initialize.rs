@@ -28,7 +28,15 @@ pub fn initialize_defaults(dir: &Path) -> Result<()> {
         fs::symlink_metadata(dir)?.is_dir(),
         "User configuration directory is unavailable"
     );
-    for (name, contents) in [("settings.yml", "{}\n"), ("models.yml", DEFAULT_MODELS)] {
+    let new_config = ["models.yml", "models-sub.yml"].into_iter().all(|name| {
+        fs::symlink_metadata(dir.join(name)).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    });
+    let settings = if new_config {
+        "tui:\n  first_setting_pending: true\n"
+    } else {
+        "{}\n"
+    };
+    for (name, contents) in [("settings.yml", settings), ("models.yml", DEFAULT_MODELS)] {
         create_missing(dir, name, contents).with_context(|| format!("Initializing {name}"))?;
     }
     Ok(())
