@@ -40,7 +40,7 @@ fn tui_first_setting_previews_then_saves_and_can_be_reopened() {
 
     let mut restarted = Pty::start_with_existing_files(root);
     restarted.ready();
-    restarted.input("/first-setting\r");
+    restarted.input("/setup\r");
     restarted.text("Live Preview · Tokyo Night (Unicode)");
     restarted.input("\x1b[B");
     restarted.text("Live Preview · Tokyo Night (ASCII)");
@@ -84,7 +84,7 @@ fn tui_first_setting_skip_is_remembered_after_init_config() {
     restarted.input("\x03");
     restarted.finish();
 
-    let mut explicit = Pty::start_with_args_in_alt_screen(root, root, &["/first-setting"]);
+    let mut explicit = Pty::start_with_args_in_alt_screen(root, root, &["/setup"]);
     explicit.text("Esc cancel");
     explicit.input("\x1b");
     explicit.ready();

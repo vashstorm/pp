@@ -76,11 +76,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         description: "Open Settings TUI (/config, /settings)",
     },
     CommandSpec {
-        name: "/first-setting",
+        name: "/setup",
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
-        usage: "/first-setting",
+        usage: "/setup",
         description: "Open the guided appearance setup",
     },
     CommandSpec {
@@ -554,8 +554,8 @@ pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<C
         }
         "/resume" => Command::Resume,
         "/tree" => Command::Tree,
-        "/first-setting" => {
-            ensure!(argument.is_empty(), "usage: /first-setting");
+        "/setup" => {
+            ensure!(argument.is_empty(), "usage: /setup");
             Command::FirstSetting
         }
         "/setting" | "/settings" | "/config" => {
