@@ -182,12 +182,10 @@ fn push_task(
         IconMode::Ascii => "* ",
     };
     let role = role.map(single_line).filter(|role| *role != name);
-    let mut left = vec![
-        Span::styled(marker, Style::default().fg(palette::tool_accent("task"))),
-        Span::styled(name, primary),
-    ];
+    let accent = Style::default().fg(palette::tool_accent("task"));
+    let mut left = vec![Span::styled(marker, accent), Span::styled(name, primary)];
     if let Some(role) = role {
-        left.push(Span::styled(format!("  {role}"), detail));
+        left.push(Span::styled(format!("  {role}"), accent));
     }
     let result = response["results"]["results"]
         .as_array()
@@ -288,7 +286,7 @@ fn task_status(
         .and_then(|run| field(run, "status"))
         .or_else(|| field(response, "status"));
     Some(match status {
-        Some("queued") => ("Queued", palette::accent()),
+        Some("queued") => return None,
         Some("running") => ("Running", palette::accent()),
         Some("completed") => ("Completed", palette::added()),
         Some("failed") => ("Failed", palette::removed()),

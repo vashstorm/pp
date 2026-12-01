@@ -17,7 +17,7 @@ fn tui_mock_task_shows_subagent_activity_and_returns_three_lane_markers() {
                     .any(|line| line.contains("Task") && line.contains("Dispatched"))
                 && text
                     .lines()
-                    .any(|line| line.contains("fast-rust-count") && line.contains("Queued"))
+                    .any(|line| line.contains("fast-rust-count") && !line.contains("Queued"))
         },
     );
     pty.text("completed (review-result-33)");

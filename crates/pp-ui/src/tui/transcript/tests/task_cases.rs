@@ -44,13 +44,30 @@ fn scenario_task_card_shows_dispatch_and_individual_outcomes_in_each_style() {
             }),
         });
         for width in [24, 64] {
-            let display = screen(&render(&mut transcript, width, 38));
+            let buffer = render(&mut transcript, width, 38);
+            let display = screen(&buffer);
             let normalized = display.split_whitespace().collect::<String>();
-            for label in ["Task", "Partial", "Queued", "Completed", "Failed"] {
+            for label in ["Task", "Partial", "Completed", "Failed"] {
                 assert!(normalized.contains(label), "{style:?} {width}\n{display}");
             }
+            assert!(
+                !normalized.contains("Queued"),
+                "{style:?} {width}\n{display}"
+            );
             assert!(display.contains("Missing"), "{style:?} {width}\n{display}");
             assert!(!display.contains("agent_id") && !display.contains("Verified"));
+            if width == 64 {
+                let (column, row) = display
+                    .lines()
+                    .enumerate()
+                    .find_map(|(row, line)| {
+                        let (prefix, _) = line.split_once("Verifier  review")?;
+                        let column = prefix.chars().count() + "Verifier  ".len();
+                        Some((column as u16, row as u16))
+                    })
+                    .expect("role next to the agent name");
+                assert_eq!(buffer[(column, row)].fg, palette::tool_accent("task"));
+            }
         }
         transcript.toggle_tool_output();
         let expanded = screen(&render(&mut transcript, 64, 30));
@@ -58,6 +75,7 @@ fn scenario_task_card_shows_dispatch_and_individual_outcomes_in_each_style() {
             expanded.contains("Verified") && expanded.contains("Run r2"),
             "{expanded}"
         );
+        assert!(!expanded.contains("Queued"), "{expanded}");
     }
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
