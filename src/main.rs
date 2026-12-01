@@ -387,14 +387,44 @@ fn session_titles() -> impl FnMut() -> Vec<(String, String)> {
 }
 
 fn run_gc(days: u32) -> Result<()> {
+    use agent::persistence::GcProgress;
+    use std::time::Instant;
+
+    // Progress is best-effort so a closed stderr does not interrupt cleanup.
+    let progress = |message: std::fmt::Arguments<'_>| {
+        let _ = writeln!(io::stderr().lock(), "{message}");
+    };
     let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+    progress(format_args!("[1/6] Opening statistics database..."));
     let mut statistics =
         stats::GarbageCollection::open().context("opening statistics database for cleanup")?;
-    let sessions = agent::persistence::gc(cutoff.into(), &mut statistics)
-        .context("cleaning saved sessions")?;
+    progress(format_args!("[2/6] Cleaning and recompressing sessions..."));
+    let mut last_session_update = Instant::now();
+    let sessions = agent::persistence::gc(cutoff.into(), &mut statistics, |event| match event {
+        GcProgress::SessionProcessed {
+            checked,
+            removed,
+            recompressed,
+        } if last_session_update.elapsed().as_secs() >= 1 => {
+            progress(format_args!(
+                "[2/6] Sessions: checked={checked}, removed={removed}, recompressed={recompressed}"
+            ));
+            last_session_update = Instant::now();
+        }
+        GcProgress::SessionProcessed { .. } => {}
+        GcProgress::SweepingOrphans => {
+            progress(format_args!(
+                "[3/6] Cleaning orphaned session data and compacting the session index..."
+            ));
+        }
+        GcProgress::CleaningLocks => progress(format_args!("[4/6] Cleaning session locks...")),
+    })
+    .context("cleaning saved sessions")?;
+    progress(format_args!("[5/6] Cleaning SQLite requests..."));
     let requests = statistics
         .finish(cutoff.timestamp_millis())
         .context("cleaning statistics database")?;
+    progress(format_args!("[6/6] Cleaning logs..."));
     let (logs_total, logs_removed) = logging::gc(cutoff.with_timezone(&chrono::Local).date_naive())
         .context("cleaning log files")?;
     let prompts = sessions.prompts_removed;
