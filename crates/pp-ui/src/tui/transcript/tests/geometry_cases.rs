@@ -39,7 +39,13 @@ fn mixed_history() -> Transcript {
 }
 
 #[test]
-fn long_history_pages_by_geometry_and_matches_full_render_row_by_row() {
+fn geometry_paging_anchor_and_theme_roundtrip() {
+    scenario_long_history_pages_by_geometry_and_matches_full_render_row_by_row();
+    scenario_streaming_replacement_of_middle_entry_keeps_anchor_on_same_entry();
+    scenario_geometry_hidden_members_tree_roundtrip_theme_and_gap_lines();
+}
+
+fn scenario_long_history_pages_by_geometry_and_matches_full_render_row_by_row() {
     // 300+ mixed entries: short text, multi-line bodies, empty bodies (zero height) and local error cards.
     let width = 40;
     let height = 10;
@@ -130,8 +136,7 @@ fn long_history_pages_by_geometry_and_matches_full_render_row_by_row() {
     );
 }
 
-#[test]
-fn streaming_replacement_of_middle_entry_keeps_anchor_on_same_entry() {
+fn scenario_streaming_replacement_of_middle_entry_keeps_anchor_on_same_entry() {
     let mut transcript = Transcript::new();
     for index in 0..20 {
         fixed_entry(&mut transcript, &format!("before-{index:02}"), 3);
@@ -200,8 +205,7 @@ fn streaming_replacement_of_middle_entry_keeps_anchor_on_same_entry() {
     );
 }
 
-#[test]
-fn geometry_hidden_members_tree_roundtrip_theme_and_gap_lines() {
+fn scenario_geometry_hidden_members_tree_roundtrip_theme_and_gap_lines() {
     {
         let mut transcript = Transcript::new();
         transcript.append("You", "start");

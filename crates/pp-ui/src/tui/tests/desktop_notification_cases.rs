@@ -16,7 +16,12 @@ fn kinds(notices: &[Notice]) -> Vec<Kind> {
 }
 
 #[test]
-fn task_notifications_use_current_focus_and_are_consumed_once() {
+fn notification_routing_for_runs_and_dialogs() {
+    scenario_task_notifications_use_current_focus_and_are_consumed_once();
+    scenario_real_dialogs_notify_once_and_stop_being_deliverable_after_reply();
+}
+
+fn scenario_task_notifications_use_current_focus_and_are_consumed_once() {
     use DesktopNotifications::{Always, Background, Off};
 
     let mut app = app();
@@ -105,8 +110,7 @@ fn offer_dialog(
     (answers, cancellation)
 }
 
-#[test]
-fn real_dialogs_notify_once_and_stop_being_deliverable_after_reply() {
+fn scenario_real_dialogs_notify_once_and_stop_being_deliverable_after_reply() {
     let mut app = app();
     app.handle(Event::FocusLost, &mut false);
     for (id, origin, expected) in [
@@ -142,7 +146,12 @@ fn real_dialogs_notify_once_and_stop_being_deliverable_after_reply() {
 }
 
 #[test]
-fn dialogs_discard_suppressed_and_cancelled_notices() {
+fn suppressed_restored_and_cancelled_notices_stay_silent() {
+    scenario_dialogs_discard_suppressed_and_cancelled_notices();
+    scenario_restored_history_displays_an_answered_question_without_notifying();
+}
+
+fn scenario_dialogs_discard_suppressed_and_cancelled_notices() {
     let mut app = app();
     app.handle(Event::FocusGained, &mut false);
     let (_answers, _) = offer_dialog(&mut app, DialogOrigin::Ask, "ask-foreground");
@@ -163,8 +172,7 @@ fn dialogs_discard_suppressed_and_cancelled_notices() {
     assert!(take_notices(&mut app, DesktopNotifications::Background).is_empty());
 }
 
-#[test]
-fn restored_history_displays_an_answered_question_without_notifying() {
+fn scenario_restored_history_displays_an_answered_question_without_notifying() {
     use pp_runtime::agent::persistence::ReplayRecord;
     use serde_json::json;
 

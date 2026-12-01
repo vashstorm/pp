@@ -77,7 +77,12 @@ fn wait_for_skills(app: &mut App) {
 }
 
 #[test]
-fn setting_aliases_and_general_tab_persist_and_complete() {
+fn setting_general_tabs_persist_revert_and_geometry() {
+    scenario_setting_aliases_and_general_tab_persist_and_complete();
+    scenario_setting_tabs_switch_revert_and_keep_stable_geometry();
+}
+
+fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
     {
         let _guard = ThemeGuard::reset_default();
         let (mut app, _requests, _events) = plan_app();
@@ -242,8 +247,7 @@ fn setting_aliases_and_general_tab_persist_and_complete() {
     }
 }
 
-#[test]
-fn setting_tabs_switch_revert_and_keep_stable_geometry() {
+fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
     {
         let _guard = ThemeGuard::reset_default();
         let (mut app, _requests, _events) = plan_app();
@@ -468,7 +472,12 @@ fn setting_tabs_switch_revert_and_keep_stable_geometry() {
 }
 
 #[test]
-fn themes_and_skills_sidebars_mouse_focus_and_resize() {
+fn themes_and_skills_sidebars_mouse_focus_and_arrow() {
+    scenario_themes_and_skills_sidebars_mouse_focus_and_resize();
+    scenario_setting_tabs_show_arrow_only_on_focused_pane();
+}
+
+fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
     {
         let _guard = ThemeGuard::reset_default();
         let (mut app, _requests, _events) = plan_app();
@@ -670,8 +679,7 @@ fn themes_and_skills_sidebars_mouse_focus_and_resize() {
     }
 }
 
-#[test]
-fn setting_tabs_show_arrow_only_on_focused_pane() {
+fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     let _guard = ThemeGuard::reset_default();
     let (mut app, _requests, _events) = plan_app();
 

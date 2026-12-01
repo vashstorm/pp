@@ -165,21 +165,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edit_rejects_legacy_pipe_uri() {
-        let arguments = serde_json::json!({
+    fn replace_parses_arguments_rejects_legacy_uris_and_stages_edits() {
+        let legacy = serde_json::json!({
             "path": "pipe://00112233445566778899aabbccddeeff/1",
             "edits": [{"oldText": "a", "newText": "b"}],
         })
         .to_string();
-        let error = Request::parse(EditMode::Replace, &arguments)
+        let error = Request::parse(EditMode::Replace, &legacy)
             .err()
             .unwrap()
             .to_string();
         assert_eq!(error, super::super::LEGACY_PIPE_ERROR);
-    }
 
-    #[test]
-    fn replace_accepts_valid_json_string_edits_and_guides_malformed_strings() {
         let valid = serde_json::json!({
             "path": "demo.txt",
             "edits": r#"[{"oldText":"a","newText":"b"}]"#,
@@ -201,10 +198,7 @@ mod tests {
             err.contains("must be a JSON array") && !err.contains("oldText\": \"a"),
             "{err}"
         );
-    }
 
-    #[test]
-    fn replace_accepts_common_aliases_single_object_and_replace_all() {
         let alias = serde_json::json!({
             "file_path": "demo.txt",
             "old_string": "foo",

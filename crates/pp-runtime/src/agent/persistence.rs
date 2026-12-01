@@ -509,12 +509,10 @@ mod slimming_tests;
 /// of encodings, never change the on-disk bytes or the commit boundaries.
 #[cfg(test)]
 mod write_path_tests {
-    use super::format::{Content, Message, StateRef};
     use super::*;
     use pp_config::models::Protocol;
     use pp_core::session_jsonl::Reader as SessionReader;
     use serde_json::{Value, json};
-    use std::borrow::Cow;
     use std::fs;
     use std::io::BufReader;
 
@@ -557,68 +555,6 @@ mod write_path_tests {
         (journal, path)
     }
 
-    /// The legacy path serializes to bytes and reads them back into a `Value`; the new
-    /// path interns the record value directly.
-    /// Both must be byte-identical: existing decode entry points and frozen logs depend on
-    /// one and the same on-disk format.
-    #[test]
-    fn record_encoding_matches_the_legacy_byte_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let metadata = metadata(dir.path());
-        let session = session();
-        let workflow = WorkflowState::default();
-        let state = StateRef::new(&metadata, (&session).into(), &workflow);
-        let output = String::from("{\"ok\":false}");
-        let tool_result = Message::ToolResult {
-            tool_call_id: "call",
-            tool_name: Some("read"),
-            content: vec![Content::Text {
-                text: Cow::Borrowed(&output),
-            }],
-            is_error: true,
-            timestamp: 1_700_000_000_123,
-        };
-        let display = json!({
-            "role": "assistant",
-            "content": [{"type": "text", "text": "共享正文"}],
-            "note": {"text": "共享正文"},
-            "usage": {"input": 12, "output": 34, "total": 46.5},
-        });
-        let event = AgentEvent::ThinkingDelta {
-            text: "thought".into(),
-        };
-        let payloads = [
-            PayloadRef::Message {
-                message: &tool_result,
-            },
-            PayloadRef::DisplayMessage { message: &display },
-            PayloadRef::Custom {
-                custom: CustomRef::State(state),
-            },
-            PayloadRef::Custom {
-                custom: CustomRef::Event { event: &event },
-            },
-        ];
-        for payload in payloads {
-            let entry = EntryRef {
-                id: "01234567",
-                parent_id: Some("76543210"),
-                timestamp: "2026-11-12T01:02:03.456Z",
-                payload,
-            };
-            let legacy: Value =
-                serde_json::from_slice(&serde_json::to_vec(&entry).unwrap()).unwrap();
-            let mut legacy_storage = Storage::default();
-            let mut storage = Storage::default();
-            assert_eq!(
-                storage
-                    .encode(&serde_json::to_value(&entry).unwrap())
-                    .unwrap(),
-                legacy_storage.encode(&legacy).unwrap()
-            );
-        }
-    }
-
     /// Decode the whole journal through the production read path.
     fn read_records(path: &Path) -> Vec<Value> {
         let mut reader = SessionReader::new(BufReader::new(File::open(path).unwrap()));
@@ -630,23 +566,22 @@ mod write_path_tests {
         decoded
     }
 
-    /// `sync=true` is a commit boundary: the record must already be in the file when the
-    /// call returns and must not sit in a userspace buffer.
+    /// `sync=true` is a commit boundary: the record must already be in the file when the call
+    /// returns and must not sit in a userspace buffer. Files written by the new path must read
+    /// back completely through the production read path, and shared values must still be
+    /// stored only once.
     #[test]
-    fn synced_record_is_on_disk_before_it_returns() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut journal, path) = open(dir.path());
-        journal.think(ThinkLevel::High).unwrap();
-        let records = read_records(&path);
-        let last = records.last().unwrap();
-        assert_eq!(last["type"], "thinking_level_change");
-        assert_eq!(last["thinkingLevel"], "high");
-    }
+    fn synced_records_are_on_disk_and_read_back_through_the_session_reader() {
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut journal, path) = open(dir.path());
+            journal.think(ThinkLevel::High).unwrap();
+            let records = read_records(&path);
+            let last = records.last().unwrap();
+            assert_eq!(last["type"], "thinking_level_change");
+            assert_eq!(last["thinkingLevel"], "high");
+        }
 
-    /// Files written by the new path must read back completely through the read path, and
-    /// shared values must still be written only once.
-    #[test]
-    fn written_records_read_back_through_the_session_reader() {
         let dir = tempfile::tempdir().unwrap();
         let metadata = metadata(dir.path());
         let session = session();

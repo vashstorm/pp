@@ -16,7 +16,13 @@ fn col_of(text: &str, needle: &str) -> (u16, u16) {
 }
 
 #[test]
-fn eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
+fn eval_card_language_lifecycle_and_replay() {
+    scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash();
+    scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_errors();
+    scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays_identically();
+}
+
+fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
     struct Case<'a> {
         arg_lang: Option<&'a str>,
         code: &'a str,
@@ -157,8 +163,7 @@ fn eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
     }
 }
 
-#[test]
-fn eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_errors() {
+fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_errors() {
     // 1) Running and silent success: the Output area shows while running; a silent success omits the empty Output area and shows the cell number and reset.
     let mut transcript = Transcript::new();
     tool(
@@ -246,8 +251,7 @@ fn eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_errors() {
     assert_eq!(err_buf[(2, err_row)].fg, palette::removed());
 }
 
-#[test]
-fn eval_card_folds_long_code_and_output_expands_with_toggle_and_replays_identically() {
+fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays_identically() {
     let long_code = (0..25)
         .map(|i| format!("val_{i:02} = {i}"))
         .collect::<Vec<_>>()

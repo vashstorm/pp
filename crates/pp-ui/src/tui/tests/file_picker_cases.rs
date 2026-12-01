@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn file_picker_navigation_and_completion_keys() {
+fn file_picker_navigation_completion_and_reset() {
+    scenario_file_picker_navigation_and_completion_keys();
+    scenario_file_picker_reset_pending_and_cursor_history();
+    scenario_file_picker_recall_and_stale_token_guard();
+}
+
+fn scenario_file_picker_navigation_and_completion_keys() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new_with_skills(
         Err(anyhow::anyhow!("fixture")),
@@ -160,8 +166,7 @@ fn file_picker_navigation_and_completion_keys() {
     assert!(app.menu.is_none() && commands.try_recv().is_err());
 }
 
-#[test]
-fn file_picker_reset_pending_and_cursor_history() {
+fn scenario_file_picker_reset_pending_and_cursor_history() {
     let (mut app, scans, replies, commands) = file_picker_fixture();
     let mut dirty = false;
     app.handle(Event::Paste("@".into()), &mut dirty);
@@ -256,7 +261,12 @@ fn file_picker_reset_pending_and_cursor_history() {
 }
 
 #[test]
-fn file_picker_errors_and_suppression() {
+fn file_picker_errors_templates_and_plan_focus() {
+    scenario_file_picker_errors_and_suppression();
+    scenario_file_picker_templates_and_plan_focus();
+}
+
+fn scenario_file_picker_errors_and_suppression() {
     for result in [
         Ok(Vec::new()),
         Ok(vec!["src/other.rs".into()]),
@@ -339,8 +349,7 @@ fn file_picker_errors_and_suppression() {
     assert!(app.model_panel.is_some() && app.file_query.is_none());
 }
 
-#[test]
-fn file_picker_templates_and_plan_focus() {
+fn scenario_file_picker_templates_and_plan_focus() {
     for text in ["/review @", "/review first\n查看 @"] {
         let (mut app, scans, replies, commands) = file_picker_fixture();
         app.state = State::Running;
@@ -406,8 +415,7 @@ fn file_picker_templates_and_plan_focus() {
     assert!(requests.try_recv().is_err());
 }
 
-#[test]
-fn file_picker_recall_and_stale_token_guard() {
+fn scenario_file_picker_recall_and_stale_token_guard() {
     let (mut app, scans, replies, requests) = file_picker_fixture();
     app.input_queue
         .enqueue(PendingKind::FollowUp, "查看 @".into(), None, false)

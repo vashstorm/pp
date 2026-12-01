@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn project_instructions_hashline_requires_rules_in_generating_request() {
+    fn project_instructions_gate_hashline_paths_and_external_scopes() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();
         fs::create_dir(root.join("child")).unwrap();
@@ -219,10 +219,8 @@ mod tests {
             fs::read_to_string(root.join("child/code")).unwrap(),
             "after\n"
         );
-    }
 
-    #[test]
-    fn project_instructions_path_normalization_cannot_skip_rules() {
+        // Path normalization cannot skip the rules chain that guards writes.
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();
         fs::create_dir_all(root.join("child/a:")).unwrap();
@@ -244,10 +242,8 @@ mod tests {
             json!({"path":"child/a://file","content":"allowed"}),
         );
         assert_eq!(output["ok"], true, "{output}");
-    }
 
-    #[test]
-    fn project_instructions_external_read_scopes_and_write_permissions_are_independent() {
+        // External read scopes and write permissions are independent.
         let temporary = tempfile::tempdir().unwrap();
         let parent = temporary.path();
         let root = parent.join("main");

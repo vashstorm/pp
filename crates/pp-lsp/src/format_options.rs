@@ -743,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn lsp_format_options_invalid_unreadable_and_fifo_fallback() {
+    fn lsp_format_options_invalid_unreadable_fallback_and_config_refresh() {
         {
             let (_dir, path) = scenario(
                 "this is not a key value\n\
@@ -792,10 +792,8 @@ mod tests {
             assert_eq!(tab_size(&resolve(&pipe_dir.join("a.rs"), "    x\n")), 4);
             assert_eq!(tab_size(&resolve(&link_dir.join("a.rs"), "    x\n")), 4);
         }
-    }
 
-    #[test]
-    fn lsp_format_options_cache_invalidation() {
+        // A changed or removed editorconfig is re-read instead of served from a stale cache.
         {
             let dir = project();
             let config = dir.path().join(EDITORCONFIG_NAME);

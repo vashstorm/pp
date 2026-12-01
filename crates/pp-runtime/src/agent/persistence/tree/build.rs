@@ -372,8 +372,7 @@ mod tests {
         serde_json::to_string(messages).unwrap()
     }
 
-    #[test]
-    fn tree_rewind_invalidates_discarded_nodes_durably_both_protocols() {
+    fn tree_rewind_invalidates_discarded_nodes_case() {
         for protocol in [Protocol::Completion, Protocol::Response] {
             let dir = tempfile::tempdir().unwrap();
             let metadata = metadata(dir.path());
@@ -547,8 +546,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tree_legacy_reselection_log_resolves_final_committed_path_both_protocols() {
+    fn tree_legacy_reselection_log_resolves_final_path_case() {
         for protocol in [Protocol::Completion, Protocol::Response] {
             let dir = tempfile::tempdir().unwrap();
             let metadata = metadata(dir.path());
@@ -659,8 +657,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tree_rewind_to_user_with_developer_hook_context_drops_both_messages() {
+    fn tree_rewind_to_user_with_developer_hook_context_case() {
         use crate::agent::turn::{append_developer_to, response_input};
         use serde_json::json;
         for protocol in [Protocol::Completion, Protocol::Response] {
@@ -727,5 +724,12 @@ mod tests {
             assert!(native_text.contains("first-q"), "{native_text}");
             assert_eq!(prepared.draft.as_deref(), Some("hooked-user"));
         }
+    }
+
+    #[test]
+    fn tree_rewind_durability_and_legacy_paths() {
+        tree_rewind_invalidates_discarded_nodes_case();
+        tree_legacy_reselection_log_resolves_final_path_case();
+        tree_rewind_to_user_with_developer_hook_context_case();
     }
 }

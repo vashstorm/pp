@@ -29,7 +29,12 @@ fn report(path: &str, message: &str) -> pp_core::lsp_report::DiagnosticReport {
 }
 
 #[test]
-fn lsp_late_diagnostics_append_a_card_without_starting_a_run() {
+fn lsp_late_diagnostics_and_warmup_failure_keep_app_ready() {
+    scenario_lsp_late_diagnostics_append_a_card_without_starting_a_run();
+    scenario_lsp_warmup_failure_is_visible_but_keeps_the_app_ready();
+}
+
+fn scenario_lsp_late_diagnostics_append_a_card_without_starting_a_run() {
     let mut app = app();
     app.state = State::Ready;
     app.receive_event_for_test(WorkerEvent::Progress(AgentEvent::LspDiagnostics {
@@ -43,8 +48,7 @@ fn lsp_late_diagnostics_append_a_card_without_starting_a_run() {
     assert!(screen.contains("expected i32"), "{screen}");
 }
 
-#[test]
-fn lsp_warmup_failure_is_visible_but_keeps_the_app_ready() {
+fn scenario_lsp_warmup_failure_is_visible_but_keeps_the_app_ready() {
     let mut app = app();
     app.state = State::Ready;
     app.receive_event_for_test(WorkerEvent::LspWarmupFailed {

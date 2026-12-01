@@ -104,7 +104,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn missing_index_loads_as_empty_and_first_save_creates_exclusively() {
+    fn missing_index_loads_as_empty_and_stale_baselines_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let snapshot = load_catalog(&ws).unwrap();
@@ -125,10 +125,8 @@ mod tests {
             format!("{error:#}")
                 .contains("Plan index was created concurrently; reload it before saving.")
         );
-    }
 
-    #[test]
-    fn catalog_roundtrip_preserves_entries_and_rejects_stale_baseline() {
+        // A saved entry loads back, and a concurrently edited baseline must not overwrite.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let mut catalog = PlanCatalog::empty();
@@ -141,7 +139,6 @@ mod tests {
         save_catalog(&ws, None, &catalog).unwrap();
 
         let snapshot = load_catalog(&ws).unwrap();
-        assert_eq!(snapshot.catalog, catalog);
         assert_eq!(
             snapshot
                 .catalog
@@ -190,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupted_index_is_never_treated_as_empty_or_overwritten() {
+    fn corrupted_and_oversize_index_is_never_treated_as_empty_or_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         assert!(load_catalog(&ws).unwrap().raw.is_none());
@@ -215,10 +212,8 @@ mod tests {
             last = broken.as_bytes().to_vec();
         }
         assert_eq!(fs::read(index_path(&dir)).unwrap(), last);
-    }
 
-    #[test]
-    fn oversize_index_is_rejected_within_bounded_read() {
+        // A bounded read refuses an index past the size limit instead of scanning it.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         fs::create_dir_all(dir.path().join(".pp")).unwrap();

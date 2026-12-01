@@ -32,7 +32,13 @@ fn install_todos(app: &mut App, count: usize) {
 }
 
 #[test]
-fn tui_todo_fixed_position_shortcuts_and_workflow() {
+fn tui_todo_layout_shortcuts_and_workflow() {
+    scenario_tui_todo_fixed_position_shortcuts_and_workflow();
+    scenario_tui_todo_menus_ask_and_tiny_layout();
+    scenario_tui_todo_plan_cache_and_incoming_ask();
+}
+
+fn scenario_tui_todo_fixed_position_shortcuts_and_workflow() {
     let mut app = app();
     install_todos(&mut app, 8);
     app.input.insert_str("保留输入草稿");
@@ -135,8 +141,7 @@ fn tui_todo_fixed_position_shortcuts_and_workflow() {
     assert!(!draw(&mut wf, 100, 24).contains("TODO ·"));
 }
 
-#[test]
-fn tui_todo_menus_ask_and_tiny_layout() {
+fn scenario_tui_todo_menus_ask_and_tiny_layout() {
     let mut app = app();
     install_todos(&mut app, 10);
     let (_reply, token) = ask_fixture(&mut app);
@@ -238,8 +243,7 @@ fn tui_todo_menus_ask_and_tiny_layout() {
     }
 }
 
-#[test]
-fn tui_todo_plan_cache_and_incoming_ask() {
+fn scenario_tui_todo_plan_cache_and_incoming_ask() {
     let mut app = app();
     let mut workflow = ready_plan_workflow();
     workflow.todos = todo_state(2).phases;

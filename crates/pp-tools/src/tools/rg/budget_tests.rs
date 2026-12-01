@@ -16,7 +16,7 @@ fn query(dir: &Path, args: Value, store: &mut hashline::Store) -> Value {
 }
 
 #[test]
-fn rg_output_token_budget_caps_all_modes_without_changing_count_totals() {
+fn rg_output_token_budget_caps_modes_and_only_grants_returned_hashline_rows() {
     let dir = tempfile::tempdir().unwrap();
     for index in 0..25 {
         fs::write(
@@ -54,10 +54,8 @@ fn rg_output_token_budget_caps_all_modes_without_changing_count_totals() {
         args["max_output_tokens"] = Value::Null;
         assert_eq!(query(dir.path(), args, &mut store), baseline);
     }
-}
 
-#[test]
-fn rg_output_token_budget_only_grants_returned_hashline_rows() {
+    // Only hash lines actually returned stay editable through the hashline snapshot.
     let dir = tempfile::tempdir().unwrap();
     let source = format!(
         "needle first 中文\nneedle {}\nneedle last\n",
@@ -96,7 +94,7 @@ fn rg_output_token_budget_only_grants_returned_hashline_rows() {
 }
 
 #[test]
-fn rg_output_token_budget_handles_tiny_budgets_and_no_matches() {
+fn rg_output_token_budget_handles_tiny_budgets_no_matches_and_byte_limit() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("file"), "needle\n").unwrap();
     for (pattern, limit, truncated) in [
@@ -137,10 +135,8 @@ fn rg_output_token_budget_handles_tiny_budgets_and_no_matches() {
             assert_eq!(text, "No matches found");
         }
     }
-}
 
-#[test]
-fn rg_output_token_budget_keeps_byte_limit_with_large_budget() {
+    // A large budget still stops at the byte limit instead of returning everything.
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("file"),

@@ -33,7 +33,12 @@ fn completion_states() -> impl Iterator<Item = State> {
 }
 
 #[test]
-fn command_menu_lists_debug_only_and_prioritizes_prefixes() {
+fn command_menu_and_overlay_render_without_moving_editor() {
+    scenario_command_menu_lists_debug_only_and_prioritizes_prefixes();
+    scenario_menu_overlay_and_command_menu_render_without_moving_editor_or_history();
+}
+
+fn scenario_command_menu_lists_debug_only_and_prioritizes_prefixes() {
     let mut app = app();
     let mut dirty = false;
     app.handle(Event::Paste("/test-ui".into()), &mut dirty);
@@ -83,7 +88,14 @@ fn command_menu_lists_debug_only_and_prioritizes_prefixes() {
 }
 
 #[test]
-fn model_panel_layout_search_resize_and_wheel_isolation() {
+fn model_panel_search_usage_and_completion() {
+    scenario_model_panel_layout_search_resize_and_wheel_isolation();
+    scenario_model_favorites_search_and_sqlite_usage_ordering();
+    scenario_sqlite_model_menu_orders_favorites_then_usage();
+    scenario_completion_commands_models_and_files_across_editable_states();
+}
+
+fn scenario_model_panel_layout_search_resize_and_wheel_isolation() {
     {
         let mut app = app();
         app.state = State::Ready;
@@ -310,8 +322,7 @@ fn model_panel_layout_search_resize_and_wheel_isolation() {
     }
 }
 
-#[test]
-fn model_favorites_search_and_sqlite_usage_ordering() {
+fn scenario_model_favorites_search_and_sqlite_usage_ordering() {
     {
         let (mut app, requests, events) = plan_app();
         app.choices = favorite_model_choices();
@@ -488,8 +499,7 @@ fn model_favorites_search_and_sqlite_usage_ordering() {
     }
 }
 
-#[test]
-fn completion_commands_models_and_files_across_editable_states() {
+fn scenario_completion_commands_models_and_files_across_editable_states() {
     for state in completion_states().filter(|state| !matches!(state, State::Ready)) {
         let (mut app, requests, _events) = plan_app();
         app.state = state;
@@ -607,8 +617,7 @@ fn completion_commands_models_and_files_across_editable_states() {
     }
 }
 
-#[test]
-fn menu_overlay_and_command_menu_render_without_moving_editor_or_history() {
+fn scenario_menu_overlay_and_command_menu_render_without_moving_editor_or_history() {
     for (width, height) in [(100, 30), (40, 12), (20, 6)] {
         for draft in ["/", "first line\n@"] {
             for scrolled in [false, true] {
@@ -730,7 +739,14 @@ fn menu_overlay_and_command_menu_render_without_moving_editor_or_history() {
 }
 
 #[test]
-fn shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
+fn shortcuts_levels_picker_and_defaults() {
+    scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers();
+    scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults();
+    scenario_effort_space_opens_inline_menu_and_confirms_only_after_enter();
+    scenario_model_picker_submits_override_and_statusline_hides_source_until_fallback();
+}
+
+fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
     {
         let (control, binding) = model_control();
         let mut app = app();
@@ -939,8 +955,7 @@ fn shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
     }
 }
 
-#[test]
-fn shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
+fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
     {
         let mut app = app();
         let (sender, requests) = mpsc::channel();
@@ -1161,8 +1176,7 @@ fn shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
     }
 }
 
-#[test]
-fn effort_space_opens_inline_menu_and_confirms_only_after_enter() {
+fn scenario_effort_space_opens_inline_menu_and_confirms_only_after_enter() {
     let (control, binding) = model_control();
     let mut app = app();
     app.state = State::Ready;
@@ -1220,8 +1234,7 @@ fn effort_space_opens_inline_menu_and_confirms_only_after_enter() {
     assert_eq!(app.input.lines(), &["新草稿"]);
 }
 
-#[test]
-fn sqlite_model_menu_orders_favorites_then_usage() {
+fn scenario_sqlite_model_menu_orders_favorites_then_usage() {
     let (mut app, requests, _events) = plan_app();
     app.choices = ["p/one-a", "p/one-b", "p/two"]
         .into_iter()
@@ -1322,8 +1335,7 @@ fn sqlite_model_menu_orders_favorites_then_usage() {
     assert!(draw(&mut app, 130, 30).contains("Could not refresh models"));
 }
 
-#[test]
-fn model_picker_submits_override_and_statusline_hides_source_until_fallback() {
+fn scenario_model_picker_submits_override_and_statusline_hides_source_until_fallback() {
     {
         let (control, _binding, choices) = model_control_with(
             r#"{"providers":{"fixture":{"api_key":"fixture","models":{"one":{"model":"one"},"two":{"model":"two","thinking":{"efforts":["low","high"]}}}}}}"#,

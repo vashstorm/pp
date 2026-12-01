@@ -182,8 +182,7 @@ fn empty_session_and_reset_clear_context_diagnosis() {
     }
 }
 
-#[test]
-fn non_empty_session_splits_ten_categories_and_excludes_unsent_agents_md() {
+fn non_empty_session_categories_case() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("cfg");
     let work = dir.path().join("work");
@@ -410,8 +409,7 @@ fn non_empty_session_splits_ten_categories_and_excludes_unsent_agents_md() {
     );
 }
 
-#[test]
-fn completion_thinking_tool_calls_and_resumed_session_usage_are_diagnosed() {
+fn completion_thinking_tool_calls_and_resumed_session_usage_case() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("cfg");
     let work = dir.path().join("work");
@@ -625,6 +623,12 @@ fn completion_thinking_tool_calls_and_resumed_session_usage_are_diagnosed() {
     assert_eq!(extracted.len(), 1);
     assert_eq!(extracted[0].thinking, "successful thought");
     let _ = CancellationToken::new();
+}
+
+#[test]
+fn non_empty_session_categories_and_resumed_usage() {
+    non_empty_session_categories_case();
+    completion_thinking_tool_calls_and_resumed_session_usage_case();
 }
 
 /// Append one tool call + result to the native history (both protocols share the same shape).

@@ -45,7 +45,13 @@ fn late(report: DiagnosticReport) -> AgentEvent {
 }
 
 #[test]
-fn lsp_terminal_reports_changes_and_readable_cards() {
+fn lsp_terminal_reports_symbols_and_snapshot_order() {
+    scenario_lsp_terminal_reports_changes_and_readable_cards();
+    scenario_lsp_terminal_symbols_and_replay();
+    scenario_slimming_message_snapshot_matches_live_card_order_diff_lsp_and_folded_body();
+}
+
+fn scenario_lsp_terminal_reports_changes_and_readable_cards() {
     let mut transcript = Transcript::new();
     tool(
         &mut transcript,
@@ -183,8 +189,7 @@ fn lsp_terminal_reports_changes_and_readable_cards() {
     assert!(!text.contains("\"serverName\""), "{text}");
 }
 
-#[test]
-fn lsp_terminal_symbols_and_replay() {
+fn scenario_lsp_terminal_symbols_and_replay() {
     let content = format!(
         "Symbols in src/a.rs:\n  Module activity @ line 2\n    Field nested_item Vec<{}> signature_end @ line 3\n  Struct RequestContext @ line 4\n  Function capture @ line 5\n  Function hidden_item @ line 6\n  Function last_item @ line 7",
         "类型_".repeat(80),
@@ -255,8 +260,7 @@ fn lsp_terminal_symbols_and_replay() {
     assert!(text.contains("expected i32"), "{text}");
 }
 
-#[test]
-fn slimming_message_snapshot_matches_live_card_order_diff_lsp_and_folded_body() {
+fn scenario_slimming_message_snapshot_matches_live_card_order_diff_lsp_and_folded_body() {
     use pp_core::events::{DiffHunk, DiffLine, DiffLineKind};
     let diagnostic_report = report("src/a.rs", vec![diagnostic(1, 1, "expected i32")]);
     let changed = AgentEvent::FileChanged {

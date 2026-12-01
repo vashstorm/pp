@@ -36,7 +36,13 @@ fn span_fg(line: &Line<'_>, needle: &str) -> Option<Color> {
 }
 
 #[test]
-fn headings_inline_styles_links_and_unicode_wrapping() {
+fn markdown_headings_code_unicode_and_controls() {
+    scenario_headings_inline_styles_links_and_unicode_wrapping();
+    scenario_code_block_rendering_wrapping_and_combining_graphemes();
+    scenario_quoted_code_controls_tabs_html_and_blanks();
+}
+
+fn scenario_headings_inline_styles_links_and_unicode_wrapping() {
     let ls = layout("# Title", 40);
     assert_eq!(texts(&ls), vec!["Title"]);
     assert_eq!(fg(&ls[0], 0), Some(md_heading()));
@@ -131,8 +137,7 @@ fn headings_inline_styles_links_and_unicode_wrapping() {
     );
 }
 
-#[test]
-fn code_block_rendering_wrapping_and_combining_graphemes() {
+fn scenario_code_block_rendering_wrapping_and_combining_graphemes() {
     let ls = layout("```rust ignore_me\nlet x = 1;\n```\n", 40);
     assert_eq!(ls.len(), 3);
     assert!(text(&ls[0]).starts_with("── rust "));
@@ -206,7 +211,12 @@ fn code_block_rendering_wrapping_and_combining_graphemes() {
 }
 
 #[test]
-fn streaming_emphasis_lists_quotes_and_table_tail_formatting() {
+fn markdown_streaming_emphasis_lists_quotes_and_tables() {
+    scenario_streaming_emphasis_lists_quotes_and_table_tail_formatting();
+    scenario_tables_frame_every_row_and_keep_unicode_and_inline_styles_when_wrapping();
+}
+
+fn scenario_streaming_emphasis_lists_quotes_and_table_tail_formatting() {
     let partial = parse("# Title\n\n**bo").layout(40);
     assert_eq!(texts(&partial), vec!["Title", "", "**bo"]);
     let full = parse("# Title\n\n**bold**").layout(40);
@@ -330,8 +340,7 @@ fn streaming_emphasis_lists_quotes_and_table_tail_formatting() {
     );
 }
 
-#[test]
-fn quoted_code_controls_tabs_html_and_blanks() {
+fn scenario_quoted_code_controls_tabs_html_and_blanks() {
     let lines = layout("> ```rust\n> abcdefghijkl\n>\n> ```", 8);
     let rows = texts(&lines);
     assert_eq!(rows.len(), 5);
@@ -389,8 +398,7 @@ fn quoted_code_controls_tabs_html_and_blanks() {
     );
 }
 
-#[test]
-fn tables_frame_every_row_and_keep_unicode_and_inline_styles_when_wrapping() {
+fn scenario_tables_frame_every_row_and_keep_unicode_and_inline_styles_when_wrapping() {
     let source = "| 方案 | 做法 |\n|---|---|\n| **推荐** | `todo`中文é🙂 |\n| B | 下一行 |";
     let lines = layout(source, 15);
     assert!(lines.iter().all(|line| line.width() == 15));
@@ -440,7 +448,12 @@ fn tables_frame_every_row_and_keep_unicode_and_inline_styles_when_wrapping() {
 }
 
 #[test]
-fn display_only_labels_cannot_emit_controls_and_soft_breaks_keep_style() {
+fn markdown_labels_soft_breaks_controls_and_lists() {
+    scenario_display_only_labels_cannot_emit_controls_and_soft_breaks_keep_style();
+    scenario_controls_tabs_spaces_html_blanks_and_lists();
+}
+
+fn scenario_display_only_labels_cannot_emit_controls_and_soft_breaks_keep_style() {
     let source = "![a\u{1b}b](https://example.test)\n\n```ru\u{1b}st\ncode\n```\n\n**one\ntwo**";
     let lines = layout(source, 60);
     assert!(texts(&lines).iter().all(|line| !line.contains('\u{1b}')));
@@ -460,8 +473,7 @@ fn display_only_labels_cannot_emit_controls_and_soft_breaks_keep_style() {
     }
 }
 
-#[test]
-fn controls_tabs_spaces_html_blanks_and_lists() {
+fn scenario_controls_tabs_spaces_html_blanks_and_lists() {
     let ls = layout("a\u{1b}[0mb\u{7f}c\u{0}d", 20);
     assert_eq!(texts(&ls), vec!["a\u{fffd}[0mb\u{fffd}c\u{fffd}d"]);
     assert_eq!(texts(&layout("中文\u{1b}文", 20)), vec!["中文\u{fffd}文"]);
@@ -495,10 +507,16 @@ fn controls_tabs_spaces_html_blanks_and_lists() {
     );
 }
 
+#[test]
+fn markdown_streaming_appends_and_fallbacks_match_full_parse() {
+    scenario_streaming_appends_match_a_full_parse_for_every_block_shape();
+    scenario_streaming_fallbacks_match_a_full_parse_for_definitions_replacement_and_terminal_state(
+    );
+}
+
 /// Every streaming append must keep the semantic blocks, the recorded source offsets and the physical
 /// rows identical to a freshly parsed document, because the preview slices the source at those offsets.
-#[test]
-fn streaming_appends_match_a_full_parse_for_every_block_shape() {
+fn scenario_streaming_appends_match_a_full_parse_for_every_block_shape() {
     // CJK and emoji payloads make byte offsets differ from the visible column widths.
     let base = "# Plan 🙂\n\nIntro paragraph with **bold**, `code` and a [link](https://example.test/a).\n\n\
 > quoted line with a [second](https://example.test/b) link\n\n\
@@ -605,8 +623,8 @@ open tail paragraph with 中文";
 
 /// Snapshot shapes that cannot be proven incremental must still match a full parse; the definition
 /// cases would otherwise keep resolving links from a stale prefix.
-#[test]
-fn streaming_fallbacks_match_a_full_parse_for_definitions_replacement_and_terminal_state() {
+fn scenario_streaming_fallbacks_match_a_full_parse_for_definitions_replacement_and_terminal_state()
+{
     // A definition appended after the text resolves a link in the settled prefix.
     let prefix = "Intro [docs][id] text.\n\nsecond paragraph";
     let defined = format!("{prefix}\n\n[id]: https://example.test/defined\n");

@@ -3,7 +3,12 @@ use crate::tui::themes;
 use pp_config::config::{IconMode, Theme, ToolStyle};
 
 #[test]
-fn task_card_shows_dispatch_and_individual_outcomes_in_each_style() {
+fn task_card_dispatch_outcomes_and_expansion() {
+    scenario_task_card_shows_dispatch_and_individual_outcomes_in_each_style();
+    scenario_task_card_expands_the_batch_and_replays_the_same_summary();
+}
+
+fn scenario_task_card_shows_dispatch_and_individual_outcomes_in_each_style() {
     for style in ToolStyle::ALL {
         themes::set_active_appearance(Theme::Default, IconMode::Ascii, style);
         let mut transcript = Transcript::new();
@@ -57,8 +62,7 @@ fn task_card_shows_dispatch_and_individual_outcomes_in_each_style() {
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
 
-#[test]
-fn task_card_expands_the_batch_and_replays_the_same_summary() {
+fn scenario_task_card_expands_the_batch_and_replays_the_same_summary() {
     let tasks = (1..=6)
         .map(|i| {
             json!({

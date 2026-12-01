@@ -214,7 +214,7 @@ mod tests {
     use crate::config::read_settings;
 
     #[test]
-    fn general_patches_persist_preserve_comments_and_other_fields() {
+    fn general_patches_apply_and_reject_without_overwriting() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.yml");
         std::fs::write(
@@ -258,14 +258,8 @@ mod tests {
         assert_eq!(reloaded, saved);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("# keep header comment\n"));
-    }
 
-    #[test]
-    fn general_patches_reject_invalid_values_without_overwriting() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.yml");
         std::fs::write(&path, "debug: false\n").unwrap();
-
         for patch in [
             SettingPatch::TuiMaxFps(0),
             SettingPatch::TuiMaxFps(121),

@@ -455,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn todo_awaiting_user_answer_positive_cases() {
+    fn todo_awaiting_user_answer_classification() {
         for text in [
             // English question sentences and explicit response cues
             "Which file do you want me to edit?",
@@ -500,10 +500,8 @@ mod tests {
         ] {
             assert!(is_awaiting_user_answer(text), "expected awaiting: {text}");
         }
-    }
 
-    #[test]
-    fn todo_awaiting_user_answer_negative_and_boundaries() {
+        // Negatives and boundaries must not be misread as a pending user question.
         for text in [
             // Plain statements and whitespace
             "All tasks complete.",

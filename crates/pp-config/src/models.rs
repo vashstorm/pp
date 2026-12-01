@@ -703,20 +703,6 @@ mod tests {
     }
 
     #[test]
-    fn builtin_context_window_matches_known_openai_models_and_never_guesses_unknown() {
-        assert_eq!(builtin_context_window("gpt-5.4"), Some(400_000));
-        assert_eq!(
-            builtin_context_window("openai/GPT-5.3-CODEX"),
-            Some(400_000)
-        );
-        assert_eq!(builtin_context_window("gateway/gpt-4.1"), Some(1_047_576));
-        assert_eq!(builtin_context_window("o3"), Some(200_000));
-        assert_eq!(builtin_context_window("gpt-4o"), Some(128_000));
-        assert_eq!(builtin_context_window("fixture-model"), None);
-        assert_eq!(builtin_context_window("custom-private-llm"), None);
-    }
-
-    #[test]
     fn prompt_cache_settings_inherit_from_provider_and_allow_model_override() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("models.yml");

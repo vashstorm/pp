@@ -296,45 +296,17 @@ mod tests {
     use crate::config::read_settings;
 
     #[test]
-    fn desktop_notification_modes_default_and_survive_appearance_saves() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.yml");
-        for (field, expected) in [
-            ("", DesktopNotifications::Background),
-            (
-                "  desktop_notifications: background\n",
-                DesktopNotifications::Background,
-            ),
-            (
-                "  desktop_notifications: always\n",
-                DesktopNotifications::Always,
-            ),
-            ("  desktop_notifications: off\n", DesktopNotifications::Off),
-        ] {
-            std::fs::write(&path, format!("tui:\n  max_fps: 60\n{field}")).unwrap();
-            assert_eq!(
-                read_settings(&path).unwrap().tui.desktop_notifications,
-                expected
-            );
-            TuiSettings::save_appearance(&path, Theme::Nord, IconMode::Ascii, ToolStyle::Rail)
-                .unwrap();
-            assert_eq!(
-                read_settings(&path).unwrap().tui.desktop_notifications,
-                expected
-            );
-        }
-        std::fs::write(&path, "tui: {desktop_notifications: 'sometimes'}\n").unwrap();
-        assert!(read_settings(&path).is_err());
-    }
-
-    #[test]
-    fn tui_theme_and_icons_default_and_persist_without_models() {
+    fn tui_appearance_defaults_persist_and_reject_invalid() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agent/settings.yml");
         let initial = read_settings(&path).unwrap().tui;
         assert_eq!(initial.theme, Theme::Default);
         assert_eq!(initial.icons, IconMode::Nerd);
         assert_eq!(initial.tool_style, ToolStyle::Classic);
+        assert_eq!(
+            initial.desktop_notifications,
+            DesktopNotifications::Background
+        );
         assert_eq!(initial.max_fps, 60);
         assert!(!path.exists());
 
@@ -372,10 +344,39 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# preserved note"));
         assert!(text.contains("debug: true # debug"));
+
+        // Notification modes keep their own value across appearance saves.
+        for (field, expected) in [
+            ("", DesktopNotifications::Background),
+            (
+                "  desktop_notifications: background\n",
+                DesktopNotifications::Background,
+            ),
+            (
+                "  desktop_notifications: always\n",
+                DesktopNotifications::Always,
+            ),
+            ("  desktop_notifications: off\n", DesktopNotifications::Off),
+        ] {
+            std::fs::write(&path, format!("tui:\n  max_fps: 60\n{field}")).unwrap();
+            assert_eq!(
+                read_settings(&path).unwrap().tui.desktop_notifications,
+                expected
+            );
+            TuiSettings::save_appearance(&path, Theme::Nord, IconMode::Ascii, ToolStyle::Rail)
+                .unwrap();
+            assert_eq!(
+                read_settings(&path).unwrap().tui.desktop_notifications,
+                expected
+            );
+        }
+        std::fs::write(&path, "tui: {desktop_notifications: 'sometimes'}\n").unwrap();
+        assert!(read_settings(&path).is_err());
     }
 
     #[test]
-    fn tool_style_aliases_persistence_and_rejections() {
+    fn appearance_parse_tables_aliases_and_rejections() {
+        assert_eq!(ToolStyle::ALL.len(), 7);
         assert_eq!(ToolStyle::ALL.len(), 7);
         let listed: Vec<_> = ToolStyle::ALL.iter().map(|s| s.as_str()).collect();
         assert_eq!(listed.join(", "), ToolStyle::ALL_NAMES);
@@ -405,19 +406,6 @@ mod tests {
             assert_eq!(ToolStyle::parse(input), expected, "input: {input}");
         }
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.yml");
-        std::fs::write(&path, "tui:\n  tool_style: bogus\n").unwrap();
-        let err = read_settings(&path).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("invalid") || format!("{err:#}").contains("settings"),
-            "{err:#}"
-        );
-    }
-
-    #[test]
-    fn theme_and_icon_mode_aliases_and_rejections() {
-        assert_eq!(Theme::ALL.len(), 20);
         let listed: Vec<_> = Theme::ALL.iter().map(|theme| theme.as_str()).collect();
         assert_eq!(listed.join(", "), Theme::ALL_NAMES);
         let unique_slugs: std::collections::HashSet<_> = listed.iter().copied().collect();
@@ -469,5 +457,14 @@ mod tests {
         ] {
             assert_eq!(IconMode::parse(input), expected, "input: {input}");
         }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.yml");
+        std::fs::write(&path, "tui:\n  tool_style: bogus\n").unwrap();
+        let err = read_settings(&path).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid") || format!("{err:#}").contains("settings"),
+            "{err:#}"
+        );
     }
 }

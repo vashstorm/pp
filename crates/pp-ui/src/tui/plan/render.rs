@@ -398,7 +398,12 @@ mod tests {
     use pp_core::plan::PlanStatus;
 
     #[test]
-    fn plan_preview_and_actions_have_separate_frames_and_spacing() {
+    fn plan_frames_spacing_and_actions_visibility() {
+        scenario_plan_preview_and_actions_have_separate_frames_and_spacing();
+        scenario_plan_short_actions_frame_keeps_the_selected_option_visible();
+    }
+
+    fn scenario_plan_preview_and_actions_have_separate_frames_and_spacing() {
         let mut panel = review_panel(PlanStatus::Ready);
         let rows = render_panel(&mut panel, 26);
         assert!(rows[0].starts_with("┌ TOC"));
@@ -417,7 +422,12 @@ mod tests {
     }
 
     #[test]
-    fn plan_toc_jump_uses_current_wrapping_and_tracks_body_scroll() {
+    fn plan_toc_wrapping_scroll_and_removed_headings() {
+        scenario_plan_toc_jump_uses_current_wrapping_and_tracks_body_scroll();
+        scenario_plan_toc_scrolls_long_outlines_and_handles_removed_headings();
+    }
+
+    fn scenario_plan_toc_jump_uses_current_wrapping_and_tracks_body_scroll() {
         let content = format!(
             "# Overview\n\n{}\n\n## Implementation\n\n{}",
             "Long paragraph content. ".repeat(100),
@@ -461,8 +471,7 @@ mod tests {
         assert!(!panel.toc_visible);
     }
 
-    #[test]
-    fn plan_toc_scrolls_long_outlines_and_handles_removed_headings() {
+    fn scenario_plan_toc_scrolls_long_outlines_and_handles_removed_headings() {
         let content = (0..30)
             .map(|index| format!("## Section {index}\n\nbody\n\n"))
             .collect::<String>();
@@ -483,8 +492,7 @@ mod tests {
         assert_eq!(panel.focus, Focus::Body);
     }
 
-    #[test]
-    fn plan_short_actions_frame_keeps_the_selected_option_visible() {
+    fn scenario_plan_short_actions_frame_keeps_the_selected_option_visible() {
         let mut panel = review_panel(PlanStatus::Ready);
         panel.key(key_event(KeyCode::Char('5')));
         let rows = render_panel(&mut panel, 10);

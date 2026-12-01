@@ -92,7 +92,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_plan_rejects_missing_unsaved_and_special_files() {
+    fn read_plan_and_is_plan_path_reject_missing_unsaved_and_special_paths() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let document = plan_document(1, "Title", "- [ ] task\n");
@@ -135,10 +135,8 @@ mod tests {
         empty.id = "3".repeat(32);
         std::fs::write(dir.path().join(empty.path().unwrap()), b"  \n").unwrap();
         assert!(read_plan(&workspace, &empty).is_err());
-    }
 
-    #[test]
-    fn is_plan_path_matches_only_the_exact_plan_file() {
+        // Only the exact plan file counts as the plan path.
         // The save layer validates absolute paths against the canonical root; once the temp parent is canonicalized the spelling matches.
         let dir = tempfile::Builder::new()
             .tempdir_in(std::env::temp_dir().canonicalize().unwrap())

@@ -31,7 +31,13 @@ fn type_command(app: &mut App, text: &str) {
 }
 
 #[test]
-fn slash_themes_categories_preview_independently_and_esc_restores() {
+fn slash_themes_preview_confirm_and_direct_arguments() {
+    scenario_slash_themes_categories_preview_independently_and_esc_restores();
+    scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_settings();
+    scenario_slash_themes_completion_and_direct_arguments_update_and_persist();
+}
+
+fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     let _guard = ThemeGuard::reset_default();
     let mut app = app();
     let mut dirty = false;
@@ -92,8 +98,7 @@ fn wait_for_theme_save(app: &mut App) {
     );
 }
 
-#[test]
-fn slash_themes_confirm_persists_appearance_and_preserves_other_tui_settings() {
+fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_settings() {
     let _guard = ThemeGuard::reset_default();
     let dir = tempfile::tempdir().unwrap();
     let settings_path = dir.path().join("settings.yml");
@@ -152,8 +157,7 @@ fn slash_themes_confirm_persists_appearance_and_preserves_other_tui_settings() {
     assert!(!main_screen.contains('\u{f00c}'), "{main_screen}");
 }
 
-#[test]
-fn slash_themes_completion_and_direct_arguments_update_and_persist() {
+fn scenario_slash_themes_completion_and_direct_arguments_update_and_persist() {
     let _guard = ThemeGuard::reset_default();
     let dir = tempfile::tempdir().unwrap();
     let settings_path = dir.path().join("settings.yml");

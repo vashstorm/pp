@@ -236,7 +236,7 @@ mod tests {
     use pp_workspace::save::Workspace;
 
     #[test]
-    fn read_dedup_hits_unchanged_large_file_and_misses_on_change_or_invalidation() {
+    fn read_dedup_hits_only_unchanged_large_files_and_honors_invalidation() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().canonicalize().unwrap();
         let file = cwd.join("large.txt");
@@ -312,10 +312,7 @@ mod tests {
             )
             .is_none()
         );
-    }
-
-    #[test]
-    fn read_dedup_skips_small_files_and_honors_path_invalidation() {
+        // Files below the dedup floor and paths invalidated by a write never hit.
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().canonicalize().unwrap();
         let small = cwd.join("small.txt");

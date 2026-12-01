@@ -325,7 +325,12 @@ mod tests {
     }
 
     #[test]
-    fn metric_fields_units_colors_missing_usage_and_live_estimate() {
+    fn metric_fields_units_colors_and_estimates() {
+        scenario_metric_fields_units_colors_missing_usage_and_live_estimate();
+        scenario_speed_context_and_cost_fields_formatting();
+    }
+
+    fn scenario_metric_fields_units_colors_missing_usage_and_live_estimate() {
         for (tokens, expected) in [
             (0, "0"),
             (999, "999"),
@@ -499,8 +504,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn speed_context_and_cost_fields_formatting() {
+    fn scenario_speed_context_and_cost_fields_formatting() {
         let icons = themes::current_icons();
         let slow = speed_slow_icon(icons);
         let medium = speed_medium_icon(icons);
@@ -640,7 +644,12 @@ mod tests {
     }
 
     #[test]
-    fn metric_fields_shrink_title_then_drop_whole_groups_by_priority() {
+    fn metric_priority_shrink_and_has_data() {
+        scenario_metric_fields_shrink_title_then_drop_whole_groups_by_priority();
+        scenario_has_data_ignores_context_baseline_and_tracks_any_metric();
+    }
+
+    fn scenario_metric_fields_shrink_title_then_drop_whole_groups_by_priority() {
         let icons = themes::current_icons();
         let title = title_icon(icons);
         let cache = cache_icon(icons);
@@ -720,8 +729,7 @@ mod tests {
         assert!(line_text(&full).len() > full.width());
     }
 
-    #[test]
-    fn has_data_ignores_context_baseline_and_tracks_any_metric() {
+    fn scenario_has_data_ignores_context_baseline_and_tracks_any_metric() {
         let baseline = ContextUsage {
             estimated_tokens: 1200,
             context_window: Some(40_000),

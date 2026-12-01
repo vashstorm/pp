@@ -5,7 +5,13 @@ fn wait_snapshot(count: usize, milliseconds: u64) -> Value {
 }
 
 #[test]
-fn wait_card_updates_caps_expands_and_freezes_only_final_summary() {
+fn wait_card_updates_freeze_and_native_history() {
+    scenario_wait_card_updates_caps_expands_and_freezes_only_final_summary();
+    scenario_wait_card_updates_background_original_and_marks_timeout_and_interruption();
+    scenario_wait_card_native_history_never_freezes_partial_running_state();
+}
+
+fn scenario_wait_card_updates_caps_expands_and_freezes_only_final_summary() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     tool(&mut transcript, "wait", "wait", json!({}));
@@ -113,8 +119,7 @@ fn wait_card_updates_caps_expands_and_freezes_only_final_summary() {
     assert_eq!(entry_text(&mut restored.entries[0], 100), frozen);
 }
 
-#[test]
-fn wait_card_updates_background_original_and_marks_timeout_and_interruption() {
+fn scenario_wait_card_updates_background_original_and_marks_timeout_and_interruption() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     tool(
@@ -169,8 +174,7 @@ fn wait_card_updates_background_original_and_marks_timeout_and_interruption() {
     }
 }
 
-#[test]
-fn wait_card_native_history_never_freezes_partial_running_state() {
+fn scenario_wait_card_native_history_never_freezes_partial_running_state() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     tool(&mut transcript, "wait", "wait", json!({}));

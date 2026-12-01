@@ -512,7 +512,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn primary_reserves_width_for_ascii_permission_field() {
+    fn primary_model_and_permission_field_layout() {
+        scenario_primary_reserves_width_for_ascii_permission_field();
+        scenario_primary_model_label_uses_configured_reference();
+        scenario_primary_model_field_has_no_switch_source_suffix();
+    }
+
+    fn scenario_primary_reserves_width_for_ascii_permission_field() {
         use pp_config::config::{PermissionMode, Theme};
         use pp_core::plan::WorkMode;
 
@@ -542,8 +548,7 @@ mod tests {
         themes::set_active(theme, icons);
     }
 
-    #[test]
-    fn primary_model_label_uses_configured_reference() {
+    fn scenario_primary_model_label_uses_configured_reference() {
         for reference in ["ark/glm-5.3", "gateway/team/secondary"] {
             let choice = ModelChoice {
                 reference: reference.into(),
@@ -571,8 +576,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn primary_model_field_has_no_switch_source_suffix() {
+    fn scenario_primary_model_field_has_no_switch_source_suffix() {
         let choice = ModelChoice {
             reference: "ark/glm-5.3".into(),
             model: "glm-5.3-flash".into(),

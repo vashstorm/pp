@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn mcp_tip_renders_multiline_below_welcome_hints_without_reserving_input_row() {
+fn mcp_tip_renders_multiline_and_clears_without_manager() {
+    scenario_mcp_tip_renders_multiline_below_welcome_hints_without_reserving_input_row();
+    scenario_mcp_tip_wraps_long_lines_within_welcome_column();
+    scenario_mcp_tip_tick_clears_the_lines_when_no_manager_is_attached();
+}
+
+fn scenario_mcp_tip_renders_multiline_below_welcome_hints_without_reserving_input_row() {
     let mut app = app();
     app.state = State::Ready;
     app.input.insert_str("draft");
@@ -94,8 +100,7 @@ fn mcp_tip_renders_multiline_below_welcome_hints_without_reserving_input_row() {
     assert!(!hidden.contains("Connected to MCP servers"), "{hidden}");
 }
 
-#[test]
-fn mcp_tip_wraps_long_lines_within_welcome_column() {
+fn scenario_mcp_tip_wraps_long_lines_within_welcome_column() {
     let mut app = app();
     app.mcp_tip = vec![
         "MCP unavailable: invalid configuration in mcp.json that exceeds the welcome column width and should wrap cleanly".into(),
@@ -105,8 +110,7 @@ fn mcp_tip_wraps_long_lines_within_welcome_column() {
     assert!(text.contains("should wrap cleanly"), "{text}");
 }
 
-#[test]
-fn mcp_tip_tick_clears_the_lines_when_no_manager_is_attached() {
+fn scenario_mcp_tip_tick_clears_the_lines_when_no_manager_is_attached() {
     let mut app = app();
     app.mcp_tip = vec!["MCP: exa connecting…".into()];
     // Without a bootstrap (tests and mock) there is no connect progress, so no hint row lingers.

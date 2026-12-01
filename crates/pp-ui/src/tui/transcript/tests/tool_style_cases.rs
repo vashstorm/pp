@@ -160,7 +160,13 @@ fn build_all_tools_transcript() -> Transcript {
 }
 
 #[test]
-fn style_matrix_renders_across_widths_and_icon_modes_without_pua_in_ascii() {
+fn style_matrix_columns_icons_and_contrast() {
+    scenario_style_matrix_renders_across_widths_and_icon_modes_without_pua_in_ascii();
+    scenario_new_styles_align_body_columns_and_right_status_consistently();
+    scenario_badge_foreground_meets_wcag_contrast_across_all_20_themes();
+}
+
+fn scenario_style_matrix_renders_across_widths_and_icon_modes_without_pua_in_ascii() {
     for style in ToolStyle::ALL {
         for icons in IconMode::ALL {
             for theme in [Theme::Default, Theme::SolarizedLight] {
@@ -202,8 +208,7 @@ fn style_matrix_renders_across_widths_and_icon_modes_without_pua_in_ascii() {
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
 
-#[test]
-fn new_styles_align_body_columns_and_right_status_consistently() {
+fn scenario_new_styles_align_body_columns_and_right_status_consistently() {
     let cases = [
         (ToolStyle::Rail, 3u16, Some(78u16)),
         (ToolStyle::Slab, 3, Some(78)),
@@ -270,8 +275,7 @@ fn new_styles_align_body_columns_and_right_status_consistently() {
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
 
-#[test]
-fn badge_foreground_meets_wcag_contrast_across_all_20_themes() {
+fn scenario_badge_foreground_meets_wcag_contrast_across_all_20_themes() {
     let tools = [
         "read",
         "rg",
@@ -303,7 +307,12 @@ fn badge_foreground_meets_wcag_contrast_across_all_20_themes() {
 }
 
 #[test]
-fn native_scrollback_preserves_committed_style_when_tool_style_changes() {
+fn native_scrollback_and_classic2_contracts() {
+    scenario_native_scrollback_preserves_committed_style_when_tool_style_changes();
+    scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names();
+}
+
+fn scenario_native_scrollback_preserves_committed_style_when_tool_style_changes() {
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
     let mut t = Transcript::new();
     tool(&mut t, "b1", "bash", json!({"command": "echo hi"}));
@@ -331,8 +340,7 @@ fn native_scrollback_preserves_committed_style_when_tool_style_changes() {
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
 
-#[test]
-fn classic2_uses_per_tool_color_themes_and_unified_icon_names() {
+fn scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names() {
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic2);
 
     let tool_names = [

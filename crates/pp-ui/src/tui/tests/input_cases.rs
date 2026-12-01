@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn input_history_multiline_and_rejection() {
+fn input_history_multiline_and_queue() {
+    scenario_input_history_multiline_and_rejection();
+    scenario_runtime_input_pending_queue_menu_and_resume();
+}
+
+fn scenario_input_history_multiline_and_rejection() {
     let mut app = app();
     let (sender, requests) = mpsc::channel();
     app.commands = Some(sender);
@@ -141,8 +146,7 @@ fn input_history_multiline_and_rejection() {
     assert_eq!(rej.input.lines(), &[""]);
 }
 
-#[test]
-fn runtime_input_pending_queue_menu_and_resume() {
+fn scenario_runtime_input_pending_queue_menu_and_resume() {
     let (mut app, _requests) = file_commands_app(commands::FileCommands::default());
     app.state = State::Running;
     app.input_queue.begin_run().unwrap();
@@ -243,7 +247,13 @@ fn runtime_input_pending_queue_menu_and_resume() {
 }
 
 #[test]
-fn runtime_input_scheduler_steering_and_command_guards() {
+fn input_scheduler_wrapping_and_control_keys() {
+    scenario_runtime_input_scheduler_steering_and_command_guards();
+    scenario_input_wrapping_height_and_native_cursor();
+    scenario_input_control_keys_and_menu_history();
+}
+
+fn scenario_runtime_input_scheduler_steering_and_command_guards() {
     let (mut app, requests) = file_commands_app(commands::FileCommands::default());
     let (events, receiver) = mpsc::channel();
     app.events = Some(receiver);
@@ -352,8 +362,7 @@ fn runtime_input_scheduler_steering_and_command_guards() {
     assert!(guarded.tree_panel.is_none() && g_req.try_recv().is_err());
 }
 
-#[test]
-fn input_wrapping_height_and_native_cursor() {
+fn scenario_input_wrapping_height_and_native_cursor() {
     let mut arrow_app = app();
     arrow_app.input_history.push("history".into());
     let text = "abcdefghijklmnopqrstuvwxyz0123456789!";
@@ -487,8 +496,7 @@ fn input_wrapping_height_and_native_cursor() {
     }
 }
 
-#[test]
-fn input_control_keys_and_menu_history() {
+fn scenario_input_control_keys_and_menu_history() {
     let mut app = app();
     let mut dirty = false;
     app.handle(Event::Paste("first\n中🙂abc\nlast".into()), &mut dirty);

@@ -11,7 +11,12 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 #[test]
-fn detail_speed_timing_ticks_and_clears_on_termination() {
+fn detail_speed_ticks_and_live_output_previews() {
+    scenario_detail_speed_timing_ticks_and_clears_on_termination();
+    scenario_detail_task_poll_and_live_output_previews_update_cleanly();
+}
+
+fn scenario_detail_speed_timing_ticks_and_clears_on_termination() {
     {
         let mut detail = Detail::new("a1", 1, Transcript::new());
         let runs = [run("r1", "running")];
@@ -117,8 +122,7 @@ fn detail_speed_timing_ticks_and_clears_on_termination() {
     }
 }
 
-#[test]
-fn detail_task_poll_and_live_output_previews_update_cleanly() {
+fn scenario_detail_task_poll_and_live_output_previews_update_cleanly() {
     {
         let mut detail = Detail::new("a1", 1, Transcript::new());
         let runs = [run("r1", "running")];
@@ -489,7 +493,13 @@ fn fixture() -> Vec<AgentEvent> {
 }
 
 #[test]
-fn detail_messages_match_main_transcript_cells_and_folding() {
+fn detail_messages_lifecycle_and_partial_output() {
+    scenario_detail_messages_match_main_transcript_cells_and_folding();
+    scenario_detail_lifecycle_pages_queue_and_late_metadata();
+    scenario_detail_unknown_timing_and_cancel_keep_partial_output_without_duplicates();
+}
+
+fn scenario_detail_messages_match_main_transcript_cells_and_folding() {
     for preview in [false, true] {
         for width in [28, 100] {
             let mut main = Transcript::with_read_preview(preview);
@@ -532,8 +542,7 @@ fn detail_messages_match_main_transcript_cells_and_folding() {
     }
 }
 
-#[test]
-fn detail_lifecycle_pages_queue_and_late_metadata() {
+fn scenario_detail_lifecycle_pages_queue_and_late_metadata() {
     let mut detail = Detail::new("a1", 1, Transcript::new());
     let runs = [run("r1", "completed"), run("r2", "cancelled")];
     let settled = BTreeSet::from(["r1".into(), "r2".into()]);
@@ -675,8 +684,7 @@ fn detail_lifecycle_pages_queue_and_late_metadata() {
     assert_eq!(late.notice.as_deref(), Some("failure explanation"));
 }
 
-#[test]
-fn detail_unknown_timing_and_cancel_keep_partial_output_without_duplicates() {
+fn scenario_detail_unknown_timing_and_cancel_keep_partial_output_without_duplicates() {
     for timestamp in [None, Some(1_000)] {
         let mut detail = Detail::new("a1", 1, Transcript::new());
         let mut started = event(1, "r1", tool("b", "bash", json!({"command":"work"})));
@@ -727,7 +735,12 @@ fn detail_unknown_timing_and_cancel_keep_partial_output_without_duplicates() {
 }
 
 #[test]
-fn detail_run_scoped_anchors_wait_for_the_target_page_and_inputs_are_unique() {
+fn detail_anchors_inputs_and_rebuild() {
+    scenario_detail_run_scoped_anchors_wait_for_the_target_page_and_inputs_are_unique();
+    scenario_detail_rebuild_and_editor_input_config();
+}
+
+fn scenario_detail_run_scoped_anchors_wait_for_the_target_page_and_inputs_are_unique() {
     let mut detail = Detail::new("a1", 1, Transcript::new());
     let runs = [run("r1", "completed"), run("r2", "running")];
     detail.ingest(
@@ -790,8 +803,7 @@ fn detail_run_scoped_anchors_wait_for_the_target_page_and_inputs_are_unique() {
     assert_eq!(text(&mut detail.transcript).matches("steering").count(), 1);
 }
 
-#[test]
-fn detail_rebuild_and_editor_input_config() {
+fn scenario_detail_rebuild_and_editor_input_config() {
     let mut main = Transcript::with_read_preview(true);
     main.set_bash_timeout(37);
     let mut detail = Detail::new("a1", 1, main.fresh());

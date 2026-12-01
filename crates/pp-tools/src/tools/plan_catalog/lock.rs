@@ -133,7 +133,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn plan_lease_is_exclusive_per_id_and_persists_after_release() {
+    fn plan_lease_and_catalog_lock_are_exclusive_and_reject_symlinked_paths() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let id = sample_id(1);
@@ -161,10 +161,8 @@ mod tests {
         PlanLease::acquire(&ws, &id).unwrap();
 
         assert!(PlanLease::acquire(&ws, "not-hex").is_err());
-    }
 
-    #[test]
-    fn plan_lease_rejects_symlinked_lock_directory_and_file() {
+        // Symlinked lock paths are refused before a lease is created.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let outside = tempfile::tempdir().unwrap();
@@ -184,10 +182,8 @@ mod tests {
         .unwrap();
         let error = PlanLease::acquire(&ws, &id).unwrap_err();
         assert!(error.to_string().contains("symlink"), "{error}");
-    }
 
-    #[test]
-    fn catalog_lock_is_exclusive_and_coexists_with_plan_lease() {
+        // The catalog lock is exclusive on its own and coexists with a plan lease.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let lease = PlanLease::acquire(&ws, &sample_id(1)).unwrap();

@@ -207,7 +207,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn sqlite_corrupt_databases_are_preserved_without_sensitive_errors() {
+    fn sqlite_open_rejects_corruption_and_foreign_schema() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("history.db");
         let bytes = b"not-sqlite fixture-private-credential";
@@ -217,23 +217,23 @@ mod tests {
         let error = Store::open(&path).err().unwrap();
         assert!(!format!("{error:#}").contains("fixture-private-credential"));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    }
 
-    #[test]
-    fn sqlite_rejects_unsupported_or_foreign_schema() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("history.db");
+        // A recognized-but-foreign or newer-version database is unavailable, not silently migrated.
         {
-            let store = Store::open(&path).unwrap();
-            store.conn.pragma_update(None, "user_version", 4).unwrap();
-        }
-        let error = Store::open(&path).err().unwrap();
-        assert_eq!(error.to_string(), UNSUPPORTED_VERSION);
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("history.db");
+            {
+                let store = Store::open(&path).unwrap();
+                store.conn.pragma_update(None, "user_version", 4).unwrap();
+            }
+            let error = Store::open(&path).err().unwrap();
+            assert_eq!(error.to_string(), UNSUPPORTED_VERSION);
 
-        let foreign = root.path().join("foreign.db");
-        fs::write(&foreign, "not a database at all").unwrap();
-        fs::set_permissions(&foreign, fs::Permissions::from_mode(0o600)).unwrap();
-        let error = Store::open(&foreign).err().unwrap();
-        assert_eq!(error.to_string(), UNAVAILABLE);
+            let foreign = root.path().join("foreign.db");
+            fs::write(&foreign, "not a database at all").unwrap();
+            fs::set_permissions(&foreign, fs::Permissions::from_mode(0o600)).unwrap();
+            let error = Store::open(&foreign).err().unwrap();
+            assert_eq!(error.to_string(), UNAVAILABLE);
+        }
     }
 }

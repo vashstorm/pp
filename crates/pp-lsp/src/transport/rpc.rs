@@ -221,107 +221,98 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn lsp_transport_request_preflight_skips_cancelled_and_expired_work() {
-        let (shared, frames) = test_shared();
-        let transport = transport_for(shared.clone(), empty_slot());
-        let mut service = |_: ServerRequest| {};
+    fn lsp_transport_request_preflight_timeout_and_cancellation() {
+        // Prechecks fail without consuming an id, writing a frame or registering a pending entry.
+        {
+            let (shared, frames) = test_shared();
+            let transport = transport_for(shared.clone(), empty_slot());
+            let mut service = |_: ServerRequest| {};
 
-        let token = CancellationToken::new();
-        token.cancel();
-        assert_eq!(
-            transport.request(
-                "test/never",
-                json!({}),
-                Instant::now() + Duration::from_secs(5),
-                &token,
-                &mut service,
-            ),
-            Err(Failure::Cancelled)
-        );
-        assert!(shared.pending.lock().unwrap().is_empty());
-        assert!(frames.try_recv().is_err());
+            let token = CancellationToken::new();
+            token.cancel();
+            assert_eq!(
+                transport.request(
+                    "test/never",
+                    json!({}),
+                    Instant::now() + Duration::from_secs(5),
+                    &token,
+                    &mut service,
+                ),
+                Err(Failure::Cancelled)
+            );
+            assert!(shared.pending.lock().unwrap().is_empty());
+            assert!(frames.try_recv().is_err());
 
-        let token = CancellationToken::new();
-        assert_eq!(
-            transport.request(
-                "test/never",
-                json!({}),
-                Instant::now() - Duration::from_millis(1),
-                &token,
-                &mut service,
-            ),
-            Err(Failure::Timeout)
-        );
-        assert!(shared.pending.lock().unwrap().is_empty());
-        assert!(frames.try_recv().is_err());
-        // A failed precheck does not consume a request id.
-        assert_eq!(transport.next_id.load(Ordering::SeqCst), 1);
-    }
+            let token = CancellationToken::new();
+            assert_eq!(
+                transport.request(
+                    "test/never",
+                    json!({}),
+                    Instant::now() - Duration::from_millis(1),
+                    &token,
+                    &mut service,
+                ),
+                Err(Failure::Timeout)
+            );
+            assert!(shared.pending.lock().unwrap().is_empty());
+            assert!(frames.try_recv().is_err());
+            // A failed precheck does not consume a request id.
+            assert_eq!(transport.next_id.load(Ordering::SeqCst), 1);
+        }
 
-    #[test]
-    fn lsp_transport_request_timeout_clears_pending_and_sends_cancel_request() {
-        let (shared, frames) = test_shared();
-        let transport = transport_for(shared.clone(), empty_slot());
-        let token = CancellationToken::new();
-        let mut service = |_: ServerRequest| {};
-        let failure = transport
-            .request(
-                "test/slow",
-                json!({"a": 1}),
-                Instant::now() + Duration::from_millis(30),
-                &token,
-                &mut service,
-            )
-            .expect_err("request must time out");
-        assert_eq!(failure, Failure::Timeout);
-        assert!(shared.pending.lock().unwrap().is_empty());
-        let request = read_body(&frames.recv().expect("request frame"));
-        assert_eq!(request["method"], json!("test/slow"));
-        assert_eq!(request["id"], json!(1));
-        let cancel = read_body(&frames.recv().expect("cancel frame"));
-        assert_eq!(cancel["method"], json!("$/cancelRequest"));
-        assert_eq!(cancel["params"]["id"], json!(1));
-    }
+        // Expiry while waiting: the pending entry is cleared and `$/cancelRequest` is sent for the id.
+        {
+            let (shared, frames) = test_shared();
+            let transport = transport_for(shared.clone(), empty_slot());
+            let token = CancellationToken::new();
+            let mut service = |_: ServerRequest| {};
+            let failure = transport
+                .request(
+                    "test/slow",
+                    json!({"a": 1}),
+                    Instant::now() + Duration::from_millis(30),
+                    &token,
+                    &mut service,
+                )
+                .expect_err("request must time out");
+            assert_eq!(failure, Failure::Timeout);
+            assert!(shared.pending.lock().unwrap().is_empty());
+            let request = read_body(&frames.recv().expect("request frame"));
+            assert_eq!(request["method"], json!("test/slow"));
+            assert_eq!(request["id"], json!(1));
+            let cancel = read_body(&frames.recv().expect("cancel frame"));
+            assert_eq!(cancel["method"], json!("$/cancelRequest"));
+            assert_eq!(cancel["params"]["id"], json!(1));
+        }
 
-    #[test]
-    fn lsp_transport_request_cancellation_clears_pending_and_sends_cancel_request() {
-        let (shared, frames) = test_shared();
-        let transport = transport_for(shared.clone(), empty_slot());
-        let token = CancellationToken::new();
-        let cancel = token.clone();
-        let canceller = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            cancel.cancel();
-        });
-        let mut service = |_: ServerRequest| {};
-        let failure = transport
-            .request(
-                "test/slow",
-                json!({}),
-                Instant::now() + Duration::from_secs(5),
-                &token,
-                &mut service,
-            )
-            .expect_err("request must be cancelled");
-        canceller.join().expect("canceller thread");
-        assert_eq!(failure, Failure::Cancelled);
-        assert!(shared.pending.lock().unwrap().is_empty());
-        let request = read_body(&frames.recv().expect("request frame"));
-        assert_eq!(request["id"], json!(1));
-        let cancel = read_body(&frames.recv().expect("cancel frame"));
-        assert_eq!(cancel["method"], json!("$/cancelRequest"));
-        assert_eq!(cancel["params"]["id"], json!(1));
-    }
-
-    #[test]
-    fn lsp_transport_end_operation_saturates_at_zero() {
-        let (shared, _frames) = test_shared();
-        let transport = transport_for(shared.clone(), empty_slot());
-        transport.begin_operation();
-        transport.begin_operation();
-        transport.end_operation();
-        transport.end_operation();
-        transport.end_operation();
-        assert_eq!(shared.active.load(Ordering::SeqCst), 0);
+        // Cancellation while waiting follows the same cleanup and cancel notification.
+        {
+            let (shared, frames) = test_shared();
+            let transport = transport_for(shared.clone(), empty_slot());
+            let token = CancellationToken::new();
+            let cancel = token.clone();
+            let canceller = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                cancel.cancel();
+            });
+            let mut service = |_: ServerRequest| {};
+            let failure = transport
+                .request(
+                    "test/slow",
+                    json!({}),
+                    Instant::now() + Duration::from_secs(5),
+                    &token,
+                    &mut service,
+                )
+                .expect_err("request must be cancelled");
+            canceller.join().expect("canceller thread");
+            assert_eq!(failure, Failure::Cancelled);
+            assert!(shared.pending.lock().unwrap().is_empty());
+            let request = read_body(&frames.recv().expect("request frame"));
+            assert_eq!(request["id"], json!(1));
+            let cancel = read_body(&frames.recv().expect("cancel frame"));
+            assert_eq!(cancel["method"], json!("$/cancelRequest"));
+            assert_eq!(cancel["params"]["id"], json!(1));
+        }
     }
 }

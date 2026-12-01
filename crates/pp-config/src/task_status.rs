@@ -246,7 +246,29 @@ mod tests {
         assert!(!view.snapshot().unwrap().incomplete);
     }
     #[test]
-    fn task_cost_partial_unknown_and_fallback_use_actual_model_rates() {
+    fn task_cost_price_edges_zero_partial_and_fallback_use_actual_model_rates() {
+        // Zero prices are a known rate worth 0, not an unpriced request.
+        {
+            let view = View::default();
+            let price = ModelCost {
+                input: 0.0,
+                cache_read: 0.0,
+                output: 0.0,
+                cache_write: None,
+            };
+            let ledger = view.begin_prices([("free/model".into(), price)].into());
+            ledger.settle(
+                1,
+                ledger.rate("free/model", ""),
+                Some(TokenUsage {
+                    cache_write_tokens: Some(0),
+                    ..usage()
+                }),
+            );
+            assert_eq!(ledger.snapshot().cost, 0.0);
+            assert!(!ledger.snapshot().incomplete);
+        }
+
         let view = View::default();
         let ledger = view.begin_prices(prices());
         ledger.settle(1, ledger.rate("p/main", ""), Some(usage()));
@@ -294,28 +316,6 @@ mod tests {
         current.settle(2, current.rate("p/main", ""), Some(usage()));
         assert!(view.snapshot().is_none());
     }
-    #[test]
-    fn task_cost_zero_and_tiny_prices_remain_known() {
-        let view = View::default();
-        let price = ModelCost {
-            input: 0.0,
-            cache_read: 0.0,
-            output: 0.0,
-            cache_write: None,
-        };
-        let ledger = view.begin_prices([("free/model".into(), price)].into());
-        ledger.settle(
-            1,
-            ledger.rate("free/model", ""),
-            Some(TokenUsage {
-                cache_write_tokens: Some(0),
-                ..usage()
-            }),
-        );
-        assert_eq!(ledger.snapshot().cost, 0.0);
-        assert!(!ledger.snapshot().incomplete);
-    }
-
     #[test]
     fn task_live_estimate_sums_in_flight_requests_and_settles_once() {
         let view = View::default();

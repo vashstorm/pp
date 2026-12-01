@@ -215,7 +215,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn write_first_revision_is_written_once_and_collision_never_overwrites() {
+    fn write_first_revision_is_written_once_and_retry_matches_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let document = plan_document(0, "", "");
@@ -301,10 +301,8 @@ mod tests {
             let error = write(&workspace, &other, write_args(bad, "- [ ] task")).unwrap_err();
             assert!(!error.to_string().is_empty(), "{bad}");
         }
-    }
 
-    #[test]
-    fn first_save_retry_accepts_registered_identity_with_matching_bytes() {
+        // A retried first save accepts the registered identity only when the bytes match.
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let document = plan_document(0, "", "");
@@ -430,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn write_adopts_registered_names_for_legacy_documents_fail_closed() {
+    fn write_adopts_registered_names_and_discussion_tools_require_draft_status() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let content = "- [ ] task\n";
@@ -484,10 +482,8 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.to_string(), MOVED_PLAN);
-    }
 
-    #[test]
-    fn plan_plans_discussion_tools_require_draft_status() {
+        // Discussion tools require a draft status; ready or executed plans refuse writes and submission.
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let mut document = plan_document(1, "Selected plan", "- [ ] task\n");

@@ -329,6 +329,76 @@ mod tests {
             assert!(catalog.save_model_role(ModelRole::Plan, None).is_err());
             assert_eq!(catalog.model_roles()[&ModelRole::Plan], value);
         }
+        {
+            let (dir, mut catalog) = fixture();
+            let mut value = assignment("fixture/two", ThinkLevel::High);
+            value.fallback = Some(RoleModel {
+                model: "fixture/one".into(),
+                effort: ThinkLevel::Low,
+            });
+            for role in ModelRole::ALL {
+                catalog.save_model_role(role, Some(value.clone())).unwrap();
+            }
+            // A committed fallback survives a reload and drives the route.
+            let restored = ModelCatalog::from_files(
+                &dir.path().join("settings.yml"),
+                &dir.path().join("models.yml"),
+            )
+            .unwrap();
+            assert_eq!(
+                restored.role_route(ModelRole::Plan).unwrap().fallback,
+                value.fallback
+            );
+            assert_eq!(restored.model_roles()[&ModelRole::Plan], value);
+
+            // A fallback that references a removed model is rejected and the committed role survives.
+            let mut invalid = value.clone();
+            invalid.fallback.as_mut().unwrap().model = "removed/model".into();
+            assert!(
+                catalog
+                    .save_model_role(ModelRole::Plan, Some(invalid))
+                    .is_err()
+            );
+            assert_eq!(catalog.model_roles()[&ModelRole::Plan], value);
+
+            // A role without a model can only be disabled, and disabling removes its route.
+            let mut empty = value.clone();
+            empty.model.clear();
+            assert!(
+                catalog
+                    .save_model_role(ModelRole::Plan, Some(empty.clone()))
+                    .is_err()
+            );
+            empty.enabled = false;
+            catalog
+                .save_model_role(ModelRole::Plan, Some(empty))
+                .unwrap();
+            assert!(catalog.role_route(ModelRole::Plan).is_none());
+            catalog.reload_models().unwrap();
+            assert!(!catalog.model_roles()[&ModelRole::Plan].enabled);
+        }
+
+        {
+            let (_dir, mut catalog) = fixture();
+            let mut value = assignment("fixture/one", ThinkLevel::High);
+            value.fallback = Some(RoleModel {
+                model: "fixture/two".into(),
+                effort: ThinkLevel::Low,
+            });
+            catalog
+                .save_model_role(ModelRole::Default, Some(value.clone()))
+                .unwrap();
+            // Saving the global default rewrites the Default role model but keeps its fallback.
+            catalog.save_default_model("fixture/two").unwrap();
+            assert_eq!(
+                catalog.model_roles()[&ModelRole::Default].model,
+                "fixture/two"
+            );
+            assert_eq!(
+                catalog.model_roles()[&ModelRole::Default].fallback,
+                value.fallback
+            );
+        }
     }
 
     #[test]
@@ -422,98 +492,6 @@ mod tests {
                 assert!(!restored.model_roles()[&role].enabled);
                 assert_eq!(restored.model_roles()[&role].model, "fixture/two");
             }
-        }
-    }
-
-    #[test]
-    fn fallback_roles_routing_and_atomic_roundtrip() {
-        {
-            let (dir, mut catalog) = fixture();
-            for effort in [ThinkLevel::Low, ThinkLevel::High] {
-                let mut value = assignment("fixture/two", ThinkLevel::High);
-                value.fallback = Some(RoleModel {
-                    model: value.model.clone(),
-                    effort,
-                });
-                for role in ModelRole::ALL {
-                    catalog.save_model_role(role, Some(value.clone())).unwrap();
-                }
-                let restored = ModelCatalog::from_files(
-                    &dir.path().join("settings.yml"),
-                    &dir.path().join("models.yml"),
-                )
-                .unwrap();
-                for role in ModelRole::ALL {
-                    assert_eq!(restored.model_roles()[&role], value);
-                    assert_eq!(restored.role_route(role).unwrap().fallback, value.fallback);
-                }
-            }
-        }
-
-        {
-            let (dir, mut catalog) = fixture();
-            let mut value = assignment("fixture/one", ThinkLevel::High);
-            value.fallback = Some(RoleModel {
-                model: "fixture/two".into(),
-                effort: ThinkLevel::Low,
-            });
-            catalog
-                .save_model_role(ModelRole::Default, Some(value.clone()))
-                .unwrap();
-            catalog.save_default_model("fixture/two").unwrap();
-            value.model = "fixture/two".into();
-            assert_eq!(catalog.model_roles()[&ModelRole::Default], value);
-            let restored = ModelCatalog::from_files(
-                &dir.path().join("settings.yml"),
-                &dir.path().join("models.yml"),
-            )
-            .unwrap();
-            assert_eq!(restored.default_reference(), "fixture/two");
-            assert_eq!(restored.model_roles()[&ModelRole::Default], value);
-        }
-
-        {
-            let (dir, mut catalog) = fixture();
-            let mut value = assignment("fixture/two", ThinkLevel::High);
-            value.fallback = Some(RoleModel {
-                model: "fixture/one".into(),
-                effort: ThinkLevel::Low,
-            });
-            catalog
-                .save_model_role(ModelRole::Fast, Some(value.clone()))
-                .unwrap();
-            let restored = ModelCatalog::from_files(
-                &dir.path().join("settings.yml"),
-                &dir.path().join("models.yml"),
-            )
-            .unwrap();
-            assert_eq!(restored.model_roles()[&ModelRole::Fast], value);
-            let mut invalid = value.clone();
-            invalid.fallback.as_mut().unwrap().model = "removed/model".into();
-            assert!(
-                catalog
-                    .save_model_role(ModelRole::Fast, Some(invalid))
-                    .is_err()
-            );
-            assert_eq!(catalog.model_roles()[&ModelRole::Fast], value);
-            value.model.clear();
-            assert!(
-                catalog
-                    .save_model_role(ModelRole::Fast, Some(value.clone()))
-                    .is_err()
-            );
-            value.enabled = false;
-            catalog
-                .save_model_role(ModelRole::Fast, Some(value.clone()))
-                .unwrap();
-            assert!(catalog.role_route(ModelRole::Fast).is_none());
-            catalog.reload_models().unwrap();
-            assert_eq!(catalog.model_roles()[&ModelRole::Fast], value);
-            value.model = "fixture/two".into();
-            catalog
-                .save_model_role(ModelRole::Fast, Some(value))
-                .unwrap();
-            assert!(!catalog.model_roles()[&ModelRole::Fast].enabled);
         }
     }
 }

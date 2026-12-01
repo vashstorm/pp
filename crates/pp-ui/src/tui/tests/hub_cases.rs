@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn agent_hub_shortcut_opens_over_completion_and_preserves_draft() {
+fn hub_toggle_draft_and_option_press() {
+    scenario_agent_hub_shortcut_opens_over_completion_and_preserves_draft();
+    scenario_agent_hub_shortcut_only_accepts_option_a_press();
+}
+
+fn scenario_agent_hub_shortcut_opens_over_completion_and_preserves_draft() {
     let mut app = app();
     app.input.insert_str("/ag");
     app.refresh_candidates(true);
@@ -17,8 +22,7 @@ fn agent_hub_shortcut_opens_over_completion_and_preserves_draft() {
     assert_eq!(app.input_text(), "/ag");
 }
 
-#[test]
-fn agent_hub_shortcut_only_accepts_option_a_press() {
+fn scenario_agent_hub_shortcut_only_accepts_option_a_press() {
     use crate::tui::app::hub::is_hub_toggle;
     for modifiers in [
         KeyModifiers::NONE,
@@ -142,7 +146,14 @@ fn seed_subagent_root(
 }
 
 #[test]
-fn hub_sync_root_and_subagents_ensured_avoid_duplicate_bind_and_reset_projection_on_root_change() {
+fn hub_sync_preload_placeholders_and_projection() {
+    scenario_hub_sync_root_and_subagents_ensured_avoid_duplicate_bind_and_reset_projection_on_root_change();
+    scenario_hub_preloads_existing_subagents_and_reuses_projection_within_root();
+    scenario_hub_shows_stable_placeholders_while_loading_and_switches_on_batch();
+}
+
+fn scenario_hub_sync_root_and_subagents_ensured_avoid_duplicate_bind_and_reset_projection_on_root_change()
+ {
     let dir1 = tempfile::tempdir().unwrap();
     let dir2 = tempfile::tempdir().unwrap();
     let root1 = seed_subagent_root(dir1.path(), 1200, true);
@@ -190,8 +201,7 @@ fn hub_sync_root_and_subagents_ensured_avoid_duplicate_bind_and_reset_projection
     assert!(!app.hub_attached);
 }
 
-#[test]
-fn hub_preloads_existing_subagents_and_reuses_projection_within_root() {
+fn scenario_hub_preloads_existing_subagents_and_reuses_projection_within_root() {
     let empty_dir = tempfile::tempdir().unwrap();
     let full_dir = tempfile::tempdir().unwrap();
     let empty_root = seed_subagent_root(empty_dir.path(), 0, false);
@@ -235,8 +245,7 @@ fn hub_preloads_existing_subagents_and_reuses_projection_within_root() {
     assert!(!reopened.contains("— tools"), "{reopened}");
 }
 
-#[test]
-fn hub_shows_stable_placeholders_while_loading_and_switches_on_batch() {
+fn scenario_hub_shows_stable_placeholders_while_loading_and_switches_on_batch() {
     use crate::tui::subagents::{Drafts, Panel, Reply};
     use pp_core::events::AgentEvent;
     use pp_core::model::ThinkLevel;

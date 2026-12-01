@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn todo_mode_gates_and_structure_locks() {
+fn todo_mode_gates_locks_progress_and_finished_detachment() {
     {
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
@@ -114,10 +114,8 @@ fn todo_mode_gates_and_structure_locks() {
             );
         }
     }
-}
 
-#[test]
-fn todo_executed_plan_progress_and_duplicates() {
+    // Executed-plan progress, duplicates and start/done rules on the same fixture.
     {
         let dir = tempfile::tempdir().unwrap();
         let content = "## First\n- [ ] A\n- [ ] B\n## Second\n- [ ] C\n";
@@ -280,10 +278,8 @@ fn todo_executed_plan_progress_and_duplicates() {
         );
         let _ = document;
     }
-}
 
-#[test]
-fn todo_executed_plan_block_and_finished_detachment() {
+    // Block/unblock stay runtime-only; a finished plan is read-only and init detaches.
     {
         let dir = tempfile::tempdir().unwrap();
         let content = "## Phase\n- [ ] Write canary bytes.\n- [ ] Verify canary bytes.\n";

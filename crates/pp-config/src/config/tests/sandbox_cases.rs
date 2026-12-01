@@ -2,14 +2,7 @@ use super::*;
 use crate::config::{SettingPatch, read_settings, update_general_setting};
 
 #[test]
-fn sandbox_settings_defaults_to_auto_and_network_disabled() {
-    let settings = Settings::default();
-    assert_eq!(settings.tools.sandbox.mode, SandboxMode::Auto);
-    assert!(!settings.tools.sandbox.network);
-}
-
-#[test]
-fn sandbox_settings_parse_known_fields_and_ignore_unknown_fields() {
+fn sandbox_settings_parse_validate_patch_and_mode_names() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.yml");
     std::fs::write(
@@ -45,10 +38,7 @@ tools:
         vec!["~/.ssh/known_hosts"]
     );
     assert_eq!(settings.tools.sandbox.protect, vec![".envrc"]);
-}
 
-#[test]
-fn sandbox_settings_validate_paths_table() {
     let cases = [
         ("tools:\n  sandbox:\n    writable: [relative/dir]\n", false),
         ("tools:\n  sandbox:\n    writable: [\"~/\"]\n", false),
@@ -71,18 +61,12 @@ fn sandbox_settings_validate_paths_table() {
             true,
         ),
     ];
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.yml");
     for (yaml, valid) in cases {
         std::fs::write(&path, yaml).unwrap();
         let outcome = read_settings(&path);
         assert_eq!(outcome.is_ok(), valid, "yaml={yaml:?} -> {outcome:?}");
     }
-}
 
-#[test]
-fn sandbox_mode_patch_persists_and_from_str_parses() {
     assert_eq!("auto".parse::<SandboxMode>().unwrap(), SandboxMode::Auto);
     assert_eq!(
         "workspace-write".parse::<SandboxMode>().unwrap(),
@@ -95,10 +79,8 @@ fn sandbox_mode_patch_persists_and_from_str_parses() {
     assert_eq!("off".parse::<SandboxMode>().unwrap(), SandboxMode::Off);
     assert!("invalid".parse::<SandboxMode>().is_err());
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.yml");
+    // A mode patch keeps unrelated fields and existing comments.
     std::fs::write(&path, "# keep\ntools:\n  sandbox:\n    network: true\n").unwrap();
-
     let saved =
         update_general_setting(&path, SettingPatch::SandboxMode(SandboxMode::ReadOnly)).unwrap();
     assert_eq!(saved.tools.sandbox.mode, SandboxMode::ReadOnly);
@@ -108,10 +90,7 @@ fn sandbox_mode_patch_persists_and_from_str_parses() {
             .unwrap()
             .starts_with("# keep\n")
     );
-}
 
-#[test]
-fn permission_mode_parses_cli_names_and_yolo_alias() {
     assert_eq!(PermissionMode::default(), PermissionMode::WorkspaceWrite);
     for (raw, expected) in [
         ("workspace-write", PermissionMode::WorkspaceWrite),

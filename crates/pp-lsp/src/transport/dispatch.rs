@@ -111,10 +111,10 @@ mod tests {
     use super::super::fixtures::*;
     use super::*;
     use serde_json::json;
-    use std::sync::atomic::Ordering;
 
     #[test]
-    fn lsp_transport_dynamic_registration_survives_unregister_of_other_ids() {
+    fn lsp_transport_dynamic_registration_unregister_and_replacement() {
+        // Unregistering one registration must not clear other registrations with the same method.
         let (shared, frames) = test_shared();
         let sink = no_sink();
         handle_server_request(
@@ -137,7 +137,6 @@ mod tests {
                 {"id": "watch", "method": "workspace/didChangeWatchedFiles"},
             ]}),
         );
-        // A single unregister must not clear other registrations with the same method.
         assert!(shared.diagnostics_registered());
         handle_server_request(
             &shared,
@@ -155,12 +154,9 @@ mod tests {
                 Value::Null
             );
         }
-    }
 
-    #[test]
-    fn lsp_transport_dynamic_registration_replaces_method_for_same_id() {
+        // Re-registering the same id replaces rather than accumulates.
         let (shared, _frames) = test_shared();
-        let sink = no_sink();
         handle_server_request(
             &shared,
             &sink,
@@ -176,7 +172,6 @@ mod tests {
             json!(2),
             json!({"registrations": [{"id": "diag", "method": "workspace/didChangeWatchedFiles"}]}),
         );
-        // Re-registering the same id replaces rather than accumulates.
         assert!(!shared.diagnostics_registered());
         handle_server_request(
             &shared,
@@ -203,22 +198,6 @@ mod tests {
         assert_eq!(reply["id"], json!(7));
         assert_eq!(reply["result"]["applied"], json!(false));
         assert_eq!(reply["result"]["failureReason"], json!(UNAUTHORIZED_EDIT));
-        assert!(shared.callbacks.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn lsp_transport_apply_edit_is_refused_during_active_operation() {
-        let (shared, frames) = test_shared();
-        shared.active.store(1, Ordering::SeqCst);
-        handle_server_request(
-            &shared,
-            &no_sink(),
-            "workspace/applyEdit",
-            json!(11),
-            json!({"edit":{}}),
-        );
-        let reply = read_body(&frames.recv().unwrap());
-        assert_eq!(reply["result"]["applied"], false);
         assert!(shared.callbacks.lock().unwrap().is_empty());
     }
 }

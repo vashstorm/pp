@@ -471,6 +471,22 @@ fn settings_timeouts_hooks_skills_and_validation_bounds() {
             .unwrap()
             .settings;
         assert_eq!(settings.skill_sources, crate::skills::SkillSource::ALL);
+
+        {
+            // mcp.proxy / mcp.proxyThreshold defaults, modes and validation.
+            let settings = load(None, Some(VALID_MODELS)).unwrap().settings;
+            assert_eq!(settings.mcp.proxy, McpProxyMode::Auto);
+            assert_eq!(settings.mcp.proxy_threshold, 12);
+            let settings = load(
+                Some(r#"{"mcp":{"proxy":"always","proxyThreshold":5}}"#),
+                Some(VALID_MODELS),
+            )
+            .unwrap()
+            .settings;
+            assert_eq!(settings.mcp.proxy, McpProxyMode::Always);
+            assert_eq!(settings.mcp.proxy_threshold, 5);
+            rejection(Some(r#"{"mcp":{"proxyThreshold":0}}"#), Some(VALID_MODELS));
+        }
     }
 }
 
@@ -529,6 +545,42 @@ fn settings_context_window_auto_compact_tui_and_budgets() {
                 .unwrap()
                 .context_window,
             Some(u64::MAX)
+        );
+
+        // The built-in fallback table only covers the exact mainstream OpenAI names (prefix path and
+        // ASCII case ignored) and never guesses capacity for unknown models.
+        assert_eq!(
+            crate::models::builtin_context_window("gpt-5.4"),
+            Some(400_000)
+        );
+        assert_eq!(
+            crate::models::builtin_context_window("openai/GPT-5.3-CODEX"),
+            Some(400_000)
+        );
+        assert_eq!(
+            crate::models::builtin_context_window("gateway/gpt-4.1"),
+            Some(1_047_576)
+        );
+        assert_eq!(crate::models::builtin_context_window("o3"), Some(200_000));
+        assert_eq!(
+            crate::models::builtin_context_window("gpt-4o"),
+            Some(128_000)
+        );
+        assert_eq!(crate::models::builtin_context_window("fixture-model"), None);
+        assert_eq!(
+            crate::models::builtin_context_window("custom-private-llm"),
+            None
+        );
+        let models = r#"{"providers":{"fixture": {"api_key":"fixture-key",
+                "models":{"fallback": {"model":"gpt-5.4"}}}}}"#;
+        let (_fallback_dir, fallback_catalog) =
+            super::catalog(Some(VALID_SETTINGS), Some(models)).unwrap();
+        assert_eq!(
+            fallback_catalog
+                .resolve("fixture/fallback")
+                .unwrap()
+                .context_window,
+            Some(400_000)
         );
     }
 

@@ -25,7 +25,13 @@ fn numbered_lines(count: usize, key: &str) -> String {
 }
 
 #[test]
-fn edit_arguments_preview_lifecycle_folding_and_limits() {
+fn edit_write_preview_lifecycle_and_protocol_rows() {
+    scenario_edit_arguments_preview_lifecycle_folding_and_limits();
+    scenario_write_arguments_preview_streams_path_and_content_without_byte_limit();
+    scenario_edit_preview_omits_protocol_rows_and_matches_committed_diff_height();
+}
+
+fn scenario_edit_arguments_preview_lifecycle_folding_and_limits() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     for text in [
@@ -118,7 +124,12 @@ fn edit_arguments_preview_lifecycle_folding_and_limits() {
 }
 
 #[test]
-fn write_preview_rows_wrapping_and_scroll_parity() {
+fn write_preview_rows_and_diff_folding() {
+    scenario_write_preview_rows_wrapping_and_scroll_parity();
+    scenario_diff_preview_folding_and_unavailable_fallback();
+}
+
+fn scenario_write_preview_rows_wrapping_and_scroll_parity() {
     use crate::tui::tool_display::{self, write_body};
     for width in [8, 32, 100] {
         for content in [
@@ -245,8 +256,7 @@ fn write_preview_rows_wrapping_and_scroll_parity() {
     }
 }
 
-#[test]
-fn edit_preview_omits_protocol_rows_and_matches_committed_diff_height() {
+fn scenario_edit_preview_omits_protocol_rows_and_matches_committed_diff_height() {
     use pp_core::events::{DiffHunk, DiffLine};
     for width in [20, 100] {
         for count in [1, 2, 3, 16, 17, 80] {
@@ -318,8 +328,7 @@ fn edit_preview_omits_protocol_rows_and_matches_committed_diff_height() {
     }
 }
 
-#[test]
-fn write_arguments_preview_streams_path_and_content_without_byte_limit() {
+fn scenario_write_arguments_preview_streams_path_and_content_without_byte_limit() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     arguments(
@@ -378,7 +387,12 @@ fn write_arguments_preview_streams_path_and_content_without_byte_limit() {
 }
 
 #[test]
-fn committed_diff_survives_result_and_replay_without_reconstructing_old_logs() {
+fn committed_diff_and_edit_card_layout() {
+    scenario_committed_diff_survives_result_and_replay_without_reconstructing_old_logs();
+    scenario_edit_card_reference_layout_colors_inline_changes_and_narrow_widths();
+}
+
+fn scenario_committed_diff_survives_result_and_replay_without_reconstructing_old_logs() {
     let mut transcript = Transcript::new();
     transcript.progress(AgentEvent::ToolStarted {
         id: "edit-1".into(),
@@ -449,8 +463,7 @@ fn committed_diff_survives_result_and_replay_without_reconstructing_old_logs() {
     assert!(!old_screen.contains("+28 -0"));
 }
 
-#[test]
-fn edit_card_reference_layout_colors_inline_changes_and_narrow_widths() {
+fn scenario_edit_card_reference_layout_colors_inline_changes_and_narrow_widths() {
     use pp_core::events::DiffHunk;
     use pp_core::events::DiffLine;
     let mut transcript = Transcript::new();
@@ -517,8 +530,7 @@ fn edit_card_reference_layout_colors_inline_changes_and_narrow_widths() {
     }
 }
 
-#[test]
-fn diff_preview_folding_and_unavailable_fallback() {
+fn scenario_diff_preview_folding_and_unavailable_fallback() {
     let make_line = |number, text| pp_core::events::DiffLine {
         kind: DiffLineKind::Added,
         old_line: None,

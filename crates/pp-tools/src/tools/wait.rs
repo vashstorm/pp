@@ -286,7 +286,7 @@ mod integration {
     use super::*;
 
     #[test]
-    fn wait_fixed_timeout_is_hidden_from_schema_and_legacy_values_are_ignored() {
+    fn wait_timeout_reaps_only_selected_bash_and_keeps_the_schema_minimal() {
         assert_eq!(TIMEOUT, Duration::from_secs(7200));
         assert!(
             definition(WorkMode::Execute).parameters.unwrap()["properties"]
@@ -304,10 +304,8 @@ mod integration {
         for value in [json!(-1), Value::Null, json!("0")] {
             assert!(serde_json::from_value::<Args>(json!({"timeout_ms":value})).is_err());
         }
-    }
 
-    #[test]
-    fn wait_timeout_reaps_selected_bash_preserves_output_and_leaves_other_jobs_running() {
+        // The legacy timeout stays hidden from the schema and args reject non-positive values.
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         let workflow = WorkflowState::default();

@@ -128,8 +128,7 @@ fn text_part(text: &str) -> r::InputContent {
     })
 }
 
-#[test]
-fn model_switch_response_batches_interleaved_text_refusal_and_calls() {
+fn model_switch_response_batches_interleaved_text_refusal_and_calls_case() {
     let message = r::InputItem::Item(r::Item::Message(r::MessageItem::Output(r::OutputMessage {
         content: vec![
             r::OutputMessageContent::OutputText(r::OutputTextContent {
@@ -193,8 +192,7 @@ fn model_switch_response_batches_interleaved_text_refusal_and_calls() {
     assert_eq!(batch.tool_calls.as_ref().unwrap().len(), 1);
 }
 
-#[test]
-fn model_switch_rejects_nontext_and_missing_call_id_without_mutating_source() {
+fn model_switch_rejects_nontext_and_missing_call_id_case() {
     {
         let source = response(vec![
             easy_message(r::Role::User, "preserved".into()),
@@ -280,8 +278,7 @@ fn model_switch_rejects_nontext_and_missing_call_id_without_mutating_source() {
     }
 }
 
-#[test]
-fn model_switch_portable_response_preserves_order_and_strips_replay_metadata() {
+fn model_switch_portable_response_case() {
     let reasoning = r::InputItem::Item(r::Item::Reasoning(r::ReasoningItem {
         id: Some("provider-reasoning".into()),
         summary: vec![r::SummaryPart::SummaryText(r::SummaryTextContent {
@@ -343,8 +340,7 @@ fn model_switch_portable_response_preserves_order_and_strips_replay_metadata() {
     assert_eq!(batch.tool_calls.as_ref().unwrap().len(), 2);
 }
 
-#[test]
-fn model_switch_text_arrays_and_tool_arguments_survive_round_trip() {
+fn model_switch_text_arrays_and_arguments_case() {
     let mut source = Session::new(
         "old".into(),
         Protocol::Completion,
@@ -458,4 +454,14 @@ fn model_switch_text_arrays_and_tool_arguments_survive_round_trip() {
     };
     assert_eq!(round_trip.instructions, request.instructions);
     assert_eq!(round_trip.input, request.input);
+}
+
+/// One switch scenario per portable-shape family: mixed batches, rejected shapes, ordering and
+/// metadata stripping, and text/tool-argument round trips.
+#[test]
+fn model_switch_batches_portable_items_and_arguments() {
+    model_switch_response_batches_interleaved_text_refusal_and_calls_case();
+    model_switch_rejects_nontext_and_missing_call_id_case();
+    model_switch_portable_response_case();
+    model_switch_text_arrays_and_arguments_case();
 }

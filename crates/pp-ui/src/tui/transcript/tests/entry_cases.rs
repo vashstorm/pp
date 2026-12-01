@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn mcp_preview_title_colors_and_global_tool_folding() {
+fn mcp_preview_title_folding_and_read_group() {
+    scenario_mcp_preview_title_colors_and_global_tool_folding();
+    scenario_read_group_cache_and_status_clock_animation();
+}
+
+fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
     for structured in [false, true] {
         let mut transcript = Transcript::new();
         tool(
@@ -154,8 +159,7 @@ fn mcp_preview_title_colors_and_global_tool_folding() {
     }
 }
 
-#[test]
-fn read_group_cache_and_status_clock_animation() {
+fn scenario_read_group_cache_and_status_clock_animation() {
     {
         let mut transcript = Transcript::new();
         for id in ["one", "two", "three"] {
@@ -279,7 +283,12 @@ fn read_group_cache_and_status_clock_animation() {
 }
 
 #[test]
-fn read_summary_colors_wrapping_and_replay() {
+fn read_summary_and_file_tool_paths() {
+    scenario_read_summary_colors_wrapping_and_replay();
+    scenario_file_tool_paths_are_shortened_and_preserve_arguments();
+}
+
+fn scenario_read_summary_colors_wrapping_and_replay() {
     let mut transcript = Transcript::new();
     let path = "dir/a:2 file.rs";
     tool(
@@ -415,7 +424,12 @@ fn read_summary_colors_wrapping_and_replay() {
 }
 
 #[test]
-fn tool_preview_and_toggle_anchors_history() {
+fn tool_preview_toggle_and_ask_card() {
+    scenario_tool_preview_and_toggle_anchors_history();
+    scenario_ask_card_lifecycle_and_details();
+}
+
+fn scenario_tool_preview_and_toggle_anchors_history() {
     for count in [3, 4] {
         let mut transcript = Transcript::with_read_preview(true);
         tool(&mut transcript, "read", "read", json!({"path":"file"}));
@@ -498,8 +512,7 @@ fn tool_preview_and_toggle_anchors_history() {
     assert!(!Transcript::with_read_preview(true).tools_expanded);
 }
 
-#[test]
-fn ask_card_lifecycle_and_details() {
+fn scenario_ask_card_lifecycle_and_details() {
     for outcome in ["answered", "cancelled", "interrupted", "invalid"] {
         let mut transcript = Transcript::new();
         transcript.append("Assistant", "previous-message");
@@ -629,8 +642,7 @@ fn ask_card_lifecycle_and_details() {
     }
 }
 
-#[test]
-fn file_tool_paths_are_shortened_and_preserve_arguments() {
+fn scenario_file_tool_paths_are_shortened_and_preserve_arguments() {
     for (path, expected) in [
         ("/project/AGENTS.md", "AGENTS.md"),
         ("/project/src/中文 file.rs", "src/中文 file.rs"),

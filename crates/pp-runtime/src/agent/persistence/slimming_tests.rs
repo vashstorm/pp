@@ -114,8 +114,7 @@ fn frozen_legacy(dir: &Path, protocol: Protocol) -> String {
     id
 }
 
-#[test]
-fn unsupported_session_is_rejected_without_rewriting() {
+fn unsupported_session_is_rejected_without_rewriting_case() {
     let dir = tempfile::tempdir().unwrap();
     let id = frozen_legacy(dir.path(), Protocol::Completion);
     let path = dir.path().join(format!("{id}.zst"));
@@ -287,8 +286,7 @@ fn slimming_partial_retry_tools_and_terminal_snapshots_do_not_change_native_hist
     }
 }
 
-#[test]
-fn slimming_thinking_optional_and_inherited_states() {
+fn slimming_thinking_optional_and_inherited_states_case() {
     for thinking in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let mut journal = SessionJournal::new(dir.path().into());
@@ -499,4 +497,10 @@ fn slimming_thinking_optional_and_inherited_states() {
             serde_json::to_value(&session).unwrap()
         );
     }
+}
+
+#[test]
+fn slimming_rejects_unsupported_and_inherits_optional_states() {
+    unsupported_session_is_rejected_without_rewriting_case();
+    slimming_thinking_optional_and_inherited_states_case();
 }

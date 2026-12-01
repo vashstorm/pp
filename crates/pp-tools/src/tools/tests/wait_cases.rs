@@ -23,7 +23,7 @@ mod integration {
     }
 
     #[test]
-    fn wait_background_ignores_legacy_timeout_and_delivers_only_after_commit() {
+    fn wait_background_delivers_after_commit_and_collects_sibling_failures() {
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         assert_eq!(execute(&tools, "wait", json!({}))["jobs"], json!([]));
@@ -76,10 +76,8 @@ mod integration {
             execute(&tools, "wait", json!({"task_ids":[id]}))["ok"],
             false
         );
-    }
 
-    #[test]
-    fn wait_background_collects_failures_only_after_every_sibling_settles() {
+        // Failures surface only once every sibling settles, and an unknown ID fails the call.
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         let slow = execute(
@@ -134,7 +132,7 @@ mod integration {
     }
 
     #[test]
-    fn wait_validates_arguments_and_remains_available_without_subagents() {
+    fn wait_validates_arguments_cancels_and_preserves_settled_results() {
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         let definitions = tools.all_definitions(WorkMode::Execute);
@@ -168,10 +166,8 @@ mod integration {
             &mut |_| {},
         );
         assert!(result.output.contains("not available during Plan review"));
-    }
 
-    #[test]
-    fn wait_live_cancellation_and_multiple_settled_targets_preserve_results() {
+        // A live cancel keeps settled background results for the next call.
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         let started = execute(
@@ -215,10 +211,8 @@ mod integration {
         );
         assert_eq!(result["background_results"].as_array().unwrap().len(), 2);
         assert_eq!(result["timed_out"], false);
-    }
 
-    #[test]
-    fn wait_cancelled_call_does_not_deliver_a_completed_background_result() {
+        // A cancelled call never delivers a completed background result.
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         let task = execute(

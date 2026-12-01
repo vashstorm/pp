@@ -71,7 +71,12 @@ fn permission_preview_and_real_override() {
 }
 
 #[test]
-fn ask_roundtrip_disconnect_and_cancelled_answer_return_typed_cancelled() {
+fn ask_roundtrip_and_layout_keys() {
+    scenario_ask_roundtrip_disconnect_and_cancelled_answer_return_typed_cancelled();
+    scenario_ask_layout_focus_submit_cancel_and_late_requests();
+}
+
+fn scenario_ask_roundtrip_disconnect_and_cancelled_answer_return_typed_cancelled() {
     for cancel_before_reply in [false, true] {
         let (events, requests) = mpsc::sync_channel(1);
         let token = CancellationToken::new();
@@ -164,8 +169,7 @@ fn ctrl_o_toggles_globally_without_stealing_menu() {
     assert!(!draw(&mut menu_app, 100, 100).contains("to expand"));
 }
 
-#[test]
-fn ask_layout_focus_submit_cancel_and_late_requests() {
+fn scenario_ask_layout_focus_submit_cancel_and_late_requests() {
     let mut app = app();
     app.input.insert_str("main draft");
     for i in 0..40 {

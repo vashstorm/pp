@@ -584,44 +584,34 @@ mod integration {
         assert_eq!(closed.len(), 1, "only the temporary new document closed");
         let uri = closed[0]["params"]["textDocument"]["uri"].as_str().unwrap();
         assert!(uri.ends_with("new.fixture"), "{uri}");
-        client.shutdown().unwrap();
-    }
 
-    #[test]
-    fn lsp_client_abort_pending_write_clears_with_cancelled_token() {
-        let (dir, client) = fixture_client(&[]);
-        let path = dir.path().join("sample.fixture");
-        std::fs::write(&path, "disk\n").unwrap();
-        let _ = with_client(&client, |op| {
-            client.set_overlay(op, &path, "failed candidate\n", true)
-        });
+        // A cancelled token with an expired deadline still clears the failed candidate immediately:
+        // the next semantic query reads the committed disk content instead of the overlay.
         let cancellation = CancellationToken::new();
         cancellation.cancel();
-        // Cancelled token plus an expired deadline: pending_write must still be cleared immediately.
+        let _ = with_client(&client, |op| {
+            client.set_overlay(op, &existing, "failed candidate\n", true)
+        });
         let _ = client.abort_pending_write(
-            &path,
+            &existing,
             Instant::now() - Duration::from_secs(1),
             &cancellation,
         );
-        // The next semantic query must read from disk and not keep reading the failed candidate content.
-        let state = with_client(&client, |op| client.open_or_refresh(op, &path));
+        let state = with_client(&client, |op| client.open_or_refresh(op, &existing));
         assert_eq!(state.text, "disk\n");
         assert!(!state.pending_write);
 
-        // A failed candidate for a new file is simply removed and no file is created.
-        let new_file = dir.path().join("new.fixture");
+        let rejected = dir.path().join("rejected.fixture");
         let _ = with_client(&client, |op| {
-            client.set_overlay(op, &new_file, "failed candidate\n", true)
+            client.set_overlay(op, &rejected, "failed candidate\n", true)
         });
         let _ = client.abort_pending_write(
-            &new_file,
+            &rejected,
             Instant::now() - Duration::from_secs(1),
             &cancellation,
         );
-        assert!(client.document(&new_file).is_none());
-        assert!(!new_file.exists());
-        let reopened = with_client(&client, |op| client.open_or_refresh(op, &path));
-        assert_eq!(reopened.text, "disk\n");
+        assert!(client.document(&rejected).is_none());
+        assert!(!rejected.exists(), "aborting must not create the file");
         client.shutdown().unwrap();
     }
 

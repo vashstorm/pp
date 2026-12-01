@@ -50,7 +50,7 @@ fn find<'a>(snapshot: &'a ShellPresentation, needle: &str) -> &'a ShellRow {
 }
 
 #[test]
-fn shell_display_execution_pipelines_and_function_overrides() {
+fn shell_display_execution_pipelines_function_overrides_cancel_and_timeout() {
     use serde_json::json;
 
     {
@@ -155,10 +155,6 @@ fn shell_display_execution_pipelines_and_function_overrides() {
                 .any(|segment| segment.text == "env(FOO = \"value\") ")
         );
     }
-}
-
-#[test]
-fn shell_display_cancel_timeout_and_nested_scripts() {
     {
         use pp_core::{cancellation::CancellationToken, events::AgentEvent};
         use serde_json::json;

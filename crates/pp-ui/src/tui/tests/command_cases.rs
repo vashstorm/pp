@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn task_cancel_idle_menu_repeat_and_modified_escape_do_not_cancel() {
+fn task_cancel_and_committed_token_isolation() {
+    scenario_task_cancel_idle_menu_repeat_and_modified_escape_do_not_cancel();
+    scenario_task_cancel_waits_and_committed_token_isolation();
+}
+
+fn scenario_task_cancel_idle_menu_repeat_and_modified_escape_do_not_cancel() {
     let mut app = app();
     app.state = State::Ready;
     app.input.insert_str("保留草稿");
@@ -48,7 +53,12 @@ fn task_cancel_idle_menu_repeat_and_modified_escape_do_not_cancel() {
 }
 
 #[test]
-fn bang_shell_input_history_exits_and_cleanup_failure() {
+fn bang_shell_and_initial_commands() {
+    scenario_bang_shell_input_history_exits_and_cleanup_failure();
+    scenario_initial_commands_file_shell_and_parse_errors();
+}
+
+fn scenario_bang_shell_input_history_exits_and_cleanup_failure() {
     let mut app = app();
     app.state = State::Ready;
     let (commands, requests) = mpsc::channel();
@@ -249,7 +259,13 @@ fn test_web_search_dispatches_cancels_and_restores_state() {
 }
 
 #[test]
-fn turn_completion_timing_and_cancel_failure_summary() {
+fn turn_completion_notifications_and_retry() {
+    scenario_turn_completion_timing_and_cancel_failure_summary();
+    scenario_notifications_task_startup_and_filtering();
+    scenario_retry_notice();
+}
+
+fn scenario_turn_completion_timing_and_cancel_failure_summary() {
     use chrono::TimeZone;
 
     for (seconds, duration) in [(0, "0s"), (5, "5s"), (65, "1m 5s"), (3725, "1h 2m 5s")] {
@@ -312,8 +328,7 @@ fn turn_completion_timing_and_cancel_failure_summary() {
     }
 }
 
-#[test]
-fn task_cancel_waits_and_committed_token_isolation() {
+fn scenario_task_cancel_waits_and_committed_token_isolation() {
     let mut app = app();
     app.state = State::Ready;
     app.show_welcome = false;
@@ -412,8 +427,7 @@ fn task_cancel_waits_and_committed_token_isolation() {
     ));
 }
 
-#[test]
-fn notifications_task_startup_and_filtering() {
+fn scenario_notifications_task_startup_and_filtering() {
     let mut app = app();
     app.state = State::Running;
     app.show_welcome = false;
@@ -511,8 +525,7 @@ fn notifications_task_startup_and_filtering() {
     assert!(screen.contains("first failure") && screen.contains("second failure"));
 }
 
-#[test]
-fn retry_notice() {
+fn scenario_retry_notice() {
     let mut retry_app = app();
     let (events, receiver) = mpsc::channel();
     retry_app.events = Some(receiver);
@@ -542,8 +555,7 @@ fn retry_notice() {
     assert!(!draw(&mut retry_app, 100, 30).contains("Retrying"));
 }
 
-#[test]
-fn initial_commands_file_shell_and_parse_errors() {
+fn scenario_initial_commands_file_shell_and_parse_errors() {
     let (mut app, requests) = file_commands_app(review_files());
     assert!(!app.submit_initial_command("/review src/main.rs"));
     let WorkerCommand::Run { prompt, .. } = requests.try_recv().unwrap() else {
@@ -571,7 +583,13 @@ fn initial_commands_file_shell_and_parse_errors() {
 }
 
 #[test]
-fn permission_switches_independently_across_states_queues_and_panels() {
+fn permissions_across_states_and_dialogs() {
+    scenario_permission_switches_independently_across_states_queues_and_panels();
+    scenario_permission_dialog_shows_details_and_submits_global_scope_at_compact_height();
+    scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_keys();
+}
+
+fn scenario_permission_switches_independently_across_states_queues_and_panels() {
     use pp_config::config::PermissionMode;
 
     let dir = tempfile::tempdir().unwrap();
@@ -652,8 +670,7 @@ fn permission_switches_independently_across_states_queues_and_panels() {
     ));
 }
 
-#[test]
-fn permission_dialog_shows_details_and_submits_global_scope_at_compact_height() {
+fn scenario_permission_dialog_shows_details_and_submits_global_scope_at_compact_height() {
     let (events, receiver) = mpsc::sync_channel(8);
     let token = CancellationToken::new();
     let handle = std::thread::spawn(move || {
@@ -743,8 +760,7 @@ fn permission_dialog_shows_details_and_submits_global_scope_at_compact_height() 
     );
 }
 
-#[test]
-fn unavailable_model_binds_permissions_and_modal_overlay_accepts_real_keys() {
+fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_keys() {
     {
         use pp_config::config::PermissionMode;
 

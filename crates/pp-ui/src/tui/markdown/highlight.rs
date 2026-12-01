@@ -301,7 +301,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn token_boundaries_preserve_complete_graphemes_in_buffer() {
+    fn highlight_tokens_cache_graphemes_and_fallbacks() {
+        scenario_token_boundaries_preserve_complete_graphemes_in_buffer();
+        scenario_highlight_semantic_tokens_cache_and_fallbacks();
+    }
+
+    fn scenario_token_boundaries_preserve_complete_graphemes_in_buffer() {
         use ratatui::buffer::Buffer;
         use ratatui::layout::Rect;
         use ratatui::text::Line;
@@ -344,8 +349,7 @@ mod tests {
             .and_then(|span| span.style.fg)
     }
 
-    #[test]
-    fn highlight_semantic_tokens_cache_and_fallbacks() {
+    fn scenario_highlight_semantic_tokens_cache_and_fallbacks() {
         let code = "let x = 1; // note\nlet s = \"hi\";";
         let lines = highlight(Some("rust"), code).expect("rust resolves");
         assert_eq!(lines.len(), 2);

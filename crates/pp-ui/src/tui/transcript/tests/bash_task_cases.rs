@@ -12,7 +12,12 @@ fn snapshot(transcript: &mut Transcript, call: &str, task: &str, status: &str, o
 }
 
 #[test]
-fn bash_task_polls_failure_recovery_and_process_separation() {
+fn bash_task_polls_recovery_and_native_history() {
+    scenario_bash_task_polls_failure_recovery_and_process_separation();
+    scenario_bash_task_native_history_replay_and_recorded_timer();
+}
+
+fn scenario_bash_task_polls_failure_recovery_and_process_separation() {
     {
         let mut transcript = Transcript::new();
         transcript.begin_run();
@@ -161,8 +166,7 @@ fn bash_task_polls_failure_recovery_and_process_separation() {
     }
 }
 
-#[test]
-fn bash_task_native_history_replay_and_recorded_timer() {
+fn scenario_bash_task_native_history_replay_and_recorded_timer() {
     {
         let mut transcript = Transcript::new();
         transcript.begin_run();

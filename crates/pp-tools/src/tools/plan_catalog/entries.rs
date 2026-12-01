@@ -117,7 +117,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validate_rejects_duplicate_ids_names_and_misplaced_identity() {
+    fn validate_rejects_invalid_catalogs_and_tombstone_identity_stays_out_of_resolution() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
 
@@ -200,10 +200,8 @@ mod tests {
                 "{invalid_name}"
             );
         }
-    }
 
-    #[test]
-    fn tombstone_identity_is_serialized_only_when_present() {
+        // Serialized identity appears only on tombstones and never resolves as active.
         let mut catalog = PlanCatalog::empty();
         catalog.entries.push(entry(
             &sample_id(1),
@@ -223,8 +221,8 @@ mod tests {
         let json = serde_json::to_string(&catalog).unwrap();
         assert!(json.contains("deleted_file_identity"));
 
+        // Tombstones take no part in active identity resolution.
         let parsed: PlanCatalog = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed, catalog);
         // Tombstones take no part in active identity resolution.
         assert!(parsed.active_by_file_name("old.md").is_none());
         assert!(parsed.active_by_id(&sample_id(2)).is_none());

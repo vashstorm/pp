@@ -150,7 +150,7 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, symlink};
 
     #[test]
-    fn file_identity_matches_metadata_and_refuses_missing_and_symlinks() {
+    fn file_identity_and_leftover_cleanup_refuse_missing_symlinks_and_other_inodes() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         fs::create_dir_all(dir.path().join(".pp/plans")).unwrap();
@@ -172,10 +172,8 @@ mod tests {
 
         symlink("a.md", dir.path().join(".pp/plans/link.md")).unwrap();
         assert!(file_identity(&ws, Path::new(".pp/plans/link.md")).is_err());
-    }
 
-    #[test]
-    fn publish_and_commit_move_update_registration_and_preserve_bytes() {
+        // Leftover cleanup acts only on inode-confirmed links and keeps everything else.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let id = sample_id(1);
@@ -265,10 +263,8 @@ mod tests {
             error.to_string(),
             "Plan was deleted; choose another plan from /plan-list."
         );
-    }
 
-    #[test]
-    fn publish_move_refuses_other_registered_name_and_keeps_source() {
+        // A name registered to another plan is refused and the source stays in place.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let id = sample_id(1);

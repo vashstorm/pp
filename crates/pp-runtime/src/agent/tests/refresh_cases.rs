@@ -181,7 +181,7 @@ fn test_sandbox(dir: &std::path::Path) -> std::sync::Arc<pp_sandbox::Sandbox> {
 }
 
 #[test]
-fn unchanged_rounds_keep_the_prompt_surface_identical() {
+fn instruction_refresh_short_circuit_and_project_rule_deltas() {
     for protocol in PROTOCOLS {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), PROJECT_RULES).unwrap();
@@ -214,10 +214,9 @@ fn unchanged_rounds_keep_the_prompt_surface_identical() {
         assert_eq!(session_definitions(&agent), definitions, "{protocol}");
         assert!(developer_messages(&agent).is_empty(), "{protocol}");
     }
-}
 
-#[test]
-fn project_rule_changes_apply_once_and_removal_is_reported() {
+    // A changed project rule keeps the frozen prefix byte-identical, arrives once as a
+    // developer delta, and a removal is reported the same way.
     for protocol in PROTOCOLS {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("AGENTS.md");

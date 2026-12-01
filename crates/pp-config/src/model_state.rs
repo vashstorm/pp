@@ -355,103 +355,129 @@ mod tests {
     }
 
     #[test]
-    fn resolve_prefers_override_and_clears_when_equal_to_default() {
-        let (_dir, state) = fixture();
-        assert_eq!(state.source(), ModelSource::Default);
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/one", ThinkLevel::None)
-        );
+    fn override_clears_whenever_it_matches_the_configuration_default() {
+        {
+            let (_dir, state) = fixture();
+            assert_eq!(state.source(), ModelSource::Default);
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/one", ThinkLevel::None)
+            );
 
-        let two = state
-            .resolve_reference("fixture/two", None)
-            .expect("resolution succeeds");
-        assert_eq!(two, selection("fixture/two", ThinkLevel::Low));
-        assert!(state.set_override(two.clone()).unwrap());
-        assert_eq!(state.source(), ModelSource::Override);
-        assert_eq!(state.resolve().unwrap(), two);
+            let two = state
+                .resolve_reference("fixture/two", None)
+                .expect("resolution succeeds");
+            assert_eq!(two, selection("fixture/two", ThinkLevel::Low));
+            assert!(state.set_override(two.clone()).unwrap());
+            assert_eq!(state.source(), ModelSource::Override);
+            assert_eq!(state.resolve().unwrap(), two);
 
-        // An override identical to the configuration default is not recorded.
-        assert!(
-            !state
-                .set_override(selection("fixture/one", ThinkLevel::None))
-                .unwrap()
-        );
-        assert_eq!(state.source(), ModelSource::Default);
-        assert_eq!(state.override_selection(), None);
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/one", ThinkLevel::None)
-        );
+            // An override identical to the configuration default is not recorded.
+            assert!(
+                !state
+                    .set_override(selection("fixture/one", ThinkLevel::None))
+                    .unwrap()
+            );
+            assert_eq!(state.source(), ModelSource::Default);
+            assert_eq!(state.override_selection(), None);
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/one", ThinkLevel::None)
+            );
+        }
+
+        {
+            let (_dir, state) = fixture();
+            assert!(
+                state
+                    .set_override(selection("fixture/two", ThinkLevel::Low))
+                    .unwrap()
+            );
+            // The new default differs from the override: the override survives and keeps applying.
+            state.set_default("fixture/one").unwrap();
+            assert_eq!(state.source(), ModelSource::Override);
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/two", ThinkLevel::Low)
+            );
+
+            // The new default equals the override: the override is cleared and the source falls back to the configuration default.
+            state.set_default("fixture/two").unwrap();
+            assert_eq!(state.source(), ModelSource::Default);
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/two", ThinkLevel::Low)
+            );
+        }
+
+        {
+            let (_dir, state) = fixture();
+            // Make the default model fixture/two, which supports multiple effort levels (default level low).
+            state.set_default("fixture/two").unwrap();
+            state.save_default_think_level(ThinkLevel::Low).unwrap();
+            assert_eq!(state.source(), ModelSource::Default);
+
+            // First set an override with the same model as the default but a different level, then move the level back to the default low.
+            state
+                .set_override(selection("fixture/two", ThinkLevel::High))
+                .unwrap();
+            assert_eq!(state.source(), ModelSource::Override);
+
+            state.set_override_effort(ThinkLevel::Low).unwrap();
+            assert_eq!(state.source(), ModelSource::Default);
+
+            // No phantom override is left behind to hijack later global default changes.
+            state.set_default("fixture/one").unwrap();
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/one", ThinkLevel::Low)
+            );
+        }
     }
 
     #[test]
-    fn save_default_keeps_or_clears_override() {
-        let (_dir, state) = fixture();
-        assert!(
-            state
-                .set_override(selection("fixture/two", ThinkLevel::Low))
-                .unwrap()
-        );
-        // The new default differs from the override: the override survives and keeps applying.
-        state.set_default("fixture/one").unwrap();
-        assert_eq!(state.source(), ModelSource::Override);
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/two", ThinkLevel::Low)
-        );
-
-        // The new default equals the override: the override is cleared and the source falls back to the configuration default.
-        state.set_default("fixture/two").unwrap();
-        assert_eq!(state.source(), ModelSource::Default);
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/two", ThinkLevel::Low)
-        );
-    }
-
-    #[test]
-    fn unavailable_override_is_dropped_by_reload() {
-        let (dir, state) = fixture();
-        assert!(
-            state
-                .set_override(selection("fixture/two", ThinkLevel::Low))
-                .unwrap()
-        );
-        fs::write(
-            dir.path().join("models.yml"),
-            r#"providers:
+    fn reload_models_drops_unavailable_override_and_keeps_snapshot_on_failure() {
+        {
+            let (dir, state) = fixture();
+            assert!(
+                state
+                    .set_override(selection("fixture/two", ThinkLevel::Low))
+                    .unwrap()
+            );
+            fs::write(
+                dir.path().join("models.yml"),
+                r#"providers:
   fixture:
     api_key: fixture-key
     models:
       one: {model: one}
 "#,
-        )
-        .unwrap();
-        state.reload_models().unwrap();
-        assert_eq!(state.override_selection(), None);
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/one", ThinkLevel::None)
-        );
-    }
+            )
+            .unwrap();
+            state.reload_models().unwrap();
+            assert_eq!(state.override_selection(), None);
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/one", ThinkLevel::None)
+            );
+        }
 
-    #[test]
-    fn failed_reload_keeps_previous_snapshot_and_override() {
-        let (dir, state) = fixture();
-        assert!(
-            state
-                .set_override(selection("fixture/two", ThinkLevel::Low))
-                .unwrap()
-        );
-        fs::write(dir.path().join("models.yml"), "providers: []\n").unwrap();
-        assert!(state.reload_models().is_err());
-        // A failure leaves the in-memory snapshot untouched: the override keeps applying and is never silently replaced.
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/two", ThinkLevel::Low)
-        );
-        assert_eq!(state.source(), ModelSource::Override);
+        {
+            let (dir, state) = fixture();
+            assert!(
+                state
+                    .set_override(selection("fixture/two", ThinkLevel::Low))
+                    .unwrap()
+            );
+            fs::write(dir.path().join("models.yml"), "providers: []\n").unwrap();
+            assert!(state.reload_models().is_err());
+            // A failure leaves the in-memory snapshot untouched: the override keeps applying and is never silently replaced.
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/two", ThinkLevel::Low)
+            );
+            assert_eq!(state.source(), ModelSource::Override);
+        }
     }
 
     #[test]
@@ -534,31 +560,5 @@ mod tests {
         );
         shared.install(Arc::clone(&state));
         assert!(Arc::ptr_eq(&shared.current().unwrap(), &state));
-    }
-
-    #[test]
-    fn set_override_effort_clears_override_when_matching_default() {
-        let (dir, state) = fixture();
-        // Make the default model fixture/two, which supports multiple effort levels (default level low)
-        state.set_default("fixture/two").unwrap();
-        state.save_default_think_level(ThinkLevel::Low).unwrap();
-        assert_eq!(state.source(), ModelSource::Default);
-
-        // First set an override with the same model as the default but a different level, then move the level back to the default low
-        state
-            .set_override(selection("fixture/two", ThinkLevel::High))
-            .unwrap();
-        assert_eq!(state.source(), ModelSource::Override);
-
-        state.set_override_effort(ThinkLevel::Low).unwrap();
-        assert_eq!(state.source(), ModelSource::Default);
-
-        // Verify no phantom override is left behind to hijack later global default changes
-        state.set_default("fixture/one").unwrap();
-        assert_eq!(
-            state.resolve().unwrap(),
-            selection("fixture/one", ThinkLevel::Low)
-        );
-        let _ = dir;
     }
 }

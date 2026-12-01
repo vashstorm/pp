@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn tree_blocks_preserve_markdown_tool_batch_and_geometry_when_selection_moves() {
+fn tree_blocks_clip_navigation_and_narrow_width() {
+    scenario_tree_blocks_preserve_markdown_tool_batch_and_geometry_when_selection_moves();
+    scenario_tree_blocks_clip_real_boundaries_scroll_tall_nodes_and_handle_empty_filters();
+    scenario_tree_narrow_width_omits_decoration_but_still_displays_content();
+}
+
+fn scenario_tree_blocks_preserve_markdown_tool_batch_and_geometry_when_selection_moves() {
     let mut transcript = Transcript::new();
     let mut blocks = Vec::new();
     for records in [
@@ -108,8 +114,7 @@ fn tree_blocks_preserve_markdown_tool_batch_and_geometry_when_selection_moves() 
     }
 }
 
-#[test]
-fn tree_blocks_clip_real_boundaries_scroll_tall_nodes_and_handle_empty_filters() {
+fn scenario_tree_blocks_clip_real_boundaries_scroll_tall_nodes_and_handle_empty_filters() {
     let mut transcript = Transcript::new();
     let entries = transcript.append_tree_node(
         answer(&format!(
@@ -156,8 +161,7 @@ fn tree_blocks_clip_real_boundaries_scroll_tall_nodes_and_handle_empty_filters()
     assert!(screen(&buffer).contains("(empty response)"));
 }
 
-#[test]
-fn tree_narrow_width_omits_decoration_but_still_displays_content() {
+fn scenario_tree_narrow_width_omits_decoration_but_still_displays_content() {
     let mut transcript = Transcript::new();
     let entries = transcript.append_tree_node(answer("x"), "");
     let blocks = [TreeBlock {

@@ -3,7 +3,12 @@ use pp_config::config::ModelRole;
 use pp_config::config::RoleAssignment;
 
 #[test]
-fn roles_command_favorites_and_saved_preferences() {
+fn roles_favorites_preferences_and_override() {
+    scenario_roles_command_favorites_and_saved_preferences();
+    scenario_roles_model_switch_report_and_clear_override();
+}
+
+fn scenario_roles_command_favorites_and_saved_preferences() {
     let (mut app, requests, events) = plan_app();
     app.choices = favorite_model_choices();
     app.current_model = Some(app.choices[0].clone());
@@ -113,8 +118,7 @@ fn roles_command_favorites_and_saved_preferences() {
     assert!(draw(&mut saved, 130, 30).contains("role-save-failed"));
 }
 
-#[test]
-fn roles_model_switch_report_and_clear_override() {
+fn scenario_roles_model_switch_report_and_clear_override() {
     use pp_core::model::ModelSource;
     use pp_runtime::model_control::{Binding, Report, Service};
     let dir = tempfile::tempdir().unwrap();

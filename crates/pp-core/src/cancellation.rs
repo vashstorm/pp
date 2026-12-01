@@ -154,17 +154,14 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn cleanup_failure() -> anyhow::Error {
+        CleanupError(anyhow::anyhow!("mcp client did not exit")).into()
+    }
+
     #[test]
-    fn exit_codes_and_cleanup_merge_semantics() {
+    fn cleanup_failure_precedence_and_single_sided_passthrough() {
         {
-            assert_eq!(
-                exit_code_for_error(&anyhow::Error::new(UsageError("bad arg".into()))),
-                2
-            );
-            assert_eq!(
-                exit_code_for_error(&anyhow::Error::new(MaxTurnsExceeded { limit: 4 })),
-                3
-            );
+            // The semantic exit code is found anywhere on the error chain, and a plain error is 1.
             assert_eq!(
                 exit_code_for_error(
                     &anyhow::Error::new(TimedOut {
@@ -174,25 +171,7 @@ mod tests {
                 ),
                 124
             );
-            assert_eq!(
-                exit_code_for_error(&anyhow::Error::new(SignalCancelled { signal: 2 })),
-                130
-            );
-            assert_eq!(
-                exit_code_for_error(&anyhow::Error::new(SignalCancelled { signal: 15 })),
-                143
-            );
             assert_eq!(exit_code_for_error(&anyhow::anyhow!("boom")), 1);
-        }
-    }
-
-    fn cleanup_failure() -> anyhow::Error {
-        CleanupError(anyhow::anyhow!("mcp client did not exit")).into()
-    }
-
-    #[test]
-    fn cleanup_failure_precedence_and_single_sided_passthrough() {
-        {
             let cases: [(&str, anyhow::Error, u8); 5] = [
                 ("usage", anyhow::Error::new(UsageError("bad arg".into())), 2),
                 (

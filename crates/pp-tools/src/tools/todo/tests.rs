@@ -2,45 +2,6 @@ use super::plan_adapter::plan_task_targets;
 use super::*;
 use pp_core::todo::{TodoItem, TodoStatus};
 
-#[test]
-fn plan_todo_target_limits_apply_after_phase_filter_even_for_unique_tasks() {
-    let current = phases(&[
-        ("First", &[("same", TodoStatus::InProgress)]),
-        (
-            "Second",
-            &[
-                ("same", TodoStatus::Pending),
-                ("unique", TodoStatus::Pending),
-            ],
-        ),
-    ]);
-    for args in [
-        r#"{"op":"done","task":"unique","occurrence":2}"#,
-        r#"{"op":"done","task":"unique","phase":"First"}"#,
-        r#"{"op":"done","task":"same","phase":"First","occurrence":2}"#,
-        r#"{"op":"done","task":""}"#,
-    ] {
-        let params = resolve_params(args, true).unwrap();
-        let mut errors = Vec::new();
-        assert!(plan_task_targets(&current, &params, &mut errors).is_empty());
-        assert!(
-            errors.iter().any(|error| error.contains("not found")),
-            "{errors:?}"
-        );
-    }
-    let params = resolve_params(
-        r#"{"op":"done","task":"same","phase":"Second","occurrence":1}"#,
-        true,
-    )
-    .unwrap();
-    let mut errors = Vec::new();
-    assert_eq!(
-        plan_task_targets(&current, &params, &mut errors),
-        vec![TaskOrdinal { phase: 1, task: 0 }]
-    );
-    assert!(errors.is_empty());
-}
-
 fn item(content: &str, status: TodoStatus) -> TodoItem {
     TodoItem {
         content: content.to_owned(),
@@ -100,7 +61,7 @@ fn blocked_reason(phases: &[TodoPhase], content: &str) -> Option<String> {
 }
 
 #[test]
-fn todo_init_and_view_rules() {
+fn todo_init_view_mutation_and_blocking_rules() {
     {
         let (value, change) = run(
             &[],
@@ -209,10 +170,8 @@ fn todo_init_and_view_rules() {
             "{value}"
         );
     }
-}
 
-#[test]
-fn todo_done_start_drop_rm_and_parallel_rules() {
+    // done/start/drop/rm and parallel phases flow through the same list.
     {
         let current = inited(&[("First", &["A", "B"]), ("Second", &["C"])]);
         let (value, change) = run(&current, r#"{"op":"done","task":"B"}"#);
@@ -329,10 +288,8 @@ fn todo_done_start_drop_rm_and_parallel_rules() {
         assert_eq!(value["content"], json!("Todo list is empty."));
         assert!(change.is_none());
     }
-}
 
-#[test]
-fn todo_block_unblock_and_append_rules() {
+    // Block/unblock/append keep the plan-free list consistent too.
     {
         let current = inited(&[("Tasks", &["A", "B"])]);
         let (value, change) = run(
@@ -534,10 +491,8 @@ fn todo_schema_and_op_inference() {
         let (value, _) = run(&current, r#"{"op":"explode"}"#);
         assert!(value.get("op").is_none());
     }
-}
 
-#[test]
-fn todo_target_occurrence_exact_match_and_diagnostics() {
+    // Target occurrence, phase filters and diagnostics resolve on the same resolution path.
     {
         let current = phases(&[
             ("First", &[("same", TodoStatus::InProgress)]),
@@ -687,4 +642,41 @@ fn plan_todo_projection_preserves_ordinals_and_markdown_authority() {
             .to_string(),
         "Plan tasks changed; re-plan before completing."
     );
+
+    // Plan target limits apply after the phase filter, even for a task name that is unique.
+    let current = phases(&[
+        ("First", &[("same", TodoStatus::InProgress)]),
+        (
+            "Second",
+            &[
+                ("same", TodoStatus::Pending),
+                ("unique", TodoStatus::Pending),
+            ],
+        ),
+    ]);
+    for args in [
+        r#"{"op":"done","task":"unique","occurrence":2}"#,
+        r#"{"op":"done","task":"unique","phase":"First"}"#,
+        r#"{"op":"done","task":"same","phase":"First","occurrence":2}"#,
+        r#"{"op":"done","task":""}"#,
+    ] {
+        let params = resolve_params(args, true).unwrap();
+        let mut errors = Vec::new();
+        assert!(plan_task_targets(&current, &params, &mut errors).is_empty());
+        assert!(
+            errors.iter().any(|error| error.contains("not found")),
+            "{errors:?}"
+        );
+    }
+    let params = resolve_params(
+        r#"{"op":"done","task":"same","phase":"Second","occurrence":1}"#,
+        true,
+    )
+    .unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(
+        plan_task_targets(&current, &params, &mut errors),
+        vec![TaskOrdinal { phase: 1, task: 0 }]
+    );
+    assert!(errors.is_empty());
 }
