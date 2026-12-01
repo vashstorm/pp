@@ -36,7 +36,7 @@ make install-dev        # Development build
 
 Source installation needs GNU Make, a stable Rust toolchain, `bash`, and a C toolchain. `make install-dev` also needs `jq` and reuses an up-to-date build from `cargo b` with the same Cargo configuration. On macOS, install the Xcode Command Line Tools. On Linux, install `bubblewrap` to use the command sandbox when the system allows unprivileged user namespaces. To build distribution packages with `make release` or `make dev`, install `rpm-build` on Fedora or `dpkg-dev` on Ubuntu.
 
-Run `pp --version` to verify the installation. Both builds use the `pp` command and share `~/.pp/agent/`. If `command -v pp` points to an older copy, adjust your `PATH` so the installed copy takes precedence. At first launch, `pp` creates any missing `settings.yml` and `models.yml` in that directory. Run `pp` in a terminal and use `/login` to configure a model.
+Run `pp --version` to verify the installation. Both builds use the `pp` command and share `~/.pp/agent/`. If `command -v pp` points to an older copy, adjust your `PATH` so the installed copy takes precedence. At first launch, `pp` creates any missing `settings.yml` and `models.yml` in that directory. A fresh installation opens the appearance wizard on the first regular TUI launch. Save your choices or press Esc to skip, then use `/login` to configure a model.
 
 If your shell cannot find the locally installed `pp`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new terminal.
 
@@ -190,6 +190,7 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 | Command | Purpose |
 | --- | --- |
 | `/setting [general\|roles\|themes\|skills]` | Open the unified Settings TUI (shown as `/setting (config)` in completion; `General · Roles · Themes · Skills` with icons and the active tab highlighted, switch tabs via `←/→` or click; `/config` and `/settings` aliases). `General` starts on the first sidebar row when the sidebar is visible. |
+| `/first-setting` | Open the full-screen appearance wizard to preview the icon style, color theme, and tool cards. Review and save all three together. |
 | `/roles`, `/agents` | Open the Roles tab in the Setting TUI, or open Agent Hub (`⌥ + A / Alt + A`) |
 | `/stats [--host IP] [--port PORT] [--no-open]` | Open the local statistics page, using the same server as `pp stats` |
 | `/themes [nerd\|unicode\|ascii] [THEME] [TOOL_STYLE]` | Open the Themes tab (independently select, preview, and save icon style `nerd` / `unicode` / `ascii`, one of 20 built-in color themes, or one of 7 tool card styles `classic` / `classic2` / `rail` / `slab` / `badge` / `hanging` / `ledger`), or apply directly and save to `settings.yml` (`/theme` alias). `classic` and `classic2` use distinct colors for different tools, with separate colors for each title icon and name. |

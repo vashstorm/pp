@@ -37,6 +37,37 @@ impl App {
         self.menu_dismissed = true;
     }
 
+    pub(in crate::tui) fn open_first_setting(&mut self, first_launch: bool) {
+        let appearance = themes::Appearance {
+            theme: self.theme,
+            icons: self.icons,
+            tools: self.tool_style,
+        };
+        self.first_setting = Some(themes::Wizard::new(appearance, first_launch));
+        self.menu = None;
+        self.file_query = None;
+        self.menu_dismissed = true;
+    }
+
+    pub(in crate::tui) fn apply_first_setting_action(&mut self, action: themes::WizardAction) {
+        match action {
+            themes::WizardAction::None => {}
+            themes::WizardAction::Close => self.first_setting = None,
+            themes::WizardAction::Save(appearance) => {
+                let result = self
+                    .settings_path
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("settings.yml path is unavailable"))
+                    .and_then(|path| self.themes_worker.finish_first_setting(path, appearance));
+                if let Err(error) = result
+                    && let Some(wizard) = &mut self.first_setting
+                {
+                    wizard.save_failed(format!("{error:#}"), appearance.is_none());
+                }
+            }
+        }
+    }
+
     pub(in crate::tui) fn submit_themes_command(&mut self, command: commands::ThemeCommand) {
         if command.theme.is_none() && command.icons.is_none() && command.tools.is_none() {
             self.remember_input();
@@ -124,18 +155,15 @@ impl App {
     pub(in crate::tui) fn receive_themes(&mut self) -> bool {
         let mut changed = false;
         while let Ok(reply) = self.themes_worker.replies.try_recv() {
-            match reply.result {
-                Ok(()) => {
-                    self.theme = reply.appearance.theme;
-                    self.icons = reply.appearance.icons;
-                    self.tool_style = reply.appearance.tools;
-                    self.apply_appearance(reply.appearance);
+            match (reply.change, reply.result) {
+                (themes::Change::Appearance(appearance), Ok(())) => {
+                    self.commit_appearance(appearance);
                     if self.themes_panel.is_some() {
                         self.themes_panel = None;
                         self.menu_dismissed = true;
                     }
                 }
-                Err(error) => {
+                (themes::Change::Appearance(_), Err(error)) => {
                     let message = format!("{error:#}");
                     if let Some(panel) = &mut self.themes_panel {
                         panel.set_error(message);
@@ -143,9 +171,27 @@ impl App {
                         self.notify(Level::Error, message);
                     }
                 }
+                (themes::Change::FirstSetting(appearance), Ok(())) => {
+                    if let Some(appearance) = appearance {
+                        self.commit_appearance(appearance);
+                    }
+                    self.first_setting = None;
+                }
+                (themes::Change::FirstSetting(appearance), Err(error)) => {
+                    if let Some(wizard) = &mut self.first_setting {
+                        wizard.save_failed(format!("{error:#}"), appearance.is_none());
+                    }
+                }
             }
             changed = true;
         }
         changed
+    }
+
+    fn commit_appearance(&mut self, appearance: themes::Appearance) {
+        self.theme = appearance.theme;
+        self.icons = appearance.icons;
+        self.tool_style = appearance.tools;
+        self.apply_appearance(appearance);
     }
 }

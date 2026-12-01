@@ -322,6 +322,7 @@ impl App {
             || self.settings_panel.is_some()
             || self.roles_panel.is_some()
             || self.themes_panel.is_some()
+            || self.first_setting.is_some()
             || self.queue_menu
             || self.plan_leave_confirmation.is_some()
         {
@@ -626,6 +627,7 @@ impl App {
             || self.subagent_panel.is_some()
             || self.history_browser
             || self.themes_panel.is_some()
+            || self.first_setting.is_some()
             || self.skill_panel.is_some()
             || self.skills_pending
             || self.session_panel.is_some()

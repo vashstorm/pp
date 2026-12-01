@@ -134,6 +134,7 @@ impl App {
             pending_max_fps: None,
             themes_worker: super::super::themes::Worker::new()?,
             themes_panel: None,
+            first_setting: None,
             session_panel: None,
             tree_panel: None,
             context_panel: None,

@@ -277,6 +277,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/stats [--host IP] [--port PORT] [--no-open]` | 后台启动本地统计服务并打开浏览器，等同于 `pp stats` | TUI / 行模式 |
 | `/model [provider/model]` | 选择模型，保留历史 | TUI / 行模式 |
 | `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，含带图标的 `General · Roles · Themes · Skills`，选中页签高亮且不加方括号，支持 `←/→` 与顶部点击切换，`/config`、`/settings` 别名，命令补全支持 `setting` 与 `config`）；行模式按子页提示或复用 themes/skills 列表 | TUI（部分行模式） |
+| `/first-setting` | 打开全屏外观设置向导，逐项预览并统一保存 | 仅 TUI |
 | `/roles` | 打开统一设置面板的 Roles 页配置七个模型 Role 的 model 和 effort，不改变当前模型 | 仅 TUI |
 | `/agents` | 打开 Agent Hub 查看、跟随和控制子 Agent（`⌥ + A / Alt + A`），行模式输出快照 | TUI / 行模式 |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | 查看或切换当前模型允许的思考档位，`/think` 为别名 | TUI / 行模式 |
@@ -352,7 +353,9 @@ chmod 600 ~/.pp/agent/models.yml
 
 应用自有的 TUI 文案统一使用英文，包括帮助、菜单、通知、skill 管理与 read 摘要，以及这些界面接收的配置保存错误和 skill 诊断。用户输入、模型回复、文件／命令输出、外部 skill 元数据与正文，以及名称和路径保持原文；不限制 Unicode，也不强制模型使用英语。已有 session 中保存的历史工具错误忠实回放，不改写旧日志。共享生产者的配置保存错误和 skill 诊断在 CLI 中也使用英文。
 
-输入 `/themes` 打开设置面板的 Themes 页。Themes 的 `Icon Style` 与 `Color Theme` 是独立分类，没有先后步骤；右侧 ↑/↓ 预览、Enter 仅保存当前分类并关闭面板，另一项保持已保存值。切换分类保留各自草稿，但只预览当前分类，Esc 或离开 Themes 放弃未保存预览。
+全新安装后，首次常规 TUI 启动会显示全屏外观向导，依次设置 `Icon Style`、`Color Theme` 和 `Tools`。用 ↑/↓ 选择和实时预览、Enter 进入下一步、← 返回上一步。在确认页按 Enter 将三项一并保存到 `settings.yml` 并立即应用。首次可按 Esc 跳过，之后可以随时输入 `/first-setting`，也可以在终端运行 `pp /first-setting`。手动打开后按 Esc 会放弃本次修改。向导无需模型配置。
+
+输入 `/themes` 打开设置面板的 Themes 页。`Icon Style`、`Color Theme` 和 `Tools` 可以独立选择。右侧 ↑/↓ 预览，Enter 保存当前分类并关闭面板。切换分类保留各自草稿，预览使用当前分类的选项。按 Esc 或离开 Themes 会放弃未保存的预览。
 
 主界面的运行提示、Read 摘要、Wait 卡片和子 Agent 面板在 `nerd` 模式下共用 Nerd Font Material Design 单列十二帧描边时钟动画（`U+F1456` → `U+F144B`..`U+F1455`），在 `unicode` 模式下使用标准四帧时钟动画（`◴ ◷ ◶ ◵`），在 `ascii` 模式下使用 `| / - \`，每 120 毫秒切换一帧。Classic 和 Classic2 的工具标题统一以图标和名称开头。Nerd Font 与 Unicode 模式为图标预留两列，ASCII 模式预留一列，名称紧接图标栏。MCP 使用插头／棱形图标，未知工具使用拼图／小方块图标。Read 摘要末尾显示时钟、勾或叉，分组标题 `Read (N)` 显示读取条目数。图标随标题保留于运行、完成、失败、恢复及退出滚动历史中。
 

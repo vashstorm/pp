@@ -16,6 +16,8 @@
 
 pp 是用 Rust 编写的 Pi 风格终端编程助手。让模型直接阅读项目、编辑文件、搜索代码和执行命令，在终端中完成多轮开发任务。
 
+全新安装后，首次在终端直接运行 `pp` 会打开外观设置向导。可逐项预览并保存，也可以按 Esc 跳过，然后用 `/login` 配置模型。
+
 TUI 默认最大帧率为 60 FPS。可在 `~/.pp/agent/settings.yml` 中将 `tui.max_fps` 设为 1 到 120 的整数，重启后生效。输入和取消独立于绘制处理，流式文本按帧合并显示。
 
 ## 功能一览
@@ -173,6 +175,7 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 | 命令 | 用途 |
 | --- | --- |
 | `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，含带图标的 `General · Roles · Themes · Skills`，选中页签高亮且不加方括号，支持 `←/→` 与顶部点击切换；`/config` 和 `/settings` 为别名）。侧栏可见时，`General` 页默认聚焦左侧栏第一行。 |
+| `/first-setting` | 打开全屏外观设置向导，依次预览图标风格、配色主题和工具卡片，确认后一次保存三项。 |
 | `/roles`、`/agents` | 打开模型角色设置页，或打开 Agent Hub（也可用 `⌥ + A / Alt + A`） |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 打开本地统计页面，复用 `pp stats` 的服务 |
 | `/themes [nerd\|unicode\|ascii] [THEME] [TOOL_STYLE]` | 打开设置面板的 Themes 页（`nerd` / `unicode` / `ascii` 图标风格、20 套配色主题与 7 套工具卡片风格 `classic` / `classic2` / `rail` / `slab` / `badge` / `hanging` / `ledger` 独立选择、预览和保存），或直接传参应用并保存到 `settings.yml`（`/theme` 别名）。`classic` 和 `classic2` 按工具区分卡片配色，标题图标与名称分别配色。 |

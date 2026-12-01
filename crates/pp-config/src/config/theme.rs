@@ -262,6 +262,8 @@ pub struct TuiSettings {
     #[serde(alias = "toolStyle", alias = "tools")]
     pub tool_style: ToolStyle,
     pub desktop_notifications: DesktopNotifications,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub first_setting_pending: bool,
 }
 
 impl Default for TuiSettings {
@@ -272,6 +274,7 @@ impl Default for TuiSettings {
             icons: IconMode::Nerd,
             tool_style: ToolStyle::Classic,
             desktop_notifications: DesktopNotifications::Background,
+            first_setting_pending: false,
         }
     }
 }
@@ -284,10 +287,31 @@ impl TuiSettings {
         icons: IconMode,
         tool_style: ToolStyle,
     ) -> Result<()> {
+        Self::update_appearance(path, Some((theme, icons, tool_style)), false)
+    }
+
+    /// Completes the first-run wizard, optionally saving its chosen appearance in the same update.
+    pub fn finish_first_setting(
+        path: &Path,
+        appearance: Option<(Theme, IconMode, ToolStyle)>,
+    ) -> Result<()> {
+        Self::update_appearance(path, appearance, true)
+    }
+
+    fn update_appearance(
+        path: &Path,
+        appearance: Option<(Theme, IconMode, ToolStyle)>,
+        finish_first_setting: bool,
+    ) -> Result<()> {
         super::update_settings(path, |mut settings| {
-            settings.tui.theme = theme;
-            settings.tui.icons = icons;
-            settings.tui.tool_style = tool_style;
+            if let Some((theme, icons, tool_style)) = appearance {
+                settings.tui.theme = theme;
+                settings.tui.icons = icons;
+                settings.tui.tool_style = tool_style;
+            }
+            if finish_first_setting {
+                settings.tui.first_setting_pending = false;
+            }
             Ok((
                 "tui",
                 serde_yaml::to_value(settings.tui).context("Failed to serialize tui settings")?,

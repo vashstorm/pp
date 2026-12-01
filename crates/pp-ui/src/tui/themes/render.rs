@@ -192,7 +192,13 @@ impl Panel {
         frame.render_widget(Paragraph::new(lines), area);
     }
 
-    fn draw_right(&mut self, frame: &mut Frame, area: Rect, p: &Palette, appearance: Appearance) {
+    pub(super) fn draw_right(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        p: &Palette,
+        appearance: Appearance,
+    ) {
         if area.is_empty() {
             return;
         }

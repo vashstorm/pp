@@ -2,6 +2,7 @@
 // the real TUI renders the embedded Responses SSE, an Unavailable start still runs, and cancelling keeps the draft.
 
 fn mock_tui_empty_start(home: &Path, project: &Path) -> Pty {
+    std::fs::write(config_path(home, "settings.yml"), "{}\n").unwrap();
     let mut pty = Pty::start_with_args(project, home, &[]);
     pty.ready();
     pty

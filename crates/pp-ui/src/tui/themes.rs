@@ -12,6 +12,7 @@ use pp_config::config::{IconMode, Theme, ToolStyle, TuiSettings};
 use ratatui::{buffer::Buffer, layout::Rect};
 
 pub(in crate::tui) use palette::{Palette, palette_for};
+pub(super) use wizard::{Action as WizardAction, Wizard};
 
 mod palette;
 mod preview;
@@ -20,6 +21,7 @@ mod render;
 mod tests;
 mod tools_preview;
 mod widgets_preview;
+mod wizard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Appearance {
@@ -94,13 +96,19 @@ pub(in crate::tui) fn palette() -> &'static Palette {
     palette_for(current_theme())
 }
 
-pub(super) struct SaveRequest {
-    pub(super) path: PathBuf,
-    pub(super) appearance: Appearance,
+#[derive(Clone, Copy)]
+pub(super) enum Change {
+    Appearance(Appearance),
+    FirstSetting(Option<Appearance>),
+}
+
+struct SaveRequest {
+    path: PathBuf,
+    change: Change,
 }
 
 pub(super) struct SaveReply {
-    pub(super) appearance: Appearance,
+    pub(super) change: Change,
     pub(super) result: Result<()>,
 }
 
@@ -118,12 +126,18 @@ impl Worker {
             .name("pp-themes".into())
             .spawn(move || {
                 while let Ok(request) = receiver.recv() {
-                    let a = request.appearance;
-                    let result =
-                        TuiSettings::save_appearance(&request.path, a.theme, a.icons, a.tools);
+                    let result = match request.change {
+                        Change::Appearance(a) => {
+                            TuiSettings::save_appearance(&request.path, a.theme, a.icons, a.tools)
+                        }
+                        Change::FirstSetting(appearance) => TuiSettings::finish_first_setting(
+                            &request.path,
+                            appearance.map(|a| (a.theme, a.icons, a.tools)),
+                        ),
+                    };
                     if sender
                         .send(SaveReply {
-                            appearance: a,
+                            change: request.change,
                             result,
                         })
                         .is_err()
@@ -141,10 +155,22 @@ impl Worker {
     }
 
     pub(super) fn save(&self, path: PathBuf, appearance: Appearance) -> Result<()> {
+        self.submit(path, Change::Appearance(appearance))
+    }
+
+    pub(super) fn finish_first_setting(
+        &self,
+        path: PathBuf,
+        appearance: Option<Appearance>,
+    ) -> Result<()> {
+        self.submit(path, Change::FirstSetting(appearance))
+    }
+
+    fn submit(&self, path: PathBuf, change: Change) -> Result<()> {
         self.requests
             .as_ref()
             .context("theme settings worker stopped")?
-            .send(SaveRequest { path, appearance })
+            .send(SaveRequest { path, change })
             .map_err(|_| anyhow::anyhow!("theme settings worker stopped"))
     }
 }

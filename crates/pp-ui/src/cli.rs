@@ -204,6 +204,10 @@ pub fn run_line_mode(
             other => other,
         };
         match command {
+            Some(commands::Command::FirstSetting) => {
+                writeln!(stderr, "/first-setting requires an interactive terminal.")?;
+                continue;
+            }
             Some(commands::Command::Setting(commands::SettingTab::General)) => {
                 writeln!(
                     stderr,
@@ -523,6 +527,7 @@ pub fn run_line_mode(
                 | commands::Command::Roles
                 | commands::Command::Agents
                 | commands::Command::Setting(_)
+                | commands::Command::FirstSetting
                 | commands::Command::PlanList
                 | commands::Command::Login
                 | commands::Command::Logout
