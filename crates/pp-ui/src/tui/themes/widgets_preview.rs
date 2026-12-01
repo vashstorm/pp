@@ -148,7 +148,14 @@ pub(super) fn draw(buf: &mut Buffer, area: Rect, p: &Palette, appearance: Appear
             .border_style(Style::default().fg(p.ask_border).bg(p.ask_bg))
             .title(Line::from(vec![
                 Span::styled(
-                    format!(" {ask_icon} Ask "),
+                    format!(" {ask_icon} "),
+                    Style::default()
+                        .fg(p.accent)
+                        .bg(p.ask_bg)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "Ask ",
                     Style::default()
                         .fg(p.ask_title)
                         .bg(p.ask_bg)

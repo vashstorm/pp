@@ -1,8 +1,20 @@
 //! Panel frame, compact mode and question-page drawing.
 
 use super::*;
+use crate::tui::{themes, transcript_style::tool_icon};
 
 impl Panel {
+    fn title_line(&self, padding: &'static str) -> Line<'static> {
+        let palette = themes::palette();
+        Line::from(vec![
+            Span::raw(padding),
+            Span::styled(tool_icon("ask"), Style::default().fg(palette.accent)),
+            Span::raw(" "),
+            Span::styled(self.title(), Style::default().fg(palette.ask_title)),
+            Span::raw(padding),
+        ])
+    }
+
     pub(in crate::tui) fn draw(&mut self, frame: &mut Frame, available: Rect) {
         if available.width == 0 || available.height == 0 {
             self.overlay = None;
@@ -21,10 +33,6 @@ impl Panel {
             self.draw_compact(frame, area);
             return;
         }
-        let title = Line::from(Span::styled(
-            format!(" {} ", self.title()),
-            Style::default().fg(accent()),
-        ));
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -36,7 +44,7 @@ impl Panel {
                 0,
                 0,
             ))
-            .title(title);
+            .title(self.title_line(" "));
         let mut inner = block.inner(area);
         frame.render_widget(block, area);
         if inner.width == 0 || inner.height == 0 {
@@ -59,10 +67,8 @@ impl Panel {
             return;
         }
         frame.render_widget(
-            Line::from(Span::styled(
-                self.title(),
-                Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-            )),
+            self.title_line("")
+                .style(Style::default().add_modifier(Modifier::BOLD)),
             Rect { height: 1, ..area },
         );
         if self.editor.is_some()
