@@ -353,284 +353,288 @@ fn lsp_tool_gates_access_tiers_validation_and_targets() {
     }
 }
 
-#[test]
-fn lsp_tool_navigation_hover_and_diagnostics() {
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = canonical(dir.path());
-        write_file(&cwd, "src/lib.rs", "fn value() {}\nlet x = 1;\n");
-        let (tools, registry) = fixture_tools(dir.path());
-        let value = call(
-            &tools,
-            json!({"action":"definition","file":"src/lib.rs","line":2,"symbol":"x"}),
-            Access::Execute,
-        )
-        .unwrap();
-        let content = value["content"].as_str().unwrap();
-        assert!(content.contains("Found 1 definition(s)"), "{content}");
-        assert!(content.contains("src/lib.rs:1:1"), "{content}");
-        assert!(content.contains("1: fn value() {}"), "{content}");
-        assert_eq!(value["details"]["serverName"], json!("fixture"));
-        finish(tools, registry);
-    }
+mod integration {
+    use super::*;
 
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = canonical(dir.path());
-        write_file(&cwd, "src/lib.rs", "fn value() {}\nlet x = 1;\n");
-        let (tools, registry) = fixture_tools(dir.path());
-        let error = call(
-            &tools,
-            json!({"action":"definition","file":"src/lib.rs","line":2}),
-            Access::Execute,
-        )
-        .unwrap_err();
-        assert!(
-            format!("{error:#}").contains("symbol is required"),
-            "{error:#}"
-        );
-        finish(tools, registry);
-    }
-
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = canonical(dir.path());
-        write_file(&cwd, "src/lib.rs", "fn value() {}\n");
-        let (tools, registry) = fixture_tools(dir.path());
-        let value = call(
-            &tools,
-            json!({"action":"hover","file":"src/lib.rs","line":1}),
-            Access::Execute,
-        )
-        .unwrap();
-        assert_eq!(value["content"], json!("fixture hover"));
-        finish(tools, registry);
-    }
-
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = canonical(dir.path());
-        write_file(&cwd, "src/lib.rs", "wrong\n");
-        let (tools, registry) = fixture_tools(dir.path());
-        let value = call(
-            &tools,
-            json!({"action":"diagnostics","file":"src/lib.rs"}),
-            Access::Execute,
-        )
-        .unwrap();
-        let content = value["content"].as_str().unwrap();
-        assert!(content.contains("[error]"), "{content}");
-        assert!(content.contains("fixture: wrong value"), "{content}");
-        assert_eq!(value["details"]["success"], json!(true));
-        let servers = value["diagnostics"]["servers"].as_array().unwrap();
-        assert_eq!(servers[0]["diagnostics"].as_array().unwrap().len(), 1);
-
-        write_file(&cwd, "src/lib.rs", "fn good() {}\n");
-        let value = call(
-            &tools,
-            json!({"action":"diagnostics","file":"src/lib.rs"}),
-            Access::Execute,
-        )
-        .unwrap();
-        let content = value["content"].as_str().unwrap();
-        assert!(content.contains("fixture: clean"), "{content}");
-        assert!(!content.contains("[error]"), "{content}");
-        finish(tools, registry);
-    }
-}
-
-fn suggestion_tools(dir: &Path, extra: &[&str]) -> (TestHost, Registry) {
-    let cwd = canonical(dir);
-    let registry = fixture_registry_with(&cwd, extra);
-    let host = TestHost::new(cwd, registry.clone());
-    (host, registry)
-}
-
-#[test]
-fn lsp_tool_format_suggestions_and_reload_recovery() {
-    {
-        let dir = tempfile::tempdir().unwrap();
-        write_file(dir.path(), "sample.rs", "old   \n\n");
-        let (tools, registry) = suggestion_tools(dir.path(), &["--format", "edits"]);
-        let value = call(
-            &tools,
-            json!({"action":"format","file":"sample.rs"}),
-            Access::ReadOnly,
-        )
-        .unwrap();
-        assert_eq!(value["ok"], true, "{value}");
-        let suggestion = &value["details"]["suggestions"][0]["details"]["suggestion"];
-        assert_eq!(suggestion["files"][0]["before"], "old   \n\n");
-        assert_eq!(suggestion["files"][0]["after"], "old\n");
-        let path = canonical(dir.path()).join("sample.rs");
-        let state = registry.client("fixture").unwrap().document(&path).unwrap();
-        assert_eq!(state.text, "old   \n\n");
-        assert!(!state.pending_write);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), state.text);
-        finish(tools, registry);
-    }
-
-    for (mode, ok) in [("null", true), ("malformed", false)] {
-        let dir = tempfile::tempdir().unwrap();
-        write_file(dir.path(), "sample.rs", "old\n");
-        let (tools, registry) = suggestion_tools(dir.path(), &["--format", mode]);
-        let value = call(
-            &tools,
-            json!({"action":"format","file":"sample.rs"}),
-            Access::Execute,
-        )
-        .unwrap();
-        assert_eq!(value["ok"], ok, "{value}");
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
-            "old\n"
-        );
-        finish(tools, registry);
-    }
-
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = canonical(dir.path());
-        std::fs::create_dir(cwd.join(".pp")).unwrap();
-        std::fs::write(cwd.join(".pp/lsp.json"), "{").unwrap();
-        let registry = Registry::new(cwd.clone(), None, LspSettings::default());
-        assert!(registry.config().is_err());
-        let healthy = fixture_registry(&cwd);
-        drop(healthy);
-        let host = TestHost::new(cwd, registry.clone());
-        let value = call(&host, json!({"action":"reload"}), Access::Execute).unwrap();
-        assert_eq!(value["ok"], true, "{value}");
-        assert!(registry.config().is_ok());
-        finish(host, registry);
-    }
-}
-
-#[test]
-fn lsp_tool_code_action_resolve_and_diagnostics_context() {
-    for mode in ["resolve", "mixed"] {
-        let dir = tempfile::tempdir().unwrap();
-        write_file(dir.path(), "sample.rs", "old\n");
-        let (tools, registry) = suggestion_tools(
-            dir.path(),
-            &["--real-navigation", "--code-action-mode", mode],
-        );
-        let value = call(
-            &tools,
-            json!({"action":"code_actions","file":"sample.rs","query":"quickfix","selection":"0"}),
-            Access::ReadOnly,
-        )
-        .unwrap();
-        assert_eq!(value["ok"], true, "{value}");
-        assert_eq!(value["details"]["suggestion"]["files"][0]["after"], "new\n");
-        assert_eq!(value["details"]["applied"], false);
-        if mode == "mixed" {
-            assert_eq!(value["details"]["complete"], false);
-            assert!(
-                value["content"]
-                    .as_str()
-                    .unwrap()
-                    .contains("may be incomplete")
-            );
-        }
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
-            "old\n"
-        );
-        finish(tools, registry);
-    }
-
-    {
-        let dir = tempfile::tempdir().unwrap();
-        write_file(dir.path(), "sample.rs", "wrong\n");
-        let (tools, registry) = suggestion_tools(
-            dir.path(),
-            &["--real-navigation", "--code-action-mode", "resolve"],
-        );
-        let value = call(
-            &tools,
-            json!({"action":"code_actions","file":"sample.rs","query":"quickfix","selection":"0"}),
-            Access::ReadOnly,
-        )
-        .unwrap();
-        assert_eq!(value["ok"], true, "{value}");
-
-        let log = std::fs::read_to_string(dir.path().join("requests.jsonl")).unwrap();
-        let code_action_req: Value = log
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .find(|msg| msg["method"] == "textDocument/codeAction")
+    #[test]
+    fn lsp_tool_navigation_hover_and_diagnostics() {
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = canonical(dir.path());
+            write_file(&cwd, "src/lib.rs", "fn value() {}\nlet x = 1;\n");
+            let (tools, registry) = fixture_tools(dir.path());
+            let value = call(
+                &tools,
+                json!({"action":"definition","file":"src/lib.rs","line":2,"symbol":"x"}),
+                Access::Execute,
+            )
             .unwrap();
-        assert!(
-            !code_action_req["params"]["context"]["diagnostics"]
-                .as_array()
-                .unwrap()
-                .is_empty(),
-            "unopened file should still supply diagnostics context: {code_action_req}"
-        );
-        finish(tools, registry);
-    }
-}
+            let content = value["content"].as_str().unwrap();
+            assert!(content.contains("Found 1 definition(s)"), "{content}");
+            assert!(content.contains("src/lib.rs:1:1"), "{content}");
+            assert!(content.contains("1: fn value() {}"), "{content}");
+            assert_eq!(value["details"]["serverName"], json!("fixture"));
+            finish(tools, registry);
+        }
 
-#[test]
-fn lsp_tool_rename_file_versions_and_partial_failures() {
-    for version in ["1", "999"] {
-        let dir = tempfile::tempdir().unwrap();
-        write_file(dir.path(), "sample.rs", "old\n");
-        let (tools, registry) = suggestion_tools(
-            dir.path(),
-            &["--real-navigation", "--rename-version", version],
-        );
-        let value = call(
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = canonical(dir.path());
+            write_file(&cwd, "src/lib.rs", "fn value() {}\nlet x = 1;\n");
+            let (tools, registry) = fixture_tools(dir.path());
+            let error = call(
+                &tools,
+                json!({"action":"definition","file":"src/lib.rs","line":2}),
+                Access::Execute,
+            )
+            .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("symbol is required"),
+                "{error:#}"
+            );
+            finish(tools, registry);
+        }
+
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = canonical(dir.path());
+            write_file(&cwd, "src/lib.rs", "fn value() {}\n");
+            let (tools, registry) = fixture_tools(dir.path());
+            let value = call(
+                &tools,
+                json!({"action":"hover","file":"src/lib.rs","line":1}),
+                Access::Execute,
+            )
+            .unwrap();
+            assert_eq!(value["content"], json!("fixture hover"));
+            finish(tools, registry);
+        }
+
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = canonical(dir.path());
+            write_file(&cwd, "src/lib.rs", "wrong\n");
+            let (tools, registry) = fixture_tools(dir.path());
+            let value = call(
+                &tools,
+                json!({"action":"diagnostics","file":"src/lib.rs"}),
+                Access::Execute,
+            )
+            .unwrap();
+            let content = value["content"].as_str().unwrap();
+            assert!(content.contains("[error]"), "{content}");
+            assert!(content.contains("fixture: wrong value"), "{content}");
+            assert_eq!(value["details"]["success"], json!(true));
+            let servers = value["diagnostics"]["servers"].as_array().unwrap();
+            assert_eq!(servers[0]["diagnostics"].as_array().unwrap().len(), 1);
+
+            write_file(&cwd, "src/lib.rs", "fn good() {}\n");
+            let value = call(
+                &tools,
+                json!({"action":"diagnostics","file":"src/lib.rs"}),
+                Access::Execute,
+            )
+            .unwrap();
+            let content = value["content"].as_str().unwrap();
+            assert!(content.contains("fixture: clean"), "{content}");
+            assert!(!content.contains("[error]"), "{content}");
+            finish(tools, registry);
+        }
+    }
+
+    fn suggestion_tools(dir: &Path, extra: &[&str]) -> (TestHost, Registry) {
+        let cwd = canonical(dir);
+        let registry = fixture_registry_with(&cwd, extra);
+        let host = TestHost::new(cwd, registry.clone());
+        (host, registry)
+    }
+
+    #[test]
+    fn lsp_tool_format_suggestions_and_reload_recovery() {
+        {
+            let dir = tempfile::tempdir().unwrap();
+            write_file(dir.path(), "sample.rs", "old   \n\n");
+            let (tools, registry) = suggestion_tools(dir.path(), &["--format", "edits"]);
+            let value = call(
+                &tools,
+                json!({"action":"format","file":"sample.rs"}),
+                Access::ReadOnly,
+            )
+            .unwrap();
+            assert_eq!(value["ok"], true, "{value}");
+            let suggestion = &value["details"]["suggestions"][0]["details"]["suggestion"];
+            assert_eq!(suggestion["files"][0]["before"], "old   \n\n");
+            assert_eq!(suggestion["files"][0]["after"], "old\n");
+            let path = canonical(dir.path()).join("sample.rs");
+            let state = registry.client("fixture").unwrap().document(&path).unwrap();
+            assert_eq!(state.text, "old   \n\n");
+            assert!(!state.pending_write);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), state.text);
+            finish(tools, registry);
+        }
+
+        for (mode, ok) in [("null", true), ("malformed", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            write_file(dir.path(), "sample.rs", "old\n");
+            let (tools, registry) = suggestion_tools(dir.path(), &["--format", mode]);
+            let value = call(
+                &tools,
+                json!({"action":"format","file":"sample.rs"}),
+                Access::Execute,
+            )
+            .unwrap();
+            assert_eq!(value["ok"], ok, "{value}");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
+                "old\n"
+            );
+            finish(tools, registry);
+        }
+
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = canonical(dir.path());
+            std::fs::create_dir(cwd.join(".pp")).unwrap();
+            std::fs::write(cwd.join(".pp/lsp.json"), "{").unwrap();
+            let registry = Registry::new(cwd.clone(), None, LspSettings::default());
+            assert!(registry.config().is_err());
+            let healthy = fixture_registry(&cwd);
+            drop(healthy);
+            let host = TestHost::new(cwd, registry.clone());
+            let value = call(&host, json!({"action":"reload"}), Access::Execute).unwrap();
+            assert_eq!(value["ok"], true, "{value}");
+            assert!(registry.config().is_ok());
+            finish(host, registry);
+        }
+    }
+
+    #[test]
+    fn lsp_tool_code_action_resolve_and_diagnostics_context() {
+        for mode in ["resolve", "mixed"] {
+            let dir = tempfile::tempdir().unwrap();
+            write_file(dir.path(), "sample.rs", "old\n");
+            let (tools, registry) = suggestion_tools(
+                dir.path(),
+                &["--real-navigation", "--code-action-mode", mode],
+            );
+            let value = call(
             &tools,
-            json!({"action":"rename_file","file":"sample.rs","new_name":"nested/new.rs"}),
+            json!({"action":"code_actions","file":"sample.rs","query":"quickfix","selection":"0"}),
             Access::ReadOnly,
         )
         .unwrap();
-        assert_eq!(value["ok"], version == "1", "{value}");
-        assert_eq!(value["details"]["applied"], false);
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
-            "old\n"
-        );
-        assert!(!dir.path().join("nested").exists());
-        if version == "1" {
+            assert_eq!(value["ok"], true, "{value}");
+            assert_eq!(value["details"]["suggestion"]["files"][0]["after"], "new\n");
+            assert_eq!(value["details"]["applied"], false);
+            if mode == "mixed" {
+                assert_eq!(value["details"]["complete"], false);
+                assert!(
+                    value["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("may be incomplete")
+                );
+            }
             assert_eq!(
-                value["details"]["suggestions"][0]["details"]["suggestion"]["workspace_edit"]["documentChanges"]
-                    [0]["textDocument"]["version"],
+                std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
+                "old\n"
+            );
+            finish(tools, registry);
+        }
+
+        {
+            let dir = tempfile::tempdir().unwrap();
+            write_file(dir.path(), "sample.rs", "wrong\n");
+            let (tools, registry) = suggestion_tools(
+                dir.path(),
+                &["--real-navigation", "--code-action-mode", "resolve"],
+            );
+            let value = call(
+            &tools,
+            json!({"action":"code_actions","file":"sample.rs","query":"quickfix","selection":"0"}),
+            Access::ReadOnly,
+        )
+        .unwrap();
+            assert_eq!(value["ok"], true, "{value}");
+
+            let log = std::fs::read_to_string(dir.path().join("requests.jsonl")).unwrap();
+            let code_action_req: Value = log
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .find(|msg| msg["method"] == "textDocument/codeAction")
+                .unwrap();
+            assert!(
+                !code_action_req["params"]["context"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "unopened file should still supply diagnostics context: {code_action_req}"
+            );
+            finish(tools, registry);
+        }
+    }
+
+    #[test]
+    fn lsp_tool_rename_file_versions_and_partial_failures() {
+        for version in ["1", "999"] {
+            let dir = tempfile::tempdir().unwrap();
+            write_file(dir.path(), "sample.rs", "old\n");
+            let (tools, registry) = suggestion_tools(
+                dir.path(),
+                &["--real-navigation", "--rename-version", version],
+            );
+            let value = call(
+                &tools,
+                json!({"action":"rename_file","file":"sample.rs","new_name":"nested/new.rs"}),
+                Access::ReadOnly,
+            )
+            .unwrap();
+            assert_eq!(value["ok"], version == "1", "{value}");
+            assert_eq!(value["details"]["applied"], false);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
+                "old\n"
+            );
+            assert!(!dir.path().join("nested").exists());
+            if version == "1" {
+                assert_eq!(
+                    value["details"]["suggestions"][0]["details"]["suggestion"]["workspace_edit"]["documentChanges"]
+                        [0]["textDocument"]["version"],
+                    1
+                );
+            }
+            finish(tools, registry);
+        }
+
+        {
+            let dir = tempfile::tempdir().unwrap();
+            write_file(dir.path(), "sample.rs", "old\n");
+            let (tools, registry) = suggestion_tools(dir.path(), &["--real-navigation"]);
+            let config_path = dir.path().join(".pp/lsp.json");
+            let mut config: Value =
+                serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+            config["servers"]["broken"] = json!({"command":"python3","args":["-c","raise SystemExit(1)"],"fileTypes":[".rs"],"rootMarkers":[".pp"]});
+            std::fs::write(config_path, config.to_string()).unwrap();
+            registry.reload_config().unwrap();
+            let result = call(
+                &tools,
+                json!({"action":"rename_file","file":"sample.rs","new_name":"new.rs"}),
+                Access::Execute,
+            )
+            .unwrap();
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(result["details"]["complete"], false);
+            assert_eq!(
+                result["details"]["suggestions"].as_array().unwrap().len(),
                 1
             );
+            assert_eq!(result["details"]["failures"][0]["server"], "broken");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
+                "old\n"
+            );
+            assert!(!dir.path().join("new.rs").exists());
+            finish(tools, registry);
         }
-        finish(tools, registry);
-    }
-
-    {
-        let dir = tempfile::tempdir().unwrap();
-        write_file(dir.path(), "sample.rs", "old\n");
-        let (tools, registry) = suggestion_tools(dir.path(), &["--real-navigation"]);
-        let config_path = dir.path().join(".pp/lsp.json");
-        let mut config: Value =
-            serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
-        config["servers"]["broken"] = json!({"command":"python3","args":["-c","raise SystemExit(1)"],"fileTypes":[".rs"],"rootMarkers":[".pp"]});
-        std::fs::write(config_path, config.to_string()).unwrap();
-        registry.reload_config().unwrap();
-        let result = call(
-            &tools,
-            json!({"action":"rename_file","file":"sample.rs","new_name":"new.rs"}),
-            Access::Execute,
-        )
-        .unwrap();
-        assert_eq!(result["ok"], false, "{result}");
-        assert_eq!(result["details"]["complete"], false);
-        assert_eq!(
-            result["details"]["suggestions"].as_array().unwrap().len(),
-            1
-        );
-        assert_eq!(result["details"]["failures"][0]["server"], "broken");
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("sample.rs")).unwrap(),
-            "old\n"
-        );
-        assert!(!dir.path().join("new.rs").exists());
-        finish(tools, registry);
     }
 }

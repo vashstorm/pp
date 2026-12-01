@@ -211,7 +211,7 @@ fn streaming_failures_keep_partial_and_never_commit_when_retries_disabled() {
             assert!(!dir.path().join("must-not-exist").exists());
             assert!(!String::from_utf8_lossy(&output.stderr).contains("tool write: running"));
             assert_clean_pipes(&output);
-            no_more(&server);
+            no_more_after_exit(&server);
         }
     }
 }

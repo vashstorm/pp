@@ -137,7 +137,7 @@ mod integration {
             let parent = background_marker(&dir.path().join("parent.pid"));
             let child = background_marker(&dir.path().join("child.pid"));
             let scratch = background_marker(&dir.path().join("scratch.path"));
-            thread::sleep(std::time::Duration::from_millis(2200));
+            thread::sleep(std::time::Duration::from_millis(1200));
             let alive = execute(
                 &tools,
                 "bash",
@@ -411,7 +411,7 @@ mod integration {
                 &mut |event| {
                     if matches!(event, AgentEvent::ToolOutputSnapshot { .. }) && !blocked {
                         blocked = true;
-                        thread::sleep(Duration::from_millis(3200));
+                        thread::sleep(Duration::from_millis(1500));
                     }
                 },
             );

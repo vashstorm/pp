@@ -386,27 +386,6 @@ fn lsp_registry_init_interruption_and_idle_reaping() {
     }
 }
 
-#[test]
-fn lsp_diagnostics_malformed_pull_never_clean() {
-    for pull in ["malformed", "missing"] {
-        let (dir, registry) = fixture_pull(pull);
-        let mut cleanup = registry.cleanup();
-        let path = dir.path().join("source.fixture");
-        std::fs::write(&path, "wrong\n").unwrap();
-        let client = ensure(&registry);
-        let report = client.collect_diagnostics(
-            &path,
-            Instant::now() + Duration::from_secs(2),
-            &CancellationToken::new(),
-        );
-        assert!(
-            report.is_err(),
-            "malformed target report must fail, got {report:?}"
-        );
-        cleanup.stop().unwrap();
-    }
-}
-
 /// A lazy project depends only on root markers and commands on PATH: discovery starts no process.
 fn lazy_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

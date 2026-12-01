@@ -17,7 +17,7 @@
 					"the first two attempts fail as scripted, ",
 					"so the automatic retry path is exercised."
 				],
-				"tokens_per_second": 20,
+				"tokens_per_second": 100,
 				"auto_continue": true
 			},
 			{
@@ -26,7 +26,7 @@
 					"HTTP 503 then rate limited; ",
 					"the third attempt answered normally."
 				],
-				"tokens_per_second": 20,
+				"tokens_per_second": 100,
 				"auto_continue": false
 			}
 		]

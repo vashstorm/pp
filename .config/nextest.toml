@@ -23,14 +23,18 @@ default-filter = 'not binary_id(pp::cli_agent) and not test(/(^|::)integration(:
 # L2: crate component integration layer (TestServer / REPL / LSP / MCP / Bash / Sandbox)
 [profile.integration]
 default-filter = 'not binary_id(pp::cli_agent) and test(/(^|::)integration(::|$)/)'
+# Integration workloads already spawn isolated subprocesses/loopback servers; use all logical CPUs.
+threads-required = 1
 
 # L3: headless CLI binary end-to-end layer (non-PTY pp::cli_agent)
 [profile.e2e-cli]
 default-filter = 'binary_id(pp::cli_agent) and not test(/^tui::/)'
+threads-required = 1
 
 # L4: real PTY / TUI end-to-end layer (cli_agent::tui::)
 [profile.e2e-pty]
 default-filter = 'binary_id(pp::cli_agent) and test(/^tui::/)'
+threads-required = 1
 
 # Daily quick regression: every L1 unit test plus core L3/L4 smoke tests.
 [profile.quick]

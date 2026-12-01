@@ -59,7 +59,7 @@ fn rate_limited_opening_retries_then_finishes_on_either_protocol() {
         let contexts = stats::contexts(dir.path());
         assert_eq!(contexts.len(), 1);
         assert_eq!(contexts[0]["request"], first_body);
-        no_more(&server);
+        no_more_after_exit(&server);
     }
 }
 
