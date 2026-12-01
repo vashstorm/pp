@@ -52,7 +52,6 @@ impl App {
     pub(in crate::tui) fn apply_first_setting_action(&mut self, action: themes::WizardAction) {
         match action {
             themes::WizardAction::None => {}
-            themes::WizardAction::Close => self.first_setting = None,
             themes::WizardAction::Save(appearance) => {
                 let result = self
                     .settings_path

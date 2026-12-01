@@ -10,7 +10,6 @@ use ratatui::{
 
 pub(in crate::tui) enum Action {
     None,
-    Close,
     Save(Option<Appearance>),
 }
 
@@ -69,7 +68,7 @@ impl Wizard {
         self.choices.error = None;
         match key {
             KeyCode::Esc if self.first_launch => self.save(None),
-            KeyCode::Esc => Action::Close,
+            KeyCode::Esc => Action::None,
             KeyCode::Left if self.review => {
                 self.review = false;
                 Action::None
@@ -158,23 +157,23 @@ impl Wizard {
         }
 
         let escape = if self.first_launch {
-            "Esc skip"
+            " · Esc skip"
         } else {
-            "Esc cancel"
+            ""
         };
         let (hint, color) = if let Some(error) = &self.choices.error {
             (error.clone(), p.removed)
         } else if self.choices.busy {
             ("Saving setup...".to_owned(), p.muted)
         } else if self.review {
-            (format!("Enter save · ← back · {escape}"), p.muted)
+            (format!("Enter save · ← back{escape}"), p.muted)
         } else {
             let back = if self.choices.category == Category::IconMode {
                 ""
             } else {
                 " · ← back"
             };
-            (format!("↑/↓ choose · Enter next{back} · {escape}"), p.muted)
+            (format!("↑/↓ choose · Enter next{back}{escape}"), p.muted)
         };
         frame.render_widget(Line::styled(hint, Style::default().fg(color)), footer);
     }

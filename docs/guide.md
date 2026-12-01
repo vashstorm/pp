@@ -353,7 +353,7 @@ chmod 600 ~/.pp/agent/models.yml
 
 应用自有的 TUI 文案统一使用英文，包括帮助、菜单、通知、skill 管理与 read 摘要，以及这些界面接收的配置保存错误和 skill 诊断。用户输入、模型回复、文件／命令输出、外部 skill 元数据与正文，以及名称和路径保持原文；不限制 Unicode，也不强制模型使用英语。已有 session 中保存的历史工具错误忠实回放，不改写旧日志。共享生产者的配置保存错误和 skill 诊断在 CLI 中也使用英文。
 
-全新安装后，首次常规 TUI 启动会显示全屏外观向导，依次设置 `Icon Style`、`Color Theme` 和 `Tools`。用 ↑/↓ 选择和实时预览、Enter 进入下一步、← 返回上一步。在确认页按 Enter 将三项一并保存到 `settings.yml` 并立即应用。首次可按 Esc 跳过，之后可以随时输入 `/setup`，也可以在终端运行 `pp /setup`。手动打开后按 Esc 会放弃本次修改。向导无需模型配置。
+全新安装后，首次常规 TUI 启动会显示全屏外观向导，依次设置 `Icon Style`、`Color Theme` 和 `Tools`。用 ↑/↓ 选择和实时预览、Enter 进入下一步、← 返回上一步。在确认页按 Enter 将三项一并保存到 `settings.yml` 并立即应用。首次可按 Esc 跳过，之后可以随时输入 `/setup`，也可以在终端运行 `pp /setup`。手动打开后 Esc 不会取消向导或放弃修改，需完成设置或用 Ctrl + C 退出。向导无需模型配置。
 
 输入 `/themes` 打开设置面板的 Themes 页。`Icon Style`、`Color Theme` 和 `Tools` 可以独立选择。右侧 ↑/↓ 预览，Enter 保存当前分类并关闭面板。切换分类保留各自草稿，预览使用当前分类的选项。按 Esc 或离开 Themes 会放弃未保存的预览。
 

@@ -1,6 +1,12 @@
 use super::*;
 use pp_config::config::{EditMode, IconMode, Theme, ToolStyle, read_settings};
 
+fn setup_escape(pty: &mut Pty, expected_step: &str) {
+    // Kitty's unambiguous Esc encoding cannot merge with the next key into an Alt sequence.
+    pty.input("\x1b[27u");
+    pty.text(expected_step);
+}
+
 #[test]
 fn tui_first_setting_previews_then_saves_and_can_be_reopened() {
     let home = tempfile::tempdir().unwrap();
@@ -44,8 +50,18 @@ fn tui_first_setting_previews_then_saves_and_can_be_reopened() {
     restarted.text("Live Preview · Tokyo Night (Unicode)");
     restarted.input("\x1b[B");
     restarted.text("Live Preview · Tokyo Night (ASCII)");
-    restarted.input("\x1b");
-    restarted.ready();
+    setup_escape(&mut restarted, "1/3  Icon Style");
+    restarted.input("\r");
+    restarted.text("2/3  Color Theme");
+    setup_escape(&mut restarted, "2/3  Color Theme");
+    restarted.input("\r");
+    restarted.text("3/3  Tools");
+    setup_escape(&mut restarted, "3/3  Tools");
+    restarted.input("\r");
+    restarted.text("Review Appearance");
+    setup_escape(&mut restarted, "Review Appearance");
+    restarted.input("\x1b[D");
+    restarted.text("3/3  Tools");
     assert_eq!(read_settings(&settings_path).unwrap(), saved);
     restarted.input("\x03");
     restarted.finish();
@@ -85,9 +101,7 @@ fn tui_first_setting_skip_is_remembered_after_init_config() {
     restarted.finish();
 
     let mut explicit = Pty::start_with_args_in_alt_screen(root, root, &["/setup"]);
-    explicit.text("Esc cancel");
-    explicit.input("\x1b");
-    explicit.ready();
+    explicit.text("1/3  Icon Style");
     explicit.input("\x03");
     explicit.finish();
 }
