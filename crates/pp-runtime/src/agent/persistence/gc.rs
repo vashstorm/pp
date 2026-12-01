@@ -1,15 +1,16 @@
 use super::{
     locks::{self, SessionLock},
-    validate_id,
+    parse_session_file_name, validate_id,
 };
 use crate::history;
 use anyhow::{Context, Error, Result, bail, ensure};
+use pp_core::jsonl_frame::{FrameLayout, inspect_frame_layout, recompress_to_single_frame};
 use std::{
     collections::{BTreeSet, HashSet},
-    fs::{self, Metadata},
-    io,
-    os::unix::fs::MetadataExt,
-    path::Path,
+    fs::{self, File, Metadata, OpenOptions, Permissions},
+    io::{self, BufReader, Seek},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -18,6 +19,8 @@ pub struct GarbageCollection {
     pub locks: (u64, u64),
     pub prompts_removed: u64,
     pub orphans: u64,
+    pub recompressed_sessions: u64,
+    pub recompressed_files: u64,
 }
 
 enum StatsPurge<'a> {
@@ -124,6 +127,8 @@ pub fn gc(
     let mut ctx = PurgeContext::new(&dir, dir_exists, StatsPurge::Batch(stats), &history_path);
     let mut total = 0;
     let mut expired_removed = 0;
+    let mut recompressed_sessions = 0;
+    let mut recompressed_files = 0;
     let mut present = HashSet::new();
     let mut removed = HashSet::new();
     let mut errors: Vec<(String, Error)> = Vec::new();
@@ -142,6 +147,14 @@ pub fn gc(
             };
             total += 1;
             if !staged && metadata.modified()? >= cutoff {
+                match recompress_kept_session(&dir, &lock_dir, id, &path, &metadata) {
+                    Ok(0) => {}
+                    Ok(files) => {
+                        recompressed_sessions += 1;
+                        recompressed_files += files;
+                    }
+                    Err(error) => errors.push((id.to_owned(), error)),
+                }
                 continue;
             }
             match clean_expired_session(&mut ctx, &lock_dir, id, staged, &path, &metadata, cutoff) {
@@ -168,6 +181,8 @@ pub fn gc(
         locks,
         prompts_removed: ctx.prompts_removed,
         orphans,
+        recompressed_sessions,
+        recompressed_files,
     })
 }
 
@@ -333,4 +348,187 @@ fn metadata(path: &Path) -> io::Result<Option<Metadata>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+struct RecompressCandidates {
+    root: bool,
+    sub_sessions: Vec<(String, PathBuf)>,
+    sub_events: Vec<PathBuf>,
+}
+
+impl RecompressCandidates {
+    fn is_empty(&self) -> bool {
+        !self.root && self.sub_sessions.is_empty() && self.sub_events.is_empty()
+    }
+}
+
+pub(super) fn recompress_kept_session(
+    dir: &Path,
+    lock_dir: &Path,
+    id: &str,
+    path: &Path,
+    expected: &Metadata,
+) -> Result<u64> {
+    let candidates = collect_recompress_candidates(dir, id, path, expected)?;
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+    let Some(_root_lock) = SessionLock::try_open_ephemeral(lock_dir, id)? else {
+        return Ok(0);
+    };
+    let mut recompressed = 0u64;
+    if candidates.root && recompress_zst_file(dir, path, Some((expected.dev(), expected.ino())))? {
+        recompressed += 1;
+    }
+    let subagents_dir = path.with_extension("subagents");
+    if !candidates.sub_sessions.is_empty() {
+        let sub_sessions_dir = subagents_dir.join("sessions");
+        let sub_lock_dir = sub_sessions_dir.join(".locks");
+        for (sub_id, sub_path) in candidates.sub_sessions {
+            let Some(_sub_lock) = SessionLock::try_open_ephemeral(&sub_lock_dir, &sub_id)? else {
+                continue;
+            };
+            if recompress_zst_file(&sub_sessions_dir, &sub_path, None)? {
+                recompressed += 1;
+            }
+        }
+    }
+    for events_path in candidates.sub_events {
+        if recompress_zst_file(&subagents_dir, &events_path, None)? {
+            recompressed += 1;
+        }
+    }
+    Ok(recompressed)
+}
+
+fn collect_recompress_candidates(
+    _dir: &Path,
+    _id: &str,
+    path: &Path,
+    expected: &Metadata,
+) -> Result<RecompressCandidates> {
+    let root = probe_multiframe(path, Some((expected.dev(), expected.ino())))?;
+    let mut sub_sessions = Vec::new();
+    let mut sub_events = Vec::new();
+    let subagents_dir = path.with_extension("subagents");
+    if let Some(sub_meta) = metadata(&subagents_dir)?
+        && sub_meta.is_dir()
+    {
+        for entry in fs::read_dir(&subagents_dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            let entry_path = entry.path();
+            if name_str == "sessions" {
+                if metadata(&entry_path)?.is_some_and(|meta| meta.is_dir()) {
+                    for sub in fs::read_dir(&entry_path)? {
+                        let sub = sub?;
+                        let sub_name = sub.file_name();
+                        let Some(sub_id) = sub_name.to_str().and_then(parse_session_file_name)
+                        else {
+                            continue;
+                        };
+                        let sub_path = sub.path();
+                        if probe_multiframe(&sub_path, None)? {
+                            sub_sessions.push((sub_id.to_owned(), sub_path));
+                        }
+                    }
+                }
+            } else if crate::subagent::is_events_log_name(name_str)
+                && probe_multiframe(&entry_path, None)?
+            {
+                sub_events.push(entry_path);
+            }
+        }
+    }
+    Ok(RecompressCandidates {
+        root,
+        sub_sessions,
+        sub_events,
+    })
+}
+
+fn open_regular_readonly(
+    path: &Path,
+    expected_identity: Option<(u64, u64)>,
+) -> Result<Option<(File, Metadata)>> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if error.raw_os_error() == Some(libc::ELOOP)
+                || error.kind() == io::ErrorKind::InvalidInput =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let Some(link_meta) = metadata(path)? else {
+        return Ok(None);
+    };
+    if !link_meta.is_file() || link_meta.dev() != meta.dev() || link_meta.ino() != meta.ino() {
+        return Ok(None);
+    }
+    if let Some((dev, ino)) = expected_identity
+        && (meta.dev() != dev || meta.ino() != ino)
+    {
+        return Ok(None);
+    }
+    Ok(Some((file, meta)))
+}
+
+fn probe_multiframe(path: &Path, expected_identity: Option<(u64, u64)>) -> Result<bool> {
+    let Some((mut file, _)) = open_regular_readonly(path, expected_identity)? else {
+        return Ok(false);
+    };
+    Ok(inspect_frame_layout(&mut file)? == FrameLayout::MultiFrame)
+}
+
+fn recompress_zst_file(
+    parent_dir: &Path,
+    path: &Path,
+    expected_identity: Option<(u64, u64)>,
+) -> Result<bool> {
+    let Some((mut file, meta)) = open_regular_readonly(path, expected_identity)? else {
+        return Ok(false);
+    };
+    let original_mtime = meta.modified()?;
+    if inspect_frame_layout(&mut file)? != FrameLayout::MultiFrame {
+        return Ok(false);
+    }
+    file.rewind()?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".")
+        .suffix(".zst.tmp")
+        .tempfile_in(parent_dir)
+        .context("creating temporary recompressed session file")?;
+    match recompress_to_single_frame(BufReader::new(&file), temp.as_file_mut()) {
+        Ok(()) => {}
+        // Preserve corrupt or crash-truncated trailing frames untouched rather than discarding tail bytes.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(false),
+        Err(error) => return Err(error).context("recompressing session file"),
+    }
+    temp.as_file()
+        .sync_data()
+        .context("syncing recompressed session file")?;
+    temp.as_file()
+        .set_permissions(Permissions::from_mode(0o600))
+        .context("setting recompressed session permissions")?;
+    temp.as_file()
+        .set_modified(original_mtime)
+        .context("restoring recompressed session mtime")?;
+    temp.persist(path)
+        .map_err(|error| error.error)
+        .context("replacing recompressed session file")?;
+    Ok(true)
 }

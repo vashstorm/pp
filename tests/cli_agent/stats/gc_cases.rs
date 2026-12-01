@@ -143,6 +143,11 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         ).unwrap();
     }
 
+    let recent_journal = sessions.join(format!("{recent}.zst"));
+    let recent_before_records = records(&recent_journal);
+    let recent_mtime = fs::metadata(&recent_journal).unwrap().modified().unwrap();
+    let live_before_bytes = fs::read(&live_journal).unwrap();
+
     let output = Cli::spawn(home.path(), &["gc", "7"], &[]).finish();
     assert!(
         output.status.success(),
@@ -151,8 +156,28 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
     );
     assert_eq!(
         gc_counts(&output),
-        [vec![3, 1, 2], vec![4, 2, 2], vec![2, 1, 1], vec![3, 1, 2]]
+        [
+            vec![3, 1, 2],
+            vec![4, 2, 2],
+            vec![2, 1, 1],
+            vec![3, 1, 2],
+            vec![1, 1]
+        ]
     );
+    assert_eq!(
+        pp_core::jsonl_frame::inspect_frame_layout(&mut fs::File::open(&recent_journal).unwrap())
+            .unwrap(),
+        pp_core::jsonl_frame::FrameLayout::SingleFrame
+    );
+    assert_eq!(records(&recent_journal), recent_before_records);
+    assert_eq!(
+        fs::metadata(&recent_journal).unwrap().modified().unwrap(),
+        recent_mtime
+    );
+    assert_eq!(fs::read(&live_journal).unwrap(), live_before_bytes);
+    let second_gc = Cli::spawn(home.path(), &["gc", "7"], &[]).finish();
+    assert!(second_gc.status.success());
+    assert!(!String::from_utf8_lossy(&second_gc.stdout).contains("Recompressed:"));
     assert!(!journal.exists());
     assert!(!expired_lock.exists());
     assert!(!sessions.join(&expired).exists());
@@ -214,5 +239,154 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(ids, [3, 4], "{table}");
+    }
+}
+
+#[test]
+fn gc_recompresses_sessions_and_resuming_appends_cleanly_for_both_protocols() {
+    use pp_core::jsonl_frame::{FrameLayout, inspect_frame_layout};
+
+    for is_response in [false, true] {
+        let server = server();
+        let home = tempfile::tempdir().unwrap();
+        let models = if is_response {
+            response_models(&server, Some("response"))
+        } else {
+            fixture_models(&server)
+        };
+        let path_target = if is_response {
+            "/v1/responses"
+        } else {
+            "/v1/chat/completions"
+        };
+        let reply = |req: CapturedRequest, text: &str| {
+            if is_response {
+                response_final(req, text);
+            } else {
+                final_reply(req, text);
+            }
+        };
+
+        // 1. First turn: creates a multi-frame per-record `.zst` session.
+        let cli = Cli::start_with(
+            home.path(),
+            Some("first prompt"),
+            fixture_settings(),
+            &models,
+        );
+        let (req1, _) = receive_at(&server, path_target);
+        reply(req1, "first answer");
+        let out1 = cli.finish();
+        assert!(
+            out1.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
+        assert_eq!(out1.stdout, b"first answer\n");
+
+        let sessions_dir = home.path().join(".pp/agent/sessions");
+        let session_file = fs::read_dir(&sessions_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("zst"))
+            .expect("saved session file");
+        let id = session_file
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            inspect_frame_layout(&mut fs::File::open(&session_file).unwrap()).unwrap(),
+            FrameLayout::MultiFrame
+        );
+        let before_text = session_text(&session_file);
+        let mtime = fs::metadata(&session_file).unwrap().modified().unwrap();
+
+        // 2. `pp gc` recompresses the kept session to a single frame while preserving mtime & content.
+        let gc1 = Cli::spawn(home.path(), &["gc"], &[]).finish();
+        assert!(
+            gc1.status.success(),
+            "{}",
+            String::from_utf8_lossy(&gc1.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&gc1.stdout).contains("Recompressed: sessions=1, files=1"),
+            "{}",
+            String::from_utf8_lossy(&gc1.stdout)
+        );
+        assert_eq!(
+            inspect_frame_layout(&mut fs::File::open(&session_file).unwrap()).unwrap(),
+            FrameLayout::SingleFrame
+        );
+        assert_eq!(session_text(&session_file), before_text);
+        assert_eq!(
+            fs::metadata(&session_file).unwrap().modified().unwrap(),
+            mtime
+        );
+
+        // 3. Resume and continue writing -> appends single-record frames onto the archived frame.
+        let cli2 = Cli::start_env(
+            home.path(),
+            home.path(),
+            &["-r", &id, "-p", "second prompt"],
+            &[],
+        );
+        let (req2, body2) = receive_at(&server, path_target);
+        let serialized_body2 = body2.to_string();
+        assert!(serialized_body2.contains("first prompt"));
+        assert!(serialized_body2.contains("first answer"));
+        assert!(serialized_body2.contains("second prompt"));
+        reply(req2, "second answer");
+        let out2 = cli2.finish();
+        assert!(
+            out2.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out2.stderr)
+        );
+        assert_eq!(out2.stdout, b"second answer\n");
+        assert_eq!(
+            inspect_frame_layout(&mut fs::File::open(&session_file).unwrap()).unwrap(),
+            FrameLayout::MultiFrame
+        );
+
+        // 4. Second `pp gc` re-packs the mixed frames back into a single frame, then resume again.
+        let gc2 = Cli::spawn(home.path(), &["gc"], &[]).finish();
+        assert!(
+            gc2.status.success(),
+            "{}",
+            String::from_utf8_lossy(&gc2.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&gc2.stdout).contains("Recompressed: sessions=1, files=1"),
+            "{}",
+            String::from_utf8_lossy(&gc2.stdout)
+        );
+        assert_eq!(
+            inspect_frame_layout(&mut fs::File::open(&session_file).unwrap()).unwrap(),
+            FrameLayout::SingleFrame
+        );
+
+        let cli3 = Cli::start_env(
+            home.path(),
+            home.path(),
+            &["-r", &id, "-p", "third prompt"],
+            &[],
+        );
+        let (req3, body3) = receive_at(&server, path_target);
+        let serialized_body3 = body3.to_string();
+        assert!(serialized_body3.contains("first answer"));
+        assert!(serialized_body3.contains("second answer"));
+        assert!(serialized_body3.contains("third prompt"));
+        reply(req3, "third answer");
+        let out3 = cli3.finish();
+        assert!(
+            out3.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out3.stderr)
+        );
+        assert_eq!(out3.stdout, b"third answer\n");
+        no_more(&server);
     }
 }

@@ -146,8 +146,12 @@ impl Storage {
     }
 }
 
-/// Returns the physical byte count so the caller's file cursor is unaffected by the decoded line
-/// length.
+/// Decodes shared-value session JSONL records across concatenated single-record frames,
+/// whole-session multi-record frames, and mixed streams.
+///
+/// [`Self::read_record`] returns the decompressed record byte count (aligned with
+/// [`Self::position`]), while [`Self::physical_position`] tracks the physical byte offset at the
+/// end of the last completely verified Zstd frame.
 pub struct Reader<R> {
     reader: LineReader<R>,
     storage: Storage,
@@ -194,8 +198,13 @@ impl<R: BufRead> Reader<R> {
     pub fn into_storage(self) -> Storage {
         self.storage
     }
+
     pub fn position(&self) -> u64 {
         self.reader.position()
+    }
+
+    pub fn physical_position(&self) -> u64 {
+        self.reader.physical_position()
     }
 }
 
@@ -246,8 +255,8 @@ mod tests {
     }
 
     #[test]
-    fn reader_decodes_concatenated_zstd_frames_and_tracks_physical_offsets() {
-        use crate::jsonl_frame::FrameEncoder;
+    fn reader_decodes_single_multi_and_mixed_zstd_frames() {
+        use crate::jsonl_frame::{FrameEncoder, recompress_to_single_frame};
         use std::io::{BufReader, Cursor};
 
         let header =
@@ -255,40 +264,88 @@ mod tests {
         let shared = "shared-value-body-".repeat(32);
         let r1 = json!({"type":"message","id":"1","message":{"role":"user","content":shared}});
         let r2 = json!({"type":"message","id":"2","message":{"role":"assistant","content":shared}});
+        let r3 = json!({"type":"message","id":"3","message":{"role":"user","content":"follow-up"}});
 
         let mut writer = Storage::default();
         let mut encoder = FrameEncoder::new();
         let mut wire = Vec::new();
-        let mut frame_lens = Vec::new();
+        let mut logical_lens = Vec::new();
 
         let mut h_bytes = serde_json::to_vec(&header).unwrap();
         h_bytes.push(b'\n');
-        let h_frame = encoder.encode(&h_bytes).unwrap();
-        frame_lens.push(h_frame.len());
-        wire.extend_from_slice(h_frame);
+        logical_lens.push(h_bytes.len());
+        wire.extend_from_slice(encoder.encode(&h_bytes).unwrap());
 
         for rec in [&r1, &r2] {
             let mut raw = writer.encode(rec).unwrap();
             raw.push(b'\n');
-            let frame = encoder.encode(&raw).unwrap();
-            frame_lens.push(frame.len());
-            wire.extend_from_slice(frame);
+            logical_lens.push(raw.len());
+            wire.extend_from_slice(encoder.encode(&raw).unwrap());
         }
 
+        // 1. Per-record multi-frame stream.
         let mut reader = Reader::new(BufReader::new(Cursor::new(wire.as_slice())));
         let mut line = Vec::new();
         let mut decoded = Vec::new();
-        for expected_len in &frame_lens {
+        for expected_len in &logical_lens {
             let n = reader.read_record(&mut line).unwrap();
             assert_eq!(n, *expected_len);
             decoded.push(serde_json::from_slice::<Value>(&line).unwrap());
         }
         assert_eq!(reader.read_record(&mut line).unwrap(), 0);
-        assert_eq!(reader.position(), wire.len() as u64);
-        assert_eq!(decoded, vec![header, r1, r2]);
+        assert_eq!(
+            reader.position(),
+            logical_lens.iter().map(|n| *n as u64).sum::<u64>()
+        );
+        assert_eq!(reader.physical_position(), wire.len() as u64);
+        assert_eq!(decoded, vec![header.clone(), r1.clone(), r2.clone()]);
 
         reader.rewind().unwrap();
         assert_eq!(reader.position(), 0);
-        assert_eq!(reader.read_record(&mut line).unwrap(), frame_lens[0]);
+        assert_eq!(reader.physical_position(), 0);
+        assert_eq!(reader.read_record(&mut line).unwrap(), logical_lens[0]);
+
+        // 2. Whole-file single-frame recompressed stream + appended single-record frame (mixed).
+        let mut whole = Vec::new();
+        recompress_to_single_frame(BufReader::new(Cursor::new(&wire)), &mut whole).unwrap();
+        let whole_len = whole.len() as u64;
+
+        let mut r3_raw = writer.encode(&r3).unwrap();
+        r3_raw.push(b'\n');
+        let r3_logical_len = r3_raw.len();
+        let r3_frame = encoder.encode(&r3_raw).unwrap().to_vec();
+        let mut mixed = whole;
+        mixed.extend_from_slice(&r3_frame);
+
+        let mut mixed_reader = Reader::new(BufReader::new(Cursor::new(mixed.as_slice())));
+        let mut mixed_decoded = Vec::new();
+        let mut mixed_offsets = Vec::new();
+        while mixed_reader.read_record(&mut line).unwrap() != 0 {
+            mixed_offsets.push(mixed_reader.position());
+            mixed_decoded.push(serde_json::from_slice::<Value>(&line).unwrap());
+        }
+        assert_eq!(mixed_decoded, vec![header, r1, r2, r3]);
+        assert_eq!(
+            mixed_offsets,
+            vec![
+                logical_lens[0] as u64,
+                (logical_lens[0] + logical_lens[1]) as u64,
+                (logical_lens[0] + logical_lens[1] + logical_lens[2]) as u64,
+                (logical_lens[0] + logical_lens[1] + logical_lens[2] + r3_logical_len) as u64,
+            ]
+        );
+        assert_eq!(mixed_reader.physical_position(), mixed.len() as u64);
+
+        // 3. Truncated trailing appended frame stops with physical_position at `whole_len`.
+        let mut truncated = mixed[..whole_len as usize].to_vec();
+        truncated.extend_from_slice(&r3_frame[..r3_frame.len() / 2]);
+        let mut trunc_reader = Reader::new(BufReader::new(Cursor::new(truncated.as_slice())));
+        for _ in 0..3 {
+            assert!(trunc_reader.read_record(&mut line).unwrap() > 0);
+            assert!(line.ends_with(b"\n"));
+        }
+        assert!(trunc_reader.read_record(&mut line).unwrap() > 0);
+        assert!(!line.ends_with(b"\n"));
+        assert_eq!(trunc_reader.physical_position(), whole_len);
     }
 }

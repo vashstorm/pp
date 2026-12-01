@@ -64,12 +64,17 @@ pub struct HubSnapshot {
     pub warnings: Vec<String>,
 }
 
-/// In-process event cursor; file identity plus line start offset determines the resumable position.
+/// In-process event cursor; file identity plus logical/frame offsets determine the resumable position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventCursor {
     pub device: u64,
     pub inode: u64,
+    /// Monotonically increasing logical byte offset matching [`ObservedEntry::start_offset`].
     pub offset: u64,
+    /// Physical Zstd frame boundary to seek to on the next incremental read.
+    pub frame_offset: u64,
+    /// Decoded logical bytes already yielded inside the multi-record frame at `frame_offset`.
+    pub frame_skip: u64,
 }
 
 /// Hub-private lifecycle record; does not extend the global [`AgentEvent`] enum.
@@ -612,7 +617,176 @@ impl Binding {
             warnings,
         }
     }
+}
 
+pub(super) struct PagedFrameReader<'a> {
+    file: &'a File,
+    device: u64,
+    inode: u64,
+    length: u64,
+    start_frame: u64,
+    reader: LineReader<BufReader<&'a File>>,
+    logical_pos: u64,
+    page_bytes: u64,
+    reset: bool,
+    capped: bool,
+}
+
+impl<'a> PagedFrameReader<'a> {
+    pub(super) fn open(
+        file: &'a File,
+        device: u64,
+        inode: u64,
+        length: u64,
+        cursor: Option<&EventCursor>,
+    ) -> Result<Self> {
+        let mut reset = false;
+        let mut start_frame = 0u64;
+        let mut frame_skip = 0u64;
+        let mut logical_pos = 0u64;
+        if let Some(cursor) = cursor {
+            if cursor.device != device
+                || cursor.inode != inode
+                || length < cursor.frame_offset
+                || (length == 0 && cursor.offset > 0)
+            {
+                reset = true;
+            } else {
+                start_frame = cursor.frame_offset;
+                frame_skip = cursor.frame_skip;
+                logical_pos = cursor.offset;
+            }
+        }
+        if start_frame > length {
+            start_frame = 0;
+            frame_skip = 0;
+            logical_pos = 0;
+            reset = true;
+        }
+        let mut reader_file = file;
+        if start_frame < length {
+            reader_file.seek(SeekFrom::Start(start_frame))?;
+        }
+        let mut reader = LineReader::new(BufReader::with_capacity(64 * 1024, file));
+        if start_frame < length && frame_skip > 0 {
+            let mut skipped = 0u64;
+            let mut skip_buf = Vec::with_capacity(4096);
+            while skipped < frame_skip {
+                skip_buf.clear();
+                match reader.read_line(&mut skip_buf) {
+                    Ok(read) if read > 0 && skip_buf.ends_with(b"\n") => {
+                        skipped += read as u64;
+                    }
+                    _ => {
+                        reset = true;
+                        break;
+                    }
+                }
+            }
+            if reset || skipped != frame_skip {
+                reset = true;
+                start_frame = 0;
+                logical_pos = 0;
+                reader_file.seek(SeekFrom::Start(0))?;
+                reader = LineReader::new(BufReader::with_capacity(64 * 1024, file));
+            }
+        }
+        Ok(Self {
+            file,
+            device,
+            inode,
+            length,
+            start_frame,
+            reader,
+            logical_pos,
+            page_bytes: 0,
+            reset,
+            capped: false,
+        })
+    }
+
+    pub(super) fn page_bytes(&self) -> u64 {
+        self.page_bytes
+    }
+
+    pub(super) fn mark_capped(&mut self) {
+        self.capped = true;
+    }
+
+    pub(super) fn next_record(
+        &mut self,
+        line_buf: &mut Vec<u8>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<u64>> {
+        if self.start_frame >= self.length {
+            return Ok(None);
+        }
+        loop {
+            line_buf.clear();
+            let read = match self.reader.read_line(line_buf) {
+                Ok(read) => read,
+                Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                    let bad_phys = self.start_frame + self.reader.current_frame_start();
+                    warnings.push(format!("unreadable record at byte {bad_phys}"));
+                    match find_next_magic(self.file, bad_phys + 1, self.length, MAX_RECORD_BYTES)? {
+                        Some(next) => {
+                            self.start_frame = next;
+                            let mut f = self.file;
+                            f.seek(SeekFrom::Start(next))?;
+                            self.reader =
+                                LineReader::new(BufReader::with_capacity(64 * 1024, self.file));
+                            continue;
+                        }
+                        None => {
+                            self.start_frame = self.length;
+                            self.reader =
+                                LineReader::new(BufReader::with_capacity(64 * 1024, self.file));
+                            return Ok(None);
+                        }
+                    }
+                }
+                Err(err) => return Err(err.into()),
+            };
+            if read == 0 || !line_buf.ends_with(b"\n") {
+                return Ok(None);
+            }
+            let position = self.logical_pos;
+            self.logical_pos += read as u64;
+            self.page_bytes += read as u64;
+            return Ok(Some(position));
+        }
+    }
+
+    pub(super) fn finish(self) -> Result<(EventCursor, bool, bool)> {
+        let (frame_offset, frame_skip, has_more) = if self.reader.in_frame() {
+            (
+                self.start_frame + self.reader.current_frame_start(),
+                self.reader.in_frame_logical_offset(),
+                true,
+            )
+        } else {
+            let next = (self.start_frame + self.reader.physical_position()).min(self.length);
+            let mut has_more = self.capped && next < self.length;
+            if !has_more && next < self.length {
+                has_more = has_complete_record(self.file, next, self.length, MAX_RECORD_BYTES)?;
+            }
+            (next, 0, has_more)
+        };
+        Ok((
+            EventCursor {
+                device: self.device,
+                inode: self.inode,
+                offset: self.logical_pos,
+                frame_offset,
+                frame_skip,
+            },
+            self.reset,
+            has_more,
+        ))
+    }
+}
+
+impl Binding {
     /// Builds the log path from a registered id and reads it page by page; never accepts arbitrary file paths from the UI.
     pub fn read_events(&self, agent_id: &str, cursor: Option<&EventCursor>) -> Result<EventPage> {
         ensure!(
@@ -626,7 +800,7 @@ impl Binding {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
         let path = events_log_path(&directory, agent_id);
-        let mut file = match File::open(&path) {
+        let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(EventPage::empty());
@@ -640,73 +814,21 @@ impl Binding {
             .with_context(|| format!("inspecting {}", path.display()))?;
         use std::os::unix::fs::MetadataExt;
         let (device, inode, length) = (metadata.dev(), metadata.ino(), metadata.len());
-        if length == 0 {
-            return Ok(EventPage {
-                entries: Vec::new(),
-                cursor: Some(EventCursor {
-                    device,
-                    inode,
-                    offset: 0,
-                }),
-                reset: cursor
-                    .is_some_and(|c| c.device != device || c.inode != inode || length < c.offset),
-                has_more: false,
-                warnings: Vec::new(),
-            });
-        }
-        let mut reset = false;
-        let mut start = 0;
-        if let Some(cursor) = cursor {
-            if cursor.device != device || cursor.inode != inode || length < cursor.offset {
-                reset = true;
-            } else {
-                start = cursor.offset;
-            }
-        }
-        if start > length {
-            start = 0;
-            reset = true;
-        }
+        let mut reader = PagedFrameReader::open(&file, device, inode, length, cursor)?;
         let mut entries = Vec::new();
         let mut warnings = Vec::new();
-        let mut consumed = 0u64;
-        let mut capped = false;
-        if start < length {
-            file.seek(SeekFrom::Start(start))?;
-            let mut reader = LineReader::new(BufReader::with_capacity(64 * 1024, &file));
+        if length > 0 {
             let mut line_buf = Vec::with_capacity(4096);
             loop {
-                if entries.len() >= PAGE_ENTRIES || (consumed >= PAGE_BYTES && !entries.is_empty())
+                if entries.len() >= PAGE_ENTRIES
+                    || (reader.page_bytes() >= PAGE_BYTES && !entries.is_empty())
                 {
-                    capped = true;
+                    reader.mark_capped();
                     break;
                 }
-                let position = start + consumed;
-                line_buf.clear();
-                let read = match reader.read_line(&mut line_buf) {
-                    Ok(read) => read,
-                    Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
-                        warnings.push(format!("unreadable record at byte {position}"));
-                        match find_next_magic(&file, position + 1, length, MAX_RECORD_BYTES)? {
-                            Some(next) => {
-                                consumed = next - start;
-                                file.seek(SeekFrom::Start(next))?;
-                                reader =
-                                    LineReader::new(BufReader::with_capacity(64 * 1024, &file));
-                                continue;
-                            }
-                            None => {
-                                consumed = length - start;
-                                break;
-                            }
-                        }
-                    }
-                    Err(err) => return Err(err.into()),
+                let Some(position) = reader.next_record(&mut line_buf, &mut warnings)? else {
+                    break;
                 };
-                if read == 0 || !line_buf.ends_with(b"\n") {
-                    break;
-                }
-                consumed += read as u64;
                 match serde_json::from_slice::<ObservedRecord>(&line_buf[..line_buf.len() - 1]) {
                     Ok(mut record) if record.event.is_some() || record.hub.is_some() => {
                         // Fill default identity of slimmed new lines from the requested agent and directory name; explicit values in legacy lines stay as is.
@@ -726,19 +848,10 @@ impl Binding {
                 }
             }
         }
-        let offset = start + consumed;
-        // Leave a trailing partial line/frame for next time without advancing offset and without letting has_more cause a busy loop.
-        let mut has_more = capped && offset < length;
-        if !has_more && offset < length {
-            has_more = has_complete_record(&file, offset, length, MAX_RECORD_BYTES)?;
-        }
+        let (cursor, reset, has_more) = reader.finish()?;
         Ok(EventPage {
             entries,
-            cursor: Some(EventCursor {
-                device,
-                inode,
-                offset,
-            }),
+            cursor: Some(cursor),
             reset,
             has_more,
             warnings,

@@ -74,6 +74,8 @@ fn session_lock_survives_idle_and_gc_then_releases_after_process_death_both_apis
         assert_held(&path);
         resumed.input("/quit\n");
         assert!(resumed.finish().status.success());
+        let journal_text_before = session_text(&journal);
+        let journal_mtime_before_gc = fs::metadata(&journal).unwrap().modified().unwrap();
         fs::File::open(&path).unwrap().set_modified(old).unwrap();
         let output = command(home.path(), cwd.path(), &["gc"]).output().unwrap();
         assert!(output.status.success());
@@ -82,7 +84,16 @@ fn session_lock_survives_idle_and_gc_then_releases_after_process_death_both_apis
                 .contains("Session locks: total=1, removed=1, remaining=0")
         );
         assert!(!path.exists());
-        assert_eq!(fs::read(&journal).unwrap(), journal_before);
+        assert_eq!(session_text(&journal), journal_text_before);
+        assert_eq!(
+            fs::metadata(&journal).unwrap().modified().unwrap(),
+            journal_mtime_before_gc
+        );
+        assert_eq!(
+            pp_core::jsonl_frame::inspect_frame_layout(&mut fs::File::open(&journal).unwrap())
+                .unwrap(),
+            pp_core::jsonl_frame::FrameLayout::SingleFrame
+        );
         // Once the lock file is cleaned up, the original session can be created and restored again.
         let mut resumed = start(home.path(), cwd.path(), &["-r", &id]);
         resumed.wait_for(Pipe::Err, &format!("Resumed session: {id}"));

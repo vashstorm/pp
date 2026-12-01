@@ -614,18 +614,19 @@ mod tests {
 
             let diagnostics = fixture.sync();
             assert!(diagnostics.is_empty());
+            let mut count_reader = pp_core::session_jsonl::Reader::new(BufReader::new(
+                fs::File::open(fixture.path(1)).unwrap(),
+            ));
+            let mut tmp_line = Vec::new();
+            count_reader.read_record(&mut tmp_line).unwrap();
+            let first_offset = count_reader.position() as i64;
+            count_reader.read_record(&mut tmp_line).unwrap();
+            let second_offset = count_reader.position() as i64;
             assert_eq!(
                 fixture.prompts(&id),
                 vec![
-                    (
-                        super::super::tests::encode_zstd_log(&head).len() as i64,
-                        "first intro without keywords".into()
-                    ),
-                    (
-                        super::super::tests::encode_zstd_log(&format!("{head}{first}")).len()
-                            as i64,
-                        "fix model switch failure needle_42".into()
-                    ),
+                    (first_offset, "first intro without keywords".into()),
+                    (second_offset, "fix model switch failure needle_42".into()),
                 ]
             );
             assert_eq!(fixture.search("needle_42"), vec![id.clone()]);
@@ -1027,5 +1028,39 @@ mod tests {
             "ignored diagnostics: {diagnostics:?}"
         );
         assert!(fixture.search("legacy_only_needle").is_empty());
+
+        // Whole-file single-frame and mixed (single-frame + appended single-record frame) logs
+        // preserve distinct prompt entry_offset values without colliding on UNIQUE(session_rowid, entry_offset).
+        let whole_id = session(22);
+        let whole_path = fixture.dir.join(format!("{whole_id}.zst"));
+        let whole_header = format!(
+            "{}\n",
+            serde_json::json!({"type":"session","id":&whole_id,"timestamp":"2026-10-17T01:02:03Z","cwd":"/project"})
+        );
+        let mut whole_storage = Storage::default();
+        let mut whole_encode = |raw: &str| {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let mut bytes = whole_storage.encode(&value).unwrap();
+            bytes.push(b'\n');
+            bytes
+        };
+        let mut multi_bytes = Vec::new();
+        multi_bytes.extend_from_slice(encoder.encode(whole_header.as_bytes()).unwrap());
+        multi_bytes.extend_from_slice(encoder.encode(&whole_encode(&user("whole_one"))).unwrap());
+        multi_bytes.extend_from_slice(encoder.encode(&whole_encode(&user("whole_two"))).unwrap());
+        let mut single_bytes = Vec::new();
+        pp_core::jsonl_frame::recompress_to_single_frame(
+            BufReader::new(std::io::Cursor::new(&multi_bytes)),
+            &mut single_bytes,
+        )
+        .unwrap();
+        let tail = whole_encode(&user("whole_tail_appended"));
+        single_bytes.extend_from_slice(encoder.encode(&tail).unwrap());
+        fs::write(&whole_path, &single_bytes).unwrap();
+        let diagnostics = fixture.sync();
+        assert!(diagnostics.is_empty(), "mixed diagnostics: {diagnostics:?}");
+        assert_eq!(fixture.search("whole_one"), vec![whole_id.clone()]);
+        assert_eq!(fixture.search("whole_two"), vec![whole_id.clone()]);
+        assert_eq!(fixture.search("whole_tail_appended"), vec![whole_id]);
     }
 }
