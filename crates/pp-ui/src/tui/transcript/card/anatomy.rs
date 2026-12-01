@@ -82,6 +82,15 @@ pub(super) fn tool_glyph(entry: &TranscriptEntry, icons: IconMode) -> String {
     }
 }
 
+pub(super) fn eval_description(entry: &TranscriptEntry) -> Option<String> {
+    let title = entry.arguments["title"].as_str()?.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let single_line = title.replace(['\r', '\n', '\t'], " ");
+    Some(pp_core::text::display_text(&single_line).into_owned())
+}
+
 pub(super) fn clip_spans(
     spans: Vec<Span<'static>>,
     max_width: usize,
@@ -359,17 +368,11 @@ pub(super) fn subject_and_meta(
     }
 
     if entry.kind == EntryKind::Eval {
-        let title_arg = entry.arguments["title"].as_str().unwrap_or_default();
-        let compact_meta = compact_footer(&entry.footer);
-        let subject = if title_arg.is_empty() {
-            Vec::new()
-        } else {
-            vec![Span::styled(
-                pp_core::text::display_text(title_arg).into_owned(),
-                text_style,
-            )]
-        };
-        return (subject, compact_meta);
+        let subject = eval_description(entry)
+            .map(|title| Span::styled(title, text_style))
+            .into_iter()
+            .collect();
+        return (subject, compact_footer(&entry.footer));
     }
 
     if tool == "rg" {

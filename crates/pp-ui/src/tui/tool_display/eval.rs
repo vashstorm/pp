@@ -4,7 +4,7 @@ use super::{Context, View, palette, tail_output, wrap_block};
 use crate::tui::transcript::card::{self, CardSurface};
 use pp_config::config::IconMode;
 use ratatui::{
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::{Line, Span},
 };
 use serde_json::Value;
@@ -113,10 +113,9 @@ fn sanitize_for_highlight(text: &str) -> String {
     out
 }
 
-/// Lay out the title (if any) of the `eval` card and the code body highlighted for its language.
+/// Lay out the `eval` code body highlighted for its language.
 pub(in crate::tui) fn eval_code_lines(
     lang: &EvalLang,
-    title: Option<&str>,
     code: &str,
     expanded: bool,
     context: Context,
@@ -127,25 +126,9 @@ pub(in crate::tui) fn eval_code_lines(
         Some(bg) => s.bg(bg),
         None => s,
     };
-    let mut rows = Vec::new();
-    if let Some(title) = title.map(str::trim).filter(|s| !s.is_empty()) {
-        let header = Line::from(vec![
-            Span::styled("▸ ", with_bg(Style::default().fg(lang.accent()))),
-            Span::styled(
-                pp_core::text::display_text(title).into_owned(),
-                with_bg(
-                    Style::default()
-                        .fg(palette::eval_title())
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ),
-        ]);
-        rows.extend(wrap_block(header, width, ""));
-    }
-
     let code = code.trim_end();
     if code.is_empty() {
-        return rows;
+        return Vec::new();
     }
 
     let sanitized = sanitize_for_highlight(code);
@@ -186,10 +169,10 @@ pub(in crate::tui) fn eval_code_lines(
         );
     }
 
-    for line in code_lines {
-        rows.extend(wrap_block(line, width, ""));
-    }
-    rows
+    code_lines
+        .into_iter()
+        .flat_map(|line| wrap_block(line, width, ""))
+        .collect()
 }
 
 /// Lay out the output body of the `eval` card (stdout / `[stderr]` coloring and the folded tail window).

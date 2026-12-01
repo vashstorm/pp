@@ -592,22 +592,14 @@ impl TranscriptEntry {
 
     fn push_eval_code_lines(&self, width: u16, lines: &mut Vec<LayoutLine>) {
         let lang = tool_display::EvalLang::from_entry(&self.arguments, self.result.as_ref());
-        let title_arg = self.arguments["title"].as_str();
         let code = self.arguments["code"].as_str().unwrap_or("");
         lines.extend(
-            tool_display::eval_code_lines(
-                &lang,
-                title_arg,
-                code,
-                self.expanded,
-                self.display,
-                width,
-            )
-            .into_iter()
-            .map(|line| LayoutLine {
-                content: LayoutContent::Styled(line),
-                height: 1,
-            }),
+            tool_display::eval_code_lines(&lang, code, self.expanded, self.display, width)
+                .into_iter()
+                .map(|line| LayoutLine {
+                    content: LayoutContent::Styled(line),
+                    height: 1,
+                }),
         );
     }
 

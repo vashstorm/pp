@@ -296,12 +296,8 @@ pub(super) fn paint_chrome(
         } else if eval && matches!(line.source(), Some(Source::Top)) && area.width > 4 {
             let lang = tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref());
             let icons = super::super::super::themes::current_icons();
-            let (status, color) = match entry.status {
-                EntryStatus::Running => ("running", palette::accent()),
-                EntryStatus::Complete => ("done", palette::added()),
-                EntryStatus::Failed => ("failed", palette::removed()),
-            };
-            ratatui::text::Line::from(vec![
+            let (_, color, status) = super::anatomy::status_info(entry, icons);
+            let mut header = Line::from(vec![
                 Span::styled(
                     format!(" {}", lang.icon(icons)),
                     Style::default()
@@ -320,8 +316,24 @@ pub(super) fn paint_chrome(
                     format!("· {status} "),
                     Style::default().fg(color).bg(card_bg),
                 ),
-            ])
-            .render(Rect::new(area.x + 2, row, area.width - 4, 1), buffer);
+            ]);
+            let width = area.width - 4;
+            let separator = "· ";
+            let budget = usize::from(width)
+                .saturating_sub(header.width() + Span::raw(separator).width() + 1);
+            if budget > 0
+                && let Some(description) = super::anatomy::eval_description(entry)
+            {
+                let description = tool_display::clip(&description, budget, true);
+                header.spans.push(Span::styled(
+                    format!("{separator}{description} "),
+                    Style::default()
+                        .fg(palette::eval_title())
+                        .bg(card_bg)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+            header.render(Rect::new(area.x + 2, row, width, 1), buffer);
         }
     } else if edit {
         let (left, right, horizontal, label) = match line.source() {
