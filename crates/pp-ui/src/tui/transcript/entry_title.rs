@@ -81,7 +81,7 @@ impl TranscriptEntry {
         let detail = text.strip_prefix(&label)?;
         let title = Style::default().add_modifier(Modifier::BOLD);
         let theme = palette::classic_tool_theme(name);
-        let tool_color = card::tone::mix_rgb(theme.title, theme.icon, 1, 2);
+        let tool_color = palette::classic_mcp_target_color(theme.title);
         let mut spans = Vec::from(card::classic_title_spans(name, palette::MCP_LABEL, title));
         spans.extend(palette::mcp_target_spans(server, tool, tool_color));
         spans.push(Span::styled(
