@@ -16,7 +16,12 @@ fn wait_exact(transcript: &mut Transcript, width: u16) -> Buffer {
 }
 
 #[test]
-fn streaming_table_keeps_viewport_stable_until_row_is_complete() {
+fn streaming_scroll_tables_and_viewport() {
+    scenario_streaming_table_keeps_viewport_stable_until_row_is_complete();
+    scenario_streaming_scroll_live_tail_anchors_and_resize();
+}
+
+fn scenario_streaming_table_keeps_viewport_stable_until_row_is_complete() {
     let worker = Worker::start().unwrap();
     for thinking in [false, true] {
         let mut transcript = Transcript::new();
@@ -98,8 +103,7 @@ fn streaming_table_keeps_viewport_stable_until_row_is_complete() {
     }
 }
 
-#[test]
-fn streaming_scroll_live_tail_anchors_and_resize() {
+fn scenario_streaming_scroll_live_tail_anchors_and_resize() {
     let worker = Worker::start().unwrap();
     for thinking in [false, true] {
         let mut transcript = Transcript::new();
@@ -219,7 +223,13 @@ fn streaming_scroll_live_tail_anchors_and_resize() {
 }
 
 #[test]
-fn streaming_scroll_commit_cancel_and_clamping() {
+fn streaming_scroll_commit_resize_and_preview() {
+    scenario_streaming_scroll_commit_cancel_and_clamping();
+    scenario_streaming_think_and_assistant_preview_matches_exact_without_jumping_upper_rows();
+    scenario_streaming_table_transition_to_paragraph_does_not_collapse_into_tail_line();
+}
+
+fn scenario_streaming_scroll_commit_cancel_and_clamping() {
     let worker = Worker::start().unwrap();
     let mut transcript = Transcript::new();
     transcript.progress(AgentEvent::AssistantStarted);
@@ -313,8 +323,7 @@ fn wait_exact_native(transcript: &mut Transcript, width: u16, height: u16) -> Bu
     }
 }
 
-#[test]
-fn streaming_think_and_assistant_preview_matches_exact_without_jumping_upper_rows() {
+fn scenario_streaming_think_and_assistant_preview_matches_exact_without_jumping_upper_rows() {
     let worker = Worker::start().unwrap();
     for thinking in [true, false] {
         let mut transcript = Transcript::new();
@@ -402,8 +411,7 @@ fn streaming_think_and_assistant_preview_matches_exact_without_jumping_upper_row
     }
 }
 
-#[test]
-fn streaming_table_transition_to_paragraph_does_not_collapse_into_tail_line() {
+fn scenario_streaming_table_transition_to_paragraph_does_not_collapse_into_tail_line() {
     let worker = Worker::start().unwrap();
     let mut transcript = Transcript::new();
     let table = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n";

@@ -281,7 +281,13 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn detail_first_draw_resolves_run_scoped_anchor_and_reset_keeps_read_preview() {
+    fn detail_first_draw_header_and_focus() {
+        scenario_detail_first_draw_resolves_run_scoped_anchor_and_reset_keeps_read_preview();
+        scenario_detail_header_is_one_line_without_model_effort_or_usage_summary();
+        scenario_detail_focus_requests_cursor_inside_editor();
+    }
+
+    fn scenario_detail_first_draw_resolves_run_scoped_anchor_and_reset_keeps_read_preview() {
         use super::super::worker::DetailHistory;
         use crate::tui::Transcript;
         use pp_runtime::subagent::EventPage;
@@ -401,8 +407,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn detail_header_is_one_line_without_model_effort_or_usage_summary() {
+    fn scenario_detail_header_is_one_line_without_model_effort_or_usage_summary() {
         let mut drafts = Drafts::default();
         let mut panel = panel(
             vec![record("a1", "Main", "idle")],
@@ -475,7 +480,12 @@ mod tests {
     }
 
     #[test]
-    fn detail_input_metrics_and_status_bar_reuse_main_styles() {
+    fn detail_input_metrics_status_bar_and_narrow_sizes() {
+        scenario_detail_input_metrics_and_status_bar_reuse_main_styles();
+        scenario_detail_narrow_and_tiny_sizes_keep_badge_without_panicking();
+    }
+
+    fn scenario_detail_input_metrics_and_status_bar_reuse_main_styles() {
         let mut drafts = Drafts::default();
         let mut panel = usage_detail();
         panel.apply(Reply::Detail {
@@ -546,8 +556,7 @@ mod tests {
         assert!(!text.contains(" tokens · "), "{text}");
     }
 
-    #[test]
-    fn detail_focus_requests_cursor_inside_editor() {
+    fn scenario_detail_focus_requests_cursor_inside_editor() {
         let mut drafts = Drafts::default();
         let mut panel = panel(vec![record("a1", "Main", "idle")], vec![]);
         panel.opened("a1", 1, None, crate::tui::Transcript::new());
@@ -575,8 +584,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn detail_narrow_and_tiny_sizes_keep_badge_without_panicking() {
+    fn scenario_detail_narrow_and_tiny_sizes_keep_badge_without_panicking() {
         let mut drafts = Drafts::default();
         let mut panel = usage_detail();
         let icons = [

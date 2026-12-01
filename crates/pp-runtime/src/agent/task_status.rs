@@ -244,7 +244,7 @@ fn normalize_title(text: &str) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn task_title_normalizes_control_characters_and_unicode_display_columns() {
+    fn task_title_normalization_and_dsml_rejection() {
         assert_eq!(
             normalize_title("  \"fix\n session history\"  "),
             "fix session history"
@@ -252,10 +252,8 @@ mod tests {
         let title = normalize_title(&"中🙂".repeat(40));
         assert_eq!(title.width(), 32);
         assert_eq!(normalize_title("a\u{1b}b\r\nc"), "ab c");
-    }
 
-    #[test]
-    fn task_title_rejects_dsml_tool_markup_before_truncating() {
+        // A provider may stream a DSML tool call as content; it must never become a title.
         for reply in [
             "<｜DSML｜ calls>\n<｜DSML｜ invoke",
             "<|DSML|tool_calls>",

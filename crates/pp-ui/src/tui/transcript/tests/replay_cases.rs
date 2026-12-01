@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn replay_restores_visible_history_and_marks_interruption() {
+fn replay_restores_history_and_interruption_states() {
+    scenario_replay_restores_visible_history_and_marks_interruption();
+    scenario_replay_cancel_preserves_partial_and_clears_interruption();
+    scenario_replay_marks_interruption_before_first_answer_text();
+}
+
+fn scenario_replay_restores_visible_history_and_marks_interruption() {
     let mut transcript = Transcript::new();
     let error = transcript.replay(vec![
         ReplayRecord::User("remember replay".into()),
@@ -50,8 +56,7 @@ fn replay_restores_visible_history_and_marks_interruption() {
     assert!(!text.contains("Previous request was interrupted."));
 }
 
-#[test]
-fn replay_cancel_preserves_partial_and_clears_interruption() {
+fn scenario_replay_cancel_preserves_partial_and_clears_interruption() {
     let mut transcript = Transcript::new();
     let error = transcript.replay(vec![
         ReplayRecord::Error("previous failure".into()),
@@ -71,8 +76,7 @@ fn replay_cancel_preserves_partial_and_clears_interruption() {
     assert!(transcript.thinking.is_none());
 }
 
-#[test]
-fn replay_marks_interruption_before_first_answer_text() {
+fn scenario_replay_marks_interruption_before_first_answer_text() {
     for thinking in [false, true] {
         let mut transcript = Transcript::new();
         let mut records = vec![ReplayRecord::Event(AgentEvent::AssistantStarted)];

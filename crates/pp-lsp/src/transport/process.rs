@@ -343,52 +343,46 @@ mod integration {
     }
 
     #[test]
-    fn lsp_transport_terminate_slot_marks_closing_and_is_idempotent() {
+    fn lsp_transport_terminate_slot_reclaims_descendants_across_root_states() {
+        {
+            let child = child_in_own_group("sleep 60 & exit 0");
+            let group = child.id();
+            let process = Arc::new(Mutex::new(ProcessSlot {
+                child: Some(child),
+                closing: false,
+            }));
+            wait_leader_exit(group);
+            // The root has exited but is still a zombie; the background sleep still holds the same process group.
+            terminate_slot(&process, Duration::ZERO).expect("terminate");
+            assert!(process.lock().unwrap().child.is_none());
+            assert!(group_settled(group).expect("probe group"));
+        }
+
+        {
+            let mut child = child_in_own_group("sleep 60 & exit 0");
+            let group = child.id();
+            wait_leader_exit(group);
+            // The caller reaps the root first: Child still keeps the id and the cached exit status.
+            assert!(child.try_wait().expect("reap root").is_some());
+            assert!(group_present(group).expect("probe group"));
+            let process = Arc::new(Mutex::new(ProcessSlot {
+                child: Some(child),
+                closing: false,
+            }));
+            terminate_slot(&process, Duration::ZERO).expect("terminate");
+            assert!(process.lock().unwrap().child.is_none());
+            assert!(group_settled(group).expect("probe group"));
+        }
+    }
+
+    #[test]
+    fn lsp_transport_spawn_refuses_after_cleanup_marks_slot_closing() {
+        // Cleanup marks the slot closing and stays idempotent.
         let process = empty_slot();
         terminate_slot(&process, Duration::ZERO).expect("first terminate");
         assert!(process.lock().unwrap().closing);
         terminate_slot(&process, Duration::ZERO).expect("second terminate");
         assert!(process.lock().unwrap().child.is_none());
-    }
-
-    #[test]
-    fn lsp_transport_terminate_slot_reclaims_descendants_after_root_exit() {
-        let child = child_in_own_group("sleep 60 & exit 0");
-        let group = child.id();
-        let process = Arc::new(Mutex::new(ProcessSlot {
-            child: Some(child),
-            closing: false,
-        }));
-        wait_leader_exit(group);
-        // The root has exited but is still a zombie; the background sleep still holds the same process group.
-        terminate_slot(&process, Duration::ZERO).expect("terminate");
-        assert!(process.lock().unwrap().child.is_none());
-        assert!(group_settled(group).expect("probe group"));
-    }
-
-    #[test]
-    fn lsp_transport_terminate_slot_kills_group_after_root_was_reaped() {
-        let mut child = child_in_own_group("sleep 60 & exit 0");
-        let group = child.id();
-        wait_leader_exit(group);
-        // The caller reaps the root first: Child still keeps the id and the cached exit status.
-        assert!(child.try_wait().expect("reap root").is_some());
-        assert!(group_present(group).expect("probe group"));
-        let process = Arc::new(Mutex::new(ProcessSlot {
-            child: Some(child),
-            closing: false,
-        }));
-        terminate_slot(&process, Duration::ZERO).expect("terminate");
-        assert!(process.lock().unwrap().child.is_none());
-        assert!(group_settled(group).expect("probe group"));
-    }
-
-    #[test]
-    fn lsp_transport_spawn_refuses_after_cleanup_marks_slot_closing() {
-        let process = Arc::new(Mutex::new(ProcessSlot {
-            child: None,
-            closing: true,
-        }));
         let error = match Transport::spawn(
             Path::new("/bin/sh"),
             &["-c".to_owned(), "sleep 60".to_owned()],

@@ -165,7 +165,7 @@ mod tests {
     use crate::tools::read::file::read;
 
     #[test]
-    fn read_pages_preserve_complete_lines_and_source_bytes() {
+    fn read_pages_stay_line_aligned_bounded_and_skip_long_lines() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("source");
         std::fs::write(&path, "中\r\n\nlast").unwrap();
@@ -180,10 +180,8 @@ mod tests {
         assert_eq!((capped.lines_read, capped.next_offset), (1, Some(2)));
         assert!(read(&path, 1, 10, 4).is_err());
         assert!(read(&path, 100, 10, 4).unwrap().bytes.is_empty());
-    }
 
-    #[test]
-    fn read_exact_caps_empty_files_and_partial_final_line() {
+        // Exact caps, empty files and a partial final line all keep source bytes intact.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("source");
         for source in ["", "abc", "ab\n", "\n\n\n"] {
@@ -204,10 +202,8 @@ mod tests {
         assert_eq!(page.bytes.len(), 2000);
         assert_eq!(page.next_offset, Some(2001));
         assert!(read(dir.path(), 1, 1, 1).is_err());
-    }
 
-    #[test]
-    fn read_buffers_stay_bounded_while_skipping_long_lines() {
+        // A line longer than the byte cap is an error; later offsets still read.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("source");
         let source = format!("{}\nsecond\n", "x".repeat(100_000));

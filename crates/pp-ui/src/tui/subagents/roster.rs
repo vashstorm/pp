@@ -492,7 +492,13 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn wide_layout_shows_selected_agent_and_semantic_colors() {
+    fn roster_wide_narrow_and_role_alignment() {
+        scenario_wide_layout_shows_selected_agent_and_semantic_colors();
+        scenario_roster_roles_align_with_different_model_widths();
+        scenario_narrow_layout_tabs_between_roster_and_inspector();
+    }
+
+    fn scenario_wide_layout_shows_selected_agent_and_semantic_colors() {
         let mut drafts = Drafts::default();
         let mut panel = panel(
             vec![
@@ -538,7 +544,13 @@ mod tests {
     }
 
     #[test]
-    fn task_status_icons_animate_across_the_roster_and_inspector() {
+    fn roster_status_hub_overview_and_filters() {
+        scenario_task_status_icons_animate_across_the_roster_and_inspector();
+        scenario_hub_overview_preserves_summary_and_final_response_when_parked();
+        scenario_filter_keeps_lineage_and_empty_state_blocks_controls();
+    }
+
+    fn scenario_task_status_icons_animate_across_the_roster_and_inspector() {
         let mut panel = panel(
             vec![
                 record("a1", "Main", "idle"),
@@ -600,8 +612,7 @@ mod tests {
         }));
     }
 
-    #[test]
-    fn roster_roles_align_with_different_model_widths() {
+    fn scenario_roster_roles_align_with_different_model_widths() {
         let mut slow = record("a1", "Main", "running");
         slow.spec.model_role = Some(ModelRole::Slow);
         slow.spec.model = "provider/long-model-name".into();
@@ -624,8 +635,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn narrow_layout_tabs_between_roster_and_inspector() {
+    fn scenario_narrow_layout_tabs_between_roster_and_inspector() {
         let mut drafts = Drafts::default();
         let mut panel = panel(
             vec![record("a1", "Main", "idle")],
@@ -644,8 +654,7 @@ mod tests {
         assert!(close);
     }
 
-    #[test]
-    fn hub_overview_preserves_summary_and_final_response_when_parked() {
+    fn scenario_hub_overview_preserves_summary_and_final_response_when_parked() {
         let mut drafts = Drafts::default();
         let mut agent = record("a1", "Main", "running");
         agent.registered_ms = Some(500);
@@ -809,8 +818,7 @@ mod tests {
         assert!(!parked.contains("intermediate response"));
     }
 
-    #[test]
-    fn filter_keeps_lineage_and_empty_state_blocks_controls() {
+    fn scenario_filter_keeps_lineage_and_empty_state_blocks_controls() {
         let mut drafts = Drafts::default();
         let mut panel = panel(
             vec![record("a1", "Main", "idle"), record("a2", "a1", "parked")],

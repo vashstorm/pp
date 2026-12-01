@@ -92,8 +92,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[test]
-    fn sqlite_input_history_pagination_and_cwd_isolation() {
+    fn input_history_pagination_isolation_and_concurrent_append_case() {
         let (root, mut store) = temp_store("history.db");
         let a = cwd(root.path(), "project-a");
         let b = cwd(root.path(), "project-b");
@@ -184,8 +183,7 @@ mod tests {
         assert_eq!(second[49].text, "line 49");
     }
 
-    #[test]
-    fn sqlite_concurrent_input_append() {
+    fn concurrent_input_append_keeps_every_row_case() {
         let (root, mut store) = temp_store("history.db");
         let a = cwd(root.path(), "project-a");
         for index in 0..25 {
@@ -214,6 +212,12 @@ mod tests {
                 .len(),
             25
         );
+    }
+
+    #[test]
+    fn input_history_pagination_isolation_and_concurrent_append() {
+        input_history_pagination_isolation_and_concurrent_append_case();
+        concurrent_input_append_keeps_every_row_case();
     }
 }
 

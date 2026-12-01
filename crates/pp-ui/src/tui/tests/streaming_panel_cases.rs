@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn command_menu_unknown_init_skill_and_ranking() {
+fn command_menu_completion_and_diagnostics() {
+    scenario_command_menu_unknown_init_skill_and_ranking();
+    scenario_file_and_effort_command_completion_and_diagnostics();
+}
+
+fn scenario_command_menu_unknown_init_skill_and_ranking() {
     let mut app = app();
     app.state = State::Ready;
     app.show_welcome = true;
@@ -85,8 +90,7 @@ fn command_menu_unknown_init_skill_and_ranking() {
     ));
 }
 
-#[test]
-fn file_and_effort_command_completion_and_diagnostics() {
+fn scenario_file_and_effort_command_completion_and_diagnostics() {
     let (mut app, requests) = file_commands_app(review_files());
     let mut dirty = false;
     app.handle(Event::Paste("/RVW".into()), &mut dirty);
@@ -194,7 +198,13 @@ fn file_and_effort_command_completion_and_diagnostics() {
 }
 
 #[test]
-fn status_duration_and_token_speed_updates() {
+fn status_input_rules_and_mouse_scroll() {
+    scenario_status_duration_and_token_speed_updates();
+    scenario_input_uses_horizontal_rules_and_reserves_secondary_status_on_the_right();
+    scenario_mouse_scroll_routes_without_editing_draft();
+}
+
+fn scenario_status_duration_and_token_speed_updates() {
     let mut app = app();
     app.usage = Some(pp_core::context::ContextUsage {
         estimated_tokens: 100,
@@ -347,8 +357,7 @@ fn status_duration_and_token_speed_updates() {
     }
 }
 
-#[test]
-fn input_uses_horizontal_rules_and_reserves_secondary_status_on_the_right() {
+fn scenario_input_uses_horizontal_rules_and_reserves_secondary_status_on_the_right() {
     let mut app = app();
     app.state = State::Ready;
     app.input.insert_str("draft-中\nsecond line");
@@ -380,8 +389,7 @@ fn input_uses_horizontal_rules_and_reserves_secondary_status_on_the_right() {
     }
 }
 
-#[test]
-fn mouse_scroll_routes_without_editing_draft() {
+fn scenario_mouse_scroll_routes_without_editing_draft() {
     // Report over the input area: wheel navigation is deliberately global.
     let mouse = |kind| {
         Event::Mouse(MouseEvent {
@@ -473,7 +481,12 @@ fn mouse_scroll_routes_without_editing_draft() {
 }
 
 #[test]
-fn streaming_receive_resize_batches_and_failure() {
+fn streaming_receive_and_skills_panel() {
+    scenario_streaming_receive_resize_batches_and_failure();
+    scenario_skills_panel_cancel_busy_and_save_failure_notice();
+}
+
+fn scenario_streaming_receive_resize_batches_and_failure() {
     let mut app = app();
     let (sender, receiver) = mpsc::sync_channel(512);
     app.events = Some(receiver);
@@ -599,8 +612,7 @@ fn streaming_receive_resize_batches_and_failure() {
     }
 }
 
-#[test]
-fn skills_panel_cancel_busy_and_save_failure_notice() {
+fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
     let mut app = app();
     let mut snapshot = pp_config::skills::Skills::default();
     snapshot.entries.push(pp_config::skills::Skill {

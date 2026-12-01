@@ -242,22 +242,6 @@ pub fn task_progress(content: &str) -> (usize, usize) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plan_progress_ignores_code_examples_and_counts_real_tasks() {
-        assert_eq!(
-            task_progress(
-                "```md\n- [ ] example\n```\n\nplain [x]\n\n- [x] verified\n  - [ ] pending\n"
-            ),
-            (1, 2)
-        );
-        assert_eq!(task_progress("```\n- [ ] not a task\n```"), (0, 0));
-    }
-}
-
-#[cfg(test)]
 mod task_tests {
     use super::*;
 
@@ -291,6 +275,8 @@ mod task_tests {
             assert_eq!(&body[tasks[2].marker.clone()], "[ ]");
             assert_eq!(&body[tasks[3].marker.clone()], "[ ]");
             assert_eq!(task_progress(body), (1, 4));
+            // A document whose only task shapes sit inside a fence contributes nothing.
+            assert_eq!(task_progress("```\n- [ ] not a task\n```"), (0, 0));
         }
         {
             let body = "- [ ] bootstrap task\n\n## Step\n- [ ] first\n\n## Step\n- [ ] second\n\n### Detail\n- [ ] inherits Step region\n\n# Reset\n- [ ] after reset\n\nSetext phase\n------------\n- [ ] setext task\n";

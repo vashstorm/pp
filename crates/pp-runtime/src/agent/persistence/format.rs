@@ -552,7 +552,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn chat_projection_keeps_refusals_and_preserves_raw_nonobject_arguments() {
+    fn projections_keep_refusals_raw_arguments_and_error_flag() {
         let messages: Vec<c::ChatCompletionRequestMessage> = serde_json::from_value(json!([
             {"role":"assistant", "content":[{"type":"text","text":"text"},
                 {"type":"refusal","refusal":"part refusal"}], "refusal":"refusal",
@@ -590,11 +590,10 @@ mod tests {
         assert!(value[1].get("details").is_none());
         assert!(value[2].get("toolName").is_none());
         assert!(value[2].get("details").is_none());
-    }
 
-    #[test]
-    fn response_projection_batches_reasoning_calls_and_native_text_outputs() {
-        let items: Vec<r::InputItem> = serde_json::from_value(json!([
+        // The Responses projection batches reasoning and calls while dropping provider-only payloads.
+        {
+            let items: Vec<r::InputItem> = serde_json::from_value(json!([
             {"type":"reasoning", "id":"reasoning-provider-id", "summary":[
                 {"type":"summary_text", "text":"summary"}, {"type":"summary_text", "text":""}],
                 "content":[{"type":"reasoning_text", "text":"readable"}], "encrypted_content":"opaque-only-native"},
@@ -605,44 +604,47 @@ mod tests {
             {"type":"function_call_output", "call_id":"real-call", "output":[
                 {"type":"input_text", "text":"{\"ok\":"}, {"type":"input_text", "text":"true}"}]}
         ])).unwrap();
-        let value = serde_json::to_value(response(&items, "provider", "actual-model", 42)).unwrap();
-        assert_eq!(value.as_array().unwrap().len(), 2);
-        assert_eq!(
-            value[0]["content"][0],
-            json!({"type":"thinking", "thinking":"summary", "summary":true})
-        );
-        assert_eq!(
-            value[0]["content"][1],
-            json!({"type":"thinking", "thinking":"readable", "summary":false})
-        );
-        assert_eq!(value[0]["content"][2]["text"], "text");
-        assert_eq!(value[0]["content"][3]["text"], "refusal");
-        assert_eq!(
-            value[0]["content"][4],
-            json!({"type":"toolCall", "id":"real-call", "name":"read", "arguments":{"path":"file"}})
-        );
-        assert!(!value.to_string().contains("opaque-only-native"));
-        assert_eq!(value[1]["toolCallId"], "real-call");
-        assert_eq!(value[1]["toolName"], "read");
-        assert_eq!(value[1]["content"][0]["text"], "{\"ok\":true}");
-        assert_eq!(value[1]["isError"], false);
-    }
-    #[test]
-    fn result_error_flag_requires_an_object_with_explicit_false_ok() {
-        for (output, is_error) in [
-            ("[false]", false),
-            ("false", false),
-            ("not json", false),
-            (r#"{"ok":false}"#, true),
-            (r#"{"ok":null}"#, false),
-            (r#"{"ok":0}"#, false),
-            (r#"{"ok":true,"ok":false}"#, true),
-        ] {
             let value =
-                serde_json::to_value(result("call", None, Cow::Borrowed(output), 0)).unwrap();
-            assert_eq!(value["isError"], is_error, "{output}");
-            assert_eq!(value["content"][0]["text"], output);
-            assert!(value.get("details").is_none());
+                serde_json::to_value(response(&items, "provider", "actual-model", 42)).unwrap();
+            assert_eq!(value.as_array().unwrap().len(), 2);
+            assert_eq!(
+                value[0]["content"][0],
+                json!({"type":"thinking", "thinking":"summary", "summary":true})
+            );
+            assert_eq!(
+                value[0]["content"][1],
+                json!({"type":"thinking", "thinking":"readable", "summary":false})
+            );
+            assert_eq!(value[0]["content"][2]["text"], "text");
+            assert_eq!(value[0]["content"][3]["text"], "refusal");
+            assert_eq!(
+                value[0]["content"][4],
+                json!({"type":"toolCall", "id":"real-call", "name":"read", "arguments":{"path":"file"}})
+            );
+            assert!(!value.to_string().contains("opaque-only-native"));
+            assert_eq!(value[1]["toolCallId"], "real-call");
+            assert_eq!(value[1]["toolName"], "read");
+            assert_eq!(value[1]["content"][0]["text"], "{\"ok\":true}");
+            assert_eq!(value[1]["isError"], false);
+        }
+
+        // Only an object with an explicit `ok: false` counts as a tool error.
+        {
+            for (output, is_error) in [
+                ("[false]", false),
+                ("false", false),
+                ("not json", false),
+                (r#"{"ok":false}"#, true),
+                (r#"{"ok":null}"#, false),
+                (r#"{"ok":0}"#, false),
+                (r#"{"ok":true,"ok":false}"#, true),
+            ] {
+                let value =
+                    serde_json::to_value(result("call", None, Cow::Borrowed(output), 0)).unwrap();
+                assert_eq!(value["isError"], is_error, "{output}");
+                assert_eq!(value["content"][0]["text"], output);
+                assert!(value.get("details").is_none());
+            }
         }
     }
 }

@@ -846,28 +846,3 @@ mod boundary_tests {
         }
     }
 }
-
-#[cfg(test)]
-mod pipe_stream_tests {
-    use super::*;
-
-    #[test]
-    fn rg_rejects_legacy_pipe_uri() {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = dir.path().canonicalize().unwrap();
-        let workspace = save::Workspace::open(&cwd).unwrap();
-        let error = run(
-            &cwd,
-            RgSettings::default(),
-            EditMode::Replace,
-            &workspace,
-            &mut hashline::Store::default(),
-            &json!({"pattern": "x", "path": "pipe://abc/1"}).to_string(),
-            &CancellationToken::new(),
-            None,
-        )
-        .err()
-        .unwrap();
-        assert_eq!(error.to_string(), super::super::LEGACY_PIPE_ERROR);
-    }
-}

@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn tui_todo_snapshots_and_tool_results_avoid_duplicate_cards() {
+fn tui_todo_snapshots_and_reminders_avoid_duplicate_cards() {
+    scenario_tui_todo_snapshots_and_tool_results_avoid_duplicate_cards();
+    scenario_tui_todo_success_hidden_and_reminder_replays_as_note();
+}
+
+fn scenario_tui_todo_snapshots_and_tool_results_avoid_duplicate_cards() {
     {
         let mut transcript = Transcript::new();
         for status in [
@@ -88,8 +93,7 @@ fn tui_todo_snapshots_and_tool_results_avoid_duplicate_cards() {
     }
 }
 
-#[test]
-fn tui_todo_success_hidden_and_reminder_replays_as_note() {
+fn scenario_tui_todo_success_hidden_and_reminder_replays_as_note() {
     {
         let mut transcript = Transcript::new();
         let records = || {

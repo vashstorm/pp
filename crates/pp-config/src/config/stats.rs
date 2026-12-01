@@ -44,7 +44,7 @@ mod tests {
     use crate::config::read_settings;
 
     #[test]
-    fn stats_style_defaults_and_persists_without_models() {
+    fn stats_style_save_persists_and_rejects_invalid_without_overwriting() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agent/settings.yml");
         assert_eq!(
@@ -72,11 +72,8 @@ mod tests {
                 .unwrap()
                 .starts_with("# preserved note\ndebug: true # debug\nextra: {value: 1}\n")
         );
-    }
 
-    #[test]
-    fn stats_style_rejects_invalid_settings_without_overwriting() {
-        let dir = tempfile::tempdir().unwrap();
+        // Invalid settings are reported without being overwritten.
         let path = dir.path().join("settings.yml");
         for text in [
             "stats: {style: unknown}",

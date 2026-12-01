@@ -575,10 +575,7 @@ mod tests {
         assert!(!disallowed_only.enables_subagents());
         assert!(!disallowed_only.allows("write"));
         assert!(disallowed_only.allows("read"));
-    }
-
-    #[test]
-    fn rejects_invalid_specs() {
+        // Invalid specs share the same parser and must fail closed.
         for bad in [
             vec![],
             vec!["".to_owned()],

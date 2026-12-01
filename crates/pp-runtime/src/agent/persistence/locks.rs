@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn session_lock_gc_keeps_boundary_recent_future_held_and_unrecognized_files() {
+    fn session_lock_gc_boundaries_and_missing_storage() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("locks");
         let cutoff = UNIX_EPOCH + Duration::from_secs(1_000);
@@ -349,18 +349,18 @@ mod tests {
         assert_eq!(gc_in(&dir, cutoff).unwrap(), (4, 1));
         assert!(!paths[3].exists());
         assert_eq!(gc_in(&dir, cutoff).unwrap(), (3, 0));
-    }
 
-    #[test]
-    fn session_lock_gc_does_not_create_missing_storage_or_follow_directory_symlinks() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("missing");
-        assert_eq!(gc_in(&dir, SystemTime::now()).unwrap(), (0, 0));
-        assert!(!dir.exists());
-        let target = root.path().join("target");
-        fs::create_dir(&target).unwrap();
-        symlink(&target, &dir).unwrap();
-        assert!(gc_in(&dir, SystemTime::now()).is_err());
+        // GC must not create missing storage and must not follow a directory symlink.
+        {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("missing");
+            assert_eq!(gc_in(&dir, SystemTime::now()).unwrap(), (0, 0));
+            assert!(!dir.exists());
+            let target = root.path().join("target");
+            fs::create_dir(&target).unwrap();
+            symlink(&target, &dir).unwrap();
+            assert!(gc_in(&dir, SystemTime::now()).is_err());
+        }
     }
 
     #[test]

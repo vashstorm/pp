@@ -34,7 +34,13 @@ fn settle(app: &mut App) {
 }
 
 #[test]
-fn resource_image_markers_submission_and_queue_snapshots() {
+fn resource_images_paste_queue_and_snapshots() {
+    scenario_resource_image_markers_submission_and_queue_snapshots();
+    scenario_resource_errors_paste_paths_plan_and_directory();
+    scenario_resource_image_references_snapshot_stale_load_and_plan_prompt();
+}
+
+fn scenario_resource_image_markers_submission_and_queue_snapshots() {
     let (mut app, _, _) = resource_app();
     app.insert_images(vec![image()]);
     assert_eq!(app.resources.active_images(&app.input_text()).len(), 1);
@@ -102,8 +108,7 @@ fn resource_image_markers_submission_and_queue_snapshots() {
     }
 }
 
-#[test]
-fn resource_errors_paste_paths_plan_and_directory() {
+fn scenario_resource_errors_paste_paths_plan_and_directory() {
     let (mut app, commands, dir) = resource_app();
     app.insert_input("@missing ".into());
     app.submit(PendingKind::Steering);
@@ -180,7 +185,13 @@ fn resource_errors_paste_paths_plan_and_directory() {
 }
 
 #[test]
-fn resource_plan_discussion_and_clipboard_guards() {
+fn resource_edits_history_clipboard_and_shell_prefix() {
+    scenario_resource_plan_discussion_and_clipboard_guards();
+    scenario_resource_atomic_edits_history_and_model_picker();
+    scenario_resource_atomic_cut_legacy_recall_replacement_and_shell_prefix();
+}
+
+fn scenario_resource_plan_discussion_and_clipboard_guards() {
     let (mut app, commands, dir) = resource_app();
     std::fs::write(dir.path().join("file"), "discussion body").unwrap();
     app.workflow = ready_plan_workflow();
@@ -277,8 +288,7 @@ fn resource_plan_discussion_and_clipboard_guards() {
     assert_eq!(draw(&mut empty_clip, 120, 30), screen);
 }
 
-#[test]
-fn resource_atomic_edits_history_and_model_picker() {
+fn scenario_resource_atomic_edits_history_and_model_picker() {
     let (mut edited, _, _) = resource_app();
     edited.handle(Event::Paste("explain image.png".into()), &mut false);
     edited.handle(key(KeyCode::Char('!')), &mut false);
@@ -342,8 +352,7 @@ fn resource_atomic_edits_history_and_model_picker() {
     assert_eq!(app.resources.active_images(&app.input_text()).len(), 1);
 }
 
-#[test]
-fn resource_atomic_cut_legacy_recall_replacement_and_shell_prefix() {
+fn scenario_resource_atomic_cut_legacy_recall_replacement_and_shell_prefix() {
     let (mut app, _, _) = resource_app();
     app.insert_images(vec![image()]);
     let first = app.resources.images[0].marker.clone();
@@ -451,8 +460,7 @@ fn resource_atomic_cut_legacy_recall_replacement_and_shell_prefix() {
     );
 }
 
-#[test]
-fn resource_image_references_snapshot_stale_load_and_plan_prompt() {
+fn scenario_resource_image_references_snapshot_stale_load_and_plan_prompt() {
     let (mut app, commands, dir) = resource_app();
     let path = dir.path().join("shot.png");
     image::DynamicImage::new_rgb8(3, 5).save(&path).unwrap();

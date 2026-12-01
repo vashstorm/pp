@@ -601,8 +601,7 @@ mod tests {
         record(json!({"type":"message","message":{"role":"assistant","stopReason":"stop"}}))
     }
 
-    #[test]
-    fn sqlite_index_incremental_append_inode_replacement_truncation_and_rebuild() {
+    fn index_incremental_append_inode_replacement_truncation_and_rebuild_case() {
         {
             let mut fixture = Fixture::new();
             let id = session(1);
@@ -957,8 +956,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sync_indexes_zstd_sessions_with_partial_frame_and_ignores_legacy_jsonl() {
+    fn index_frame_layout_and_legacy_ignores_case() {
         use pp_core::{jsonl_frame::FrameEncoder, session_jsonl::Storage};
 
         let mut fixture = Fixture::new();
@@ -1062,5 +1060,11 @@ mod tests {
         assert_eq!(fixture.search("whole_one"), vec![whole_id.clone()]);
         assert_eq!(fixture.search("whole_two"), vec![whole_id.clone()]);
         assert_eq!(fixture.search("whole_tail_appended"), vec![whole_id]);
+    }
+
+    #[test]
+    fn index_incremental_append_truncation_and_frame_layout() {
+        index_incremental_append_inode_replacement_truncation_and_rebuild_case();
+        index_frame_layout_and_legacy_ignores_case();
     }
 }

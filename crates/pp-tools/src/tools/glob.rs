@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn glob_patterns_filters_and_symlinks() {
+    fn glob_patterns_filters_limit_validation_and_symlinks() {
         {
             let dir = fixture();
             let root = dir.path();
@@ -631,10 +631,8 @@ mod tests {
                 "file-link"
             );
         }
-    }
 
-    #[test]
-    fn glob_limit_cancel_timeout_validation_and_utf8_cap() {
+        // Limits, cancellation, timeouts and the UTF-8 byte cap share the same fixture.
         {
             let dir = fixture();
             let root = dir.path();

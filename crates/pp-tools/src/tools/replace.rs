@@ -679,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn replace_ordering_fuzzy_matching_and_newlines() {
+    fn replace_applies_ordering_fuzzy_unicode_edits_and_rejects_invalid_ones() {
         assert_eq!(
             apply_edits("one\ntwo\nthree\n", &[("three", "THREE"), ("one", "ONE")]).unwrap(),
             "ONE\ntwo\nTHREE\n"
@@ -738,10 +738,6 @@ mod tests {
         ] {
             assert_eq!(apply_edits(source, &[(old, new)]).unwrap(), expected);
         }
-    }
-
-    #[test]
-    fn replace_rejects_invalid_and_preserves_unicode_boundaries() {
         for (source, edits) in [
             ("X\nＡ\nA\n", vec![("Ａ", "B")]),
             ("abc\n", vec![("abc", "x"), ("bc", "y")]),
@@ -798,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn replace_diagnostics_report_duplicate_and_near_match_lines() {
+    fn replace_reports_duplicate_near_match_indent_and_batch_diagnostics() {
         let duplicate = apply_edits(
             "alpha\nneedle\nbeta\nneedle\ngamma\n",
             &[("needle", "fixed")],
@@ -822,11 +818,8 @@ mod tests {
                 && missing.contains("actual line 3: `    old_body();`"),
             "{missing}"
         );
-    }
 
-    #[test]
-    fn replace_all_indent_fallback_and_batch_diagnostics() {
-        // replaceAll replaces exact, fuzzy, and indent-shifted occurrences and reports actual count.
+        // replaceAll replaces exact, fuzzy and indent-shifted occurrences and reports the actual count.
         let (out, count) = apply(
             "alpha\nneedle\nbeta\nneedle\ngamma\n",
             &[Edit::new("needle".into(), "fixed".into(), true)],

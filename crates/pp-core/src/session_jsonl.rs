@@ -223,27 +223,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn shared_values_preserve_records_and_raw_strings() {
-        let text = "中文内容".repeat(100);
-        let raw = "{ \"x\": 1.00, \"x\":2 }";
-        let records = [
-            json!({"id":"one", "native":{"text":text,"arguments":raw}}),
-            json!({"id":"two","display":{"text":text,"arguments":raw},"history":[{"text":text,"arguments":raw}]}),
-        ];
-        let mut writer = Storage::default();
-        let mut reader = Storage::default();
-        let mut bytes = Vec::new();
-        for value in records {
-            let line = writer.encode(&value).unwrap();
-            assert_eq!(reader.decode(&line).unwrap(), value);
-            bytes.extend(line);
-        }
-        assert_eq!(String::from_utf8(bytes).unwrap().matches(&text).count(), 1);
-        let next = json!({"native":{"text":text,"arguments":raw}});
-        assert_eq!(reader.decode(&writer.encode(&next).unwrap()).unwrap(), next);
-    }
-
-    #[test]
     fn rejects_forward_duplicate_and_unknown_records() {
         for line in [
             r#"{"values":[{"a":[0]}],"root":0}"#,

@@ -28,7 +28,7 @@ mod integration {
     }
 
     #[test]
-    fn web_search_is_exposed_in_execute_plan_and_review_and_respects_enabled_flag() {
+    fn web_search_is_exposed_in_every_mode_and_enforces_sandbox_network_policy() {
         let dir = tempfile::tempdir().unwrap();
         let mut tools = Tools::new(dir.path().to_path_buf(), EditMode::Replace).unwrap();
 
@@ -116,10 +116,8 @@ mod integration {
                 .is_some_and(|e| e.contains("disabled")),
             "{val}"
         );
-    }
 
-    #[test]
-    fn web_search_enforces_sandbox_network_policy_and_allows_loopback_searxng() {
+        // Sandbox network policy gates the provider; loopback SearXNG stays reachable.
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let mut tools = Tools::new(dir.path().to_path_buf(), EditMode::Replace).unwrap();

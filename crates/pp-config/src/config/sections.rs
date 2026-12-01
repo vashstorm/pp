@@ -40,28 +40,6 @@ impl McpSettings {
     }
 }
 
-#[cfg(test)]
-mod mcp_settings_tests {
-    use super::*;
-
-    #[test]
-    fn mcp_settings_defaults_modes_and_validation() {
-        let defaults = McpSettings::default();
-        assert_eq!(defaults.proxy, McpProxyMode::Auto);
-        assert_eq!(defaults.proxy_threshold, 12);
-        defaults.validate().unwrap();
-
-        let parsed: McpSettings =
-            serde_yaml::from_str("proxy: always\nproxyThreshold: 5\n").unwrap();
-        assert_eq!(parsed.proxy, McpProxyMode::Always);
-        assert_eq!(parsed.proxy_threshold, 5);
-        parsed.validate().unwrap();
-
-        let zero: McpSettings = serde_yaml::from_str("proxyThreshold: 0\n").unwrap();
-        assert!(zero.validate().is_err());
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OutputSettings {

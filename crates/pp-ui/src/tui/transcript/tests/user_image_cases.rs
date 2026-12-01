@@ -28,7 +28,12 @@ fn readable_screen(buffer: &Buffer) -> String {
 }
 
 #[test]
-fn user_image_renders_marker_omits_redundant_body_and_aligns_multiple_sources() {
+fn user_image_markers_formats_and_alignment() {
+    scenario_user_image_renders_marker_omits_redundant_body_and_aligns_multiple_sources();
+    scenario_user_image_formats_ascii_wrap_and_plain_text_non_image();
+}
+
+fn scenario_user_image_renders_marker_omits_redundant_body_and_aligns_multiple_sources() {
     {
         let mut transcript = Transcript::new().with_cwd(Path::new("/work/project"));
         transcript.append(
@@ -128,8 +133,7 @@ fn user_image_renders_marker_omits_redundant_body_and_aligns_multiple_sources() 
     }
 }
 
-#[test]
-fn user_image_formats_ascii_wrap_and_plain_text_non_image() {
+fn scenario_user_image_formats_ascii_wrap_and_plain_text_non_image() {
     let cases = [
         (
             "Look at \u{f03e} #1\n\

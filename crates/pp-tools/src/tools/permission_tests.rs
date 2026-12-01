@@ -60,7 +60,7 @@ fn lsp_write(action: &str) -> String {
 }
 
 #[test]
-fn lsp_action_tier_classification_and_policy_overrides() {
+fn lsp_action_tier_classification_policy_overrides_and_prompt_handler() {
     {
         let gate = gate(PermissionMode::ReadOnly, &[]);
         for action in [
@@ -136,10 +136,8 @@ fn lsp_action_tier_classification_and_policy_overrides() {
         );
         enforce(&prompted, "lsp", &lsp_read("hover")).unwrap_err();
     }
-}
 
-#[test]
-fn lsp_write_action_prompts_and_tool_tier_mapping() {
+    // A mutating action prompts once per call and records the session grant.
     {
         let mut gate = gate(PermissionMode::ReadOnly, &[]);
         let seen = Arc::new(Mutex::new(Vec::new()));

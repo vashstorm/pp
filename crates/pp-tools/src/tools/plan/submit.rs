@@ -53,8 +53,18 @@ mod tests {
     use super::super::fixtures::plan_document;
     use super::*;
 
+    struct MockGate {
+        allow: bool,
+    }
+
+    impl PlanSubmitGate for MockGate {
+        fn seal_for_plan_review(&self) -> Result<bool> {
+            Ok(self.allow)
+        }
+    }
+
     #[test]
-    fn submit_requires_revision_tasklist_and_disk_match() {
+    fn submit_requires_revision_tasklist_disk_match_and_queue_seal() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let tasks = "- [ ] task\n- [x] verified\n";
@@ -128,20 +138,8 @@ mod tests {
         .unwrap();
         assert_eq!(value, json!({"ok":true,"revision":1}));
         assert!(matches!(change, Some(PlanChange::Submitted)));
-    }
 
-    struct MockGate {
-        allow: bool,
-    }
-
-    impl PlanSubmitGate for MockGate {
-        fn seal_for_plan_review(&self) -> Result<bool> {
-            Ok(self.allow)
-        }
-    }
-
-    #[test]
-    fn submit_seals_queue_and_pending_steering_defers_without_consuming() {
+        // Submitting seals the queue: deferred pending input refuses, an allowed gate proceeds.
         let dir = tempfile::tempdir().unwrap();
         let workspace = save::Workspace::open(dir.path()).unwrap();
         let tasks = "- [ ] task\n";

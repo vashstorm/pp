@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn instruction_reads_groups_errors_and_control_safety() {
+fn instruction_reads_groups_replay_and_native_boundaries() {
+    scenario_instruction_reads_groups_errors_and_control_safety();
+    scenario_instruction_reads_replay_tree_and_native_boundaries();
+}
+
+fn scenario_instruction_reads_groups_errors_and_control_safety() {
     {
         let mut transcript = Transcript::new().with_cwd(std::path::Path::new("/project"));
         transcript.progress(AgentEvent::ProjectInstructionsLoaded {
@@ -119,8 +124,7 @@ fn instruction_reads_groups_errors_and_control_safety() {
     }
 }
 
-#[test]
-fn instruction_reads_replay_tree_and_native_boundaries() {
+fn scenario_instruction_reads_replay_tree_and_native_boundaries() {
     let event = || AgentEvent::ProjectInstructionsLoaded {
         path: "/project/crates/pp-runtime/AGENTS.md".into(),
         content: "recorded-body\n".into(),

@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn streaming_backgrounds_roles_and_thinking_styles() {
+fn thinking_markdown_highlighting_and_theme_styles() {
+    scenario_streaming_backgrounds_roles_and_thinking_styles();
+    scenario_tool_icons_use_nerd_font_private_use_glyphs_across_card_styles();
+    scenario_thinking_turns_markdown_highlights_and_streaming_deltas();
+}
+
+fn scenario_streaming_backgrounds_roles_and_thinking_styles() {
     for kind in [EntryKind::Rg, EntryKind::Data] {
         let mut transcript = Transcript::new();
         let tool = kind == EntryKind::Rg;
@@ -80,8 +86,7 @@ fn streaming_backgrounds_roles_and_thinking_styles() {
     }
 }
 
-#[test]
-fn tool_icons_use_nerd_font_private_use_glyphs_across_card_styles() {
+fn scenario_tool_icons_use_nerd_font_private_use_glyphs_across_card_styles() {
     let names = [
         "read",
         "edit",
@@ -171,8 +176,7 @@ fn tool_icons_use_nerd_font_private_use_glyphs_across_card_styles() {
     }
 }
 
-#[test]
-fn thinking_turns_markdown_highlights_and_streaming_deltas() {
+fn scenario_thinking_turns_markdown_highlights_and_streaming_deltas() {
     {
         let mut transcript = Transcript::new();
         for _ in 0..2 {

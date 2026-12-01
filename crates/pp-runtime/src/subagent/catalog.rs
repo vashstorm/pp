@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn role_markdown_keeps_tools_optional_and_parses_only_the_frontmatter() {
+    fn role_markdown_parses_and_rejects_frontmatter() {
         let markdown = "---\r\nname: scout\r\ndescription: Investigate\r\nreadonly: true\r\nmode: execute\r\n---\r\n\r\nReview.\r\n---\r\nKeep this in the prompt.";
         let role = Definition::parse(markdown).unwrap();
         assert!(role.readonly);

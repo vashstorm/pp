@@ -194,7 +194,13 @@ mod tests {
     use pp_core::plan::task_progress;
 
     #[test]
-    fn plan_action_selection_stays_enabled_after_document_refresh() {
+    fn plan_actions_discussion_and_progress_invariants() {
+        scenario_plan_action_selection_stays_enabled_after_document_refresh();
+        scenario_discussion_injects_only_current_revision_report();
+        scenario_progress_degraded_focus_review_and_completed_view_invariants();
+    }
+
+    fn scenario_plan_action_selection_stays_enabled_after_document_refresh() {
         let mut panel = review_panel(PlanStatus::Ready);
         panel.key(key_event(KeyCode::Down));
         panel.sync_document(&document(PlanStatus::Draft, "- [ ] step"));
@@ -222,8 +228,7 @@ mod tests {
         assert!(!rows.iter().any(|row| row.contains("❯ Execute")));
     }
 
-    #[test]
-    fn discussion_injects_only_current_revision_report() {
+    fn scenario_discussion_injects_only_current_revision_report() {
         let mut panel = review_panel(PlanStatus::Ready);
         panel.report = Some(PlanReviewReport {
             plan_id: panel.document.id.clone(),
@@ -251,8 +256,7 @@ mod tests {
         assert_eq!(stale.compose_discussion("question".into()), "question");
     }
 
-    #[test]
-    fn progress_degraded_focus_review_and_completed_view_invariants() {
+    fn scenario_progress_degraded_focus_review_and_completed_view_invariants() {
         {
             let mut panel = Panel::progress(document(PlanStatus::Ready, "- [ ] step"));
             assert!(panel.token().is_none());

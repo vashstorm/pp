@@ -161,8 +161,7 @@ fn assert_incomplete_responses(items: Vec<r::InputItem>) {
     assert_eq!(error, INCOMPLETE);
 }
 
-#[test]
-fn context_chat_exchange_boundaries_and_summaries() {
+fn chat_exchange_boundaries_and_summaries_case() {
     {
         let messages = vec![
             chat_system("system"),
@@ -262,8 +261,7 @@ fn context_chat_exchange_boundaries_and_summaries() {
     }
 }
 
-#[test]
-fn context_chat_rejected_shapes_and_developer_boundaries() {
+fn chat_rejected_shapes_and_developer_boundaries_case() {
     let shapes: Vec<Vec<ChatCompletionRequestMessage>> = vec![
         // missing: a result is missing within the batch.
         vec![
@@ -362,8 +360,7 @@ fn context_chat_rejected_shapes_and_developer_boundaries() {
     assert_eq!(chat_cutoff(&dev_ok, None).unwrap(), Some(3));
 }
 
-#[test]
-fn context_responses_exchange_groups_and_summaries() {
+fn responses_exchange_groups_and_summaries_case() {
     {
         let items = vec![
             res_user("read both"),
@@ -449,8 +446,7 @@ fn context_responses_exchange_groups_and_summaries() {
     }
 }
 
-#[test]
-fn context_responses_rejected_shapes_and_developer_boundaries() {
+fn responses_rejected_shapes_and_developer_boundaries_case() {
     let shapes: Vec<Vec<r::InputItem>> = vec![
         // missing: a result is missing within the batch.
         vec![
@@ -638,8 +634,7 @@ fn response_cutoff(items: &[r::InputItem], context_window: Option<u64>) -> Resul
     })
 }
 
-#[test]
-fn context_chat_retention_cutoffs_and_budgets() {
+fn chat_retention_cutoffs_and_budgets_case() {
     {
         let messages = vec![
             chat_system("system"),
@@ -736,8 +731,7 @@ fn context_chat_retention_cutoffs_and_budgets() {
     }
 }
 
-#[test]
-fn context_responses_retention_cutoffs_and_budgets() {
+fn responses_retention_cutoffs_and_budgets_case() {
     {
         let items = vec![
             res_user("first"),
@@ -844,4 +838,22 @@ fn context_cutoff_selection_and_automatic_candidate_thresholds() {
     assert_eq!(select_cutoff(&[3, 5, 7], 50, cost).unwrap(), Some(5));
     assert_eq!(select_cutoff(&[3, 5, 7], 99, cost).unwrap(), Some(5));
     assert_eq!(select_cutoff(&[3, 5, 7], 1, cost).unwrap(), Some(5));
+}
+
+#[test]
+fn context_exchange_boundaries_and_summaries_both_protocols() {
+    chat_exchange_boundaries_and_summaries_case();
+    responses_exchange_groups_and_summaries_case();
+}
+
+#[test]
+fn context_rejected_shapes_and_developer_boundaries_both_protocols() {
+    chat_rejected_shapes_and_developer_boundaries_case();
+    responses_rejected_shapes_and_developer_boundaries_case();
+}
+
+#[test]
+fn context_retention_cutoffs_and_budgets_both_protocols() {
+    chat_retention_cutoffs_and_budgets_case();
+    responses_retention_cutoffs_and_budgets_case();
 }

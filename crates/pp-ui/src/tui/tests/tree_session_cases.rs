@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
+fn tree_escape_scan_and_preview() {
+    scenario_tree_double_escape_deadline_and_empty_scan_keep_main_screen();
+    scenario_tree_cancelled_scan_and_navigation_error_preserve_draft();
+    scenario_tree_inline_preview_keeps_history_viewport_draft_and_paste_isolated();
+}
+
+fn scenario_tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
     {
         let now = Instant::now();
         let mut tap = EscapeTap::default();
@@ -55,8 +61,7 @@ fn tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
     }
 }
 
-#[test]
-fn tree_cancelled_scan_and_navigation_error_preserve_draft() {
+fn scenario_tree_cancelled_scan_and_navigation_error_preserve_draft() {
     {
         let mut app = app();
         app.state = State::Ready;
@@ -133,8 +138,7 @@ fn tree_cancelled_scan_and_navigation_error_preserve_draft() {
     }
 }
 
-#[test]
-fn tree_inline_preview_keeps_history_viewport_draft_and_paste_isolated() {
+fn scenario_tree_inline_preview_keeps_history_viewport_draft_and_paste_isolated() {
     use pp_runtime::agent::persistence::ReplayRecord;
     use pp_runtime::agent::persistence::tree::Kind;
     use pp_runtime::agent::persistence::tree::Tree;

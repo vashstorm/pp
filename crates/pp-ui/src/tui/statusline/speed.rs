@@ -121,7 +121,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn token_speed_sampling_window_and_live_tokens() {
+    fn token_speed_sampling_finish_and_reset() {
+        scenario_token_speed_sampling_window_and_live_tokens();
+        scenario_token_speed_finish_usage_and_short_requests();
+        scenario_token_speed_zero_cancel_and_next_request();
+    }
+
+    fn scenario_token_speed_sampling_window_and_live_tokens() {
         let base = Instant::now();
         let mut speed = TokenSpeed::default();
         assert_eq!(speed.live_output_tokens(), None);
@@ -179,8 +185,7 @@ mod tests {
         assert_eq!(live.live_output_tokens(), None);
     }
 
-    #[test]
-    fn token_speed_finish_usage_and_short_requests() {
+    fn scenario_token_speed_finish_usage_and_short_requests() {
         let base = Instant::now();
         let mut speed = TokenSpeed::default();
         speed.start(base);
@@ -200,8 +205,7 @@ mod tests {
         assert_eq!(short.value(), Some((100.0, true)));
     }
 
-    #[test]
-    fn token_speed_zero_cancel_and_next_request() {
+    fn scenario_token_speed_zero_cancel_and_next_request() {
         let base = Instant::now();
         let mut speed = TokenSpeed::default();
         speed.start(base);

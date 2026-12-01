@@ -22,7 +22,12 @@ fn publish_pending_summary(transcript: &mut Transcript) {
 }
 
 #[test]
-fn activity_reasoning_summary_selection_headings_and_caps() {
+fn activity_reasoning_selection_and_caps() {
+    scenario_activity_reasoning_summary_selection_headings_and_caps();
+    scenario_activity_summary_throttling_settling_and_stop_dropping();
+}
+
+fn scenario_activity_reasoning_summary_selection_headings_and_caps() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     assert_eq!(live_activity_label(&transcript), "Requesting model");
@@ -146,8 +151,7 @@ fn activity_reasoning_summary_selection_headings_and_caps() {
     }
 }
 
-#[test]
-fn activity_summary_throttling_settling_and_stop_dropping() {
+fn scenario_activity_summary_throttling_settling_and_stop_dropping() {
     let started = Instant::now();
     let mut transcript = Transcript::new();
     transcript.activity = Some(Activity::new(started));
@@ -213,7 +217,12 @@ fn activity_summary_throttling_settling_and_stop_dropping() {
 }
 
 #[test]
-fn activity_waiting_duration_and_failure_timers() {
+fn activity_waiting_timers_and_live_phases() {
+    scenario_activity_waiting_duration_and_failure_timers();
+    scenario_live_activity_phases_and_sweep_rendering();
+}
+
+fn scenario_activity_waiting_duration_and_failure_timers() {
     let mut transcript = Transcript::new();
     let started = Instant::now() - Duration::from_secs(85);
     transcript.activity = Some(Activity::new(started));
@@ -307,8 +316,7 @@ fn activity_waiting_duration_and_failure_timers() {
     assert!(screen(&render(&mut transcript, 100, 30)).contains("✻ Failed ·"));
 }
 
-#[test]
-fn live_activity_phases_and_sweep_rendering() {
+fn scenario_live_activity_phases_and_sweep_rendering() {
     let mut transcript = Transcript::new();
     transcript.append("You", "run task");
     transcript.begin_run();

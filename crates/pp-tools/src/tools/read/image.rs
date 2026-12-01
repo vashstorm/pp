@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn read_images_validate_and_keep_payload_out_of_display() {
+    fn read_images_validate_keep_payload_out_of_display_and_scale_oversized_sides() {
         use base64::Engine;
         for format in [
             image::ImageFormat::Png,
@@ -106,11 +106,8 @@ mod tests {
             )
             .is_err()
         );
-    }
 
-    #[test]
-    fn oversized_side_is_scaled_into_the_provider_limit() {
-        use base64::Engine;
+        // Oversized sides are scaled into the provider limit, small images keep their bytes.
         for (width, height) in [
             (120, MAX_IMAGE_SIDE + 1000),
             (MAX_IMAGE_SIDE + 1000, 120),

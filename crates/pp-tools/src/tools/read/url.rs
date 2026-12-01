@@ -236,7 +236,7 @@ mod tests {
     use std::{cell::Cell, path::Path};
 
     #[test]
-    fn read_web_extracts_body_and_reuses_bounded_range_cache() {
+    fn read_web_extracts_body_reuses_range_cache_and_strips_boilerplate() {
         let mut cache = WebCache::default();
         let fetches = Cell::new(0);
         let mut fetch = |_: &str, _: &CancellationToken| {
@@ -320,10 +320,8 @@ mod tests {
         assert!(cache.0.iter().map(|(_, v)| v.text.len()).sum::<usize>() <= MAX_CACHE_BYTES);
         cache.clear();
         assert!(cache.0.is_empty());
-    }
 
-    #[test]
-    fn strip_html_noise_and_compact_web_text_remove_boilerplate_and_extra_blank_lines() {
+        // Boilerplate tags and extra blank lines are removed from the extracted text.
         let html = "<html><head><style>.a{color:red}</style></head><body>\
             <header>Top Banner</header><nav>Menu Item</nav>\
             <div class='main'>Keep Main Body &amp; code</div>\

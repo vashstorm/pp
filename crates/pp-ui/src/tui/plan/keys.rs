@@ -208,7 +208,12 @@ mod tests {
     use pp_core::plan::PlanStatus;
 
     #[test]
-    fn plan_toc_keeps_plan_and_review_navigation_independent() {
+    fn plan_toc_action_navigation_and_arrows() {
+        scenario_plan_toc_keeps_plan_and_review_navigation_independent();
+        scenario_plan_actions_number_keys_and_arrows_respect_enabled_options();
+    }
+
+    fn scenario_plan_toc_keeps_plan_and_review_navigation_independent() {
         let content = format!(
             "# Plan start\n\n{}\n\n## Plan end\n\n{}",
             "- item\n".repeat(30),
@@ -244,8 +249,7 @@ mod tests {
         assert!(rows.iter().any(|row| row.contains("❯   Plan end")));
     }
 
-    #[test]
-    fn plan_actions_number_keys_and_arrows_respect_enabled_options() {
+    fn scenario_plan_actions_number_keys_and_arrows_respect_enabled_options() {
         let mut panel = review_panel(PlanStatus::Ready);
         assert_eq!(
             panel.key(key_event(KeyCode::Enter)),
@@ -301,7 +305,12 @@ mod tests {
     }
 
     #[test]
-    fn draft_and_executed_status_enforce_permissions_and_esc() {
+    fn plan_status_permissions_esc_and_report_tabs() {
+        scenario_draft_and_executed_status_enforce_permissions_and_esc();
+        scenario_report_tabs_preserve_separate_scroll_positions();
+    }
+
+    fn scenario_draft_and_executed_status_enforce_permissions_and_esc() {
         let mut draft = review_panel(PlanStatus::Draft);
         for index in 0..4 {
             assert!(!draft.action_enabled(index));
@@ -337,8 +346,7 @@ mod tests {
         assert_eq!(ready.key(key_event(KeyCode::Enter)), Action::Review);
     }
 
-    #[test]
-    fn report_tabs_preserve_separate_scroll_positions() {
+    fn scenario_report_tabs_preserve_separate_scroll_positions() {
         let mut panel = review_panel(PlanStatus::Ready);
         panel.report = Some(PlanReviewReport {
             plan_id: panel.document.id.clone(),

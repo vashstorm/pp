@@ -209,17 +209,14 @@ mod tests {
     }
 
     #[test]
-    fn hooks_reject_unsupported_handler_types_and_failure_policies() {
+    fn hooks_reject_unsupported_handlers_blank_commands_and_matchers() {
         for yaml in [
             "PreToolUse:\n  - hooks:\n      - type: prompt\n        command: /bin/true\n",
             "PreToolUse:\n  - hooks:\n      - type: command\n        command: /bin/true\n        onFailure: retry\n",
         ] {
             assert!(parse(yaml).is_err(), "{yaml} must be rejected");
         }
-    }
 
-    #[test]
-    fn hooks_reject_blank_command_timeout_and_tool_matcher_on_input_events() {
         let blank =
             parse("PreToolUse:\n  - hooks:\n      - type: command\n        command: '  '\n")
                 .unwrap();

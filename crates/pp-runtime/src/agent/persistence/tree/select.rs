@@ -89,8 +89,7 @@ mod tests {
     use pp_core::plan::{PlanDocument, PlanLocation, PlanStatus};
     use serde_json::json;
 
-    #[test]
-    fn tree_rewinds_to_before_plan_handoff_user() {
+    fn tree_rewinds_to_before_plan_handoff_user_case() {
         for protocol in [Protocol::Completion, Protocol::Response] {
             for keep in [false, true] {
                 let dir = tempfile::tempdir().unwrap();
@@ -165,8 +164,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tree_root_navigation_is_durable_without_a_followup_request() {
+    fn tree_root_navigation_is_durable_without_a_followup_request_case() {
         for protocol in [Protocol::Completion, Protocol::Response] {
             let dir = tempfile::tempdir().unwrap();
             let metadata = Metadata {
@@ -261,8 +259,7 @@ mod tests {
             assert_eq!(listing.sessions[0].preview, "first-answer");
         }
     }
-    #[test]
-    fn tree_old_nodes_survive_compaction_and_failed_navigation_keeps_disk_state() {
+    fn tree_old_nodes_survive_compaction_and_failed_navigation_case() {
         for protocol in [Protocol::Completion, Protocol::Response] {
             let dir = tempfile::tempdir().unwrap();
             let metadata = Metadata {
@@ -372,8 +369,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn todo_prepared_restores_ordinary_and_plan_source_from_history() {
+    fn todo_prepared_restores_ordinary_and_plan_source_from_history_case() {
         use pp_core::todo::TodoItem;
         use pp_core::todo::TodoStatus;
         for protocol in [Protocol::Completion, Protocol::Response] {
@@ -496,5 +492,17 @@ mod tests {
                 Some("0123456789abcdef0123456789abcdef")
             );
         }
+    }
+
+    #[test]
+    fn tree_navigation_durability() {
+        tree_rewinds_to_before_plan_handoff_user_case();
+        tree_root_navigation_is_durable_without_a_followup_request_case();
+    }
+
+    #[test]
+    fn tree_compaction_and_todo_restore() {
+        tree_old_nodes_survive_compaction_and_failed_navigation_case();
+        todo_prepared_restores_ordinary_and_plan_source_from_history_case();
     }
 }

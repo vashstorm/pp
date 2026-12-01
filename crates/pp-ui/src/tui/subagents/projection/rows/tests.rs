@@ -7,7 +7,13 @@ use pp_core::events::OutputStream;
 use pp_runtime::subagent::HubEvent;
 
 #[test]
-fn response_tool_and_row_id_invariants_across_ingest() {
+fn projection_rows_ids_legacy_and_run_state_markers() {
+    scenario_response_tool_and_row_id_invariants_across_ingest();
+    scenario_legacy_synthesis_idempotency_and_late_offsets();
+    scenario_run_state_markers_prevent_legacy_task_and_terminal_rows();
+}
+
+fn scenario_response_tool_and_row_id_invariants_across_ingest() {
     {
         let mut projection = Projection::default();
         projection.apply_snapshot(
@@ -122,8 +128,7 @@ fn response_tool_and_row_id_invariants_across_ingest() {
     }
 }
 
-#[test]
-fn legacy_synthesis_idempotency_and_late_offsets() {
+fn scenario_legacy_synthesis_idempotency_and_late_offsets() {
     {
         let mut projection = Projection::default();
         projection.apply_snapshot(
@@ -344,8 +349,7 @@ fn legacy_synthesis_idempotency_and_late_offsets() {
     }
 }
 
-#[test]
-fn run_state_markers_prevent_legacy_task_and_terminal_rows() {
+fn scenario_run_state_markers_prevent_legacy_task_and_terminal_rows() {
     let mut projection = Projection::default();
     projection.apply_snapshot(
         snapshot(

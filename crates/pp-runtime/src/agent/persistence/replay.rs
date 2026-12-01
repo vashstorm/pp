@@ -659,10 +659,9 @@ mod tests {
             values[4]["tool_finished"]["result"],
             json!({"ok":false,"content":"plain output"})
         );
-    }
 
-    #[test]
-    fn tool_result_joins_all_text_parts() {
+        // Text parts are concatenated before parsing, so a JSON payload split across several
+        // `text` parts still reaches the model as one object.
         let result = tool_result(&json!({"content":[{"type":"text","text":"{\"ok\":true,"},{"type":"text","text":"\"pipes\":{\"run_id\":\"r\"}}"}]})).unwrap();
         assert_eq!(result, json!({"ok":true,"pipes":{"run_id":"r"}}));
     }

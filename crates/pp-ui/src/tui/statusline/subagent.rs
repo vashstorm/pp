@@ -206,7 +206,13 @@ mod tests {
     }
 
     #[test]
-    fn subagent_status_reuses_main_status_bar_head_and_colors() {
+    fn subagent_status_and_metric_colors_order_and_fallbacks() {
+        scenario_subagent_status_reuses_main_status_bar_head_and_colors();
+        scenario_subagent_metrics_orders_fields_and_matches_main_status_bar_colors();
+        scenario_subagent_metrics_appends_measured_suffix_and_uses_token_fallback();
+    }
+
+    fn scenario_subagent_status_reuses_main_status_bar_head_and_colors() {
         let icons = themes::current_icons();
         let app = app_icon(icons);
         let model_ic = model_icon(icons);
@@ -253,7 +259,12 @@ mod tests {
     }
 
     #[test]
-    fn subagent_status_degrades_cwd_then_model_then_prefix_within_width() {
+    fn subagent_status_degradation_badge_and_cwd() {
+        scenario_subagent_status_degrades_cwd_then_model_then_prefix_within_width();
+        scenario_subagent_metrics_never_hides_badge_and_hides_groups_in_priority_order();
+    }
+
+    fn scenario_subagent_status_degrades_cwd_then_model_then_prefix_within_width() {
         let icons = themes::current_icons();
         let app = app_icon(icons);
         let dir_ic = directory_icon(icons);
@@ -310,8 +321,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn subagent_metrics_orders_fields_and_matches_main_status_bar_colors() {
+    fn scenario_subagent_metrics_orders_fields_and_matches_main_status_bar_colors() {
         let icons = themes::current_icons();
         let sub_ic = subagent_one_icon(icons);
         let spd_ic = speed_medium_icon(icons);
@@ -360,8 +370,7 @@ mod tests {
         assert_eq!(fg_at(line, 240, "1m25s"), timer_color());
     }
 
-    #[test]
-    fn subagent_metrics_appends_measured_suffix_and_uses_token_fallback() {
+    fn scenario_subagent_metrics_appends_measured_suffix_and_uses_token_fallback() {
         let icons = themes::current_icons();
         let sub_ic = subagent_one_icon(icons);
         let spd_ic = speed_medium_icon(icons);
@@ -432,8 +441,7 @@ mod tests {
         assert_eq!(fg_at_offset(fallback, 240, "12.3K tok", 5), muted_color());
     }
 
-    #[test]
-    fn subagent_metrics_never_hides_badge_and_hides_groups_in_priority_order() {
+    fn scenario_subagent_metrics_never_hides_badge_and_hides_groups_in_priority_order() {
         let icons = themes::current_icons();
         let sub_ic = subagent_one_icon(icons);
         let spd_ic = speed_medium_icon(icons);

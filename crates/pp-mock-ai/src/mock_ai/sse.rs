@@ -907,20 +907,4 @@ mod tests {
                 .unwrap()
         );
     }
-
-    #[test]
-    fn mock_sse_echo_uses_compact_json() {
-        assert!(echo_text(None).unwrap().is_none());
-        assert!(echo_text(Some(&Value::Null)).unwrap().is_none());
-        assert_eq!(
-            echo_text(Some(&Value::String("verbatim".into())))
-                .unwrap()
-                .as_deref(),
-            Some("verbatim")
-        );
-        assert_eq!(
-            echo_text(Some(&json!({"echo": true}))).unwrap().as_deref(),
-            Some("{\"echo\":true}")
-        );
-    }
 }

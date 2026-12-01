@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn plan_transitions_execution_ack_and_progress_cache() {
+fn plan_transitions_execution_ack_and_progress() {
+    scenario_plan_transitions_execution_ack_and_progress_cache();
+    scenario_plan_prompt_standby_toggle_and_readonly_progress_guards();
+    scenario_plan_ready_execute_keep_focus_discussion_and_context_usage();
+}
+
+fn scenario_plan_transitions_execution_ack_and_progress_cache() {
     {
         let (mut app, requests, events) = plan_app();
         app.workflow = ready_plan_workflow();
@@ -142,8 +148,7 @@ fn plan_transitions_execution_ack_and_progress_cache() {
     }
 }
 
-#[test]
-fn plan_prompt_standby_toggle_and_readonly_progress_guards() {
+fn scenario_plan_prompt_standby_toggle_and_readonly_progress_guards() {
     for workflow in [WorkflowState::default(), ready_plan_workflow()] {
         let (mut app, requests, _events) = plan_app();
         app.workflow = workflow;
@@ -277,8 +282,7 @@ fn plan_prompt_standby_toggle_and_readonly_progress_guards() {
     }
 }
 
-#[test]
-fn plan_ready_execute_keep_focus_discussion_and_context_usage() {
+fn scenario_plan_ready_execute_keep_focus_discussion_and_context_usage() {
     {
         let (mut queued, requests, _events) = plan_app();
         queued.workflow = ready_plan_workflow();
@@ -415,7 +419,12 @@ fn plan_ready_execute_keep_focus_discussion_and_context_usage() {
 }
 
 #[test]
-fn plan_leave_discard_confirmation_and_subcommand_guards() {
+fn plan_leave_and_review_routing() {
+    scenario_plan_leave_discard_confirmation_and_subcommand_guards();
+    scenario_plan_review_routing_completion_cancel_and_scrolling();
+}
+
+fn scenario_plan_leave_discard_confirmation_and_subcommand_guards() {
     let (mut app, requests, _events) = plan_app();
     let mut plan = pp_core::plan::PlanDocument::new().unwrap();
     plan.origin_prompt = "first task".into();
@@ -569,8 +578,7 @@ fn review_wheel(kind: MouseEventKind) -> Event {
     })
 }
 
-#[test]
-fn plan_review_routing_completion_cancel_and_scrolling() {
+fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
     {
         let (mut app, requests, _events) = plan_app();
         app.workflow = ready_plan_workflow();

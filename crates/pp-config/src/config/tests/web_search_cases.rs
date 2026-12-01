@@ -2,7 +2,7 @@ use super::*;
 use crate::config::{SettingPatch, update_general_setting};
 
 #[test]
-fn web_search_settings_defaults_and_strict_validation() {
+fn web_search_settings_defaults_validation_and_patches() {
     let settings: Settings = yaml::parse("{}", "settings").unwrap();
     settings.validate().unwrap();
     assert!(settings.web_search.enabled);
@@ -74,10 +74,7 @@ webSearch:
         });
         assert!(loaded.is_err(), "{invalid}");
     }
-}
 
-#[test]
-fn web_search_setting_patches_persist_and_validate() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.yml");
     fs::write(
@@ -85,7 +82,6 @@ fn web_search_setting_patches_persist_and_validate() {
         "# keep\nwebSearch:\n  searxng:\n    endpoint: http://127.0.0.1:8080\n",
     )
     .unwrap();
-
     let saved = update_general_setting(
         &path,
         SettingPatch::WebSearchProvider(WebSearchProvider::Searxng),
@@ -96,14 +92,12 @@ fn web_search_setting_patches_persist_and_validate() {
         saved.web_search.searxng.as_ref().unwrap().endpoint,
         "http://127.0.0.1:8080"
     );
-
     let saved = update_general_setting(&path, SettingPatch::WebSearchEnabled(false)).unwrap();
     assert!(!saved.web_search.enabled);
     let saved = update_general_setting(&path, SettingPatch::WebSearchKeyless(false)).unwrap();
     assert!(!saved.web_search.keyless);
     let saved = update_general_setting(&path, SettingPatch::WebSearchTimeoutSeconds(15)).unwrap();
     assert_eq!(saved.web_search.timeout_seconds, 15);
-
     assert!(update_general_setting(&path, SettingPatch::WebSearchTimeoutSeconds(0)).is_err());
     assert!(update_general_setting(&path, SettingPatch::WebSearchTimeoutSeconds(301)).is_err());
 }

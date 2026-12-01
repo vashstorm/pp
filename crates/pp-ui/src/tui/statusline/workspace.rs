@@ -157,7 +157,12 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn git_status_handles_renames_conflicts_and_detached_head() {
+    fn git_status_renames_conflicts_and_disposable_repository() {
+        scenario_git_status_handles_renames_conflicts_and_detached_head();
+        scenario_git_status_reads_disposable_repository_and_detects_changes();
+    }
+
+    fn scenario_git_status_handles_renames_conflicts_and_detached_head() {
         let info = GitInfo::parse(
             b"# branch.oid abcdef123456\0# branch.head main\0# branch.ab +2 -3\0\
               1 .M metadata file\0\
@@ -175,8 +180,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn git_status_reads_disposable_repository_and_detects_changes() {
+    fn scenario_git_status_reads_disposable_repository_and_detects_changes() {
         // TMPDIR may point inside the work tree (pp's bash tool puts command temp dirs in the project),
         // which would make the temp dir a repository subdirectory; use the system temp dir to keep the "not a repository" premise.
         let dir = tempfile::Builder::new()

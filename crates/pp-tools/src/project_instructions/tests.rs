@@ -19,7 +19,7 @@ fn contents(documents: &[Document]) -> Vec<&str> {
 }
 
 #[test]
-fn project_instructions_cache_invalidation_and_error_handling() {
+fn project_instructions_activation_cache_freshness_and_scope_boundaries() {
     {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
@@ -99,10 +99,8 @@ fn project_instructions_cache_invalidation_and_error_handling() {
         fs::write(path, "repaired").unwrap();
         assert_eq!(state.refresh().unwrap()[0].content, "repaired");
     }
-}
 
-#[test]
-fn project_instructions_activation_and_request_freshness() {
+    // Activation and request freshness: a new scope or a body edit needs a sent snapshot first.
     {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
@@ -163,10 +161,8 @@ fn project_instructions_activation_and_request_freshness() {
         state.check(a).unwrap();
         assert!(state.check(b).is_err());
     }
-}
 
-#[test]
-fn project_instructions_git_scope_and_worktree_boundaries() {
+    // Git scope and worktree boundaries: `.git` markers bound parent lookups.
     {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();

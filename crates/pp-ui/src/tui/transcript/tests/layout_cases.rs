@@ -1,7 +1,13 @@
 use super::*;
 
 #[test]
-fn styled_blocks_expand_tabs_and_keep_explicit_line_boundaries() {
+fn styled_blocks_graphemes_and_error_cards() {
+    scenario_styled_blocks_expand_tabs_and_keep_explicit_line_boundaries();
+    scenario_styled_rows_preserve_graphemes_and_neutralize_terminal_controls();
+    scenario_error_cards_render_details_resize_and_preserve_browse_anchor();
+}
+
+fn scenario_styled_blocks_expand_tabs_and_keep_explicit_line_boundaries() {
     let rows = wrap_block(
         block_line(
             "ab\t中\nsecond\n\nthird\n",
@@ -27,8 +33,7 @@ fn styled_blocks_expand_tabs_and_keep_explicit_line_boundaries() {
     );
 }
 
-#[test]
-fn styled_rows_preserve_graphemes_and_neutralize_terminal_controls() {
+fn scenario_styled_rows_preserve_graphemes_and_neutralize_terminal_controls() {
     let text = "中e\u{301}🙂\t\u{1b}[31m";
     let rows = wrap_block(
         block_line(text, Style::default().fg(palette::added())),
@@ -51,8 +56,7 @@ fn styled_rows_preserve_graphemes_and_neutralize_terminal_controls() {
     );
 }
 
-#[test]
-fn error_cards_render_details_resize_and_preserve_browse_anchor() {
+fn scenario_error_cards_render_details_resize_and_preserve_browse_anchor() {
     {
         let mut transcript = Transcript::new();
         transcript.progress(AgentEvent::AssistantStarted);

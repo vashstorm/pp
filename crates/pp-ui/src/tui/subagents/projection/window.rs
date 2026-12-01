@@ -298,7 +298,12 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn cwd_from_spec_flows_to_agent_view() {
+    fn agent_view_cwd_subtree_and_errors() {
+        scenario_cwd_from_spec_flows_to_agent_view();
+        scenario_subtree_scope_and_error_category();
+    }
+
+    fn scenario_cwd_from_spec_flows_to_agent_view() {
         let mut plain = record("a1", "Main", "idle");
         plain.spec.cwd = PathBuf::from("/work/app");
         let mut isolated = record("a2", "Main", "idle");
@@ -325,7 +330,12 @@ mod tests {
     }
 
     #[test]
-    fn tree_keeps_lineage_and_protects_cycles() {
+    fn tree_lineage_cycles_and_live_priorities() {
+        scenario_tree_keeps_lineage_and_protects_cycles();
+        scenario_live_priorities_preserve_frozen_order_within_each_priority();
+    }
+
+    fn scenario_tree_keeps_lineage_and_protects_cycles() {
         let mut projection = Projection::default();
         projection.apply_snapshot(
             snapshot(
@@ -367,8 +377,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn subtree_scope_and_error_category() {
+    fn scenario_subtree_scope_and_error_category() {
         let mut projection = Projection::default();
         projection.apply_snapshot(
             snapshot(
@@ -429,8 +438,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn live_priorities_preserve_frozen_order_within_each_priority() {
+    fn scenario_live_priorities_preserve_frozen_order_within_each_priority() {
         let mut projection = Projection::default();
         projection.apply_snapshot(
             snapshot(

@@ -196,7 +196,7 @@ fn rg_context_case_fixed_word_and_validation() {
 }
 
 #[test]
-fn rg_count_and_files_modes_pagination_multiline_and_coverage() {
+fn rg_count_and_files_modes_pagination_head_limit_and_coverage() {
     {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..22 {
@@ -609,9 +609,10 @@ fn rg_hashline_isolation_types_and_override_globs() {
 
 /// Common model argument drift (taken from real session failure records) must be normalized, not rejected:
 /// stringified booleans/numbers, ripgrep CLI style aliases, `-c`/`-l` mode flags and null values;
-/// unknown keys are ignored and reported as a hint in the result.
+/// unknown keys are ignored and reported as a hint in the result. Head limits and missing-path
+/// suggestions ride the same argument path.
 #[test]
-fn rg_normalizes_common_model_argument_drift() {
+fn rg_normalizes_argument_drift_limits_heads_and_suggests_paths() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("file"),
@@ -668,10 +669,8 @@ fn rg_normalizes_common_model_argument_drift() {
         ignored["details"]["ignoredArguments"],
         json!(["-v", "head_file"])
     );
-}
 
-#[test]
-fn rg_head_limit_caps_lines_and_entries() {
+    // `head_limit` aliases cap body lines or entries and expose a per-entry skip.
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("file"),
@@ -718,10 +717,8 @@ fn rg_head_limit_caps_lines_and_entries() {
     assert_eq!(counted["details"]["totalMatchCount"], 5, "{counted}");
     assert_eq!(counted["details"]["fileCount"], 1, "{counted}");
     assert_eq!(counted["details"]["truncated"], true, "{counted}");
-}
 
-#[test]
-fn rg_missing_path_suggests_workspace_matches() {
+    // An unknown path gets a workspace suggestion instead of a bare error.
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("crates/pp-config/src")).unwrap();
     fs::create_dir_all(dir.path().join("crates/pp-runtime/src")).unwrap();

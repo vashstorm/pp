@@ -2,7 +2,7 @@ mod integration {
     use super::super::*;
 
     #[test]
-    fn streaming_utf8_fragments_match_whole_lossy_decoding() {
+    fn streaming_utf8_fragments_and_pipe_draining_match_whole_decoding() {
         let cases: &[&[u8]] = &[
             "中😀".as_bytes(),
             b"a\xe4\xb8x\xf0\x9f\xff\x80z",
@@ -20,10 +20,8 @@ mod integration {
                 assert_eq!(received, bytes.len());
             }
         }
-    }
 
-    #[test]
-    fn streaming_pipe_draining_keeps_utf8_past_old_cap() {
+        // The pipe layer no longer truncates at the old cap; characters straddling it stay intact.
         for count in [OUTPUT_LIMIT - 1, OUTPUT_LIMIT, OUTPUT_LIMIT + 1] {
             let bytes = vec![b'x'; count];
             let (text, truncated, received) = stream_capture(&bytes, PIPE_CHUNK_SIZE);

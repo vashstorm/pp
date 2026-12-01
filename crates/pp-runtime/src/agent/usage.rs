@@ -393,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn incremental_estimate_matches_full_serialization() {
+    fn estimate_matches_full_serialization_across_appends_protocols_and_text_input() {
         for protocol in [Protocol::Completion, Protocol::Response] {
             let mut session = new_session(protocol);
             let mut estimate = SessionEstimate::default();
@@ -427,52 +427,53 @@ mod tests {
             assert_eq!(after, full_tokens(&session), "{protocol} replaced history");
             assert_ne!(before, after, "{protocol} replacement changes the total");
         }
-    }
 
-    #[test]
-    fn protocol_conversion_invalidates_the_accumulated_total() {
-        let mut completion = new_session(Protocol::Completion);
-        append_user_to(&mut completion, "question");
-        append_assistant(&mut completion, "answer");
-        let mut estimate = SessionEstimate::default();
-        assert_matches_full(&mut estimate, &mut completion, "completion before switch");
+        {
+            // A model switch converts the native history between protocols; the accumulator has to
+            // be dropped instead of carrying the previous protocol's byte total forward.
+            let mut completion = new_session(Protocol::Completion);
+            append_user_to(&mut completion, "question");
+            append_assistant(&mut completion, "answer");
+            let mut estimate = SessionEstimate::default();
+            assert_matches_full(&mut estimate, &mut completion, "completion before switch");
 
-        let mut response = history::convert(
-            &completion,
-            "fixture/model".into(),
-            Protocol::Response,
-            EditMode::Replace,
-        )
-        .expect("completion history converts to responses");
-        estimate.invalidate();
-        assert_matches_full(&mut estimate, &mut response, "converted to responses");
+            let mut response = history::convert(
+                &completion,
+                "fixture/model".into(),
+                Protocol::Response,
+                EditMode::Replace,
+            )
+            .expect("completion history converts to responses");
+            estimate.invalidate();
+            assert_matches_full(&mut estimate, &mut response, "converted to responses");
 
-        let mut back = history::convert(
-            &response,
-            "fixture/model".into(),
-            Protocol::Completion,
-            EditMode::Replace,
-        )
-        .expect("responses history converts back to completion");
-        estimate.invalidate();
-        assert_matches_full(&mut estimate, &mut back, "converted back to completion");
-    }
+            let mut back = history::convert(
+                &response,
+                "fixture/model".into(),
+                Protocol::Completion,
+                EditMode::Replace,
+            )
+            .expect("responses history converts back to completion");
+            estimate.invalidate();
+            assert_matches_full(&mut estimate, &mut back, "converted back to completion");
+        }
 
-    #[test]
-    fn text_input_keeps_the_full_estimate_without_caching() {
-        let mut session = new_session(Protocol::Response);
-        let mut estimate = SessionEstimate::default();
-        let Session::Response(request) = &mut session else {
-            unreachable!("fixture uses responses");
-        };
-        request.input = InputParam::Text(String::new());
-        assert_eq!(estimate.tokens(&mut session).unwrap(), 0);
+        {
+            // `InputParam::Text` has no per-message cache: it always falls back to a full estimate.
+            let mut session = new_session(Protocol::Response);
+            let mut estimate = SessionEstimate::default();
+            let Session::Response(request) = &mut session else {
+                unreachable!("fixture uses responses");
+            };
+            request.input = InputParam::Text(String::new());
+            assert_eq!(estimate.tokens(&mut session).unwrap(), 0);
 
-        let Session::Response(request) = &mut session else {
-            unreachable!("fixture uses responses");
-        };
-        request.input = InputParam::Text("plain shared input".into());
-        assert_matches_full(&mut estimate, &mut session, "text input");
+            let Session::Response(request) = &mut session else {
+                unreachable!("fixture uses responses");
+            };
+            request.input = InputParam::Text("plain shared input".into());
+            assert_matches_full(&mut estimate, &mut session, "text input");
+        }
     }
 
     #[test]

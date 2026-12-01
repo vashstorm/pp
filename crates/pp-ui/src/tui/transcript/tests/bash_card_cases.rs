@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn bash_background_snapshot_and_stream_colors() {
+fn bash_background_stream_colors_and_reference_card() {
+    scenario_bash_background_snapshot_and_stream_colors();
+    scenario_bash_card_and_thinking_match_reference_and_keep_full_output();
+}
+
+fn scenario_bash_background_snapshot_and_stream_colors() {
     for name in ["bash", "bash_task"] {
         for count in [0_usize, 3, 20] {
             let mut transcript = Transcript::new();
@@ -79,7 +84,12 @@ fn bash_background_snapshot_and_stream_colors() {
 }
 
 #[test]
-fn bash_footer_timeout_and_elapsed_border() {
+fn bash_footer_timeout_elapsed_and_pipelines() {
+    scenario_bash_footer_timeout_and_elapsed_border();
+    scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background_results();
+}
+
+fn scenario_bash_footer_timeout_and_elapsed_border() {
     for (seconds, expected) in [
         (0, "Timeout: none"),
         (1, "Timeout: 1s"),
@@ -170,8 +180,7 @@ fn bash_footer_timeout_and_elapsed_border() {
     }
 }
 
-#[test]
-fn bash_footer_tracks_pipeline_failures_in_live_replayed_and_background_results() {
+fn scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background_results() {
     let failures = json!({"count":1,"stages":[{"pipeline":1,"stage":1,"status":7}]});
     let mut transcript = Transcript::new();
     tool(
@@ -261,8 +270,7 @@ fn bash_footer_tracks_pipeline_failures_in_live_replayed_and_background_results(
     );
 }
 
-#[test]
-fn bash_card_and_thinking_match_reference_and_keep_full_output() {
+fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {
     let mut long_command = Transcript::new();
     tool(
         &mut long_command,

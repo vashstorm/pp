@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn native_history_requires_ack_and_keeps_only_bounded_frozen_tail() {
+fn native_history_ack_bounded_tail_and_streaming_seal() {
+    scenario_native_history_requires_ack_and_keeps_only_bounded_frozen_tail();
+    scenario_native_history_defers_streaming_and_seals_partial_output_only_on_exit();
+}
+
+fn scenario_native_history_requires_ack_and_keeps_only_bounded_frozen_tail() {
     let mut transcript = Transcript::new();
     transcript.append(
         "You",
@@ -31,8 +36,7 @@ fn native_history_requires_ack_and_keeps_only_bounded_frozen_tail() {
     assert!(screen(&render(&mut transcript, 40, 230)).contains("native-000"));
 }
 
-#[test]
-fn native_history_defers_streaming_and_seals_partial_output_only_on_exit() {
+fn scenario_native_history_defers_streaming_and_seals_partial_output_only_on_exit() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     transcript.progress(AgentEvent::AssistantStarted);
@@ -54,10 +58,15 @@ fn native_history_defers_streaming_and_seals_partial_output_only_on_exit() {
     );
 }
 
+#[test]
+fn native_history_frozen_rows_and_read_group() {
+    scenario_native_history_emits_every_frozen_row_once_in_order();
+    scenario_native_history_freezes_tool_preview_and_waits_for_read_group_boundary();
+}
+
 /// A frame may only report "nothing to commit" once the frozen rows fit on screen;
 /// otherwise rows that already left the viewport would stay off the terminal.
-#[test]
-fn native_history_emits_every_frozen_row_once_in_order() {
+fn scenario_native_history_emits_every_frozen_row_once_in_order() {
     let mut transcript = Transcript::new();
     transcript.append(
         "You",
@@ -103,8 +112,7 @@ fn native_history_emits_every_frozen_row_once_in_order() {
     );
 }
 
-#[test]
-fn native_history_freezes_tool_preview_and_waits_for_read_group_boundary() {
+fn scenario_native_history_freezes_tool_preview_and_waits_for_read_group_boundary() {
     let mut transcript = Transcript::with_read_preview(false);
     transcript.begin_run();
     tool(&mut transcript, "read-a", "read", json!({"path":"a.rs"}));

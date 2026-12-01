@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_session_pins_migrate_persist_and_survive_index_rebuild() {
+    fn pins_survive_rebuild_and_prompt_search_covers_history() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("history.db");
         let sessions = root.path().join("sessions");
@@ -288,10 +288,8 @@ mod tests {
         blocker.execute_batch("ROLLBACK").unwrap();
         assert!(store.search_sessions(None, "").unwrap()[0].pinned);
         assert!(store.set_session_pinned("missing", true).is_err());
-    }
 
-    #[test]
-    fn sqlite_prompt_search_covers_full_history() {
+        // Prompt full-text search must cover every indexed session, not just the recent listing.
         let root = tempfile::tempdir().unwrap();
         let sessions = root.path().join("sessions");
         fs::create_dir_all(&sessions).unwrap();

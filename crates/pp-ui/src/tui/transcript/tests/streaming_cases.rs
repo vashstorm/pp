@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn streaming_scrolling_clamp_and_resize_reflow() {
+fn streaming_scroll_clamp_and_completion_layout() {
+    scenario_streaming_scrolling_clamp_and_resize_reflow();
+    scenario_streaming_completion_preserves_exact_markdown_layout_when_visible_text_is_unchanged();
+}
+
+fn scenario_streaming_scrolling_clamp_and_resize_reflow() {
     let mut transcript = Transcript::new();
     for index in 0..60 {
         transcript.append("Assistant", &format!("history-{index:02}"));
@@ -91,8 +96,7 @@ fn streaming_scrolling_clamp_and_resize_reflow() {
     assert!(reflow.offset <= reflow.total.saturating_sub(4));
 }
 
-#[test]
-fn streaming_completion_preserves_exact_markdown_layout_when_visible_text_is_unchanged() {
+fn scenario_streaming_completion_preserves_exact_markdown_layout_when_visible_text_is_unchanged() {
     let _worker = crate::tui::render_worker::Worker::start().unwrap();
     let text = format!(
         "# Preserved heading\n\n{}\n```rust\nlet value = 1;\n```",
@@ -138,7 +142,13 @@ fn streaming_completion_preserves_exact_markdown_layout_when_visible_text_is_unc
 }
 
 #[test]
-fn streaming_completion_refusal_and_empty_turns_do_not_duplicate_cards() {
+fn streaming_refusal_channels_and_large_rows() {
+    scenario_streaming_completion_refusal_and_empty_turns_do_not_duplicate_cards();
+    scenario_streaming_tool_channels_results_and_reused_ids_are_calibrated();
+    scenario_streaming_large_u16_rows_and_eval_card();
+}
+
+fn scenario_streaming_completion_refusal_and_empty_turns_do_not_duplicate_cards() {
     let mut transcript = Transcript::new();
     transcript.progress(AgentEvent::AssistantStarted);
     transcript.progress(AgentEvent::AssistantFinished {
@@ -189,8 +199,7 @@ fn streaming_completion_refusal_and_empty_turns_do_not_duplicate_cards() {
     assert_eq!(transcript.entries.len(), 4);
 }
 
-#[test]
-fn streaming_tool_channels_results_and_reused_ids_are_calibrated() {
+fn scenario_streaming_tool_channels_results_and_reused_ids_are_calibrated() {
     let mut transcript = Transcript::new();
     tool(
         &mut transcript,
@@ -270,8 +279,7 @@ fn streaming_tool_channels_results_and_reused_ids_are_calibrated() {
     );
 }
 
-#[test]
-fn streaming_large_u16_rows_and_eval_card() {
+fn scenario_streaming_large_u16_rows_and_eval_card() {
     let mut transcript = Transcript::new();
     let text = format!("```text\n{}long-entry-tail\n```", "line\n".repeat(70_000));
     transcript.append("Assistant", &text);

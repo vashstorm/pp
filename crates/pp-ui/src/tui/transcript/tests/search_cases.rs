@@ -1,7 +1,12 @@
 use super::*;
 
 #[test]
-fn rg_reference_layout_output_modes_groups_and_replay() {
+fn rg_glob_and_web_search_cards_render_and_replay() {
+    scenario_rg_reference_layout_output_modes_groups_and_replay();
+    scenario_glob_and_web_search_cards_render_colors_grouping_and_replay();
+}
+
+fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
     {
         let path = "/workspace/pi-coding-agent/src/tools/todo.ts";
         let arguments =
@@ -182,8 +187,7 @@ fn rg_reference_layout_output_modes_groups_and_replay() {
     }
 }
 
-#[test]
-fn glob_and_web_search_cards_render_colors_grouping_and_replay() {
+fn scenario_glob_and_web_search_cards_render_colors_grouping_and_replay() {
     let result =
         json!({"ok":true,"content":"root.rs\n# src/\nlib.rs\n## tui/\n界面.rs\n# tests/\ncli.rs"});
     for (replay, arguments, header) in [

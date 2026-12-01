@@ -194,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn header_and_classify_follow_listing_rules() {
+    fn header_classify_and_snapshot_summary_rules() {
         let id = format!("2026-10-17T01-02-03-{}", "a".repeat(32));
         let valid = format!(
             "{}\n",
@@ -234,9 +234,8 @@ mod tests {
             .is_err()
         );
         assert!(Head::default().finish().is_none());
-    }
-    #[test]
-    fn message_snapshot_summary_uses_final_text_without_fragment_spaces() {
+
+        // The final assistant text in the snapshot wins over concatenated text fragments.
         for (finish, expected) in [
             (serde_json::json!({"kind":"finish"}), "prefixsuffix"),
             (

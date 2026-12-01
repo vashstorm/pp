@@ -18,7 +18,14 @@ impl Drop for WelcomeThemeGuard {
 }
 
 #[test]
-fn welcome_separates_shift_enter_from_description_across_breakpoints() {
+fn welcome_card_surface_breakpoints_branding_and_draft() {
+    scenario_welcome_separates_shift_enter_from_description_across_breakpoints();
+    scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft();
+    scenario_welcome_uses_theme_palette_card_surface_and_ascii_icons();
+    scenario_welcome_widens_tips_card_on_wide_screens_and_keeps_logo_aligned();
+}
+
+fn scenario_welcome_separates_shift_enter_from_description_across_breakpoints() {
     let _guard = WelcomeThemeGuard::set(Theme::Default, IconMode::Nerd);
     let mut app = app();
 
@@ -42,8 +49,7 @@ fn welcome_separates_shift_enter_from_description_across_breakpoints() {
     }
 }
 
-#[test]
-fn welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
+fn scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
     let _guard = WelcomeThemeGuard::set(Theme::Default, IconMode::Nerd);
     let mut app = app();
     app.input.insert_str("welcome draft");
@@ -131,8 +137,7 @@ fn welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
     assert!(tiny.contains("welcome draft"));
 }
 
-#[test]
-fn welcome_uses_theme_palette_card_surface_and_ascii_icons() {
+fn scenario_welcome_uses_theme_palette_card_surface_and_ascii_icons() {
     let _guard = WelcomeThemeGuard::set(Theme::SolarizedLight, IconMode::Ascii);
     let mut app = app();
     let buffer = draw_buffer(&mut app, 100, 30);
@@ -183,8 +188,7 @@ fn welcome_uses_theme_palette_card_surface_and_ascii_icons() {
     );
 }
 
-#[test]
-fn welcome_widens_tips_card_on_wide_screens_and_keeps_logo_aligned() {
+fn scenario_welcome_widens_tips_card_on_wide_screens_and_keeps_logo_aligned() {
     let _guard = WelcomeThemeGuard::set(Theme::Default, IconMode::Nerd);
     let mut app = app();
 

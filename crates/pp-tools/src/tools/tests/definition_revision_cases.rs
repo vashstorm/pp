@@ -77,7 +77,7 @@ fn test_sandbox(dir: &Path) -> Arc<Sandbox> {
 type Change = fn(&mut Tools, &Path);
 
 #[test]
-fn definitions_revision_tracks_every_definition_input() {
+fn definitions_revision_tracks_inputs_and_separates_modes_and_live_sandbox_state() {
     let dir = tempfile::tempdir().unwrap();
     let changes: Vec<(&str, Change, bool)> = vec![
         (
@@ -226,10 +226,8 @@ fn definitions_revision_tracks_every_definition_input() {
             "{name}: the key must be stable after the change"
         );
     }
-}
 
-#[test]
-fn definitions_revision_separates_modes_and_live_sandbox_state() {
+    // The work mode and the live sandbox state are part of the key without an explicit invalidation.
     let dir = tempfile::tempdir().unwrap();
     let mut tools = Tools::new(dir.path().to_path_buf(), EditMode::Replace).unwrap();
     let execute = tools.definitions_revision(WorkMode::Execute);
