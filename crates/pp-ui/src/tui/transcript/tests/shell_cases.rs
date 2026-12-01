@@ -135,7 +135,7 @@ fn classic2_shell_command_aligns_with_title_icon() {
         let title = rows.find(|line| line.contains(" Bash ")).unwrap();
         let command = rows.next().unwrap();
         assert!(command.starts_with("│  ls -la"), "{out}");
-        let icon_column = title.find(palette::tool_icon("bash")).unwrap();
+        let icon_column = title.find('\u{ebca}').unwrap();
         assert_eq!(Line::raw(&title[..icon_column]).width(), 3, "{out}");
     }
 

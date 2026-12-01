@@ -29,7 +29,7 @@ fn scenario_bash_task_polls_failure_recovery_and_process_separation() {
         );
         snapshot(&mut transcript, "start", "bg-1", "running", "first\n");
         let text = screen(&render(&mut transcript, 100, 30));
-        assert!(text.contains("Bash · running"), "{text}");
+        assert!(text.contains("Task bg-1: running"), "{text}");
         transcript.append("Assistant", "Continue checking the service");
         transcript.toggle_tool_output();
         for poll in 0..5 {
@@ -58,7 +58,7 @@ fn scenario_bash_task_polls_failure_recovery_and_process_separation() {
             assert!(transcript.entries[0].expanded);
             let text = screen(&render(&mut transcript, 100, 30));
             assert_eq!(text.matches("first").count(), 1, "{text}");
-            assert_eq!(text.matches("Bash · running").count(), 1, "{text}");
+            assert_eq!(text.matches("Task bg-1: running").count(), 1, "{text}");
             assert!(text.contains("$ run-server"));
         }
         tool(
@@ -70,10 +70,7 @@ fn scenario_bash_task_polls_failure_recovery_and_process_separation() {
         snapshot(&mut transcript, "stop", "bg-1", "stopped", "first\nlast\n");
         assert_eq!(transcript.entries.len(), 2);
         let text = screen(&render(&mut transcript, 100, 30));
-        assert!(
-            text.contains("Bash · done") && text.contains("Task bg-1: stopped"),
-            "{text}"
-        );
+        assert!(text.contains("Task bg-1: stopped"), "{text}");
         assert!(!text.contains("latest-4"));
     }
 

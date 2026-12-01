@@ -321,15 +321,15 @@ fn classic2_tools_preview_aligns_titles_and_content() {
                 .unwrap_or_else(|| panic!("Missing {text:?} in {width}-column preview:\n{screen}"));
             ratatui::text::Line::raw(prefix).width()
         };
-        let title_column = column(" Bash · done");
+        let title_column = column("Bash ─");
         for title in [
-            " Read (2)",
-            " Edit:",
-            " Python ·",
-            " Grep:",
-            " Glob:",
-            " Write ·",
-            " mcp · memory · search",
+            "Read (2)",
+            "Edit:",
+            "Python ·",
+            "Grep:",
+            "Glob:",
+            "Write ·",
+            "mcp · memory · search",
         ] {
             assert_eq!(
                 column(title),
@@ -337,7 +337,8 @@ fn classic2_tools_preview_aligns_titles_and_content() {
                 "{title:?} in {width}-column preview:\n{screen}"
             );
         }
-        let icon_column = title_column - 1;
+        let icon_width = if icons == IconMode::Nerd { 2 } else { 1 };
+        let icon_column = title_column - icon_width;
         for content in [
             "+ 12│",
             "cargo nextest",

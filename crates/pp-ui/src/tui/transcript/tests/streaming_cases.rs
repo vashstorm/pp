@@ -329,11 +329,8 @@ fn scenario_streaming_large_u16_rows_and_eval_card() {
     });
     let view = screen(&render(&mut eval, 80, 12));
     assert!(
-        view.contains("Python · done") && !view.contains("Eval · "),
+        view.contains("Python · sum check") && !view.contains("Eval · "),
         "{view}"
     );
-    assert!(
-        view.contains("sum check") && view.contains("42") && !view.contains("Bash"),
-        "{view}"
-    );
+    assert!(view.contains("42") && !view.contains("Bash"), "{view}");
 }

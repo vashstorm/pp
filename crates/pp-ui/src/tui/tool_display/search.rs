@@ -18,8 +18,8 @@ pub(in crate::tui) fn rg_header(view: &View<'_>, width: u16) -> Vec<Line<'static
     let mut spans = vec![
         Span::styled(
             format!(
-                "{} {}: ",
-                palette::tool_icon("rg"),
+                "{}{}: ",
+                card::classic_title_icon(palette::tool_icon("rg")),
                 palette::tool_label("rg")
             ),
             text.fg(palette::tool_accent("rg")),
@@ -120,8 +120,8 @@ pub(in crate::tui) fn web_search_header(view: &View<'_>, width: u16) -> Vec<Line
     let mut spans = vec![
         Span::styled(
             format!(
-                "{} {}: ",
-                palette::tool_icon("web_search"),
+                "{}{}: ",
+                card::classic_title_icon(palette::tool_icon("web_search")),
                 palette::tool_label("web_search")
             ),
             style.fg(palette::tool_accent("web_search")),
@@ -216,8 +216,8 @@ pub(in crate::tui) fn glob_header(view: &View<'_>, width: u16) -> Vec<Line<'stat
         Line::from(vec![
             Span::styled(
                 format!(
-                    "{} {}: ",
-                    palette::tool_icon("glob"),
+                    "{}{}: ",
+                    card::classic_title_icon(palette::tool_icon("glob")),
                     palette::tool_label("glob")
                 ),
                 style.fg(palette::tool_accent("glob")),

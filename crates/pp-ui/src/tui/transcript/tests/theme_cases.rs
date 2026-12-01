@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn thinking_markdown_highlighting_and_theme_styles() {
     scenario_streaming_backgrounds_roles_and_thinking_styles();
-    scenario_tool_icons_use_nerd_font_private_use_glyphs_across_card_styles();
+    scenario_classic_tool_titles_reserve_columns_for_icons();
     scenario_thinking_turns_markdown_highlights_and_streaming_deltas();
 }
 
@@ -86,94 +86,92 @@ fn scenario_streaming_backgrounds_roles_and_thinking_styles() {
     }
 }
 
-fn scenario_tool_icons_use_nerd_font_private_use_glyphs_across_card_styles() {
-    let names = [
-        "read",
-        "edit",
-        "write",
-        "bash_task",
-        "rg",
-        "find",
-        "ask",
-        "plan_search",
-        "plan_find",
-        "plan_submit",
-        "mcp__fixture__tool",
-        "unknown_tool",
+fn scenario_classic_tool_titles_reserve_columns_for_icons() {
+    use crate::tui::themes;
+    use pp_config::config::{IconMode, Theme, ToolStyle};
+
+    let cases = [
+        ("read", "Read"),
+        ("edit", "Edit"),
+        ("write", "Write"),
+        ("bash", "Bash"),
+        ("bash_task", "Bash task"),
+        ("eval", "Python"),
+        ("rg", "Grep"),
+        ("glob", "Glob"),
+        ("web_search", "Web Search"),
+        ("ask", "Ask"),
+        ("task", "Task"),
+        ("wait", "Wait"),
+        ("lsp", "LSP"),
+        ("todo", "Todo"),
+        ("plan_search", "Plan search"),
+        ("plan_find", "Plan find"),
+        ("plan_submit", "Plan submit"),
+        ("mcp__fixture__tool", "mcp"),
+        ("unknown_tool", "Unknown_tool"),
     ];
-    let mut icons = std::collections::HashSet::new();
-    for name in names {
-        let icon = palette::tool_icon(name);
-        assert!(icons.insert(icon), "tool icons must be distinct: {name}");
+    let mut nerd_icons = std::collections::HashSet::new();
+    for (name, label) in cases {
+        let nerd_icon = match name {
+            "bash" => "\u{ebca}",
+            "eval" => "\u{f0320}",
+            _ => palette::tool_icon_for(name, IconMode::Nerd),
+        };
         assert!(
-            icon.chars().next().is_some_and(|glyph| {
+            nerd_icons.insert(nerd_icon),
+            "tool icons must be distinct: {name}"
+        );
+        assert!(
+            nerd_icon.chars().next().is_some_and(|glyph| {
                 ('\u{e000}'..='\u{f8ff}').contains(&glyph)
                     || ('\u{f0000}'..='\u{ffffd}').contains(&glyph)
             }),
             "the icon must use a Nerd Font private use area glyph: {name}"
         );
-        assert_eq!(
-            Span::raw(icon).width(),
-            1,
-            "the icon must take one layout column: {name}"
-        );
-        let mut transcript = Transcript::new();
-        tool(
-            &mut transcript,
-            "call",
-            name,
-            json!({"path":"file", "command":"true", "name":"rust"}),
-        );
-        let prefix = format!("{icon} ");
-        let title = transcript.entries[0].title.clone();
-        assert!(title.starts_with(&prefix));
-        assert_eq!(Span::raw(&prefix).width(), 2);
-        for result in [None, Some(json!({"ok":false,"error":"fixture error"}))] {
-            if let Some(result) = result {
-                transcript.progress(AgentEvent::ToolFinished {
-                    id: "call".into(),
-                    result,
-                });
-            }
-            for width in [80, 20, 80] {
-                let buffer = render(&mut transcript, width, 20);
-                let display_icon = if name == "read" {
-                    if transcript.entries[0].status == EntryStatus::Running {
-                        "\u{f1456}"
-                    } else {
-                        "\u{f00d}"
+        let ascii_icon = if name == "eval" {
+            "P"
+        } else {
+            palette::tool_icon_for(name, IconMode::Ascii)
+        };
+        for style in [ToolStyle::Classic, ToolStyle::Classic2] {
+            for (icons, icon, spaces) in [
+                (IconMode::Nerd, nerd_icon, " "),
+                (IconMode::Ascii, ascii_icon, ""),
+            ] {
+                themes::set_active_appearance(Theme::Default, icons, style);
+                let mut transcript = Transcript::new();
+                tool(
+                    &mut transcript,
+                    "call",
+                    name,
+                    json!({"path":"file", "command":"true", "language":"py"}),
+                );
+                let title = format!("{icon}{spaces}{label}");
+                for result in [None, Some(json!({"ok":false,"error":"fixture error"}))] {
+                    if let Some(result) = result {
+                        transcript.progress(AgentEvent::ToolFinished {
+                            id: "call".into(),
+                            result,
+                        });
+                    } else if matches!(name, "ask" | "todo") {
+                        // These tools do not expose a running card in the transcript.
+                        continue;
                     }
-                } else {
-                    icon
-                };
-                // Narrow widths may clip the card title; check the layout only when the icon is actually visible.
-                let Some(row) = (0..buffer.area.height).find_map(|row| {
-                    (0..buffer.area.width)
-                        .find(|&column| buffer[(column, row)].symbol() == display_icon)
-                        .map(|column| (column, row))
-                }) else {
-                    continue;
-                };
-                // Exactly one ASCII space is kept between the icon and the title.
-                assert_eq!(buffer[(row.0 + 1, row.1)].symbol(), " ");
-                if width == 80 {
-                    assert_eq!(
-                        buffer[(row.0 + Span::raw(display_icon).width() as u16 + 1, row.1)]
-                            .symbol(),
-                        if name == "read" {
-                            "R".into()
-                        } else if name == "rg" {
-                            "G".into()
-                        } else if name == "edit" {
-                            "E".into()
-                        } else {
-                            title[prefix.len()..].chars().next().unwrap().to_string()
-                        }
-                    );
+                    for width in [80, 24] {
+                        let text = screen(&render(&mut transcript, width, 20));
+                        assert!(
+                            text.lines().any(|line| line
+                                .trim_start_matches([' ', '|', '│', '╭', '─'])
+                                .starts_with(&title)),
+                            "{style:?} {icons:?} {name} at {width} columns:\n{text}"
+                        );
+                    }
                 }
             }
         }
     }
+    themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
 
 fn scenario_thinking_turns_markdown_highlights_and_streaming_deltas() {

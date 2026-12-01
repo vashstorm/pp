@@ -152,7 +152,7 @@ fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_set
     assert_eq!(saved.tui.max_fps, 30);
 
     let main_screen = draw(&mut app, 100, 30);
-    assert!(main_screen.contains("+ Read"), "{main_screen}");
+    assert!(main_screen.contains("RRead ·"), "{main_screen}");
     assert!(main_screen.contains("> · @"), "{main_screen}");
     assert!(!main_screen.contains('\u{f00c}'), "{main_screen}");
 }

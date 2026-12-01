@@ -320,7 +320,7 @@ pub(super) fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "read" => "\u{f0219}",
             "edit" => "\u{f03eb}",
             "write" => "\u{f0193}",
-            "bash" => "\u{f489}",
+            "bash" => "\u{f01c1}",
             "bash_task" => "\u{f08d6}",
             "eval" => "\u{f0169}",
             "rg" => "\u{f002}",

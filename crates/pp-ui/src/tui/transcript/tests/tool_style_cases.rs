@@ -181,6 +181,21 @@ fn scenario_style_matrix_renders_across_widths_and_icon_modes_without_pua_in_asc
                     );
                     if width >= 40 {
                         assert!(text.contains("Grep"), "{style:?} {width}:\n{text}");
+                        if matches!(style, ToolStyle::Classic | ToolStyle::Classic2) {
+                            let (bash_icon, python_icon, gap) = match icons {
+                                IconMode::Nerd => ("\u{ebca}", "\u{f0320}", " "),
+                                IconMode::Ascii => ("$", "P", ""),
+                            };
+                            for title in [
+                                format!("╭─ {bash_icon}{gap}Bash ─"),
+                                format!("╭─ {python_icon}{gap}Python ·"),
+                            ] {
+                                assert!(
+                                    text.lines().any(|line| line.starts_with(&title)),
+                                    "{style:?} {width}:\n{text}"
+                                );
+                            }
+                        }
                     }
                     if icons == IconMode::Ascii {
                         assert!(
@@ -322,7 +337,7 @@ fn scenario_native_scrollback_preserves_committed_style_when_tool_style_changes(
     });
     t.append("Assistant", "following line to push b1 into scrollback");
     let committed = retire_native(&mut t, 70, 2, false);
-    assert!(committed.contains("╭─ Bash"), "{committed}");
+    assert!(committed.contains("╭─ \u{ebca} Bash ─"), "{committed}");
 
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Rail);
     t.invalidate_theme();
@@ -334,8 +349,6 @@ fn scenario_native_scrollback_preserves_committed_style_when_tool_style_changes(
     let mut terminal = Terminal::new(TestBackend::new(70, 20)).unwrap();
     terminal.draw(|frame| t.draw(frame, frame.area())).unwrap();
     let tail = screen(terminal.backend().buffer());
-    // The new card uses the Rail style while committed rows keep their Classic snapshot
-    assert!(committed.contains("╭─ Bash"));
     assert!(tail.contains("● Bash") || tail.contains("╰─"), "{tail}");
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
@@ -399,10 +412,7 @@ fn scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names() {
         out.contains(&format!("{} Read", palette::tool_icon("read"))),
         "{out}"
     );
-    assert!(
-        out.contains(&format!("{} Bash", palette::tool_icon("bash"))),
-        "{out}"
-    );
+    assert!(out.contains("\u{ebca} Bash"), "{out}");
     assert!(
         out.contains(&format!("{} LSP", palette::tool_icon("lsp"))),
         "{out}"

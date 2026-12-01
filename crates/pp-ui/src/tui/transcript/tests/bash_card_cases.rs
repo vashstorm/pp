@@ -53,7 +53,7 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
     }
     let live = render(&mut transcript, 80, 20);
     let text = screen(&live);
-    assert!(text.contains("Bash · running"));
+    assert!(text.lines().next().unwrap().contains(" Bash ─"));
     let row = text
         .lines()
         .position(|line| line.contains("compiler diagnostic"))
@@ -65,7 +65,8 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
     });
     let failed = render(&mut transcript, 80, 20);
     let text = screen(&failed);
-    assert!(text.contains("Bash · failed") && text.contains("Exit: 1"));
+    assert!(text.lines().next().unwrap().contains(" Bash ─"));
+    assert!(text.contains("Exit: 1"));
     assert_eq!(failed[(0, 0)].fg, palette::removed());
     let output_row = text
         .lines()
@@ -315,8 +316,8 @@ fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {
     assert_eq!(buffer[(0, 0)].fg, bash_border());
     assert_eq!(buffer[(2, 1)].fg, palette::shell_title());
     assert_eq!(buffer[(4, 1)].fg, palette::tool_command());
-    assert!(text.contains("Bash · done"));
-    for column in 3..7 {
+    assert!(text.lines().next().unwrap().contains("\u{ebca} Bash ─"));
+    for column in 3..9 {
         assert_eq!(buffer[(column, 0)].fg, palette::bash_title());
     }
     assert_eq!(buffer[(2, 1)].bg, bash_background());

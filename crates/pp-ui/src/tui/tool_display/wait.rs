@@ -1,5 +1,6 @@
 //! The wait box only draws the task overview published by the worker; it never shows result bodies, queries tasks or reads logs.
 use super::*;
+use crate::tui::transcript::card::classic_title_icon;
 
 pub(in crate::tui) fn render_inner(
     view: View<'_>,
@@ -46,8 +47,9 @@ pub(in crate::tui) fn render_inner(
         } else {
             " · snapshot"
         };
+        let icon = classic_title_icon(palette::tool_icon("wait"));
         body.push(Line::styled(
-            format!("Wait · {running} running · {done} done · {failed} failed · {cancelled} cancelled{suffix}"),
+            format!("{icon}Wait · {running} running · {done} done · {failed} failed · {cancelled} cancelled{suffix}"),
             border.add_modifier(Modifier::BOLD),
         ));
     }
