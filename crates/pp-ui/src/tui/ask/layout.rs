@@ -1,7 +1,6 @@
 //! Pure layout helpers: tab/height computation, the title and the selection summary.
 
 use super::*;
-use crate::tui::transcript_style::tool_icon;
 
 impl Panel {
     pub(super) fn has_review(&self) -> bool {
@@ -13,14 +12,13 @@ impl Panel {
     }
 
     pub(super) fn title(&self) -> String {
-        let title = match self.page {
+        match self.page {
             Page::Question(index) if self.questions.questions.len() > 1 => {
                 format!("Ask · {}/{}", index + 1, self.questions.questions.len())
             }
             Page::Question(_) => "Ask".into(),
             Page::Review => "Ask · Submit".into(),
-        };
-        format!("{} {title}", tool_icon("ask"))
+        }
     }
 
     pub(super) fn selection_summary(&self) -> String {

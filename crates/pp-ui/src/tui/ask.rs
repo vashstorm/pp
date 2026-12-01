@@ -164,6 +164,27 @@ mod tests {
     }
 
     #[test]
+    fn title_colors_distinguish_icon_and_name_in_both_layouts() {
+        use crate::tui::{themes, transcript_style::tool_icon};
+
+        let palette = themes::palette();
+        for height in [24, 4] {
+            let mut panel = panel(vec![question("q", false, None, &["Yes", "No"])]);
+            let mut terminal = Terminal::new(TestBackend::new(40, height)).unwrap();
+            terminal
+                .draw(|frame| panel.draw(frame, frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let area = panel.overlay.unwrap();
+            let mut row = (area.x..area.right()).map(|x| &buffer[(x, area.y)]);
+            let icon = row.find(|cell| cell.symbol() == tool_icon("ask")).unwrap();
+            let name = row.find(|cell| cell.symbol() == "A").unwrap();
+            assert_eq!(icon.fg, palette.accent);
+            assert_eq!(name.fg, palette.ask_title);
+        }
+    }
+
+    #[test]
     fn initial_focus_sanitization_and_custom_editor_answers() {
         {
             let panel_empty = self::panel(vec![question("q", true, None, &[])]);
