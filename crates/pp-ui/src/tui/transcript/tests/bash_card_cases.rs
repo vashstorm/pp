@@ -120,7 +120,7 @@ fn scenario_bash_footer_timeout_and_elapsed_border() {
         (
             json!({"ok":true,"exit_code":0,"stdout":"done"}),
             "Wall:",
-            bash_border(),
+            palette::classic_tool_theme("bash").border,
         ),
         (
             json!({"ok":true,"exit_code":100,"stdout":"failed","artifact_id":227}),
@@ -313,14 +313,14 @@ fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {
         assert!(text.contains(expected), "{text}");
     }
     assert!(!text.contains("line-00"));
-    assert_eq!(buffer[(0, 0)].fg, bash_border());
-    assert_eq!(buffer[(2, 1)].fg, palette::shell_title());
+    let theme = palette::classic_tool_theme("bash");
+    assert_eq!(buffer[(0, 0)].fg, theme.border);
+    assert_eq!(buffer[(2, 1)].fg, theme.title);
     assert_eq!(buffer[(4, 1)].fg, palette::tool_command());
     assert!(text.lines().next().unwrap().contains("\u{ebca} Bash ─"));
-    for column in 3..9 {
-        assert_eq!(buffer[(column, 0)].fg, palette::bash_title());
-    }
-    assert_eq!(buffer[(2, 1)].bg, bash_background());
+    assert_eq!(buffer[(3, 0)].fg, theme.icon);
+    assert_eq!(buffer[(5, 0)].fg, theme.title);
+    assert_eq!(buffer[(2, 1)].bg, theme.bg);
     let think_row = text
         .lines()
         .position(|line| line.contains("Check the diff"))

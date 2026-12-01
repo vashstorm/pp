@@ -1,6 +1,6 @@
 //! The wait box only draws the task overview published by the worker; it never shows result bodies, queries tasks or reads logs.
 use super::*;
-use crate::tui::transcript::card::classic_title_icon;
+use crate::tui::transcript::card::classic_title_spans;
 
 pub(in crate::tui) fn render_inner(
     view: View<'_>,
@@ -47,11 +47,15 @@ pub(in crate::tui) fn render_inner(
         } else {
             " · snapshot"
         };
-        let icon = classic_title_icon(palette::tool_icon("wait"));
-        body.push(Line::styled(
-            format!("{icon}Wait · {running} running · {done} done · {failed} failed · {cancelled} cancelled{suffix}"),
-            border.add_modifier(Modifier::BOLD),
-        ));
+        let [icon, title] = classic_title_spans("wait", "Wait", Style::default().bold());
+        body.push(Line::from(vec![
+            icon,
+            title,
+            Span::styled(
+                format!(" · {running} running · {done} done · {failed} failed · {cancelled} cancelled{suffix}"),
+                border.bold(),
+            ),
+        ]));
     }
     if !jobs.is_empty() {
         let cells = usize::from(width).saturating_sub(14).clamp(1, 24);
@@ -150,7 +154,11 @@ pub(in crate::tui) fn render(view: View<'_>, width: u16) -> Vec<Line<'static>> {
     let framed = width >= 8;
     let inner = if framed { width - 4 } else { width };
     let (color, body) = render_inner(view, inner, true);
-    let border = Style::default().fg(color);
+    let border = Style::default().fg(if color == palette::removed() {
+        color
+    } else {
+        palette::classic_tool_theme("wait").border
+    });
     let mut rows = Vec::new();
     if framed {
         rows.push(Line::styled(
@@ -159,9 +167,7 @@ pub(in crate::tui) fn render(view: View<'_>, width: u16) -> Vec<Line<'static>> {
         ));
     }
     for line in body {
-        // Control characters and newlines are normalized first, then wrapped by the real terminal column width.
-        let safe = pp_core::text::display_text(&line.to_string()).into_owned();
-        for mut row in wrap_block(Line::styled(safe, line.style), inner.max(1), "") {
+        for mut row in wrap_block(line, inner.max(1), "") {
             if framed {
                 let padding = usize::from(inner).saturating_sub(row.width());
                 row.spans.insert(0, Span::styled("│ ", border));

@@ -1,7 +1,7 @@
 //! Lay out the dispatch card from the Task call arguments and the returned snapshot.
 
 use super::*;
-use crate::tui::transcript::card::{anatomy::compose_header, classic_title_icon};
+use crate::tui::transcript::card::{anatomy::compose_header, classic_title_spans};
 use pp_config::config::IconMode;
 use ratatui::style::{Color, Stylize};
 
@@ -58,12 +58,7 @@ pub(in crate::tui) fn header(
     status: &str,
     color: Color,
 ) -> Vec<Line<'static>> {
-    let title = Span::styled(
-        format!("{}Task", classic_title_icon(palette::tool_icon("task"))),
-        Style::default()
-            .fg(palette::tool_accent("task"))
-            .add_modifier(Modifier::BOLD),
-    );
+    let [icon, title] = classic_title_spans("task", "Task", Style::default().bold());
     let count = Span::styled(
         if count.is_empty() {
             String::new()
@@ -74,16 +69,16 @@ pub(in crate::tui) fn header(
     );
     let status = Span::styled(status.to_owned(), Style::default().fg(color));
     let columns = usize::from(width);
-    let bg = palette::tool_pending_bg();
-    if title.width() + count.width() + status.width() < columns {
+    let bg = palette::classic_tool_theme("task").bg;
+    if icon.width() + title.width() + count.width() + status.width() < columns {
         vec![Line::from(compose_header(
-            vec![title.bg(bg), count.bg(bg)],
+            vec![icon.bg(bg), title.bg(bg), count.bg(bg)],
             vec![status.bg(bg)],
             columns,
             Some(bg),
         ))]
     } else {
-        let mut rows = wrap_block(Line::from(vec![title, count]), width, "");
+        let mut rows = wrap_block(Line::from(vec![icon, title, count]), width, "");
         rows.extend(wrap_block(Line::from(status), width, ""));
         rows
     }

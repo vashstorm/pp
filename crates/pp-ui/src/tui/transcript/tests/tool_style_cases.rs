@@ -322,9 +322,9 @@ fn scenario_badge_foreground_meets_wcag_contrast_across_all_20_themes() {
 }
 
 #[test]
-fn native_scrollback_and_classic2_contracts() {
+fn native_scrollback_and_classic_color_contracts() {
     scenario_native_scrollback_preserves_committed_style_when_tool_style_changes();
-    scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names();
+    scenario_classic_tool_colors_are_distinct_and_readable_in_all_themes();
 }
 
 fn scenario_native_scrollback_preserves_committed_style_when_tool_style_changes() {
@@ -353,9 +353,7 @@ fn scenario_native_scrollback_preserves_committed_style_when_tool_style_changes(
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }
 
-fn scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names() {
-    themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic2);
-
+fn scenario_classic_tool_colors_are_distinct_and_readable_in_all_themes() {
     let tool_names = [
         "read",
         "edit",
@@ -364,6 +362,7 @@ fn scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names() {
         "bash_task",
         "eval",
         "rg",
+        "find",
         "glob",
         "web_search",
         "ask",
@@ -375,48 +374,40 @@ fn scenario_classic2_uses_per_tool_color_themes_and_unified_icon_names() {
         "plan_find",
         "plan_submit",
         "mcp__srv__run",
+        "unknown_tool",
     ];
-    let mut title_colors = std::collections::HashSet::new();
-    let mut border_colors = std::collections::HashSet::new();
-    let mut bg_colors = std::collections::HashSet::new();
-    for name in tool_names {
-        let theme = palette::classic2_tool_theme(name);
-        assert!(
-            title_colors.insert(format!("{:?}", theme.title)),
-            "classic2 title color should be distinct for {name}"
-        );
-        assert!(
-            border_colors.insert(format!("{:?}", theme.border)),
-            "classic2 border color should be distinct for {name}"
-        );
-        assert!(
-            bg_colors.insert(format!("{:?}", theme.bg)),
-            "classic2 background color should be distinct for {name}"
-        );
+    for theme in Theme::ALL {
+        themes::set_active_appearance(theme, IconMode::Nerd, ToolStyle::Classic);
+        let mut titles = std::collections::HashSet::new();
+        let mut borders = std::collections::HashSet::new();
+        let mut backgrounds = std::collections::HashSet::new();
+        for name in tool_names {
+            let colors = palette::classic_tool_theme(name);
+            assert!(
+                titles.insert(colors.title),
+                "duplicate title: {theme:?} {name}"
+            );
+            assert!(
+                borders.insert(colors.border),
+                "duplicate border: {theme:?} {name}"
+            );
+            assert!(
+                backgrounds.insert(colors.bg),
+                "duplicate background: {theme:?} {name}"
+            );
+            let title_contrast = card::tone::contrast_ratio(colors.icon, colors.title).unwrap();
+            assert!(
+                title_contrast >= 1.25,
+                "low icon-to-title contrast ({title_contrast:.2}): {theme:?} {name}"
+            );
+            for fg in [colors.icon, colors.title] {
+                let contrast = card::tone::contrast_ratio(fg, colors.bg).unwrap();
+                assert!(
+                    contrast >= 4.5,
+                    "low contrast ({contrast:.2}): {theme:?} {name}"
+                );
+            }
+        }
     }
-
-    let mut t = Transcript::new();
-    tool(&mut t, "r1", "read", json!({"path": "src/lib.rs"}));
-    tool(&mut t, "b1", "bash", json!({"command": "echo hi"}));
-    tool(
-        &mut t,
-        "l1",
-        "lsp",
-        json!({"action": "diagnostics", "file": "src/lib.rs"}),
-    );
-    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-    terminal.draw(|frame| t.draw(frame, frame.area())).unwrap();
-    let out = screen(terminal.backend().buffer());
-
-    assert!(
-        out.contains(&format!("{} Read", palette::tool_icon("read"))),
-        "{out}"
-    );
-    assert!(out.contains("\u{ebca} Bash"), "{out}");
-    assert!(
-        out.contains(&format!("{} LSP", palette::tool_icon("lsp"))),
-        "{out}"
-    );
-
     themes::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
 }

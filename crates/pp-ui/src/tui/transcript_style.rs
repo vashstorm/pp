@@ -1,4 +1,4 @@
-use pp_config::config::IconMode;
+use pp_config::config::{IconMode, ToolStyle};
 use pp_core::model::ThinkLevel;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
@@ -74,17 +74,8 @@ pub(super) fn removed() -> Color {
 pub(super) fn attachment_color() -> Color {
     themes::palette().attachment_color
 }
-pub(super) fn tool_bg() -> Color {
-    themes::palette().tool_bg
-}
 pub(super) fn tool_border() -> Color {
     themes::palette().tool_border
-}
-pub(super) fn eval_bg() -> Color {
-    themes::palette().eval_bg
-}
-pub(super) fn eval_border() -> Color {
-    themes::palette().eval_border
 }
 pub(super) fn eval_title() -> Color {
     themes::palette().eval_title
@@ -92,28 +83,8 @@ pub(super) fn eval_title() -> Color {
 pub(super) fn eval_py_title() -> Color {
     themes::palette().eval_py_title
 }
-pub(super) fn eval_py_icon() -> Color {
-    themes::palette().eval_py_icon
-}
 pub(super) fn eval_js_title() -> Color {
     themes::palette().eval_js_title
-}
-pub(super) fn eval_js_icon() -> Color {
-    themes::palette().eval_js_icon
-}
-#[cfg(test)]
-pub(super) fn search_title() -> Color {
-    themes::palette().search_title
-}
-#[cfg(test)]
-pub(super) fn shell_title() -> Color {
-    themes::palette().shell_title
-}
-pub(super) fn bash_title() -> Color {
-    themes::palette().bash_title
-}
-pub(super) fn mcp_title() -> Color {
-    themes::palette().mcp_title
 }
 pub(super) fn mcp_server() -> Color {
     themes::palette().mcp_server
@@ -139,26 +110,14 @@ pub(super) fn ask_border() -> Color {
 pub(super) fn ask_tab_bg() -> Color {
     themes::palette().ask_tab_bg
 }
-pub(super) fn read_bg() -> Color {
-    themes::palette().tool_bg
-}
 pub(super) fn read_text() -> Color {
     themes::palette().read_text
-}
-pub(super) fn read_summary_title() -> Color {
-    themes::palette().read_title
 }
 pub(super) fn read_summary_path() -> Color {
     themes::palette().accent
 }
 pub(super) fn read_summary_meta() -> Color {
     themes::palette().read_summary_meta
-}
-pub(super) fn rg_bg() -> Color {
-    themes::palette().tool_bg
-}
-pub(super) fn rg_border() -> Color {
-    themes::palette().tool_border
 }
 pub(super) fn rg_title() -> Color {
     themes::palette().rg_title
@@ -171,16 +130,6 @@ pub(super) fn rg_meta() -> Color {
 }
 pub(super) fn tool_command() -> Color {
     themes::palette().tool_command
-}
-pub(super) fn edit_bg() -> Color {
-    themes::palette().tool_bg
-}
-pub(super) fn edit_border() -> Color {
-    themes::palette().tool_border
-}
-#[cfg(test)]
-pub(super) fn edit_title() -> Color {
-    themes::palette().edit_title
 }
 pub(super) fn edit_text() -> Color {
     themes::palette().edit_text
@@ -258,42 +207,78 @@ pub(super) fn waiting_clock(milliseconds: u128) -> &'static str {
 #[derive(Clone, Copy)]
 pub(super) struct ClassicToolTheme {
     pub title: Color,
+    pub icon: Color,
     pub border: Color,
     pub bg: Color,
 }
 
-pub(super) fn classic2_tool_theme(name: &str) -> ClassicToolTheme {
-    let p = themes::palette();
-    let title = match name {
-        "read" => p.read_title,
-        "edit" => p.edit_title,
-        "write" => p.write_title,
-        "bash" => p.shell_title,
-        "bash_task" => p.status_cache_write,
-        "eval" => p.eval_title,
-        "rg" => p.search_title,
-        "find" | "glob" => p.glob_title,
-        "web_search" => p.link,
-        "ask" => p.ask_title,
-        "task" => p.status_cache_read,
-        "todo" => p.todo_title,
-        "wait" => p.status_speed,
-        "lsp" => p.syntax_constant,
-        "plan_search" => p.syntax_function,
-        "plan_find" => p.status_directory,
-        "plan_submit" => p.added,
-        name if is_mcp_tool(name) => p.mcp_title,
-        _ => p.accent,
+pub(super) fn classic_title_colors(accent: Color) -> (Color, Color) {
+    use super::transcript::card::tone::mix_rgb;
+
+    // Shift the icon farther toward neutral ink for a stronger lightness difference within the same hue.
+    let light = matches!(themes::palette().tool_bg, Color::Rgb(r, g, b) if r.min(g).min(b) >= 128);
+    let ink = if light {
+        Color::Rgb(0, 0, 0)
+    } else {
+        Color::Rgb(255, 255, 255)
     };
-    let base_bg = if name == "eval" { p.eval_bg } else { p.tool_bg };
-    let border = super::transcript::card::tone::mix_rgb(p.tool_border, title, 1, 2);
-    let bg = super::transcript::card::tone::mix_rgb(base_bg, title, 1, 14);
-    ClassicToolTheme { title, border, bg }
+    let title = if light {
+        mix_rgb(accent, ink, 7, 12)
+    } else {
+        accent
+    };
+    (title, mix_rgb(title, ink, 3, 5))
+}
+
+pub(super) fn classic_tool_theme(name: &str) -> ClassicToolTheme {
+    use super::transcript::card::tone::mix_rgb;
+
+    let p = themes::palette();
+    // Keep tool hues distinct even in themes that reuse the same color for several roles.
+    let accent = match name {
+        "read" => Color::Rgb(137, 190, 249),
+        "edit" => Color::Rgb(252, 194, 103),
+        "write" => Color::Rgb(178, 210, 115),
+        "bash" => Color::Rgb(249, 157, 93),
+        "bash_task" => Color::Rgb(246, 142, 126),
+        "eval" => Color::Rgb(160, 168, 252),
+        "rg" => Color::Rgb(105, 220, 166),
+        "find" => Color::Rgb(222, 185, 226),
+        "glob" => Color::Rgb(204, 170, 235),
+        "web_search" => Color::Rgb(100, 201, 239),
+        "ask" => Color::Rgb(249, 171, 194),
+        "task" => Color::Rgb(187, 146, 252),
+        "todo" => Color::Rgb(199, 194, 102),
+        "wait" => Color::Rgb(242, 132, 210),
+        "lsp" => Color::Rgb(136, 165, 247),
+        "plan_search" => Color::Rgb(95, 193, 183),
+        "plan_find" => Color::Rgb(155, 179, 198),
+        "plan_submit" => Color::Rgb(135, 201, 124),
+        name if is_mcp_tool(name) => Color::Rgb(211, 149, 178),
+        _ => Color::Rgb(187, 189, 195),
+    };
+    let (title, icon) = classic_title_colors(accent);
+    let (base_bg, base_border) = if name == "eval" {
+        (p.eval_bg, p.eval_border)
+    } else {
+        (p.tool_bg, p.tool_border)
+    };
+    let border = mix_rgb(base_border, title, 2, 3);
+    let bg = mix_rgb(base_bg, title, 1, 10);
+    ClassicToolTheme {
+        title,
+        icon,
+        border,
+        bg,
+    }
 }
 
 pub(super) fn tool_accent(name: &str) -> Color {
-    if themes::current_tool_style() == pp_config::config::ToolStyle::Classic2 {
-        return classic2_tool_theme(name).title;
+    if matches!(
+        themes::current_tool_style(),
+        ToolStyle::Classic | ToolStyle::Classic2
+    ) {
+        return classic_tool_theme(name).title;
     }
     let p = themes::palette();
     match name {
@@ -453,14 +438,18 @@ pub(super) fn mcp_label(server: &str, tool: &str) -> String {
     format!("{MCP_LABEL}{MCP_SEPARATOR}{server}{MCP_SEPARATOR}{tool}")
 }
 
-pub(super) fn mcp_target_spans(server: Cow<'_, str>, tool: Cow<'_, str>) -> [Span<'static>; 4] {
+pub(super) fn mcp_target_spans(
+    server: Cow<'_, str>,
+    tool: Cow<'_, str>,
+    tool_color: Color,
+) -> [Span<'static>; 4] {
     let title = Style::default().add_modifier(Modifier::BOLD);
     let separator = Style::default().fg(activity());
     [
         Span::styled(MCP_SEPARATOR, separator),
         Span::styled(server.into_owned(), title.fg(mcp_server())),
         Span::styled(MCP_SEPARATOR, separator),
-        Span::styled(tool.into_owned(), title.fg(mcp_tool())),
+        Span::styled(tool.into_owned(), title.fg(tool_color)),
     ]
 }
 

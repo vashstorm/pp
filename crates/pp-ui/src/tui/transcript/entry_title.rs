@@ -46,50 +46,44 @@ impl LayoutLine {
 
 impl TranscriptEntry {
     pub(super) fn tool_title(&self, text: &str) -> Line<'static> {
-        let icon = self
-            .tool
-            .as_deref()
-            .or((self.kind == EntryKind::Lsp).then_some("lsp"))
-            .map(palette::tool_icon);
-        let text = icon
+        let name = card::entry_tool_name(self);
+        let text = (!name.is_empty())
+            .then(|| palette::tool_icon(name))
             .and_then(|icon| text.strip_prefix(icon))
             .and_then(|text| text.strip_prefix(' '))
             .unwrap_or(text);
-        if let Some(icon) = icon
-            && let Some(line) = self.mcp_title(text, icon)
-        {
+        if let Some(line) = self.mcp_title(text, name) {
             return line;
         }
         let (label, detail) = text
             .find(" · ")
             .map_or((text, ""), |end| text.split_at(end));
-        let label = match icon {
-            Some(icon) => format!("{}{label}", card::classic_title_icon(icon)),
-            None => label.to_owned(),
+        let style = Style::default().add_modifier(Modifier::BOLD);
+        let mut spans = if name.is_empty() {
+            vec![Span::styled(
+                label.to_owned(),
+                style.fg(palette::activity()),
+            )]
+        } else {
+            Vec::from(card::classic_title_spans(name, label.to_owned(), style))
         };
-        Line::from(vec![
-            Span::styled(
-                label,
-                Style::default()
-                    .fg(self.tool_accent())
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(detail.to_owned(), Style::default().fg(palette::activity())),
-        ])
+        spans.push(Span::styled(
+            detail.to_owned(),
+            Style::default().fg(palette::activity()),
+        ));
+        Line::from(spans)
     }
 
     /// The prefix, server and tool use separate colors when the full MCP label fits on this line.
-    fn mcp_title(&self, text: &str, icon: &str) -> Option<Line<'static>> {
-        let name = self.tool.as_deref()?;
+    fn mcp_title(&self, text: &str, name: &str) -> Option<Line<'static>> {
         let (server, tool) = palette::mcp_display_parts(name, &self.arguments)?;
         let label = palette::mcp_label(&server, &tool);
         let detail = text.strip_prefix(&label)?;
         let title = Style::default().add_modifier(Modifier::BOLD);
-        let mut spans = vec![Span::styled(
-            format!("{}{}", card::classic_title_icon(icon), palette::MCP_LABEL),
-            title.fg(palette::mcp_title()),
-        )];
-        spans.extend(palette::mcp_target_spans(server, tool));
+        let theme = palette::classic_tool_theme(name);
+        let tool_color = card::tone::mix_rgb(theme.title, theme.icon, 1, 2);
+        let mut spans = Vec::from(card::classic_title_spans(name, palette::MCP_LABEL, title));
+        spans.extend(palette::mcp_target_spans(server, tool, tool_color));
         spans.push(Span::styled(
             detail.to_owned(),
             Style::default().fg(palette::activity()),

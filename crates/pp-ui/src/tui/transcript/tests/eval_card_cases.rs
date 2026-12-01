@@ -30,8 +30,6 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         expected_label: &'a str,
         nerd_icon: &'a str,
         ascii_icon: &'a str,
-        expected_icon_color: fn() -> Color,
-        expected_color: fn() -> Color,
         highlighted: bool,
     }
 
@@ -43,8 +41,6 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             expected_label: "Python",
             nerd_icon: "\u{f0320}",
             ascii_icon: "P",
-            expected_icon_color: palette::eval_py_icon,
-            expected_color: palette::eval_py_title,
             highlighted: true,
         },
         Case {
@@ -54,8 +50,6 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             expected_label: "Python",
             nerd_icon: "\u{f0320}",
             ascii_icon: "P",
-            expected_icon_color: palette::eval_py_icon,
-            expected_color: palette::eval_py_title,
             highlighted: true,
         },
         Case {
@@ -65,8 +59,6 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             expected_label: "JavaScript",
             nerd_icon: "\u{f031e}",
             ascii_icon: "J",
-            expected_icon_color: palette::eval_js_icon,
-            expected_color: palette::eval_js_title,
             highlighted: true,
         },
         Case {
@@ -76,8 +68,6 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             expected_label: "JavaScript",
             nerd_icon: "\u{f031e}",
             ascii_icon: "J",
-            expected_icon_color: palette::eval_js_icon,
-            expected_color: palette::eval_js_title,
             highlighted: true,
         },
         Case {
@@ -87,8 +77,6 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             expected_label: "lua",
             nerd_icon: "\u{f0169}",
             ascii_icon: "E",
-            expected_icon_color: palette::eval_title,
-            expected_color: palette::eval_title,
             highlighted: false,
         },
         Case {
@@ -98,15 +86,12 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             expected_label: "Eval",
             nerd_icon: "\u{f0169}",
             ascii_icon: "E",
-            expected_icon_color: palette::eval_title,
-            expected_color: palette::eval_title,
             highlighted: false,
         },
     ];
 
-    assert_ne!(palette::eval_py_title(), palette::eval_js_title());
-    assert_ne!(palette::eval_py_icon(), palette::eval_py_title());
-    assert_ne!(eval_border(), bash_border());
+    let theme = palette::classic_tool_theme("eval");
+    let mut language_colors = std::collections::HashMap::new();
 
     for case in cases {
         let mut args = json!({"code": case.code, "title": " lang\ncheck "});
@@ -135,21 +120,28 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
             assert!(!text.contains("Eval · "), "{text}");
         }
         assert!(!text.contains("Bash"), "{text}");
-        assert_eq!(buffer[(0, 0)].fg, eval_border());
-        assert_eq!(buffer[(2, 1)].bg, eval_background());
+        assert_eq!(buffer[(0, 0)].fg, theme.border);
+        assert_eq!(buffer[(2, 1)].bg, theme.bg);
         let (out_col, out_row) = col_of(&text, "ok");
         assert_eq!(buffer[(out_col, out_row)].fg, palette::muted());
 
         let (icon_col, top_row) = col_of(&text, case.nerd_icon);
-        assert_eq!(buffer[(icon_col, top_row)].fg, (case.expected_icon_color)());
         let (label_col, label_row) = col_of(&text, case.expected_label);
-        assert_eq!(buffer[(label_col, label_row)].fg, (case.expected_color)());
+        let icon_color = buffer[(icon_col, top_row)].fg;
+        let name_color = buffer[(label_col, label_row)].fg;
+        let title_contrast = card::tone::contrast_ratio(icon_color, name_color).unwrap();
+        assert!(
+            title_contrast >= 1.25,
+            "low icon-to-title contrast ({title_contrast:.2}): {}",
+            case.expected_label
+        );
+        language_colors.insert(case.arg_lang, (icon_color, name_color));
         let (kw_col, kw_row) = col_of(&text, case.keyword);
         assert_eq!(kw_row, top_row + 1, "{text}");
         if case.highlighted {
             assert_eq!(buffer[(kw_col, kw_row)].fg, palette::syntax_keyword());
         } else {
-            assert_eq!(buffer[(kw_col, kw_row)].bg, eval_background());
+            assert_eq!(buffer[(kw_col, kw_row)].bg, theme.bg);
         }
 
         // In ASCII mode the language marker switches to the single characters P / J / E.
@@ -163,6 +155,16 @@ fn scenario_eval_card_distinguishes_python_javascript_and_fallback_from_bash() {
         }
         crate::tui::themes::set_active(prev.0, prev.1);
     }
+    assert_eq!(
+        language_colors[&Some("py")],
+        language_colors[&Some("python")]
+    );
+    assert_eq!(
+        language_colors[&Some("js")],
+        language_colors[&Some("javascript")]
+    );
+    assert_eq!(language_colors[&Some("lua")], language_colors[&None]);
+    assert_ne!(language_colors[&Some("py")], language_colors[&Some("js")]);
 }
 
 fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_errors() {

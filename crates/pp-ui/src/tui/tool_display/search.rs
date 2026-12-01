@@ -15,17 +15,8 @@ pub(in crate::tui) fn rg_header(view: &View<'_>, width: u16) -> Vec<Line<'static
                 .map(|args| serde_json::to_string(args).expect("JSON values serialize"))
                 .unwrap_or_default()
         });
-    let mut spans = vec![
-        Span::styled(
-            format!(
-                "{}{}: ",
-                card::classic_title_icon(palette::tool_icon("rg")),
-                palette::tool_label("rg")
-            ),
-            text.fg(palette::tool_accent("rg")),
-        ),
-        Span::styled(pattern, text),
-    ];
+    let [icon, title] = card::classic_title_spans("rg", "Grep: ", text);
+    let mut spans = vec![icon, title, Span::styled(pattern, text)];
     let details = view.result.map(|result| &result["details"]);
     let output_mode = details
         .and_then(|d| d["outputMode"].as_str())
@@ -117,15 +108,10 @@ pub(in crate::tui) fn web_search_header(view: &View<'_>, width: u16) -> Vec<Line
                 .or_else(|| r["provider"].as_str())
         })
         .or_else(|| view.arguments["provider"].as_str());
+    let [icon, title] = card::classic_title_spans("web_search", "Web Search: ", style);
     let mut spans = vec![
-        Span::styled(
-            format!(
-                "{}{}: ",
-                card::classic_title_icon(palette::tool_icon("web_search")),
-                palette::tool_label("web_search")
-            ),
-            style.fg(palette::tool_accent("web_search")),
-        ),
+        icon,
+        title,
         Span::styled(pp_core::text::display_text(query).into_owned(), style),
     ];
     if let Some(provider) = provider {
@@ -212,16 +198,11 @@ pub(in crate::tui) fn glob_header(view: &View<'_>, width: u16) -> Vec<Line<'stat
     } else {
         ("", palette::rg_meta())
     };
+    let [icon, title] = card::classic_title_spans("glob", "Glob: ", style);
     wrap_block(
         Line::from(vec![
-            Span::styled(
-                format!(
-                    "{}{}: ",
-                    card::classic_title_icon(palette::tool_icon("glob")),
-                    palette::tool_label("glob")
-                ),
-                style.fg(palette::tool_accent("glob")),
-            ),
+            icon,
+            title,
             Span::styled(
                 match view.arguments["pattern"].as_str() {
                     Some(pattern) => format!(

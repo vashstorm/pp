@@ -481,7 +481,11 @@ pub(super) fn subject_and_meta(
             .and_then(|detail| detail.strip_prefix(" · "))
             .unwrap_or_default();
         return (
-            Vec::from(palette::mcp_target_spans(server, mcp_tool)),
+            Vec::from(palette::mcp_target_spans(
+                server,
+                mcp_tool,
+                palette::mcp_tool(),
+            )),
             detail.to_owned(),
         );
     }

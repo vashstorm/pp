@@ -237,9 +237,10 @@ impl TranscriptEntry {
         };
         let path = display_path(self.cwd.as_deref(), path);
         let icons = crate::tui::themes::current_icons();
-        let icon = card::classic_title_icon(palette::tool_icon_for(tool, icons));
+        let [icon, title] = card::classic_title_spans(tool, format!("{label}: "), style);
         let mut spans = vec![
-            Span::styled(format!("{icon}{label}: "), style),
+            icon,
+            title,
             Span::styled(palette::file_icon(path, icons), meta),
             Span::styled(pp_core::text::display_text(path).into_owned(), style),
         ];
@@ -354,15 +355,9 @@ impl TranscriptEntry {
             .find(|entry| entry.status == EntryStatus::Running)
             .unwrap_or(&entries[0]);
         let icons = crate::tui::themes::current_icons();
-        let icon = card::classic_title_icon(palette::tool_icon_for("read", icons));
         let meta = Style::default().fg(palette::read_summary_meta());
-        let mut header = vec![
-            Span::raw("  "),
-            Span::styled(
-                format!("{icon}Read"),
-                Style::default().fg(palette::read_summary_title()),
-            ),
-        ];
+        let [icon, title] = card::classic_title_spans("read", "Read", Style::default());
+        let mut header = vec![Span::raw("  "), icon, title];
         if entries.len() == 1 {
             header.push(Span::styled(" · ", meta));
             header.extend(entries[0].read_path_spans());

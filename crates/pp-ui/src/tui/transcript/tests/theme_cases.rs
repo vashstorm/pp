@@ -21,21 +21,14 @@ fn scenario_streaming_backgrounds_roles_and_thinking_styles() {
         transcript.entries.push(entry);
         let buffer = render(&mut transcript, 60, 8);
         assert_eq!(buffer[(0, 0)].symbol(), "│");
+        let theme = palette::classic_tool_theme("tool");
         assert_eq!(
             buffer[(0, 0)].fg,
-            if tool {
-                palette::tool_border()
-            } else {
-                kind.color()
-            }
+            if tool { theme.border } else { kind.color() }
         );
         assert_eq!(
             buffer[(2, 0)].fg,
-            if tool {
-                palette::activity()
-            } else {
-                kind.color()
-            }
+            if tool { theme.icon } else { kind.color() }
         );
         assert!(buffer[(2, 0)].modifier.contains(Modifier::BOLD));
         assert_eq!(buffer[(4, 1)].fg, palette::text());
@@ -98,6 +91,7 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
         ("bash_task", "Bash task"),
         ("eval", "Python"),
         ("rg", "Grep"),
+        ("find", "Find"),
         ("glob", "Glob"),
         ("web_search", "Web Search"),
         ("ask", "Ask"),
@@ -118,10 +112,12 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
             "eval" => "\u{f0320}",
             _ => palette::tool_icon_for(name, IconMode::Nerd),
         };
-        assert!(
-            nerd_icons.insert(nerd_icon),
-            "tool icons must be distinct: {name}"
-        );
+        if name != "find" {
+            assert!(
+                nerd_icons.insert(nerd_icon),
+                "tool icons must be distinct: {name}"
+            );
+        }
         assert!(
             nerd_icon.chars().next().is_some_and(|glyph| {
                 ('\u{e000}'..='\u{f8ff}').contains(&glyph)
@@ -159,13 +155,31 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
                         continue;
                     }
                     for width in [80, 24] {
-                        let text = screen(&render(&mut transcript, width, 20));
-                        assert!(
-                            text.lines().any(|line| line
-                                .trim_start_matches([' ', '|', '│', '╭', '─'])
-                                .starts_with(&title)),
-                            "{style:?} {icons:?} {name} at {width} columns:\n{text}"
+                        let buffer = render(&mut transcript, width, 20);
+                        let text = screen(&buffer);
+                        let (row, column) = text
+                            .lines()
+                            .enumerate()
+                            .find_map(|(row, line)| {
+                                let prefix = line.trim_start_matches([' ', '|', '│', '╭', '─']);
+                                prefix.starts_with(&title).then(|| {
+                                    let width =
+                                        Line::raw(&line[..line.len() - prefix.len()]).width();
+                                    (row as u16, width as u16)
+                                })
+                            })
+                            .unwrap_or_else(|| {
+                                panic!("{style:?} {icons:?} {name} at {width} columns:\n{text}")
+                            });
+                        let theme = palette::classic_tool_theme(name);
+                        let name_column =
+                            column + Line::raw(format!("{icon}{spaces}")).width() as u16;
+                        assert_eq!(
+                            (buffer[(column, row)].fg, buffer[(name_column, row)].fg),
+                            (theme.icon, theme.title),
+                            "{style:?} {icons:?} {name} at {width} columns"
                         );
+                        assert_eq!(buffer[(name_column, row)].bg, theme.bg, "{name}");
                     }
                 }
             }

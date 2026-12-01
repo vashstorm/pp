@@ -4,13 +4,25 @@ use pp_config::config::{IconMode, ToolStyle};
 const CLASSIC2_INSET: u16 = 3;
 const SHELL_STATUS_GUTTER: u16 = 2;
 
-pub(in crate::tui) fn title_icon(icon: &str) -> String {
+fn title_icon(icon: &str) -> String {
     let columns: usize = match crate::tui::themes::current_icons() {
         IconMode::Nerd => 2,
         IconMode::Ascii => 1,
     };
     let padding = columns.saturating_sub(Span::raw(icon).width());
     format!("{icon}{}", " ".repeat(padding))
+}
+
+pub(in crate::tui) fn title_spans(
+    name: &str,
+    label: impl Into<std::borrow::Cow<'static, str>>,
+    style: Style,
+) -> [Span<'static>; 2] {
+    let theme = palette::classic_tool_theme(name);
+    [
+        Span::styled(title_icon(palette::tool_icon(name)), style.fg(theme.icon)),
+        Span::styled(label, style.fg(theme.title)),
+    ]
 }
 
 fn classic2_inset(width: u16) -> u16 {
@@ -41,7 +53,7 @@ pub(super) fn padding(entry: &TranscriptEntry, style: ToolStyle, width: u16) -> 
     }
 }
 
-fn entry_tool_name(entry: &TranscriptEntry) -> &str {
+pub(in crate::tui::transcript) fn entry_tool_name(entry: &TranscriptEntry) -> &str {
     if let Some(tool) = entry.tool.as_deref() {
         tool
     } else if entry.kind == EntryKind::Lsp {
@@ -50,54 +62,15 @@ fn entry_tool_name(entry: &TranscriptEntry) -> &str {
         "eval"
     } else if entry.kind == EntryKind::Bash {
         "bash"
-    } else if entry.kind == EntryKind::Rg {
-        "rg"
     } else {
         ""
     }
 }
 
-pub(super) fn surface_bg(surface: super::CardSurface, style: ToolStyle) -> Color {
-    if style == ToolStyle::Classic2 {
-        return palette::classic2_tool_theme(surface.tool_name()).bg;
-    }
-    match surface {
-        super::CardSurface::Bash | super::CardSurface::BashTask => bash_background(),
-        super::CardSurface::Eval => eval_background(),
-        super::CardSurface::Edit | super::CardSurface::Write => palette::edit_bg(),
-        super::CardSurface::Rg | super::CardSurface::Glob | super::CardSurface::WebSearch => {
-            palette::rg_bg()
-        }
-    }
-}
-
-pub(super) fn background(entry: &TranscriptEntry, style: ToolStyle) -> Option<Color> {
-    if entry.kind == EntryKind::Bash {
-        Some(if style == ToolStyle::Classic2 {
-            palette::classic2_tool_theme(entry_tool_name(entry)).bg
-        } else {
-            bash_background()
-        })
-    } else if entry.kind == EntryKind::Eval {
-        Some(if style == ToolStyle::Classic2 {
-            palette::classic2_tool_theme("eval").bg
-        } else {
-            eval_background()
-        })
-    } else if entry.is_edit() {
-        Some(if style == ToolStyle::Classic2 {
-            palette::classic2_tool_theme(entry_tool_name(entry)).bg
-        } else {
-            palette::edit_bg()
-        })
-    } else if entry.is_search() {
-        Some(if style == ToolStyle::Classic2 {
-            palette::classic2_tool_theme(entry_tool_name(entry)).bg
-        } else {
-            palette::rg_bg()
-        })
-    } else if entry.is_file_read() {
-        None
+pub(super) fn background(entry: &TranscriptEntry) -> Option<Color> {
+    let name = entry_tool_name(entry);
+    if !name.is_empty() {
+        Some(palette::classic_tool_theme(name).bg)
     } else if matches!(entry.kind, EntryKind::Diff | EntryKind::Ask) {
         Some(match entry.status {
             EntryStatus::Running => palette::tool_pending_bg(),
@@ -178,36 +151,21 @@ pub(super) fn paint_chrome(
     let framed = matches!(entry.kind, EntryKind::Error | EntryKind::Notice);
     let search = entry.is_search();
     let think = entry.kind == EntryKind::Think;
-    let bg = background(entry, tool_style);
-    let classic2 = tool_style == ToolStyle::Classic2;
     let tool_name = entry_tool_name(entry);
 
     if bash || eval || search {
+        let theme = palette::classic_tool_theme(tool_name);
         let (left, right, label) = match line.source() {
             Some(Source::Top) => ("╭", "╮", ""),
             Some(Source::Divider) => ("├", "┤", " Output "),
             Some(Source::Bottom) => ("╰", "╯", ""),
             _ => ("│", "│", ""),
         };
-        let card_bg = if classic2 {
-            palette::classic2_tool_theme(tool_name).bg
-        } else if bash {
-            bash_background()
-        } else if eval {
-            eval_background()
-        } else {
-            palette::rg_bg()
-        };
+        let card_bg = theme.bg;
         let border_color = if entry.status == EntryStatus::Failed {
             palette::removed()
-        } else if classic2 {
-            palette::classic2_tool_theme(tool_name).border
-        } else if bash {
-            bash_border()
-        } else if eval {
-            eval_border()
         } else {
-            palette::rg_border()
+            theme.border
         };
         let style = Style::default().fg(border_color).bg(card_bg);
         let horizontal = matches!(
@@ -283,11 +241,16 @@ pub(super) fn paint_chrome(
                 eval_lang =
                     tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref());
                 let style = base_style.add_modifier(Modifier::BOLD);
+                let (title, icon) = if eval_lang == tool_display::EvalLang::JavaScript {
+                    palette::classic_title_colors(Color::Rgb(231, 211, 110))
+                } else {
+                    (theme.title, theme.icon)
+                };
                 (
                     eval_lang.icon(icons),
                     eval_lang.label(),
-                    style.fg(eval_lang.icon_color()),
-                    style.fg(eval_lang.accent()),
+                    style.fg(icon),
+                    style.fg(title),
                 )
             } else {
                 let title = if tool_name == "bash_task" {
@@ -295,17 +258,16 @@ pub(super) fn paint_chrome(
                 } else {
                     "Bash"
                 };
-                let title_color = if classic2 {
-                    palette::classic2_tool_theme(tool_name).title
-                } else {
-                    palette::bash_title()
-                };
-                let style = base_style.fg(title_color);
                 let icon = match (tool_name, icons) {
                     ("bash", IconMode::Nerd) => "\u{ebca}",
                     _ => palette::tool_icon_for(tool_name, icons),
                 };
-                (icon, title, style, style)
+                (
+                    icon,
+                    title,
+                    base_style.fg(theme.icon),
+                    base_style.fg(theme.title),
+                )
             };
             let mut header = Line::from(vec![
                 Span::styled(format!(" {}", title_icon(icon)), icon_style),
@@ -328,19 +290,14 @@ pub(super) fn paint_chrome(
             header.render(Rect::new(area.x + 2, row, width, 1), buffer);
         }
     } else if edit {
+        let theme = palette::classic_tool_theme(tool_name);
         let (left, right, horizontal, label) = match line.source() {
             Some(Source::Title) => ("╭", "╮", true, ""),
             Some(Source::Divider) => ("├", "┤", true, " Output "),
             Some(Source::Bottom) => ("╰", "╯", true, ""),
             _ => ("│", "│", false, ""),
         };
-        let (border_color, card_bg) = if classic2 {
-            let theme = palette::classic2_tool_theme(tool_name);
-            (theme.border, theme.bg)
-        } else {
-            (palette::edit_border(), palette::edit_bg())
-        };
-        let style = Style::default().fg(border_color).bg(card_bg);
+        let style = Style::default().fg(theme.border).bg(theme.bg);
         if horizontal {
             Span::styled("─".repeat(usize::from(area.width)), style)
                 .render(Rect::new(area.x, row, area.width, 1), buffer);
@@ -350,25 +307,24 @@ pub(super) fn paint_chrome(
             Span::styled(right, style).render(Rect::new(area.right() - 1, row, 1, 1), buffer);
         }
         let title_inset = classic2_inset(area.width);
-        if classic2 && matches!(line.source(), Some(Source::Title)) && title_inset > 1 {
+        if tool_style == ToolStyle::Classic2
+            && matches!(line.source(), Some(Source::Title))
+            && title_inset > 1
+        {
             Span::styled(" ", style).render(Rect::new(area.x + title_inset - 1, row, 1, 1), buffer);
         }
         if !label.is_empty() && area.width > 4 {
-            Span::styled(
-                label,
-                Style::default().fg(palette::read_text()).bg(if classic2 {
-                    card_bg
-                } else {
-                    palette::read_bg()
-                }),
-            )
-            .render(Rect::new(area.x + 2, row, area.width - 4, 1), buffer);
+            Span::styled(label, style.fg(palette::read_text()))
+                .render(Rect::new(area.x + 2, row, area.width - 4, 1), buffer);
         }
     } else if !think
         && !file_read
         && !framed
         && entry.kind != EntryKind::Activity
-        && bg.is_none()
+        && !matches!(
+            entry.kind,
+            EntryKind::User | EntryKind::Assistant | EntryKind::Diff | EntryKind::Ask
+        )
         && !entry.is_wait_card()
     {
         let (rail, color) = if entry.tool.as_deref() == Some("task") {
@@ -378,14 +334,7 @@ pub(super) fn paint_chrome(
             );
             (glyphs.rail, entry.tool_accent())
         } else if entry.tool.is_some() || entry.kind == EntryKind::Lsp {
-            (
-                "│",
-                if classic2 {
-                    palette::classic2_tool_theme(tool_name).border
-                } else {
-                    palette::tool_border()
-                },
-            )
+            ("│", palette::classic_tool_theme(tool_name).border)
         } else {
             ("│", entry.kind.color())
         };

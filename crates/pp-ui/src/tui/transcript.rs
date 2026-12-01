@@ -76,18 +76,6 @@ pub(super) struct NativeBatch {
     pub rows: Vec<NativeRow>,
 }
 
-fn bash_background() -> Color {
-    palette::tool_bg()
-}
-fn bash_border() -> Color {
-    palette::tool_border()
-}
-fn eval_background() -> Color {
-    palette::eval_bg()
-}
-fn eval_border() -> Color {
-    palette::eval_border()
-}
 fn muted_text() -> Color {
     super::themes::palette().welcome_muted
 }
