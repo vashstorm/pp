@@ -28,7 +28,7 @@ pub(super) fn tool_metric_name(name: &str) -> &'static str {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_tool_execution(
-    call: &mut ExecuteCall<'_, '_>,
+    call: &mut ExecuteCall<'_, '_, '_>,
     hook: Option<&dyn ToolHookCall>,
     pid: u32,
     tool: &str,
@@ -151,7 +151,7 @@ fn log_tool_finished(
 }
 
 fn run_post_tool_hook(
-    call: &mut ExecuteCall<'_, '_>,
+    call: &mut ExecuteCall<'_, '_, '_>,
     hook: &dyn ToolHookCall,
     status: &str,
     value: &Value,

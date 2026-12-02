@@ -1,5 +1,6 @@
 //! Model/tool turn for the Responses protocol.
 use super::super::hooks::{BatchCall, HookHalt, HookSession, PreparedBatch, prepare_batch};
+use super::super::keepalive::WaitKeepaliveState;
 use super::batch::{batch_failure, not_executed};
 use super::plan_progress::{apply_plan_change, plan_file_touched, tracked_plan_path};
 use super::request::{collect_thinking_event, record_thinking, record_usage};
@@ -26,6 +27,7 @@ pub(in crate::agent) fn response_turn(
         plan_dirty,
         reminder,
         hooks,
+        cache_keepalive,
     } = resources;
     tracing::info!(
         event = "model_request_started",
@@ -99,6 +101,7 @@ pub(in crate::agent) fn response_turn(
         outcome?
     };
     cancellation::check(cancellation)?;
+    let last_model_activity = std::time::Instant::now();
     let awaiting_user_answer = todo::is_awaiting_user_answer(&turn.text);
     let text = turn.text;
     let event = AgentEvent::AssistantFinished { text: text.clone() };
@@ -181,15 +184,31 @@ pub(in crate::agent) fn response_turn(
             }),
         workflow.mode,
     );
-    let input = response_input(request);
     let mut stop_error = None;
     let mut sealed = false;
     let mut hook_context: Vec<String> = Vec::new();
     let mut hook_halt = prepared.as_mut().and_then(|batch| batch.halt.take());
+    #[allow(deprecated)]
+    let mut keepalive_state = WaitKeepaliveState::new(
+        cache_keepalive,
+        last_model_activity,
+        turn.usage.map(|u| u.input_tokens),
+        request.prompt_cache_retention,
+        client.auth_provider(),
+    );
+    let keepalive_stats = journal.keepalive_stats_context(metadata);
     let mut call_index = 0usize;
     let batch_result = (|| -> Result<()> {
         for index in start..end {
-            let InputItem::Item(Item::FunctionCall(call)) = &input[index] else {
+            let Some((call_id, call_name, call_arguments)) = (match &response_input(request)[index]
+            {
+                InputItem::Item(Item::FunctionCall(call)) => Some((
+                    call.call_id.clone(),
+                    call.name.clone(),
+                    call.arguments.clone(),
+                )),
+                _ => None,
+            }) else {
                 continue;
             };
             let position = call_index;
@@ -198,14 +217,14 @@ pub(in crate::agent) fn response_turn(
                 let serialized = not_executed(
                     journal,
                     &mut *emit,
-                    &call.call_id,
-                    &call.name,
-                    &call.arguments,
+                    &call_id,
+                    &call_name,
+                    &call_arguments,
                     halt,
                 );
-                input.push(InputItem::Item(Item::FunctionCallOutput(
+                response_input(request).push(InputItem::Item(Item::FunctionCallOutput(
                     FunctionCallOutputItemParam {
-                        call_id: Some(call.call_id.clone()),
+                        call_id: Some(call_id),
                         output: serialized.into(),
                         id: None,
                         status: None,
@@ -216,7 +235,7 @@ pub(in crate::agent) fn response_turn(
                 )));
                 continue;
             }
-            if !sealed && tools.instruction_batch_blocked().is_none() && call.name == "todo" {
+            if !sealed && tools.instruction_batch_blocked().is_none() && call_name == "todo" {
                 plan_sync::sync_plan_todos(tools, journal, workflow, emit, false)?;
                 *plan_dirty = false;
             }
@@ -236,21 +255,54 @@ pub(in crate::agent) fn response_turn(
                         call: prepared,
                     })
                 });
-                tools.execute_with_web(
-                    &call.name,
-                    &call.arguments,
-                    &call.call_id,
-                    tool_policy(workflow, sealed, queue)?,
-                    hook.as_ref().map(|h| h as &dyn pp_tools::ToolHookCall),
-                    cancellation,
-                    &mut progress,
-                    &mut |action, token| {
+                let policy = tool_policy(workflow, sealed, queue)?;
+                let hook_ref = hook.as_ref().map(|h| h as &dyn pp_tools::ToolHookCall);
+                if call_name == "wait" {
+                    let mut no_web = |_: pp_tools::web_search::WebAction<'_>,
+                                      _: &CancellationToken| {
+                        anyhow::bail!("web action unavailable during wait")
+                    };
+                    let mut keepalive =
+                        |token: &CancellationToken, is_settled: &mut dyn FnMut() -> bool| {
+                            keepalive_state.ping_response(
+                                request,
+                                start,
+                                client,
+                                &keepalive_stats,
+                                token,
+                                is_settled,
+                            )
+                        };
+                    tools.execute_with_web_and_keepalive(
+                        &call_name,
+                        &call_arguments,
+                        &call_id,
+                        policy,
+                        hook_ref,
+                        cancellation,
+                        &mut progress,
+                        &mut no_web,
+                        Some(&mut keepalive),
+                    )
+                } else {
+                    let mut web = |action: pp_tools::web_search::WebAction<'_>,
+                                   token: &CancellationToken| {
                         crate::agent::tool_access::execute_web_action(client, action, token)
-                    },
-                )
+                    };
+                    tools.execute_with_web(
+                        &call_name,
+                        &call_arguments,
+                        &call_id,
+                        policy,
+                        hook_ref,
+                        cancellation,
+                        &mut progress,
+                        &mut web,
+                    )
+                }
             };
             // The result character count follows the text finally fed back to the model: the post hook may have rewritten the body.
-            journal.record_tool_output(&call.call_id, &output.output);
+            journal.record_tool_output(&call_id, &output.output);
             reminder.awaiting_progress = false;
             // Pre-hook context already comes back with `hook_context` from the tool executor and is not appended twice.
             hook_context.extend(output.hook_context);
@@ -260,10 +312,9 @@ pub(in crate::agent) fn response_turn(
             if stop_error.is_none() {
                 stop_error = output.stop_error;
             }
-            let call_id = Some(call.call_id.clone());
-            input.push(InputItem::Item(Item::FunctionCallOutput(
+            response_input(request).push(InputItem::Item(Item::FunctionCallOutput(
                 FunctionCallOutputItemParam {
-                    call_id,
+                    call_id: Some(call_id),
                     output: tool_images::response_output(output.output, output.images),
                     id: None,
                     status: None,

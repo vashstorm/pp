@@ -892,4 +892,280 @@ mod integration {
             handle.join().unwrap();
         }
     }
+
+    #[test]
+    fn wait_keepalive_preserves_closed_prefix_and_records_quiet_stats_for_both_protocols() {
+        for protocol in ["completion", "response"] {
+            let dir = tempfile::tempdir().unwrap();
+            let server = Arc::new(TestServer::start().unwrap());
+            let mut agent = super::super::runtime_settings_agent(
+                dir.path(),
+                protocol,
+                &server.addr().to_string(),
+                "cache_keepalive:\n  enabled: true\n  interval_seconds: 1\n  min_tokens: 1\n  max_pings: 2\n",
+            );
+            agent
+                .tools
+                .permission
+                .select(Some(pp_config::config::PermissionMode::DangerFullAccess));
+            let release = dir.path().join("release");
+            let command = format!(
+                "while [ ! -f '{}' ]; do sleep 0.02; done; printf bg-done",
+                release.display()
+            );
+            let sse_response = |body: Value| {
+                Response::builder()
+                    .status(200)
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from(format!("data: {body}\n\n")))
+                    .unwrap()
+            };
+            let turn_body = move |call_id: &str, name: &str, arguments: &str| -> Value {
+                if protocol == "completion" {
+                    json!({
+                        "id": format!("cmpl_{call_id}"),
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "one",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {
+                                "role": "assistant",
+                                "tool_calls": [{
+                                    "index": 0,
+                                    "id": call_id,
+                                    "type": "function",
+                                    "function": {"name": name, "arguments": arguments}
+                                }]
+                            },
+                            "finish_reason": "tool_calls"
+                        }],
+                        "usage": {
+                            "prompt_tokens": 1200,
+                            "completion_tokens": 10,
+                            "total_tokens": 1210,
+                            "prompt_tokens_details": {"cached_tokens": 0}
+                        }
+                    })
+                } else {
+                    json!({
+                        "type": "response.completed",
+                        "sequence_number": 1,
+                        "response": {
+                            "id": format!("resp_{call_id}"),
+                            "object": "response",
+                            "created_at": 0,
+                            "model": "one",
+                            "status": "completed",
+                            "output": [{
+                                "type": "function_call",
+                                "id": format!("fc_{call_id}"),
+                                "call_id": call_id,
+                                "name": name,
+                                "arguments": arguments,
+                                "status": "completed"
+                            }],
+                            "usage": {
+                                "input_tokens": 1200,
+                                "output_tokens": 10,
+                                "total_tokens": 1210,
+                                "input_tokens_details": {"cached_tokens": 0},
+                                "output_tokens_details": {"reasoning_tokens": 0}
+                            }
+                        }
+                    })
+                }
+            };
+            let final_body = move || -> Value {
+                if protocol == "completion" {
+                    json!({
+                        "id": "cmpl_final",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "one",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {"role": "assistant", "content": "finished"},
+                            "finish_reason": "stop"
+                        }],
+                        "usage": {"prompt_tokens": 1300, "completion_tokens": 5, "total_tokens": 1305}
+                    })
+                } else {
+                    json!({
+                        "type": "response.completed",
+                        "sequence_number": 1,
+                        "response": {
+                            "id": "resp_final",
+                            "object": "response",
+                            "created_at": 0,
+                            "model": "one",
+                            "status": "completed",
+                            "output": [{
+                                "type": "message",
+                                "id": "msg_final",
+                                "role": "assistant",
+                                "status": "completed",
+                                "content": [{"type": "output_text", "text": "finished", "annotations": []}]
+                            }],
+                            "usage": {
+                                "input_tokens": 1300,
+                                "output_tokens": 5,
+                                "total_tokens": 1305,
+                                "input_tokens_details": {"cached_tokens": 1200},
+                                "output_tokens_details": {"reasoning_tokens": 0}
+                            }
+                        }
+                    })
+                }
+            };
+            let keepalive_body = move || -> Value {
+                if protocol == "completion" {
+                    json!({
+                        "id": "cmpl_ka",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "one",
+                        "choices": [{"index": 0, "delta": {"role": "assistant", "content": "."}, "finish_reason": "length"}],
+                        "usage": {
+                            "prompt_tokens": 1200,
+                            "completion_tokens": 1,
+                            "total_tokens": 1201,
+                            "prompt_tokens_details": {"cached_tokens": 1152}
+                        }
+                    })
+                } else {
+                    json!({
+                        "type": "response.incomplete",
+                        "sequence_number": 1,
+                        "response": {
+                            "id": "resp_ka",
+                            "object": "response",
+                            "created_at": 0,
+                            "model": "one",
+                            "status": "incomplete",
+                            "incomplete_details": {"reason": "max_output_tokens"},
+                            "output": [],
+                            "usage": {
+                                "input_tokens": 1200,
+                                "output_tokens": 16,
+                                "total_tokens": 1216,
+                                "input_tokens_details": {"cached_tokens": 1152},
+                                "output_tokens_details": {"reasoning_tokens": 0}
+                            }
+                        }
+                    })
+                }
+            };
+
+            let worker = Arc::clone(&server);
+            let release_path = release.clone();
+            let handle = std::thread::spawn(move || {
+                // Turn 1: launch background bash.
+                let req1 = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let bash_args = json!({"command": command, "mode": "background"}).to_string();
+                req1.respond(sse_response(turn_body("call_bash", "bash", &bash_args)))
+                    .unwrap();
+
+                // Turn 2: wait for background bash; remember the exact closed-prefix body sent here.
+                let req2 = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let mut expected_ka_prefix: Value = req2.json().unwrap();
+                req2.respond(sse_response(turn_body("call_wait", "wait", "{}")))
+                    .unwrap();
+
+                // Expect keep-alive ping after interval_seconds=1.
+                let req_ka = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let ka_body: Value = req_ka.json().unwrap();
+                if protocol == "completion" {
+                    expected_ka_prefix["max_completion_tokens"] = json!(1);
+                    expected_ka_prefix
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("max_tokens");
+                } else {
+                    expected_ka_prefix["max_output_tokens"] = json!(16);
+                }
+                assert_eq!(
+                    ka_body, expected_ka_prefix,
+                    "keep-alive must replay Turn 2's exact closed prefix without dangling wait call"
+                );
+                req_ka.respond(sse_response(keepalive_body())).unwrap();
+
+                // Release background bash so wait settles.
+                std::fs::write(&release_path, "").unwrap();
+
+                // Turn 3: receives wait output without keepalive_pings and finishes.
+                let req3 = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body3: Value = req3.json().unwrap();
+                assert!(
+                    !body3.to_string().contains("keepalive_pings"),
+                    "model-facing wait result must strip keepalive_pings: {body3}"
+                );
+                req3.respond(sse_response(final_body())).unwrap();
+            });
+
+            let mut events = Vec::new();
+            let outcome = agent
+                .run(
+                    "run bg and wait",
+                    &CancellationToken::new(),
+                    None,
+                    &mut |e| events.push(e),
+                )
+                .unwrap();
+            assert_eq!(outcome, pp_core::cancellation::RunOutcome::Completed);
+            handle.join().unwrap();
+
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, AgentEvent::ModelRequestStarted))
+                    .count(),
+                3,
+                "keepalive must not emit ModelRequestStarted"
+            );
+            assert!(events.iter().any(|e| matches!(
+                e,
+                AgentEvent::ToolOutputSnapshot { output, .. }
+                    if serde_json::from_str::<Value>(output)
+                        .ok()
+                        .and_then(|v| v["keepalive_pings"].as_u64())
+                        == Some(1)
+            )));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                AgentEvent::ToolFinished { id, result }
+                    if id == "call_wait" && result["keepalive_pings"] == 1
+            )));
+
+            let conn = rusqlite::Connection::open(agent.journal.stats_database()).unwrap();
+            let ka_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM requests WHERE purpose = 'cache_keepalive' AND status = 'ok'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(ka_count, 1);
+            let wait_req_purpose: String = conn
+                .query_row(
+                    "SELECT r.purpose FROM tool_calls t JOIN requests r ON t.request_key = r.request_key WHERE t.call_id = 'call_wait'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(wait_req_purpose, "task");
+        }
+    }
 }

@@ -401,3 +401,63 @@ impl EvalSettings {
         Ok(())
     }
 }
+
+pub fn default_cache_keepalive_enabled() -> bool {
+    true
+}
+
+pub fn default_cache_keepalive_interval_seconds() -> u64 {
+    240
+}
+
+pub fn default_cache_keepalive_min_tokens() -> u64 {
+    4096
+}
+
+pub fn default_cache_keepalive_max_pings() -> u32 {
+    6
+}
+
+/// The `cache_keepalive:` section of `settings.yml`, controlling prompt prefix cache
+/// keep-alive pings while the `wait` tool blocks on subagents or background Bash tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheKeepaliveSettings {
+    #[serde(default = "default_cache_keepalive_enabled")]
+    pub enabled: bool,
+    #[serde(default = "default_cache_keepalive_interval_seconds")]
+    pub interval_seconds: u64,
+    #[serde(default = "default_cache_keepalive_min_tokens")]
+    pub min_tokens: u64,
+    #[serde(default = "default_cache_keepalive_max_pings")]
+    pub max_pings: u32,
+}
+
+impl Default for CacheKeepaliveSettings {
+    fn default() -> Self {
+        Self {
+            enabled: default_cache_keepalive_enabled(),
+            interval_seconds: default_cache_keepalive_interval_seconds(),
+            min_tokens: default_cache_keepalive_min_tokens(),
+            max_pings: default_cache_keepalive_max_pings(),
+        }
+    }
+}
+
+impl CacheKeepaliveSettings {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=3600).contains(&self.interval_seconds),
+            "cache_keepalive.interval_seconds must be between 1 and 3600"
+        );
+        ensure!(
+            self.min_tokens > 0,
+            "cache_keepalive.min_tokens must be greater than zero"
+        );
+        ensure!(
+            (1..=60).contains(&self.max_pings),
+            "cache_keepalive.max_pings must be between 1 and 60"
+        );
+        Ok(())
+    }
+}

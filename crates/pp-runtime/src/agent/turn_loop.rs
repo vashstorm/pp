@@ -230,6 +230,7 @@ impl Agent {
                 plan_dirty: &mut plan_dirty,
                 reminder: &mut reminder,
                 hooks: hooks.clone(),
+                cache_keepalive: self.catalog.cache_keepalive_settings(),
             };
             let pre_request_raw_tokens = usage.estimated_tokens;
             let finished = match &mut self.session {

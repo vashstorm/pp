@@ -55,6 +55,7 @@ pub(super) struct TurnResources<'a> {
     pub(super) plan_dirty: &'a mut bool,
     pub(super) reminder: &'a mut todo::TodoReminderState,
     pub(super) hooks: HookScope,
+    pub(super) cache_keepalive: pp_config::config::CacheKeepaliveSettings,
 }
 
 fn tool_policy<'a>(

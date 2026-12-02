@@ -7,6 +7,7 @@ mod fallback;
 mod history;
 pub(crate) mod hooks;
 pub mod input;
+mod keepalive;
 mod lsp;
 mod mcp_management;
 mod output_schema;

@@ -642,7 +642,7 @@ fn eval_definition(
     )
 }
 
-pub(super) struct ExecuteCall<'a, 'f> {
+pub(super) struct ExecuteCall<'a, 'f, 'k> {
     pub(super) name: &'a str,
     pub(super) arguments: &'a str,
     pub(super) call_id: &'a str,
@@ -650,6 +650,7 @@ pub(super) struct ExecuteCall<'a, 'f> {
     pub(super) cancellation: &'a CancellationToken,
     pub(super) emit: &'a mut dyn FnMut(AgentEvent),
     pub(super) web: &'a mut web_search::WebHandler<'f>,
+    pub(super) wait_keepalive: Option<&'a mut wait::KeepaliveHandler<'k>>,
     pub(super) nested_hook_context: Vec<String>,
     pub(super) nested_hook_halt: Option<HookHalt>,
 }
@@ -929,6 +930,32 @@ impl Tools {
         emit: &mut dyn FnMut(AgentEvent),
         web: &mut web_search::WebHandler<'_>,
     ) -> ToolExecution {
+        self.execute_with_web_and_keepalive(
+            name,
+            arguments,
+            call_id,
+            policy,
+            hook,
+            cancellation,
+            emit,
+            web,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_with_web_and_keepalive<'f, 'k>(
+        &self,
+        name: &str,
+        arguments: &str,
+        call_id: &str,
+        policy: ToolPolicy<'_>,
+        hook: Option<&dyn ToolHookCall>,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+        web: &mut web_search::WebHandler<'f>,
+        wait_keepalive: Option<&mut wait::KeepaliveHandler<'k>>,
+    ) -> ToolExecution {
         let mut call = ExecuteCall {
             name,
             arguments,
@@ -937,6 +964,7 @@ impl Tools {
             cancellation,
             emit,
             web,
+            wait_keepalive,
             nested_hook_context: Vec::new(),
             nested_hook_halt: None,
         };
@@ -984,7 +1012,7 @@ impl Tools {
 
     fn run_checked(
         &self,
-        call: &mut ExecuteCall<'_, '_>,
+        call: &mut ExecuteCall<'_, '_, '_>,
         hook: Option<&dyn ToolHookCall>,
         images: &mut Vec<read::ToolImage>,
     ) -> (

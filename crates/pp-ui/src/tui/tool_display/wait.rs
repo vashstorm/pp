@@ -60,9 +60,17 @@ pub(in crate::tui) fn render_inner(
     if !jobs.is_empty() {
         let cells = usize::from(width).saturating_sub(14).clamp(1, 24);
         let filled = cells * settled / jobs.len();
+        let keepalive_pings = result
+            .and_then(|r| r["keepalive_pings"].as_u64())
+            .unwrap_or(0);
+        let keepalive_suffix = if keepalive_pings > 0 {
+            format!(" · keep-alive ×{keepalive_pings}")
+        } else {
+            String::new()
+        };
         body.push(Line::styled(
             format!(
-                "[{}{}] {settled}/{} settled",
+                "[{}{}] {settled}/{} settled{keepalive_suffix}",
                 "█".repeat(filled),
                 "░".repeat(cells - filled),
                 jobs.len()

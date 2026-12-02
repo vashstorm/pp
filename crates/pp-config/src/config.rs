@@ -30,8 +30,9 @@ pub use hooks::{
 
 mod sections;
 pub use sections::{
-    CostDisplay, EditMode, EvalSettings, LspSettings, McpProxyMode, McpSettings, OutputSettings,
-    PermissionMode, PermissionPolicy, ReadDisplaySettings, TaskSettings,
+    CacheKeepaliveSettings, CostDisplay, EditMode, EvalSettings, LspSettings, McpProxyMode,
+    McpSettings, OutputSettings, PermissionMode, PermissionPolicy, ReadDisplaySettings,
+    TaskSettings,
 };
 
 mod stats;
@@ -199,6 +200,8 @@ pub struct Settings {
     #[serde(default, rename = "webSearch")]
     pub web_search: WebSearchSettings,
     #[serde(default)]
+    pub cache_keepalive: CacheKeepaliveSettings,
+    #[serde(default)]
     pub debug: bool,
     /// Deprecated: kept only for type validation of old configurations; no longer controls TUI display.
     #[allow(dead_code)]
@@ -258,6 +261,7 @@ impl Settings {
         self.mcp.validate()?;
         self.eval.validate()?;
         self.web_search.validate()?;
+        self.cache_keepalive.validate()?;
         ensure!(
             self.cost.icon().is_some(),
             "cost.currency must be one of {}",
@@ -385,6 +389,7 @@ fn default_settings() -> Settings {
         lsp: Default::default(),
         mcp: McpSettings::default(),
         web_search: WebSearchSettings::default(),
+        cache_keepalive: CacheKeepaliveSettings::default(),
         debug: false,
         notification_show_countdown: default_notification_show_countdown(),
         notification_timeout_seconds: default_notification_timeout_seconds(),
@@ -470,6 +475,10 @@ impl ModelCatalog {
 
     pub fn web_search_settings(&self) -> &WebSearchSettings {
         &self.settings.web_search
+    }
+
+    pub fn cache_keepalive_settings(&self) -> CacheKeepaliveSettings {
+        self.settings.cache_keepalive
     }
 
     /// User-level hooks configuration lives in the same configuration directory as settings.yml.

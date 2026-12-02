@@ -1007,4 +1007,33 @@ providers:
         .settings;
         assert_eq!(settings.cost, CostDisplay::default());
     }
+
+    {
+        let defaults: Settings = yaml::parse("{}", "settings").unwrap();
+        assert!(defaults.cache_keepalive.enabled);
+        assert_eq!(defaults.cache_keepalive.interval_seconds, 240);
+        assert_eq!(defaults.cache_keepalive.min_tokens, 4096);
+        assert_eq!(defaults.cache_keepalive.max_pings, 6);
+
+        let (_dir, cat) = catalog(
+            Some("cache_keepalive:\n  enabled: false\n  interval_seconds: 120\n  min_tokens: 2048\n  max_pings: 10\n  extra: 1\n"),
+            Some(VALID_MODELS),
+        )
+        .unwrap();
+        assert!(!cat.cache_keepalive_settings().enabled);
+        assert_eq!(cat.cache_keepalive_settings().interval_seconds, 120);
+        assert_eq!(cat.cache_keepalive_settings().min_tokens, 2048);
+        assert_eq!(cat.cache_keepalive_settings().max_pings, 10);
+
+        for bad in [
+            "cache_keepalive: null",
+            "cache_keepalive: {interval_seconds: 0}",
+            "cache_keepalive: {interval_seconds: 3601}",
+            "cache_keepalive: {min_tokens: 0}",
+            "cache_keepalive: {max_pings: 0}",
+            "cache_keepalive: {max_pings: 61}",
+        ] {
+            assert!(load(Some(bad), Some(VALID_MODELS)).is_err(), "{bad}");
+        }
+    }
 }

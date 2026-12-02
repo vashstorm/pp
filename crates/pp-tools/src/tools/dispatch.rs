@@ -127,7 +127,7 @@ impl Tools {
 
     pub(super) fn execute_inner(
         &self,
-        call: &mut ExecuteCall<'_, '_>,
+        call: &mut ExecuteCall<'_, '_, '_>,
         hook: Option<&dyn ToolHookCall>,
         hook_ask: Option<&str>,
         images: &mut Vec<read::ToolImage>,
@@ -141,6 +141,7 @@ impl Tools {
             &call.policy,
             call.cancellation,
             call.emit,
+            call.wait_keepalive.as_deref_mut(),
         )? {
             return Ok((value, None, None));
         }
