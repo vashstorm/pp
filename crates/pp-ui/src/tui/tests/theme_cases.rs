@@ -46,7 +46,14 @@ fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     assert!(app.themes_panel.is_some());
     assert!(app.needs_alternate());
     let icons = draw(&mut app, 100, 32);
-    assert!(icons.contains("Themes — Icon Style"), "{icons}");
+    assert!(
+        icons
+            .lines()
+            .nth(3)
+            .and_then(|row| row.split('│').nth(2))
+            .is_some_and(|row| row.contains("Nerd Font")),
+        "{icons}"
+    );
     assert!(icons.contains("Nerd Font") && icons.contains("Unicode") && icons.contains("ASCII"));
 
     app.handle(key(KeyCode::Down), &mut dirty);
@@ -65,7 +72,14 @@ fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     app.handle(key(KeyCode::Down), &mut dirty);
     app.handle(key(KeyCode::Enter), &mut dirty);
     let colors = draw(&mut app, 100, 32);
-    assert!(colors.contains("Themes — Color Theme"), "{colors}");
+    assert!(
+        colors
+            .lines()
+            .nth(3)
+            .and_then(|row| row.split('│').nth(2))
+            .is_some_and(|row| row.contains("Default")),
+        "{colors}"
+    );
     app.handle(key(KeyCode::Down), &mut dirty);
     assert_eq!(
         crate::tui::themes::current(),
@@ -77,7 +91,14 @@ fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     app.handle(key(KeyCode::Home), &mut dirty);
     app.handle(key(KeyCode::Enter), &mut dirty);
     let icons = draw(&mut app, 100, 32);
-    assert!(icons.contains("Themes — Icon Style"), "{icons}");
+    assert!(
+        icons
+            .lines()
+            .nth(3)
+            .and_then(|row| row.split('│').nth(2))
+            .is_some_and(|row| row.contains("Nerd Font")),
+        "{icons}"
+    );
     assert_eq!(
         crate::tui::themes::current(),
         (Theme::Default, IconMode::Ascii)

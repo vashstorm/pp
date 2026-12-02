@@ -1,3 +1,4 @@
+use crate::tui::settings::{Tab, render as settings_render};
 use anyhow::{Result, anyhow};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -9,10 +10,10 @@ use pp_config::skills::SkillSource;
 use pp_config::skills::Skills;
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, ListState, Paragraph, Wrap},
+    widgets::{ListState, Paragraph, Wrap},
 };
 use std::{
     collections::BTreeMap,
@@ -399,151 +400,57 @@ impl Panel {
         self.area = area;
         self.sidebar_area = Rect::default();
         self.list_area = Rect::default();
-        if area.is_empty() {
-            return;
-        }
         let p = super::themes::palette();
         let icons = super::themes::current_icons();
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
-            area,
-        );
-        if area.width < 4 || area.height < 4 {
-            return;
-        }
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(super::settings::render::tabs_title(
-                super::settings::Tab::Skills,
-                None,
-                area,
-                p.accent,
-                p.text,
-                p.muted,
-            ))
-            .border_style(Style::default().fg(p.panel_border));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        if inner.height == 0 || inner.width == 0 {
+        let inner = settings_render::draw_frame(frame, area, Tab::Skills, p);
+        if inner.is_empty() {
             return;
         }
 
-        let (body, detail_area, footer_area) = if inner.height >= 8 {
-            let detail_height = if inner.height >= 14 { 4 } else { 2 };
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(2),
-                    Constraint::Min(2),
-                    Constraint::Length(1),
-                    Constraint::Length(detail_height),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-            let section_name = if self.sources_tab {
-                "Sources"
-            } else {
-                "Global management"
-            };
+        let (body, detail_area, footer_area) = if inner.height >= 6 {
+            let detail_height = if inner.height >= 12 { 4 } else { 2 };
+            let sections = Layout::vertical([
+                Constraint::Min(2),
+                Constraint::Length(1),
+                Constraint::Length(detail_height),
+                Constraint::Length(1),
+            ])
+            .split(inner);
             frame.render_widget(
                 Line::styled(
-                    format!(
-                        "Skills — {section_name} · Space or click the switch icon to toggle; Enter saves"
-                    ),
+                    "─".repeat(usize::from(sections[1].width)),
                     Style::default().fg(p.muted),
                 ),
-                Rect::new(sections[0].x, sections[0].y, sections[0].width, 1),
+                sections[1],
             );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[0].width)),
-                    Style::default().fg(p.panel_border),
-                ),
-                Rect::new(sections[0].x, sections[0].y + 1, sections[0].width, 1),
-            );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[2].width)),
-                    Style::default().fg(p.panel_border),
-                ),
-                sections[2],
-            );
-            (sections[1], sections[3], sections[4])
-        } else if inner.height >= 4 {
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Min(1),
-                    Constraint::Length(1),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-            (sections[0], sections[1], sections[2])
+            (sections[0], sections[2], sections[3])
+        } else if inner.height >= 3 {
+            let sections =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+            (sections[0], Rect::default(), sections[1])
         } else {
             (inner, Rect::default(), Rect::default())
         };
 
-        let sidebar_width = super::settings::render::sidebar_width(body.width);
-        if sidebar_width == 0 {
+        (self.sidebar_area, self.list_area) = settings_render::split_body(frame, body, p);
+        if self.sidebar_area.is_empty() {
             self.sidebar_focus = false;
-        }
-        if sidebar_width > 0 {
-            let cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Length(sidebar_width),
-                    Constraint::Length(1),
-                    Constraint::Min(10),
-                ])
-                .split(body);
-            self.sidebar_area = cols[0];
-            self.list_area = cols[2];
-            self.draw_sidebar(frame, cols[0], p, icons);
-            frame.render_widget(
-                Paragraph::new(vec![Line::from("│"); usize::from(cols[1].height)])
-                    .style(Style::default().fg(p.panel_border)),
-                cols[1],
-            );
-            self.draw_list(frame, cols[2], p, icons);
+            if self.list_area.height == 1 {
+                let view = if self.sources_tab {
+                    "Sources"
+                } else {
+                    "Global management"
+                };
+                frame.render_widget(
+                    Line::styled(view, Style::default().fg(p.accent)),
+                    self.list_area,
+                );
+                self.list_area = Rect::default();
+            }
         } else {
-            let narrow = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(1)])
-                .split(body);
-            let category_text = if body.width >= 30 {
-                format!(
-                    " Category: {} (Tab switch)",
-                    if self.sources_tab {
-                        "Sources"
-                    } else {
-                        "Global management"
-                    }
-                )
-            } else if body.width >= 14 {
-                format!(
-                    " {} (Tab)",
-                    if self.sources_tab {
-                        "Sources"
-                    } else {
-                        "Global"
-                    }
-                )
-            } else if self.sources_tab {
-                "S".to_owned()
-            } else {
-                "G".to_owned()
-            };
-            frame.render_widget(
-                Line::styled(
-                    category_text,
-                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
-                ),
-                narrow[0],
-            );
-            self.list_area = narrow[1];
-            self.draw_list(frame, narrow[1], p, icons);
+            self.draw_sidebar(frame, self.sidebar_area, p, icons);
         }
+        self.draw_list(frame, self.list_area, p, icons);
 
         self.draw_detail(frame, detail_area, p);
         self.draw_footer(frame, footer_area, p);
@@ -600,7 +507,7 @@ impl Panel {
             let label_style = if active {
                 Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(p.text)
+                Style::default().fg(p.activity)
             };
             let used = Line::from(format!("  {icon} {name}{count}")).width();
             let gap = usize::from(area.width.saturating_sub(1))
@@ -816,7 +723,7 @@ impl Panel {
             Line::styled("Loading skills...", Style::default().fg(p.accent))
         } else if self.sidebar_focus {
             Line::styled(
-                "←/→ tabs · ↑↓ category · Tab / Shift+Tab / Enter focus list · Esc cancel",
+                "←/→ tabs · ↑↓ view · Tab / Shift+Tab / Enter focus list · Esc cancel",
                 Style::default().fg(p.muted),
             )
         } else {
@@ -824,7 +731,7 @@ impl Panel {
                 if self.sidebar_area.width > 0 {
                     "←/→ tabs · Tab / Shift+Tab focus · ↑↓ select · Space toggle · Enter save · r rescan · Esc cancel"
                 } else {
-                    "←/→ tabs · Tab category · ↑↓ select · Space toggle · Enter save · r rescan · Esc cancel"
+                    "←/→ tabs · Tab switch view · ↑↓ select · Space toggle · Enter save · r rescan · Esc cancel"
                 },
                 Style::default().fg(p.muted),
             )

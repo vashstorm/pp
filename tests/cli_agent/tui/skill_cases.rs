@@ -5,11 +5,21 @@ fn tui_skills_sources_preview_cancel_save_and_individual_disable() {
     const ENABLED: &str = "\u{f0765}";
     const DISABLED: &str = "\u{f0766}";
     fn selected_tab(screen: &vt100::Screen, label: &str) -> bool {
-        let text = screen.contents();
-        text.contains(&format!("Skills — {label}"))
-            || text
-                .lines()
-                .any(|line| line.contains('❯') && line.contains(label))
+        let contents = screen.contents();
+        let Some(first_item) = contents
+            .lines()
+            .nth(3)
+            .and_then(|row| row.split('│').nth(2))
+        else {
+            return false;
+        };
+        match label {
+            "Sources" => first_item.split_whitespace().any(|word| word == "claude"),
+            "Global management" => ["native", "claude-skill", "codex-skill"]
+                .iter()
+                .any(|skill| first_item.contains(skill)),
+            _ => false,
+        }
     }
     let server = server();
     let home = tempfile::tempdir().unwrap();

@@ -11,7 +11,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::transcript_style as palette;
@@ -21,6 +21,7 @@ mod picker;
 mod render;
 mod rows;
 
+#[cfg(test)]
 fn bg() -> Color {
     super::themes::palette().panel_bg
 }
@@ -146,7 +147,6 @@ pub(super) struct Panel {
     pub(super) area: Rect,
     body: Rect,
     sidebar_area: Rect,
-    has_top_bar: bool,
     sidebar_scroll: usize,
     scroll: usize,
     pub(super) busy: bool,
@@ -181,7 +181,6 @@ impl Panel {
             area: Rect::default(),
             body: Rect::default(),
             sidebar_area: Rect::default(),
-            has_top_bar: false,
             sidebar_scroll: 0,
             scroll: 0,
             busy: false,
@@ -367,7 +366,7 @@ mod tests {
         let b1 = draw(&mut p1, 140, 24);
         let t1: String = b1.content.iter().map(|c| c.symbol()).collect();
         for label in [
-            "Model roles",
+            "Override",
             "Roles",
             "All models",
             "DEFAULT",
@@ -529,11 +528,14 @@ mod tests {
         }
         key(&mut p2, KeyCode::Right);
         key(&mut p2, KeyCode::Right);
-        let focused: String = draw(&mut p2, 18, 7)
-            .content
-            .iter()
-            .filter(|c| c.bg == selected_bg)
-            .map(|c| c.symbol())
+        let buffer = draw(&mut p2, 18, 7);
+        let focused: String = p2
+            .body
+            .rows()
+            .flat_map(|row| (row.left()..row.right()).map(move |x| (x, row.y)))
+            .map(|pos| &buffer[pos])
+            .filter(|cell| cell.bg == selected_bg)
+            .map(|cell| cell.symbol())
             .collect();
         assert_eq!(
             focused,

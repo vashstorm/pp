@@ -148,6 +148,17 @@ impl Drop for Worker {
     }
 }
 
+enum SettingRow {
+    Heading(Category),
+    Item(&'static SettingItem),
+}
+
+fn setting_rows() -> impl Iterator<Item = SettingRow> {
+    Category::ALL.into_iter().flat_map(|category| {
+        std::iter::once(SettingRow::Heading(category)).chain(category.items().map(SettingRow::Item))
+    })
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct InlineEdit {
     pub(super) buffer: String,
@@ -165,8 +176,7 @@ pub(in crate::tui) enum Action {
 pub(in crate::tui) struct Panel {
     pub(super) settings: Option<Settings>,
     pub(super) settings_display_path: String,
-    pub(super) category_index: usize,
-    pub(super) item_index: usize,
+    selected_row: usize,
     pub(super) sidebar_focus: bool,
     pub(super) item_scroll: usize,
     pub(super) editing: Option<InlineEdit>,
@@ -185,8 +195,7 @@ impl Panel {
         Self {
             settings: cached,
             settings_display_path,
-            category_index: 0,
-            item_index: 0,
+            selected_row: 1,
             sidebar_focus: true,
             item_scroll: 0,
             editing: None,
@@ -247,16 +256,22 @@ impl Panel {
     }
 
     fn selected_category(&self) -> Category {
-        Category::ALL[self.category_index.min(Category::ALL.len() - 1)]
+        self.selected_item()
+            .map_or(Category::ALL[0], |item| item.category)
     }
 
-    fn category_items(&self) -> Vec<&'static SettingItem> {
-        self.selected_category().items().collect()
+    fn category_index(&self) -> usize {
+        Category::ALL
+            .iter()
+            .position(|&category| category == self.selected_category())
+            .unwrap_or_default()
     }
 
     fn selected_item(&self) -> Option<&'static SettingItem> {
-        let items = self.category_items();
-        items.get(self.item_index).copied()
+        match setting_rows().nth(self.selected_row)? {
+            SettingRow::Item(item) => Some(item),
+            SettingRow::Heading(_) => None,
+        }
     }
 
     pub(in crate::tui) fn handle(&mut self, event: Event) -> Action {
@@ -282,33 +297,32 @@ impl Panel {
         if !self.area.contains((mouse.column, mouse.row).into()) {
             return Action::None;
         }
+        let pos = (mouse.column, mouse.row).into();
+        let on_sidebar = self.sidebar_area.contains(pos);
+        let on_list = self.list_area.contains(pos);
         match mouse.kind {
-            MouseEventKind::ScrollUp => {
-                if self.editing.is_none() {
-                    self.move_selection(-1);
-                }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.editing.is_none() && (on_sidebar || on_list) =>
+            {
+                self.sidebar_focus = on_sidebar;
+                self.move_selection(mouse.kind == MouseEventKind::ScrollDown);
             }
-            MouseEventKind::ScrollDown => {
-                if self.editing.is_none() {
-                    self.move_selection(1);
-                }
-            }
-            MouseEventKind::Down(MouseButton::Left) => {
-                let pos = (mouse.column, mouse.row).into();
-                if self.sidebar_area.contains(pos) {
+            MouseEventKind::Down(MouseButton::Left) if on_sidebar => {
+                let index = usize::from(mouse.row - self.sidebar_area.y);
+                if let Some(&category) = Category::ALL.get(index) {
                     self.editing = None;
                     self.sidebar_focus = true;
-                    let row = usize::from(mouse.row - self.sidebar_area.y);
-                    if row < Category::ALL.len() {
-                        self.select_category(row);
-                    }
-                } else if self.list_area.contains(pos) {
+                    self.select_category(category);
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) if on_list => {
+                let row = self.item_scroll + usize::from(mouse.row - self.list_area.y);
+                if let Some(setting) = setting_rows().nth(row) {
                     self.editing = None;
                     self.sidebar_focus = false;
-                    let row = usize::from(mouse.row - self.list_area.y) + self.item_scroll;
-                    let items = self.category_items();
-                    if row < items.len() {
-                        self.item_index = row;
+                    match setting {
+                        SettingRow::Heading(category) => self.select_category(category),
+                        SettingRow::Item(_) => self.selected_row = row,
                     }
                 }
             }
@@ -335,37 +349,29 @@ impl Panel {
                 Action::Reload
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.move_selection(-1);
+                self.move_selection(false);
                 Action::None
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                self.move_selection(1);
+                self.move_selection(true);
                 Action::None
             }
-            KeyCode::Home => {
-                self.jump_selection(0);
-                Action::None
-            }
-            KeyCode::End => {
-                let len = if self.sidebar_focus {
-                    Category::ALL.len()
+            KeyCode::Home | KeyCode::End => {
+                let end = key.code == KeyCode::End;
+                if self.sidebar_focus {
+                    self.select_category(
+                        Category::ALL[if end { Category::ALL.len() - 1 } else { 0 }],
+                    );
                 } else {
-                    self.category_items().len()
-                };
-                self.jump_selection(len.saturating_sub(1));
+                    self.selected_row = if end { setting_rows().count() - 1 } else { 1 };
+                }
                 Action::None
             }
             KeyCode::Tab | KeyCode::BackTab if key.kind == KeyEventKind::Press => {
                 if self.sidebar_area.width > 0 {
                     self.sidebar_focus = !self.sidebar_focus;
                 } else {
-                    let forward = key.code == KeyCode::Tab;
-                    let next = if forward {
-                        (self.category_index + 1) % Category::ALL.len()
-                    } else {
-                        (self.category_index + Category::ALL.len() - 1) % Category::ALL.len()
-                    };
-                    self.select_category(next);
+                    self.cycle_category(key.code == KeyCode::Tab);
                 }
                 Action::None
             }
@@ -492,41 +498,33 @@ impl Panel {
         Action::Save(patch)
     }
 
-    fn select_category(&mut self, index: usize) {
-        self.category_index = index.min(Category::ALL.len() - 1);
-        self.item_index = 0;
-        self.item_scroll = 0;
+    fn select_category(&mut self, category: Category) {
+        if let Some(heading) = setting_rows()
+            .position(|row| matches!(row, SettingRow::Heading(candidate) if candidate == category))
+        {
+            self.selected_row = heading + 1;
+            self.item_scroll = heading;
+        }
     }
 
-    fn move_selection(&mut self, delta: isize) {
-        let len = if self.sidebar_focus {
-            Category::ALL.len()
-        } else {
-            self.category_items().len()
-        };
-        if len == 0 {
+    fn cycle_category(&mut self, forward: bool) {
+        let len = Category::ALL.len();
+        let step = if forward { 1 } else { len - 1 };
+        self.select_category(Category::ALL[(self.category_index() + step) % len]);
+    }
+
+    fn move_selection(&mut self, forward: bool) {
+        if self.sidebar_focus {
+            self.cycle_category(forward);
             return;
         }
-        let current = if self.sidebar_focus {
-            self.category_index
-        } else {
-            self.item_index
-        };
-        let next = if delta < 0 {
-            (current + len - 1) % len
-        } else {
-            (current + 1) % len
-        };
-        self.jump_selection(next);
-    }
-
-    fn jump_selection(&mut self, index: usize) {
-        if self.sidebar_focus {
-            self.select_category(index);
-        } else {
-            let len = self.category_items().len();
-            self.item_index = index.min(len.saturating_sub(1));
+        let total = setting_rows().count();
+        let step = if forward { 1 } else { total - 1 };
+        let mut next = (self.selected_row + step) % total;
+        while matches!(setting_rows().nth(next), Some(SettingRow::Heading(_))) {
+            next = (next + step) % total;
         }
+        self.selected_row = next;
     }
 }
 

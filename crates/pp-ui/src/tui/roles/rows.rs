@@ -58,9 +58,8 @@ impl Panel {
     }
 
     pub(super) fn content_offset(&self) -> u16 {
-        // The Roles view always keeps one read-only Override row before the role rows;
-        // and when a very short terminal has no full-width top bar, the body's first row also carries the view caption.
-        if self.has_top_bar { 1 } else { 2 }
+        // Model and effort pickers include context when there is room above their controls.
+        1 + u16::from(self.view != View::Roles && self.body.height >= 3)
     }
 
     fn effective(&self) -> RoleAssignment {

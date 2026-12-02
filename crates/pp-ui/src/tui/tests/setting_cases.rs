@@ -91,10 +91,78 @@ fn assert_first_sidebar_item(screen: &str, label: &str) {
     );
 }
 
+fn selected_sidebar_item(screen: &str, label: &str) -> bool {
+    screen.lines().any(|row| {
+        row.strip_prefix("│❯ ")
+            .and_then(|text| text.split_once('│'))
+            .is_some_and(|(sidebar, _)| sidebar.contains(label))
+    })
+}
+
 #[test]
 fn setting_general_tabs_persist_revert_and_geometry() {
     scenario_setting_aliases_and_general_tab_persist_and_complete();
     scenario_setting_tabs_switch_revert_and_keep_stable_geometry();
+}
+
+#[test]
+fn setting_general_renders_groups_and_selects_rows_after_headings() {
+    let _guard = ThemeGuard::reset_default();
+    let (mut app, _requests, _events) = plan_app();
+    app.open_settings(settings::Tab::General);
+    flush_settings(&mut app);
+    let buf = draw_buffer(&mut app, 110, 30);
+
+    let heading_cells: Vec<_> = (3..buf.area.height)
+        .filter_map(|row| {
+            let cells = (0..buf.area.width)
+                .filter(|&col| {
+                    buf[(col, row)]
+                        .modifier
+                        .contains(ratatui::style::Modifier::UNDERLINED)
+                })
+                .collect::<Vec<_>>();
+            let label = cells
+                .iter()
+                .map(|&col| buf[(col, row)].symbol())
+                .collect::<String>();
+            Some((row, *cells.first()?, label))
+        })
+        .collect();
+    let first = heading_cells
+        .iter()
+        .position(|(_, _, label)| label == "Editing & Tools")
+        .unwrap();
+    let (context_row, context_col, label) = &heading_cells[first + 1];
+    assert_eq!(label, "Context & Model");
+    let item_row = context_row + 1;
+    let item_col = (0..buf.area.width)
+        .find(|&col| buf[(col, item_row)].symbol() == "A")
+        .unwrap();
+    assert_eq!(
+        item_col,
+        context_col + 2,
+        "setting label should be indented"
+    );
+
+    // Clicking the first setting in the next group selects it without toggling the value.
+    app.handle(
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: item_col,
+            row: item_row,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut false,
+    );
+    let screen = draw(&mut app, 110, 30);
+    assert!(screen.contains("❯ Auto compact"), "{screen}");
+    app.handle(key(KeyCode::Up), &mut false);
+    let screen = draw(&mut app, 110, 30);
+    assert!(screen.contains("❯ Search timeout"), "{screen}");
+    app.handle(key(KeyCode::Down), &mut false);
+    let screen = draw(&mut app, 40, 9);
+    assert!(screen.contains("❯ Auto compact"), "{screen}");
 }
 
 #[test]
@@ -184,9 +252,9 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
             assert_eq!(app.active_settings_tab(), Some(expected_tab), "{cmd}");
             assert!(app.needs_alternate());
             let screen = draw(&mut app, 110, 30);
-            assert!(screen.contains(marker), "{cmd}:\n{screen}");
-            let title = screen.lines().next().unwrap();
-            assert!(!title.contains(['[', ']']), "{title}");
+            let tabs = screen.lines().nth(1).unwrap();
+            assert!(tabs.contains(marker), "{cmd}:\n{screen}");
+            assert!(!tabs.contains(['[', ']']), "{tabs}");
             app.handle(key(KeyCode::Esc), &mut false);
             assert_eq!(app.active_settings_tab(), None, "{cmd}");
         }
@@ -423,13 +491,13 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
         // Clicking the top General icon leaves Themes: even after the ASCII preview changed the icons, the hit test must work and roll back.
         let preview = draw_buffer(&mut app, 110, 30);
         let general_col = (0..preview.area.width)
-            .find(|&x| preview[(x, 0)].symbol() == "*")
+            .find(|&x| preview[(x, 1)].symbol() == "*")
             .unwrap();
         app.handle(
             Event::Mouse(MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
                 column: general_col,
-                row: 0,
+                row: 1,
                 modifiers: KeyModifiers::NONE,
             }),
             &mut false,
@@ -500,11 +568,11 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
         assert!(general_revisit.contains("Edit mode"));
         flush_settings(&mut app);
 
-        // The top tab text starts at the same column on all four tabs, and the frame and the row-2 separator line up.
+        // The Settings title, tab bar and separator stay aligned on all four tabs.
         let tab_labels = ["General", "Roles", "Themes", "Skills"];
         let expected_cols: Vec<usize> = tab_labels
             .iter()
-            .map(|label| screens[0].1.lines().next().unwrap().find(label).unwrap())
+            .map(|label| screens[0].1.lines().nth(1).unwrap().find(label).unwrap())
             .collect();
         for (tab, screen) in screens
             .iter()
@@ -514,7 +582,8 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
                 skills_loaded_screen.as_str(),
             )))
         {
-            let top_line = screen.lines().next().unwrap();
+            assert!(screen.lines().next().unwrap().contains(" Settings "));
+            let top_line = screen.lines().nth(1).unwrap();
             let cols: Vec<usize> = tab_labels
                 .iter()
                 .map(|label| top_line.find(label).unwrap())
@@ -525,14 +594,14 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
             );
             let sep_line = screen.lines().nth(2).unwrap();
             assert!(
-                sep_line.starts_with('│')
-                    && sep_line.ends_with('│')
+                sep_line.starts_with('├')
+                    && sep_line.ends_with('┤')
                     && sep_line[3..sep_line.len() - 3].chars().all(|c| c == '─'),
                 "row 2 separator misaligned on {tab:?}: {sep_line}"
             );
         }
 
-        // All four tabs use the same frame border color and background.
+        // All four tabs share a frame, and only General underlines headings above its list rows.
         let expected_border_fg = buffers[0].1[(0, 5)].fg;
         for (tab, buf) in buffers
             .iter()
@@ -544,10 +613,28 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
                 expected_border_fg,
                 "border color mismatch on {tab:?}"
             );
+            let has_underlined_heading = (0..buf.area.width).any(|col| {
+                buf[(col, 3)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::UNDERLINED)
+            });
+            assert_eq!(
+                has_underlined_heading,
+                tab == settings::Tab::General,
+                "{tab:?}"
+            );
         }
 
         // The sidebar divider sits at the same column on all four tabs.
-        let general_pipe = screens[0].1.lines().nth(4).unwrap().find('│').unwrap();
+        let general_pipe = screens[0]
+            .1
+            .lines()
+            .nth(4)
+            .unwrap()
+            .chars()
+            .skip(1)
+            .position(|ch| ch == '│')
+            .unwrap();
         for (tab, screen) in screens
             .iter()
             .map(|(t, s)| (*t, s.as_str()))
@@ -556,7 +643,14 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
                 skills_loaded_screen.as_str(),
             )))
         {
-            let pipe = screen.lines().nth(4).unwrap().find('│').unwrap();
+            let pipe = screen
+                .lines()
+                .nth(4)
+                .unwrap()
+                .chars()
+                .skip(1)
+                .position(|ch| ch == '│')
+                .unwrap();
             assert_eq!(
                 pipe, general_pipe,
                 "sidebar divider shifted on {tab:?}:\n{screen}"
@@ -604,7 +698,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
             &mut false,
         );
         let theme_screen = draw(&mut app, 110, 30);
-        assert!(theme_screen.contains("Themes — Color Theme"));
+        assert!(selected_sidebar_item(&theme_screen, "Color Theme"));
         assert!(theme_screen.contains("Tokyo Night"));
         assert!(theme_screen.lines().any(|line| line.starts_with("│❯ ")));
 
@@ -659,7 +753,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
             &mut false,
         );
         let global_screen = draw(&mut app, 110, 30);
-        assert!(global_screen.contains("Skills — Global management"));
+        assert!(selected_sidebar_item(&global_screen, "Global management"));
         assert!(global_screen.lines().any(|line| line.starts_with("│❯ ")));
         let rust_row = global_screen
             .lines()
@@ -687,17 +781,12 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
         let _guard = ThemeGuard::reset_default();
         let (mut app, _requests, _events) = plan_app();
         for (tab, first, second, last) in [
-            (
-                settings::Tab::Themes,
-                "Themes — Icon Style",
-                "Themes — Color Theme",
-                "Themes — Tools",
-            ),
+            (settings::Tab::Themes, "Icon Style", "Tokyo Night", "Tools"),
             (
                 settings::Tab::Skills,
-                "Skills — Sources",
-                "Skills — Global management",
-                "Skills — Global management",
+                "Sources",
+                "No skills found",
+                "Global management",
             ),
         ] {
             for (code, modifiers) in [
@@ -729,11 +818,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
                 ] {
                     app.handle(key(code), &mut false);
                     let screen = draw(&mut app, 110, 30);
-                    assert!(screen.contains(marker), "{tab:?}: {screen}");
-                    assert!(
-                        screen.lines().any(|line| line.starts_with("│❯ ")),
-                        "{screen}"
-                    );
+                    assert!(selected_sidebar_item(&screen, marker), "{tab:?}: {screen}");
                 }
                 app.handle(focus, &mut false);
                 let right = draw(&mut app, 110, 30);
@@ -833,11 +918,11 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     app.handle(key(KeyCode::Right), &mut false);
     let themes_icons = draw(&mut app, 110, 30);
     assert_eq!(pane_arrows(&themes_icons), (1, 0), "{themes_icons}");
-    assert!(themes_icons.contains("Themes — Icon Style"));
+    assert!(selected_sidebar_item(&themes_icons, "Icon Style"));
     app.handle(key(KeyCode::Down), &mut false);
     let themes_colors = draw(&mut app, 110, 30);
     assert_eq!(pane_arrows(&themes_colors), (1, 0), "{themes_colors}");
-    assert!(themes_colors.contains("Themes — Color Theme"));
+    assert!(selected_sidebar_item(&themes_colors, "Color Theme"));
     assert_eq!(
         crate::tui::themes::current(),
         (Theme::Default, IconMode::Nerd)
@@ -869,12 +954,12 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
         .apply_snapshot(snapshot, false);
     let skills_sources = draw(&mut app, 110, 30);
     assert_eq!(pane_arrows(&skills_sources), (1, 0), "{skills_sources}");
-    assert!(skills_sources.contains("Skills — Sources"));
+    assert!(selected_sidebar_item(&skills_sources, "Sources"));
     app.handle(key(KeyCode::Down), &mut false);
     app.handle(key(KeyCode::Char(' ')), &mut false);
     let skills_global = draw(&mut app, 110, 30);
     assert_eq!(pane_arrows(&skills_global), (1, 0), "{skills_global}");
-    assert!(skills_global.contains("Skills — Global management"));
+    assert!(selected_sidebar_item(&skills_global, "Global management"));
     assert!(app.skill_panel.as_ref().unwrap().entries[0].enabled);
     app.handle(key(KeyCode::Enter), &mut false);
     assert_eq!(pane_arrows(&draw(&mut app, 110, 30)), (0, 1));
@@ -891,13 +976,13 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     }
     let skills_buffer = draw_buffer(&mut app, 110, 30);
     let themes_column = (0..skills_buffer.area.width)
-        .find(|&x| skills_buffer[(x, 0)].symbol() == "T")
+        .find(|&x| skills_buffer[(x, 1)].symbol() == "T")
         .unwrap();
     app.handle(
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: themes_column,
-            row: 0,
+            row: 1,
             modifiers: KeyModifiers::NONE,
         }),
         &mut false,

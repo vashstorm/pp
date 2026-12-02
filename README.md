@@ -191,7 +191,7 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 
 | Command | Purpose |
 | --- | --- |
-| `/setting [general\|roles\|themes\|skills]` | Open the unified Settings TUI (shown as `/setting (config)` in completion; `General · Roles · Themes · Skills` with icons and the active tab highlighted, switch tabs via `←/→` or click; `/config` and `/settings` aliases). Opening or switching to a tab focuses its first sidebar item when the sidebar is visible. |
+| `/setting [general\|roles\|themes\|skills]` | Open the unified Settings TUI (shown as `/setting (config)` in completion; `General · Roles · Themes · Skills` with icons and the active tab highlighted, switch tabs via `←/→` or click; `/config` and `/settings` aliases). Tabs sit below the Settings title. General shows a scrollable list with underlined section headings and indented rows with aligned setting and value columns. Opening or switching to a tab focuses its first sidebar item when the sidebar is visible. |
 | `/setup` | Open the full-screen appearance wizard to preview the icon style, color theme, and tool cards. Review and save all three together. |
 | `/roles`, `/agents` | Open the Roles tab in the Setting TUI, or open Agent Hub (`⌥ + A / Alt + A`) |
 | `/stats [--host IP] [--port PORT] [--no-open]` | Open the local statistics page, using the same server as `pp stats` |
