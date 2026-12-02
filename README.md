@@ -47,7 +47,7 @@ TUI rendering defaults to a maximum of 60 FPS. Set `tui.max_fps` in `~/.pp/agent
 | Feature | Description |
 | --- | --- |
 | **Terminal interaction** | Streaming text, reasoning, and tool output in a TUI, one-shot tasks, or piped input |
-| **Planning and execution** | Plan research, review, and explicit approval, with an ask panel for key decisions; `/plan-list` manages saved plans across drafts, plans, and done |
+| **Planning and execution** | Plan research, review, and explicit approval, with an ask panel for key decisions; `/plan-list` manages saved plans across drafts and done under `~/.pp/plans/<hash_id>/` |
 | **Todo tracking** | Fixed progress above the input box, expandable task lists during execution, approved-plan checkbox synchronization, and bounded completion reminders |
 | **Task control** | Add instructions while a task runs, queue follow-up tasks, and press Esc to cancel |
 | **Sessions** | Automatic saving and restoration, session tree navigation, persistent per-directory input recall, and full-prompt `/resume` search |

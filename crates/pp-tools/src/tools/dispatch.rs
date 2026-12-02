@@ -253,7 +253,7 @@ impl Tools {
                 else {
                     unreachable!("plan tools are gated to ToolPolicy::Plan");
                 };
-                return plan::run(&self.workspace, document, input, call.name, call.arguments)
+                return plan::run(&self.plan_store, document, input, call.name, call.arguments)
                     .map(|(value, change)| (value, change, None));
             }
             "todo" => {

@@ -31,11 +31,13 @@ fn plan_tui_model_compaction_new_and_tree_never_restore_execute_authority() {
     plan_drive_ready(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Plan before rewinding history",
         PLAN_TUI_BODY,
     );
-    let path = plan_path(project.path());
+    let path = plan_path(home.path(), project.path());
     pty.input("\x1b");
     pty.wait_for("closing review for tree", |screen| {
         !screen.contents().contains("Execute with context")
@@ -174,7 +176,7 @@ fn plan_mcp_session(
 // Processes stay resident: entering Plan keeps them connected, keep-context execution reuses the same connections, and they are only reaped on exit.
 fn plan_mcp_resident_case() {
     let protocol = "response";
-    let (fixture, _home, project, mut pty) = plan_mcp_session(protocol);
+    let (fixture, home, project, mut pty) = plan_mcp_session(protocol);
     pty.ready();
     // First Execute request: the MCP tool is in the table and the fixture handshakes only once.
     pty.input("Execute before Plan\r");
@@ -195,6 +197,8 @@ fn plan_mcp_resident_case() {
     plan_drive_ready_with_mcp(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Plan before execution",
         PLAN_TUI_BODY,
@@ -245,6 +249,8 @@ fn plan_mcp_process_boundary_case(off: bool) {
     plan_drive_ready_with_mcp(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Plan before MCP reconnection",
         PLAN_TUI_BODY,
@@ -343,6 +349,8 @@ fn plan_completion_requires_success_and_approved_tasks() {
     plan_drive_ready(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Finalize the plan",
         PLAN_TUI_BODY,
@@ -367,13 +375,16 @@ fn plan_completion_requires_success_and_approved_tasks() {
             )
         ]),
     );
-    let plan_relative = ".pp/plans/create-canary.md";
+    let plan_root = plan_dir(home.path(), project.path());
+    let drafts_path = plan_root.join("drafts/create-canary.md");
+    let done_path = plan_root.join("done/create-canary.md");
+    let plan_edit_path = drafts_path.to_str().unwrap();
     let tick = |id: &str, old: &str| {
         plan_call(
             protocol,
             id,
             "edit",
-            json!({"path":plan_relative,"edits":[{"oldText":old,"newText":old.replace("- [ ]","- [x]")}]}),
+            json!({"path":plan_edit_path,"edits":[{"oldText":old,"newText":old.replace("- [ ]","- [x]")}]}),
         )
     };
     // Tick both tasks in the same batch: plan edits within one batch sync the real body only once after the batch.
@@ -386,7 +397,6 @@ fn plan_completion_requires_success_and_approved_tasks() {
             tick("progress-verify", "- [ ] Verify the failure boundary")
         ]),
     );
-    let plans_path = project.path().join(".pp/plans/create-canary.md");
 
     // All checked but a final error: a mid-stream error fails the task, so it is not archived.
     let (request, _) = pty.request_at(&fixture, api_path(protocol));
@@ -409,14 +419,8 @@ fn plan_completion_requires_success_and_approved_tasks() {
         stream.finish();
     }
     pty.ready();
-    assert!(plans_path.exists());
-    assert!(
-        !project
-            .path()
-            .join(".pp/done")
-            .join("create-canary.md")
-            .exists()
-    );
+    assert!(drafts_path.exists());
+    assert!(!done_path.exists());
     pty.input("/plan view\r");
     pty.wait_for("failed task keeps executed status", |screen| {
         let text = screen.contents();
@@ -437,14 +441,8 @@ fn plan_completion_requires_success_and_approved_tasks() {
     pty.input("\x1b");
     cancel_wait_cancelled_ready(&mut pty);
     drop(_request);
-    assert!(plans_path.exists());
-    assert!(
-        !project
-            .path()
-            .join(".pp/done")
-            .join("create-canary.md")
-            .exists()
-    );
+    assert!(drafts_path.exists());
+    assert!(!done_path.exists());
     no_more(&fixture);
 
     // Rewrite an approved task: the sync is rejected immediately after the edit lands, with no further model request.
@@ -457,27 +455,21 @@ fn plan_completion_requires_success_and_approved_tasks() {
             protocol,
             "drift-rewrite",
             "edit",
-            json!({"path":plan_relative,"edits":[{"oldText":"- [x] Verify the failure boundary","newText":"- [x] Verify the boundary twice"}]})
+            json!({"path":plan_edit_path,"edits":[{"oldText":"- [x] Verify the failure boundary","newText":"- [x] Verify the boundary twice"}]})
         )]),
     );
     pty.wait_for("rewriting an approved task is rejected", |screen| {
         screen.contents().contains("Plan tasks changed")
     });
-    assert!(plans_path.exists());
-    assert!(
-        !project
-            .path()
-            .join(".pp/done")
-            .join("create-canary.md")
-            .exists()
-    );
+    assert!(drafts_path.exists());
+    assert!(!done_path.exists());
     no_more(&fixture);
 
     // Restoring the approved body (byte-for-byte) finishes successfully: an already-synced body archived even when it did not change again.
     let approved_checked = PLAN_TUI_BODY.replace("- [ ]", "- [x]");
-    std::fs::write(&plans_path, &approved_checked).unwrap();
+    std::fs::write(&drafts_path, &approved_checked).unwrap();
     assert_eq!(
-        std::fs::read_to_string(&plans_path).unwrap(),
+        std::fs::read_to_string(&drafts_path).unwrap(),
         approved_checked
     );
     pty.input("Recovered and completed all approved tasks\r");
@@ -488,9 +480,8 @@ fn plan_completion_requires_success_and_approved_tasks() {
         "Recovered and completed all approved tasks.",
     );
     pty.completed();
-    assert!(!plans_path.exists());
-    let archived =
-        std::fs::read_to_string(project.path().join(".pp/done/create-canary.md")).unwrap();
+    assert!(!drafts_path.exists());
+    let archived = std::fs::read_to_string(&done_path).unwrap();
     assert!(archived.contains("- [x] Create canary.txt"), "{archived}");
     assert!(
         archived.contains("- [x] Verify the failure boundary"),
@@ -499,7 +490,7 @@ fn plan_completion_requires_success_and_approved_tasks() {
     pty.input("/plan view\r");
     pty.wait_for("archived after later success", |screen| {
         let text = screen.contents();
-        text.contains("Completed") && text.contains(".pp/done/create-canary.md")
+        text.contains("Completed") && text.contains("done/create-canary.md")
     });
     plan_wait_execute(&mut pty);
     pty.input("\x1b");

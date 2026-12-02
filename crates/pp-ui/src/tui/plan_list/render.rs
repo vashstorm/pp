@@ -23,10 +23,10 @@ impl Panel {
         }
         let mut y = area.y + 1;
         let bottom = area.bottom();
-        // Category tab row: All / Drafts / Plans / Done.
+        // Category tab row: All / Drafts / Done.
         if y < bottom {
-            let mut spans = Vec::with_capacity(8);
-            for tab in [Tab::All, Tab::Drafts, Tab::Plans, Tab::Done] {
+            let mut spans = Vec::with_capacity(6);
+            for tab in [Tab::All, Tab::Drafts, Tab::Done] {
                 spans.push(Span::styled(
                     format!(" {} ", tab.label()),
                     if tab == self.tab {
@@ -95,10 +95,29 @@ impl Panel {
         // Bottom hints and diagnostics; diagnostics take at most two rows and are truncated beyond that.
         let diagnostics = self.listing.diagnostics.len().min(2) as u16;
         let hint_y = bottom.saturating_sub(1 + diagnostics);
-        let list_bottom = hint_y;
-        if y < list_bottom {
+        if y < hint_y {
+            let path_rows = hint_y.saturating_sub(y + 1);
+            let lines = if self.phase == Phase::Ready
+                && path_rows > 0
+                && let Some(path) = self.displayed_path()
+            {
+                wrap_block(
+                    Line::styled(
+                        format!("Path: {}", path.display()),
+                        Style::default().fg(muted()),
+                    ),
+                    area.width,
+                    "",
+                )
+            } else {
+                Vec::new()
+            };
+            let list_bottom = hint_y - lines.len().min(usize::from(path_rows)) as u16;
             let list_area = Rect::new(area.x, y, area.width, list_bottom - y);
             self.draw_entries(frame, list_area);
+            for (row, line) in (list_bottom..hint_y).zip(lines) {
+                frame.render_widget(line, Rect::new(area.x, row, area.width, 1));
+            }
         }
         for (index, diagnostic) in self.listing.diagnostics.iter().take(2).enumerate() {
             let y = hint_y + index as u16;
@@ -361,13 +380,12 @@ impl Panel {
 }
 
 pub(super) fn relative_path(entry: &PlanListEntry) -> String {
-    format!(".pp/{}/{}", entry.location.dir_name(), entry.file_name)
+    path_for(&entry.file_name, entry.location)
 }
 
 pub(super) fn category_label(location: PlanLocation) -> &'static str {
     match location {
         PlanLocation::Drafts => "Draft",
-        PlanLocation::Plans => "Plan",
         PlanLocation::Done => "Done",
     }
 }
@@ -375,7 +393,6 @@ pub(super) fn category_label(location: PlanLocation) -> &'static str {
 pub(super) fn category_color(location: PlanLocation) -> Color {
     match location {
         PlanLocation::Drafts => accent(),
-        PlanLocation::Plans => link(),
         PlanLocation::Done => added(),
     }
 }

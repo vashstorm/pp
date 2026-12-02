@@ -153,11 +153,11 @@ mod tests {
     fn file_identity_and_leftover_cleanup_refuse_missing_symlinks_and_other_inodes() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
-        fs::create_dir_all(dir.path().join(".pp/plans")).unwrap();
-        let path = dir.path().join(".pp/plans/a.md");
+        fs::create_dir_all(dir.path().join("drafts")).unwrap();
+        let path = dir.path().join("drafts/a.md");
         fs::write(&path, b"# title").unwrap();
 
-        let identity = file_identity(&ws, Path::new(".pp/plans/a.md"))
+        let identity = file_identity(&ws, Path::new("drafts/a.md"))
             .unwrap()
             .unwrap();
         let metadata = fs::metadata(&path).unwrap();
@@ -165,27 +165,27 @@ mod tests {
         assert_eq!(identity.inode, metadata.ino());
 
         assert!(
-            file_identity(&ws, Path::new(".pp/plans/missing.md"))
+            file_identity(&ws, Path::new("drafts/missing.md"))
                 .unwrap()
                 .is_none()
         );
 
-        symlink("a.md", dir.path().join(".pp/plans/link.md")).unwrap();
-        assert!(file_identity(&ws, Path::new(".pp/plans/link.md")).is_err());
+        symlink("a.md", dir.path().join("drafts/link.md")).unwrap();
+        assert!(file_identity(&ws, Path::new("drafts/link.md")).is_err());
 
         // Leftover cleanup acts only on inode-confirmed links and keeps everything else.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         let id = sample_id(1);
-        fs::create_dir_all(dir.path().join(".pp/drafts")).unwrap();
-        fs::write(dir.path().join(".pp/drafts/a.md"), b"body").unwrap();
+        fs::create_dir_all(dir.path().join("drafts")).unwrap();
+        fs::write(dir.path().join("drafts/a.md"), b"body").unwrap();
 
         // Unregistered identity: publish and register at the target location, then commit to remove the source.
         let warning = publish_plan_move(
             &ws,
             &id,
             ("a.md", PlanLocation::Drafts),
-            ("a.md", PlanLocation::Plans),
+            ("a.md", PlanLocation::Done),
             b"body",
         )
         .unwrap();
@@ -193,54 +193,44 @@ mod tests {
         let snapshot = load_catalog(&ws).unwrap();
         let entry = snapshot.catalog.active_by_id(&id).unwrap();
         assert_eq!(entry.file_name, "a.md");
-        assert_eq!(entry.location, PlanLocation::Plans);
-        assert_eq!(
-            fs::read(dir.path().join(".pp/plans/a.md")).unwrap(),
-            b"body"
-        );
+        assert_eq!(entry.location, PlanLocation::Done);
+        assert_eq!(fs::read(dir.path().join("done/a.md")).unwrap(), b"body");
 
         commit_plan_move(
             &ws,
             ("a.md", PlanLocation::Drafts),
-            ("a.md", PlanLocation::Plans),
+            ("a.md", PlanLocation::Done),
             b"body",
         )
         .unwrap();
-        assert!(!dir.path().join(".pp/drafts/a.md").exists());
-        assert_eq!(
-            fs::read(dir.path().join(".pp/plans/a.md")).unwrap(),
-            b"body"
-        );
+        assert!(!dir.path().join("drafts/a.md").exists());
+        assert_eq!(fs::read(dir.path().join("done/a.md")).unwrap(), b"body");
 
         // Already at the target identity: idempotent re-entry (including a same-inode leftover source).
-        fs::hard_link(
-            dir.path().join(".pp/plans/a.md"),
-            dir.path().join(".pp/drafts/a.md"),
-        )
-        .unwrap();
+        fs::hard_link(dir.path().join("done/a.md"), dir.path().join("drafts/a.md")).unwrap();
         publish_plan_move(
             &ws,
             &id,
             ("a.md", PlanLocation::Drafts),
-            ("a.md", PlanLocation::Plans),
+            ("a.md", PlanLocation::Done),
             b"body",
         )
         .unwrap();
         commit_plan_move(
             &ws,
             ("a.md", PlanLocation::Drafts),
-            ("a.md", PlanLocation::Plans),
+            ("a.md", PlanLocation::Done),
             b"body",
         )
         .unwrap();
-        assert!(!dir.path().join(".pp/drafts/a.md").exists());
+        assert!(!dir.path().join("drafts/a.md").exists());
 
         // Fail closed when the registry points at a third identity (neither source nor target); a tombstone reports already deleted.
         let error = publish_plan_move(
             &ws,
             &id,
             ("a.md", PlanLocation::Drafts),
-            ("a.md", PlanLocation::Done),
+            ("b.md", PlanLocation::Done),
             b"body",
         )
         .unwrap_err();
@@ -269,8 +259,8 @@ mod tests {
         let ws = workspace(&dir);
         let id = sample_id(1);
         let other = sample_id(2);
-        fs::create_dir_all(dir.path().join(".pp/drafts")).unwrap();
-        fs::write(dir.path().join(".pp/drafts/mine.md"), b"body").unwrap();
+        fs::create_dir_all(dir.path().join("drafts")).unwrap();
+        fs::write(dir.path().join("drafts/mine.md"), b"body").unwrap();
 
         let _lock = PlanCatalogLock::acquire(&ws).unwrap();
         let snapshot = load_catalog(&ws).unwrap();
@@ -278,7 +268,7 @@ mod tests {
         catalog.entries.push(PlanCatalogEntry {
             id: other.clone(),
             file_name: "taken.md".into(),
-            location: PlanLocation::Plans,
+            location: PlanLocation::Done,
             deleted: false,
             deleted_file_identity: None,
         });
@@ -289,7 +279,7 @@ mod tests {
             &ws,
             &id,
             ("mine.md", PlanLocation::Drafts),
-            ("taken.md", PlanLocation::Plans),
+            ("taken.md", PlanLocation::Done),
             b"body",
         )
         .unwrap_err();
@@ -297,9 +287,9 @@ mod tests {
             error.to_string().contains("registered to another plan"),
             "{error}"
         );
-        assert!(!dir.path().join(".pp/plans/taken-new.md").exists());
+        assert!(!dir.path().join("done/taken-new.md").exists());
         assert_eq!(
-            fs::read(dir.path().join(".pp/drafts/mine.md")).unwrap(),
+            fs::read(dir.path().join("drafts/mine.md")).unwrap(),
             b"body"
         );
     }
@@ -308,34 +298,30 @@ mod tests {
     fn cleanup_leftover_only_removes_inode_confirmed_links() {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
-        fs::create_dir_all(dir.path().join(".pp/plans")).unwrap();
-        fs::create_dir_all(dir.path().join(".pp/drafts")).unwrap();
-        fs::write(dir.path().join(".pp/plans/a.md"), b"body").unwrap();
+        fs::create_dir_all(dir.path().join("done")).unwrap();
+        fs::create_dir_all(dir.path().join("drafts")).unwrap();
+        fs::write(dir.path().join("done/a.md"), b"body").unwrap();
 
         // A same-inode leftover is removed; a missing leftover completes silently.
-        fs::hard_link(
-            dir.path().join(".pp/plans/a.md"),
-            dir.path().join(".pp/drafts/a.md"),
-        )
-        .unwrap();
-        cleanup_confirmed_leftover(&ws, ".pp/plans/a.md", ".pp/drafts/a.md").unwrap();
-        assert!(!dir.path().join(".pp/drafts/a.md").exists());
-        cleanup_confirmed_leftover(&ws, ".pp/plans/a.md", ".pp/drafts/gone.md").unwrap();
+        fs::hard_link(dir.path().join("done/a.md"), dir.path().join("drafts/a.md")).unwrap();
+        cleanup_confirmed_leftover(&ws, "done/a.md", "drafts/a.md").unwrap();
+        assert!(!dir.path().join("drafts/a.md").exists());
+        cleanup_confirmed_leftover(&ws, "done/a.md", "drafts/gone.md").unwrap();
 
         // Different inodes, symlinks and special leftovers all keep the status quo.
-        fs::write(dir.path().join(".pp/drafts/other.md"), b"body").unwrap();
-        symlink("a.md", dir.path().join(".pp/drafts/alias.md")).unwrap();
-        cleanup_confirmed_leftover(&ws, ".pp/plans/a.md", ".pp/drafts/other.md").unwrap();
-        cleanup_confirmed_leftover(&ws, ".pp/plans/a.md", ".pp/drafts/alias.md").unwrap();
+        fs::write(dir.path().join("drafts/other.md"), b"body").unwrap();
+        symlink("a.md", dir.path().join("drafts/alias.md")).unwrap();
+        cleanup_confirmed_leftover(&ws, "done/a.md", "drafts/other.md").unwrap();
+        cleanup_confirmed_leftover(&ws, "done/a.md", "drafts/alias.md").unwrap();
         assert_eq!(
-            fs::read(dir.path().join(".pp/drafts/other.md")).unwrap(),
+            fs::read(dir.path().join("drafts/other.md")).unwrap(),
             b"body"
         );
-        assert!(dir.path().join(".pp/drafts/alias.md").is_symlink());
+        assert!(dir.path().join("drafts/alias.md").is_symlink());
 
         // An identical path and a missing registration both do nothing.
-        cleanup_confirmed_leftover(&ws, ".pp/plans/a.md", ".pp/plans/a.md").unwrap();
-        cleanup_confirmed_leftover(&ws, ".pp/plans/missing.md", ".pp/drafts/other.md").unwrap();
-        assert!(dir.path().join(".pp/plans/a.md").exists());
+        cleanup_confirmed_leftover(&ws, "done/a.md", "done/a.md").unwrap();
+        cleanup_confirmed_leftover(&ws, "done/missing.md", "drafts/other.md").unwrap();
+        assert!(dir.path().join("done/a.md").exists());
     }
 }

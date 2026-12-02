@@ -99,7 +99,7 @@ mod fixtures {
         ReviewToken {
             session_id: "session".into(),
             plan_id: "0123456789abcdef0123456789abcdef".into(),
-            path: ".pp/drafts/create-canary.md".into(),
+            path: "drafts/create-canary.md".into(),
             revision: 1,
             content: "- [ ] step".into(),
         }

@@ -11,11 +11,13 @@ fn plan_tui_external_file_error_case(fault: &str) {
     plan_drive_ready(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Plan before external file error",
         PLAN_TUI_BODY,
     );
-    let path = plan_path(project.path());
+    let path = plan_path(home.path(), project.path());
     match fault {
         "missing" => std::fs::remove_file(&path).unwrap(),
         "symlink" => {

@@ -182,23 +182,28 @@ fn stream_capture(bytes: &[u8], chunk_size: usize) -> (String, bool, usize) {
 // todo routing policy, plan adapter and finished-plan detach
 // ---------------------------------------------------------------------
 
-/// Registered executing/finished plan fixture: canonical Plans entry,
-/// matching file on disk, and a workflow binding the document with its
-/// projected todos.
+/// Registered executing/finished plan fixture: canonical entry under an isolated plan home,
+/// matching file on disk, and a workflow binding the document with its projected todos.
 fn plan_todo_fixture(
     dir: &tempfile::TempDir,
     file_name: &str,
     status: PlanStatus,
     content: &str,
 ) -> (Tools, pp_core::plan::PlanDocument, WorkflowState) {
-    let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+    let mut tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+    tools.set_plan_home(dir.path()).unwrap();
+    let location = if status == PlanStatus::Completed {
+        PlanLocation::Done
+    } else {
+        PlanLocation::Drafts
+    };
     let mut document = pp_core::plan::PlanDocument::new().unwrap();
     document.revision = 1;
     document.title = "Todo integration".into();
     document.content = content.to_owned();
     document.origin_prompt = "original task".into();
     document.file_name = Some(file_name.to_owned());
-    document.location = PlanLocation::Plans;
+    document.location = location;
     document.status = status;
     document.approved_tasks = Some(
         pp_core::plan::plan_tasks(content)
@@ -206,21 +211,21 @@ fn plan_todo_fixture(
             .map(|task| task.text.clone())
             .collect(),
     );
-    let workspace = tools.plan_workspace();
+    let workspace = tools.plan_store().open_or_create().unwrap();
     {
-        let _lock = plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-        let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+        let _lock = plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+        let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
         let mut catalog = snapshot.catalog;
         catalog.entries.push(plan_catalog::PlanCatalogEntry {
             id: document.id.clone(),
             file_name: file_name.to_owned(),
-            location: PlanLocation::Plans,
+            location,
             deleted: false,
             deleted_file_identity: None,
         });
-        plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+        plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
     }
-    let path = pp_core::plan::path_for(file_name, PlanLocation::Plans);
+    let path = pp_core::plan::path_for(file_name, location);
     let target = workspace.target(std::path::Path::new(&path), true).unwrap();
     target.save_new(content.as_bytes()).unwrap();
     let workflow = WorkflowState {

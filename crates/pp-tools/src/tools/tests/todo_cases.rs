@@ -81,7 +81,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
                 )
             );
             assert_eq!(
-                std::fs::read(dir.path().join(".pp/plans/todo-locked.md")).unwrap(),
+                std::fs::read(tools.plan_dir().join("drafts/todo-locked.md")).unwrap(),
                 content.as_bytes()
             );
         }
@@ -95,7 +95,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         // External rewrite: document and file both show a task set that no
         // longer matches the approved vector.
         workflow.plan.as_mut().unwrap().content = "## Phase\n- [ ] Rewritten task.\n".into();
-        let path = dir.path().join(".pp/plans/todo-drift.md");
+        let path = tools.plan_dir().join("drafts/todo-drift.md");
         std::fs::write(&path, workflow.plan.as_ref().unwrap().content.as_bytes()).unwrap();
         for arguments in [
             json!({"op":"view"}),
@@ -121,7 +121,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         let content = "## First\n- [ ] A\n- [ ] B\n## Second\n- [ ] C\n";
         let (tools, document, mut workflow) =
             plan_todo_fixture(&dir, "todo-parallel.md", PlanStatus::Executed, content);
-        let path = dir.path().join(".pp/plans/todo-parallel.md");
+        let path = tools.plan_dir().join("drafts/todo-parallel.md");
         for task in ["A", "B", "C"] {
             let execution = todo_call(&tools, &workflow, json!({"op":"start","task":task}));
             let result: Value = serde_json::from_str(&execution.output).unwrap();
@@ -208,7 +208,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
             "## Write\n- [x] Write canary bytes.\n  - Acceptance: read back.\n- [ ] Verify canary bytes.\n"
         );
         // The other bytes are untouched and the file is committed.
-        let path = dir.path().join(".pp/plans/todo-executed.md");
+        let path = tools.plan_dir().join("drafts/todo-executed.md");
         assert_eq!(std::fs::read(&path).unwrap(), new_content.as_bytes());
     }
 
@@ -236,7 +236,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
                 .contains("Write canary bytes. (in progress)")
         );
         assert_eq!(
-            std::fs::read(dir.path().join(".pp/plans/todo-duplicate.md")).unwrap(),
+            std::fs::read(tools.plan_dir().join("drafts/todo-duplicate.md")).unwrap(),
             content.as_bytes()
         );
 
@@ -273,7 +273,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         assert_eq!(over["ok"], false);
         assert!(over["error"].as_str().unwrap().contains("occurrence 3"));
         assert_eq!(
-            std::fs::read(dir.path().join(".pp/plans/todo-duplicate.md")).unwrap(),
+            std::fs::read(tools.plan_dir().join("drafts/todo-duplicate.md")).unwrap(),
             "## Phase\n- [ ] Write canary bytes.\n- [x] Write canary bytes.\n".as_bytes()
         );
         let _ = document;
@@ -302,7 +302,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         assert_eq!(plan.revision, document.revision);
         assert!(plan.content.is_none(), "runtime-only state has no content");
         assert_eq!(
-            std::fs::read(dir.path().join(".pp/plans/todo-blocked.md")).unwrap(),
+            std::fs::read(tools.plan_dir().join("drafts/todo-blocked.md")).unwrap(),
             content.as_bytes()
         );
         // Unblock clears the blocker without touching the file either.
@@ -378,7 +378,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         assert!(change.plan.is_none(), "detaching init has no plan effect");
         assert_eq!(change.phases[0].name, "Fresh");
         assert_eq!(
-            std::fs::read(dir.path().join(".pp/plans/todo-finished.md")).unwrap(),
+            std::fs::read(tools.plan_dir().join("done/todo-finished.md")).unwrap(),
             content.as_bytes()
         );
         let _ = document;

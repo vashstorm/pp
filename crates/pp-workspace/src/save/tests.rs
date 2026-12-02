@@ -969,3 +969,72 @@ fn plan_move_symlink_swap_walk_budget_and_external_target() {
         );
     }
 }
+
+#[test]
+fn plan_store_is_lazy_rejects_symlinks_and_matches_paths_strictly() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let project_canon = project.path().canonicalize().unwrap();
+    let store = PlanStore::for_home_and_project(home.path(), &project_canon).unwrap();
+
+    // Construction and open_existing create no directories on disk.
+    assert!(!home.path().join(".pp").exists());
+    assert!(store.open_existing().unwrap().is_none());
+    assert!(!home.path().join(".pp").exists());
+
+    // open_or_create builds ~/.pp/plans/<hash_id> and accepts reads/writes inside it.
+    let ws = store.open_or_create().unwrap();
+    assert_eq!(ws.path, store.path());
+    ws.target(Path::new("drafts/demo.md"), true)
+        .unwrap()
+        .save_new(b"# Demo\n")
+        .unwrap();
+    assert!(store.open_existing().unwrap().is_some());
+
+    // components accepts canonical absolute and tilde paths inside the store, rejecting relative/escape/foreign paths.
+    let hash = pp_core::plan::project_hash_id(&project_canon);
+    assert_eq!(
+        store
+            .components(&store.path().join("drafts/demo.md"))
+            .unwrap(),
+        vec![OsString::from("drafts"), OsString::from("demo.md")]
+    );
+    assert_eq!(
+        store
+            .components(Path::new(&format!("~/.pp/plans/{hash}/drafts/./demo.md")))
+            .unwrap(),
+        vec![OsString::from("drafts"), OsString::from("demo.md")]
+    );
+    assert!(store.components(Path::new("drafts/demo.md")).is_err());
+    assert!(
+        store
+            .components(&project_canon.join("drafts/demo.md"))
+            .is_err()
+    );
+    assert!(
+        store
+            .components(&store.path().join("drafts/../../escape.md"))
+            .is_err()
+    );
+
+    // matches_path does not confuse a project-relative drafts/demo.md with the plan store file.
+    assert!(store.matches_path(
+        &project_canon,
+        &store.path().join("drafts/demo.md"),
+        "drafts/demo.md"
+    ));
+    assert!(!store.matches_path(
+        &project_canon,
+        Path::new("drafts/demo.md"),
+        "drafts/demo.md"
+    ));
+
+    // A symlink at ~/.pp/plans is rejected by both open_existing and open_or_create.
+    let sym_home = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(sym_home.path().join(".pp")).unwrap();
+    symlink(outside.path(), sym_home.path().join(".pp/plans")).unwrap();
+    let sym_store = PlanStore::for_home_and_project(sym_home.path(), &project_canon).unwrap();
+    assert!(sym_store.open_existing().is_err());
+    assert!(sym_store.open_or_create().is_err());
+}

@@ -653,7 +653,7 @@ mod tests {
             status: PlanStatus::Executed,
             origin_prompt: String::new(),
             file_name: None,
-            location: PlanLocation::Plans,
+            location: PlanLocation::Drafts,
             approved_tasks: None,
         };
         // Executed and still bound to the current plan: remind.

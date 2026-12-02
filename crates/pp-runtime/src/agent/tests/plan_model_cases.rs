@@ -16,6 +16,13 @@ mod integration {
                 .session
                 .set_tools(agent.tools.all_definitions(agent.workflow.mode));
             let content = "# Create hello\n\n- [ ] Create hello.txt and read back hello.\n";
+            let draft_path = agent
+                .tools
+                .plan_dir()
+                .join("drafts/create-canary.md")
+                .display()
+                .to_string();
+            let draft_path_worker = draft_path.clone();
             let serving = protocol.to_owned();
             let worker = Arc::clone(&server);
             let handle = std::thread::spawn(move || {
@@ -28,7 +35,7 @@ mod integration {
                     &serving,
                     request,
                     "write",
-                    &json!({"path":".pp/drafts/create-canary.md","content":content}).to_string(),
+                    &json!({"path":draft_path_worker,"content":content}).to_string(),
                 );
                 let request = worker
                     .recv_timeout(std::time::Duration::from_secs(5))
@@ -41,7 +48,7 @@ mod integration {
                     (
                         "rewrite",
                         "write",
-                        json!({"path":".pp/drafts/create-canary.md","content":"- [ ] wrong"}),
+                        json!({"path":draft_path_worker,"content":"- [ ] wrong"}),
                     ),
                 ];
                 if serving == "completion" {
@@ -86,13 +93,17 @@ mod integration {
             assert_eq!(plan.status, pp_core::plan::PlanStatus::Ready);
             assert_eq!(plan.file_name.as_deref(), Some("create-canary.md"));
             assert_eq!(
-                std::fs::read_to_string(
-                    dir.path().join(plan.path().as_deref().unwrap_or_default())
-                )
-                .unwrap(),
+                std::fs::read_to_string(plan.path_in(agent.tools.plan_dir()).unwrap()).unwrap(),
                 content
             );
-            assert!(dir.path().join(".pp/drafts/create-canary.md").exists());
+            assert!(
+                agent
+                    .tools
+                    .plan_dir()
+                    .join("drafts/create-canary.md")
+                    .exists()
+            );
+            assert!(!dir.path().join(".pp/drafts").exists());
             assert!(!dir.path().join("forbidden").exists());
             let saved: Value = serde_json::to_value(&agent.session).unwrap();
             let history = &saved["request"][if protocol == "completion" {

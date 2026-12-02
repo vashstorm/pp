@@ -13,7 +13,10 @@ impl Agent {
     /// operations; read-only, issues no approval token and does not enter model history.
     pub fn read_listed_plan(&mut self, id: &str) -> Result<PlanSelection> {
         ensure!(valid_id(id), "Invalid plan id.");
-        let workspace = self.tools.plan_workspace();
+        let Some(workspace) = self.tools.plan_store().open_existing()? else {
+            bail!("{NOT_FOUND}");
+        };
+        let workspace = &workspace;
         let _lock = PlanCatalogLock::acquire(workspace)?;
         let snapshot = plan_catalog::load_catalog(workspace)?;
         let entry = snapshot
@@ -53,7 +56,10 @@ impl Agent {
         selection: &PlanSelection,
     ) -> Result<VerifiedSelection> {
         ensure!(valid_id(&selection.id), "Invalid plan selection.");
-        let workspace = self.tools.plan_workspace();
+        let Some(workspace) = self.tools.plan_store().open_existing()? else {
+            bail!("{NOT_FOUND}");
+        };
+        let workspace = &workspace;
         let lease = PlanLease::acquire(workspace, &selection.id)?;
         let (file_name, location) = resolve_active(workspace, &selection.id)?;
         let path = path_for(&file_name, location);
@@ -102,9 +108,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
+        let plan_root = agent.tools.plan_dir().to_owned();
         write_plan(
-            &root,
+            &agent,
             PlanLocation::Drafts,
             "verify-plan.md",
             "# Verify\n\n- [ ] task\n",
@@ -113,7 +119,7 @@ mod tests {
         let id = entry(&listing, "verify-plan.md").id.clone();
 
         let selection = agent.read_listed_plan(&id).unwrap();
-        assert_eq!(selection.path, ".pp/drafts/verify-plan.md");
+        assert_eq!(selection.path, "drafts/verify-plan.md");
         assert!(selection.content.contains("# Verify"));
         assert!(agent.verify_selection(&selection).is_ok());
 
@@ -123,10 +129,10 @@ mod tests {
         assert!(err_message(agent.verify_selection(&stale)).contains("Plan changed"));
 
         // Tombstone: both verify and read reject it; it is never revived.
-        let workspace = agent.tools.plan_workspace();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
         {
-            let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let mut catalog = snapshot.catalog;
             let entry = catalog
                 .entries
@@ -135,15 +141,15 @@ mod tests {
                 .unwrap();
             entry.deleted = true;
             entry.deleted_file_identity = Some(
-                plan_catalog::file_identity(workspace, Path::new(&selection.path))
+                plan_catalog::file_identity(&workspace, Path::new(&selection.path))
                     .unwrap()
                     .unwrap(),
             );
-            plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+            plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
         }
         assert_eq!(agent.read_listed_plan(&id).unwrap(), selection);
         assert!(err_message(agent.verify_selection(&selection)).contains("Plan was deleted"));
-        std::fs::remove_file(root.join(&selection.path)).unwrap();
+        std::fs::remove_file(plan_root.join(&selection.path)).unwrap();
         assert!(err_message(agent.read_listed_plan(&id)).contains("Plan was deleted"));
     }
 }

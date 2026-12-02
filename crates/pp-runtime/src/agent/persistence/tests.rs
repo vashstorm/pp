@@ -1008,7 +1008,7 @@ fn plan_workflow() -> WorkflowState {
         plan: Some(pp_core::plan::PlanDocument {
             id: "0123456789abcdef0123456789abcdef".into(),
             file_name: None,
-            location: pp_core::plan::PlanLocation::Plans,
+            location: pp_core::plan::PlanLocation::Drafts,
             approved_tasks: None,
             revision: 1,
             title: "Create file".into(),

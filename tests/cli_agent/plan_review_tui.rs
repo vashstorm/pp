@@ -53,6 +53,8 @@ fn plan_review_case(action: usize) {
             plan_drive_ready_with_mcp(
                 &mut pty,
                 &fixture,
+                home.path(),
+                project.path(),
                 protocol,
                 "Finalize independent plan",
                 PLAN_TUI_BODY,
@@ -68,7 +70,8 @@ fn plan_review_case(action: usize) {
                 pty.input("/plan view\r");
                 plan_wait_review(&mut pty, 1);
             }
-            let path = plan_path(project.path());
+            let path = plan_path(home.path(), project.path());
+            let path_str = path.to_str().unwrap();
             let original = std::fs::read(&path).unwrap();
             plan_choose(&mut pty, 3);
             let (request, body) = pty.request_at(&fixture, api_path(protocol));
@@ -104,7 +107,7 @@ fn plan_review_case(action: usize) {
                 (
                     "review-plan-write",
                     "write",
-                    json!({"path":".pp/drafts/create-canary.md","content":"- [x] wrong"}),
+                    json!({"path":path_str,"content":"- [x] wrong"}),
                 ),
                 (
                     "review-submit",
@@ -119,7 +122,7 @@ fn plan_review_case(action: usize) {
                 (
                     "review-edit",
                     "edit",
-                    json!({"path":path.strip_prefix(project.path()).unwrap(),"edits":[{"oldText":"- [ ]","newText":"- [x]"}]}),
+                    json!({"path":path_str,"edits":[{"oldText":"- [ ]","newText":"- [x]"}]}),
                 ),
                 (
                     "review-shell",
@@ -244,7 +247,7 @@ fn plan_review_case(action: usize) {
                         protocol,
                         "advisory-progress",
                         "edit",
-                        json!({"path":path.strip_prefix(project.path()).unwrap(),"edits":[{"oldText":"- [ ] Create canary.txt","newText":"- [x] Create canary.txt"}]})
+                        json!({"path":path_str,"edits":[{"oldText":"- [ ] Create canary.txt","newText":"- [x] Create canary.txt"}]})
                     )]),
                 );
                 let (request, _) = pty.request_at(&fixture, api_path(protocol));
@@ -276,11 +279,13 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
         plan_drive_ready(
             &mut pty,
             &fixture,
+            home.path(),
+            project.path(),
             protocol,
             "Plan for review lifecycle",
             PLAN_TUI_BODY,
         );
-        let path = plan_path(project.path());
+        let path = plan_path(home.path(), project.path());
         plan_choose(&mut pty, 3);
         let (request, _) = pty.request_at(&fixture, api_path(protocol));
         plan_final(

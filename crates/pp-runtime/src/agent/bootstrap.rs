@@ -53,6 +53,8 @@ impl Agent {
         // Each unit test holds its own isolated manager: the `/mcp reload` of a Plan handoff test reads the temporary `mcp.json` this
         // catalog points at, and must not fall back to real user config or Claude/Codex sources under HOME.
         let cwd = tools.cwd().to_owned();
+        let plan_home = sessions_dir.join(".plan-home");
+        tools.set_plan_home(&plan_home)?;
         tools.set_mcp(std::sync::Arc::new(pp_mcp::McpManager::new_isolated(
             catalog.mcp_path(),
             cwd,
@@ -439,7 +441,8 @@ impl Agent {
             .lock()
             .map_err(|_| anyhow::anyhow!("skill registry unavailable"))?
             .headers();
-        let workflow_instructions = crate::subagent::catalog::workflow_instructions(&self.workflow);
+        let workflow_instructions =
+            crate::subagent::catalog::workflow_instructions(&self.workflow, self.tools.plan_dir());
         // An unchanged round keeps the tool table, the project block, the composed prompt and the
         // developer delta untouched: all of them were already applied and nothing that feeds them moved.
         if self.instruction_refresh.as_ref().is_some_and(|key| {

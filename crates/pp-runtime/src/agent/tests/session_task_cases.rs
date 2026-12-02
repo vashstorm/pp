@@ -384,19 +384,19 @@ mod integration {
                 );
             }
             agent.workflow = workflow;
-            let workspace = agent.tools.plan_workspace();
-            let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let workspace = agent.tools.plan_store().open_or_create().unwrap();
+            let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let mut catalog = snapshot.catalog;
             let id = agent.workflow.plan.as_ref().unwrap().id.clone();
             catalog.entries.push(PlanCatalogEntry {
                 id,
                 file_name: "create-canary.md".into(),
-                location: PlanLocation::Plans,
+                location: PlanLocation::Drafts,
                 deleted: false,
                 deleted_file_identity: None,
             });
-            plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+            plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
             drop(_lock);
             seed_session(&mut agent, EXPLORATION);
             write_plan_file(&agent, &PLAN_CONTENT.replace("- [ ]", "- [x]"));
@@ -407,6 +407,7 @@ mod integration {
             // Completed and not cancelled: archived into done.
             let dir = tempfile::tempdir().unwrap();
             let mut agent = archive_agent(dir.path(), protocol);
+            let plan_root = agent.tools.plan_dir().to_owned();
             let cancellation = CancellationToken::new();
             let result = agent.finish_task(
                 "test",
@@ -417,8 +418,8 @@ mod integration {
                 &mut |_| {},
             );
             assert_eq!(result.unwrap(), RunOutcome::Completed);
-            assert!(!dir.path().join(".pp/plans/create-canary.md").exists());
-            assert!(dir.path().join(".pp/done/create-canary.md").exists());
+            assert!(!plan_root.join("drafts/create-canary.md").exists());
+            assert!(plan_root.join("done/create-canary.md").exists());
             let document = agent.workflow.plan.as_ref().unwrap();
             assert_eq!(document.status, PlanStatus::Completed);
             assert_eq!(document.location, PlanLocation::Done);
@@ -426,6 +427,7 @@ mod integration {
             // Completed but cancellation is set: progress is refreshed, no archive happens.
             let dir = tempfile::tempdir().unwrap();
             let mut agent = archive_agent(dir.path(), protocol);
+            let plan_root = agent.tools.plan_dir().to_owned();
             let cancellation = CancellationToken::new();
             cancellation.cancel();
             let result = agent.finish_task(
@@ -437,8 +439,8 @@ mod integration {
                 &mut |_| {},
             );
             assert_eq!(result.unwrap(), RunOutcome::Completed);
-            assert!(dir.path().join(".pp/plans/create-canary.md").exists());
-            assert!(!dir.path().join(".pp/done/create-canary.md").exists());
+            assert!(plan_root.join("drafts/create-canary.md").exists());
+            assert!(!plan_root.join("done/create-canary.md").exists());
             assert_eq!(
                 agent.workflow.plan.as_ref().unwrap().status,
                 PlanStatus::Executed
@@ -447,6 +449,7 @@ mod integration {
             // Task failed: no archive.
             let dir = tempfile::tempdir().unwrap();
             let mut agent = archive_agent(dir.path(), protocol);
+            let plan_root = agent.tools.plan_dir().to_owned();
             let result = agent.finish_task(
                 "test",
                 std::time::Instant::now(),
@@ -456,12 +459,13 @@ mod integration {
                 &mut |_| {},
             );
             assert!(result.unwrap_err().to_string().contains("provider failed"));
-            assert!(dir.path().join(".pp/plans/create-canary.md").exists());
-            assert!(!dir.path().join(".pp/done/create-canary.md").exists());
+            assert!(plan_root.join("drafts/create-canary.md").exists());
+            assert!(!plan_root.join("done/create-canary.md").exists());
 
             // AwaitingPlanReview: no archive.
             let dir = tempfile::tempdir().unwrap();
             let mut agent = archive_agent(dir.path(), protocol);
+            let plan_root = agent.tools.plan_dir().to_owned();
             let result = agent.finish_task(
                 "test",
                 std::time::Instant::now(),
@@ -471,8 +475,8 @@ mod integration {
                 &mut |_| {},
             );
             assert_eq!(result.unwrap(), RunOutcome::AwaitingPlanReview);
-            assert!(dir.path().join(".pp/plans/create-canary.md").exists());
-            assert!(!dir.path().join(".pp/done/create-canary.md").exists());
+            assert!(plan_root.join("drafts/create-canary.md").exists());
+            assert!(!plan_root.join("done/create-canary.md").exists());
         }
     }
 

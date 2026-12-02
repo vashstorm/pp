@@ -1,5 +1,6 @@
 use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 use crate::todo::TodoPhase;
 
@@ -39,23 +40,22 @@ fn first_h1(content: &str) -> Option<String> {
     None
 }
 
-/// Lifecycle directory of a plan file; new documents land explicitly in Drafts.
-/// The serde default Plans only serves deserializing old records without a `location` field.
+/// Lifecycle directory of a plan file under `~/.pp/plans/<hash_id>/`.
+/// Legacy `"plans"` values deserialize as `Drafts`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanLocation {
-    Drafts,
     #[default]
-    Plans,
+    #[serde(alias = "plans")]
+    Drafts,
     Done,
 }
 
 impl PlanLocation {
-    /// Directory name under `.pp/`.
+    /// Directory name under `~/.pp/plans/<hash_id>/`.
     pub fn dir_name(self) -> &'static str {
         match self {
             PlanLocation::Drafts => "drafts",
-            PlanLocation::Plans => "plans",
             PlanLocation::Done => "done",
         }
     }
@@ -64,7 +64,11 @@ impl PlanLocation {
 /// Execution-phase progress rules, injected by both approval handoffs and the Execute workflow.
 pub(crate) const PROGRESS_INSTRUCTIONS: &str = include_str!("../prompts/plan-progress.md");
 
-pub fn execution_prompt(plan: &PlanDocument, context: ExecutionContext) -> String {
+pub fn execution_prompt(
+    plan: &PlanDocument,
+    context: ExecutionContext,
+    plan_root: &Path,
+) -> String {
     let mut prompt = String::from(
         "Implement the explicitly approved plan below. Normal system, current project and skill rules still apply. Inspect the relevant code's current state before changing it. Use the approved plan as the implementation basis; exploration history is evidence, not permission to revive abandoned alternatives. If the plan conflicts with an important user requirement in retained history, clarify the conflict before making changes.\n\n",
     );
@@ -77,9 +81,17 @@ pub fn execution_prompt(plan: &PlanDocument, context: ExecutionContext) -> Strin
     // The approval flow guarantees that only a saved (revision>=1) plan reaches the execution
     // handoff.
     let path = plan
-        .path()
+        .path_in(plan_root)
         .expect("approved plan has a saved lifecycle path");
-    write!(prompt, "\n\nApproved plan: {}\nPath: {}\nRevision: {}\n\n[Approved Markdown snapshot]\n{}\n[/Approved Markdown snapshot]", plan.id, path, plan.revision, plan.content).expect("writing to String");
+    write!(
+        prompt,
+        "\n\nApproved plan: {}\nPath: {}\nRevision: {}\n\n[Approved Markdown snapshot]\n{}\n[/Approved Markdown snapshot]",
+        plan.id,
+        path.display(),
+        plan.revision,
+        plan.content
+    )
+    .expect("writing to String");
     prompt
 }
 
@@ -114,8 +126,7 @@ pub struct PlanDocument {
     /// old record lacks it.
     #[serde(default)]
     pub file_name: Option<String>,
-    /// Lifecycle location; the default Plans only serves deserializing old records, new documents use
-    /// Drafts explicitly.
+    /// Lifecycle location; defaults to Drafts.
     #[serde(default)]
     pub location: PlanLocation,
     /// Ordered task text frozen at approval from the body verified by ReviewToken; importing
@@ -194,16 +205,20 @@ impl PlanDocument {
         })
     }
 
-    /// Actual short path of the current binding. Returns None for an unsaved revision-0; a named
-    /// document returns its lifecycle directory path; an old revision>=1 without a file name
-    /// temporarily returns the old `<id>.md` path, and that fallback is dropped once an explicit file
-    /// name is registered.
+    /// Actual short path inside the project plan directory (`drafts/<file_name>` or
+    /// `done/<file_name>`). Returns None for an unsaved revision-0; an old revision>=1 without a
+    /// file name temporarily falls back to `<location>/<id>.md`.
     pub fn path(&self) -> Option<String> {
         match (&self.file_name, self.revision) {
             (Some(name), _) => Some(path_for(name, self.location)),
             (None, 0) => None,
-            (None, _) => Some(format!(".pp/plans/{}.md", self.id)),
+            (None, _) => Some(path_for(&format!("{}.md", self.id), self.location)),
         }
+    }
+
+    /// Full filesystem path inside the project's plan directory (`~/.pp/plans/<hash_id>/...`).
+    pub fn path_in(&self, plan_root: &Path) -> Option<PathBuf> {
+        self.path().map(|relative| plan_root.join(relative))
     }
 
     /// The next registered revision, rejecting counter overflow in one place.
@@ -214,9 +229,9 @@ impl PlanDocument {
     }
 }
 
-/// Plan file path inside its lifecycle directory; no longer derived from the ID.
+/// Plan file path relative to the project's plan directory (`drafts/<file_name>` or `done/<file_name>`).
 pub fn path_for(file_name: &str, location: PlanLocation) -> String {
-    format!(".pp/{}/{}", location.dir_name(), file_name)
+    format!("{}/{}", location.dir_name(), file_name)
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -297,7 +312,7 @@ impl WorkflowState {
         }
     }
 
-    pub fn instructions(&self, plan_prompt: &str) -> String {
+    pub fn instructions(&self, plan_prompt: &str, plan_root: &Path) -> String {
         let mut instructions = match self.mode {
             WorkMode::Plan => plan_prompt.to_owned(),
             // Progress rules are injected only for Execute+Executed; Completed/Abandoned are read-only
@@ -317,23 +332,39 @@ impl WorkflowState {
             ),
             WorkMode::Execute => return String::new(),
         };
+        use std::fmt::Write;
+        if self.mode == WorkMode::Plan {
+            write!(
+                instructions,
+                "\n\nPlan drafts directory: {}",
+                plan_root.join(PlanLocation::Drafts.dir_name()).display()
+            )
+            .expect("writing to String");
+        }
         if let Some(plan) = &self.plan {
-            use std::fmt::Write;
             // An unsaved new binding prints no fake path.
-            let path = plan.path().unwrap_or_else(|| "Not saved yet".to_owned());
+            let path = plan
+                .path_in(plan_root)
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Not saved yet".to_owned());
             let status_note = match plan.status {
                 PlanStatus::Executed => {
                     "Executed means handed off, not all tasks completed. Read the current file before revising it; never restore missing files silently from a historical snapshot."
                 }
                 PlanStatus::Completed => {
-                    "Completed means every approved task finished successfully and the runtime archived the file under .pp/done/. The document is read-only history."
+                    "Completed means every approved task finished successfully and the runtime archived the file under done/. The document is read-only history."
                 }
                 PlanStatus::Abandoned => "Abandoned plans are read-only history.",
                 PlanStatus::Draft | PlanStatus::Ready => {
                     "Read the current file before revising it; never restore missing files silently from a historical snapshot."
                 }
             };
-            write!(instructions, "\n\nCurrent plan id: {}\nProject-relative path: {}\nRegistered revision: {}\nStatus: {:?}. {status_note}", plan.id, path, plan.revision, plan.status).expect("writing to String");
+            write!(
+                instructions,
+                "\n\nCurrent plan id: {}\nPlan file path: {}\nRegistered revision: {}\nStatus: {:?}. {status_note}",
+                plan.id, path, plan.revision, plan.status
+            )
+            .expect("writing to String");
         } else if self.mode == WorkMode::Plan {
             instructions.push_str(
                 "\nNo plan document is currently bound. The next user task starts a new plan.",
@@ -364,13 +395,13 @@ impl WorkflowState {
                     validate_stored_file_name(name).map_err(|_| anyhow::anyhow!(invalid))?;
                 }
             }
-            // Lifecycle location constraint: legacy Draft/Ready/Abandoned may still deserialize in
-            // Plans and are reconciled by the migration rules afterwards; Completed only in Done.
+            // Lifecycle location constraint: unfinished plans (Draft/Ready/Executed) live in
+            // Drafts; Completed lives only in Done.
             ensure!(
                 match plan.status {
-                    PlanStatus::Draft | PlanStatus::Ready =>
-                        matches!(plan.location, PlanLocation::Drafts | PlanLocation::Plans),
-                    PlanStatus::Executed => plan.location == PlanLocation::Plans,
+                    PlanStatus::Draft | PlanStatus::Ready | PlanStatus::Executed => {
+                        plan.location == PlanLocation::Drafts
+                    }
                     PlanStatus::Completed => plan.location == PlanLocation::Done,
                     PlanStatus::Abandoned => true,
                 },
@@ -463,7 +494,7 @@ mod tests {
             plan.content = "- [ ] task".into();
             plan.origin_prompt = "task".into();
             plan.status = PlanStatus::Executed;
-            plan.location = PlanLocation::Plans;
+            plan.location = PlanLocation::Drafts;
             let base = WorkflowState {
                 mode: WorkMode::Execute,
                 plan: Some(plan.clone()),
@@ -574,25 +605,34 @@ mod tests {
             named.file_name = Some("fix-config-loading.md".into());
             assert_eq!(
                 named.path().as_deref(),
-                Some(".pp/drafts/fix-config-loading.md")
+                Some("drafts/fix-config-loading.md")
+            );
+            assert_eq!(
+                named.path_in(Path::new("/home/u/.pp/plans/ab12-34cd-5678-ef90")),
+                Some(PathBuf::from(
+                    "/home/u/.pp/plans/ab12-34cd-5678-ef90/drafts/fix-config-loading.md"
+                ))
             );
             named.location = PlanLocation::Done;
-            assert_eq!(
-                named.path().as_deref(),
-                Some(".pp/done/fix-config-loading.md")
-            );
+            assert_eq!(named.path().as_deref(), Some("done/fix-config-loading.md"));
             assert_eq!(
                 path_for("done-plan.md", PlanLocation::Done),
-                ".pp/done/done-plan.md"
+                "done/done-plan.md"
             );
 
             // Old revision>=1 without a file name: temporary legacy path fallback.
             let mut legacy = PlanDocument::new().unwrap();
             legacy.revision = 1;
-            legacy.location = PlanLocation::Plans;
+            legacy.location = PlanLocation::Drafts;
             assert_eq!(
                 legacy.path().as_deref(),
-                Some(format!(".pp/plans/{}.md", legacy.id)).as_deref()
+                Some(format!("drafts/{}.md", legacy.id)).as_deref()
+            );
+
+            // Legacy serde alias `"plans"` maps to `Drafts`.
+            assert_eq!(
+                serde_json::from_str::<PlanLocation>("\"plans\"").unwrap(),
+                PlanLocation::Drafts
             );
         }
         {
@@ -607,26 +647,25 @@ mod tests {
                 plan: Some(plan),
                 ..Default::default()
             };
-            // Draft/Ready are allowed in Drafts or Plans (old records).
-            for location in [PlanLocation::Drafts, PlanLocation::Plans] {
-                let mut document = plan.clone();
-                document.location = location;
-                workflow(document).validate().unwrap();
-            }
-            // Once named, Completed lives only in Done; Executed only in Plans.
+            // Draft/Ready live in Drafts and cannot live in Done.
+            workflow(plan.clone()).validate().unwrap();
+            let mut wrong_draft = plan.clone();
+            wrong_draft.location = PlanLocation::Done;
+            assert!(workflow(wrong_draft).validate().is_err());
+            // Completed lives only in Done; Executed lives only in Drafts.
             let mut completed = plan.clone();
             completed.status = PlanStatus::Completed;
             completed.location = PlanLocation::Done;
             workflow(completed.clone()).validate().unwrap();
             let mut wrong = completed.clone();
-            wrong.location = PlanLocation::Plans;
+            wrong.location = PlanLocation::Drafts;
             assert!(workflow(wrong).validate().is_err());
             let mut executed = plan.clone();
             executed.status = PlanStatus::Executed;
-            executed.location = PlanLocation::Plans;
+            executed.location = PlanLocation::Drafts;
             workflow(executed.clone()).validate().unwrap();
             let mut wrong = executed.clone();
-            wrong.location = PlanLocation::Drafts;
+            wrong.location = PlanLocation::Done;
             assert!(workflow(wrong).validate().is_err());
             // A legacy Unicode name passes the stored rule.
             let mut unicode = plan.clone();
@@ -639,7 +678,7 @@ mod tests {
             // A legacy record without file_name is still valid (legacy fallback path).
             let mut unnamed = plan;
             unnamed.file_name = None;
-            unnamed.location = PlanLocation::Plans;
+            unnamed.location = PlanLocation::Drafts;
             workflow(unnamed).validate().unwrap();
         }
     }

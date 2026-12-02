@@ -100,7 +100,7 @@ use statusline::{StatusContext, WorkspaceStatus};
 use std::{
     collections::BTreeMap,
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
     thread,
     time::{Duration, Instant},
@@ -234,6 +234,11 @@ pub fn run(
             }
         }
         dirty |= input_changed;
+        if let Some(path) = app.pending_clipboard_path.take() {
+            surface
+                .copy_path(&path)
+                .context("writing clipboard request")?;
+        }
         dirty |= app.receive();
         // Use the focus updated by this terminal input batch and drop conversations
         // closed within the same batch.
@@ -676,6 +681,7 @@ struct App {
     plan_list_panel: Option<plan_list::Panel>,
     // The follow-up step a list action runs after reading the selection.
     plan_list_pending: Option<plan_list::PendingOp>,
+    pending_clipboard_path: Option<PathBuf>,
     // `n` unbinds first in Plan mode (LeavePlan), then re-enters Plan standby on
     // success.
     plan_reenter_standby: bool,
@@ -785,11 +791,9 @@ pub(crate) fn format_wait(wait_ms: u64) -> String {
 /// Derives the lifecycle directory from the registered relative path; read-only display
 /// only, not an authorization basis.
 fn plan_location_from_path(path: &str) -> Option<PlanLocation> {
-    let rest = path.strip_prefix(".pp/")?;
-    let (directory, _) = rest.split_once('/')?;
+    let (directory, _) = path.split_once('/')?;
     Some(match directory {
         "drafts" => PlanLocation::Drafts,
-        "plans" => PlanLocation::Plans,
         "done" => PlanLocation::Done,
         _ => return None,
     })

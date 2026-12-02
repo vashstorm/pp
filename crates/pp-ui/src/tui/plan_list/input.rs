@@ -172,6 +172,9 @@ impl Panel {
                 self.searching = true;
                 Action::None
             }
+            KeyCode::Char('y') if key.kind == KeyEventKind::Press && !control && !alt => {
+                self.displayed_path().map_or(Action::None, Action::CopyPath)
+            }
             KeyCode::Char('n') if !control && !alt => Action::NewPlan,
             KeyCode::Char('c') if !control && !alt => match selected {
                 Some((_, _, Some(error), _, _)) => Action::Message(error),

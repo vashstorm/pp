@@ -1,6 +1,6 @@
 use super::{
-    CHANGED, DELETED_PLAN, NAME_EXISTS, NOT_FOUND, PP_DIR_NAME, PlanListing, PlanSelection,
-    is_missing, plan_file_missing, read_plan_bytes,
+    CHANGED, DELETED_PLAN, NAME_EXISTS, NOT_FOUND, PlanListing, PlanSelection, is_missing,
+    plan_file_missing, read_plan_bytes,
 };
 use crate::agent::Agent;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -34,26 +34,22 @@ impl Agent {
             return self.list_plans();
         }
         validate_file_name(&file_name)?;
-        let workspace = self.tools.plan_workspace();
-        let verified_identity = plan_catalog::file_identity(workspace, Path::new(&verified.path))?
+        let workspace = self.tools.plan_store().open_or_create()?;
+        let verified_identity = plan_catalog::file_identity(&workspace, Path::new(&verified.path))?
             .context("Plan file vanished; refresh the list.")?;
         {
-            let _lock = PlanCatalogLock::acquire(workspace)?;
-            let snapshot = plan_catalog::load_catalog(workspace)?;
+            let _lock = PlanCatalogLock::acquire(&workspace)?;
+            let snapshot = plan_catalog::load_catalog(&workspace)?;
             ensure!(
                 snapshot.catalog.active_by_file_name(&file_name).is_none(),
                 "{NAME_EXISTS}"
             );
-            // On-disk name-clash precheck across the three lifecycle directories; a missing
-            // directory counts as no clash, and a concurrent collision after the precheck is
-            // caught by `link_plan`'s same-inode confirmation, never by overwriting.
-            for location in [
-                PlanLocation::Drafts,
-                PlanLocation::Plans,
-                PlanLocation::Done,
-            ] {
+            // On-disk name-clash precheck across both lifecycle directories; a missing directory
+            // counts as no clash, and a concurrent collision after the precheck is caught by
+            // `link_plan`'s same-inode confirmation, never by overwriting.
+            for location in [PlanLocation::Drafts, PlanLocation::Done] {
                 let candidate = path_for(&file_name, location);
-                match plan_catalog::file_identity(workspace, Path::new(&candidate)) {
+                match plan_catalog::file_identity(&workspace, Path::new(&candidate)) {
                     Ok(Some(identity)) => {
                         ensure!(identity == verified_identity, "{NAME_EXISTS}");
                     }
@@ -66,7 +62,7 @@ impl Agent {
         // Publish the new-name link and CAS-update the registry; on failure keep the source name
         // and return the real error.
         plan_catalog::publish_plan_move(
-            workspace,
+            &workspace,
             &verified.id,
             (verified.file_name.as_str(), verified.location),
             (file_name.as_str(), verified.location),
@@ -74,7 +70,6 @@ impl Agent {
         )?;
         // Sync the current binding: file name only; the registry is committed, so a journal
         // failure returns the real error.
-        // End the workspace borrow above before mutating workflow to avoid a borrow conflict.
         if self
             .workflow
             .plan
@@ -91,9 +86,8 @@ impl Agent {
         }
         // Clean up the old-name link; a failure is left to ID reconciliation's same-inode
         // leftover cleanup.
-        let workspace = self.tools.plan_workspace();
         if let Err(error) = plan_catalog::commit_plan_move(
-            workspace,
+            &workspace,
             (verified.file_name.as_str(), verified.location),
             (file_name.as_str(), verified.location),
             verified.content.as_bytes(),
@@ -113,7 +107,10 @@ impl Agent {
     pub fn delete_listed_plan(&mut self, selection: PlanSelection) -> Result<PlanListing> {
         self.journal.check()?;
         ensure!(valid_id(&selection.id), "Invalid plan selection.");
-        let workspace = self.tools.plan_workspace();
+        let Some(workspace) = self.tools.plan_store().open_existing()? else {
+            bail!("{NOT_FOUND}");
+        };
+        let workspace = &workspace;
         let lease = PlanLease::acquire(workspace, &selection.id)?;
         let (identity, primary) = {
             let _lock = PlanCatalogLock::acquire(workspace)?;
@@ -181,11 +178,7 @@ impl Agent {
         remove_matching(workspace, Path::new(&primary), identity, &mut failures);
         // Lifecycle leftover links with the same inode: only names confirmed to share the deleted
         // file's inode are cleaned up.
-        for location in [
-            PlanLocation::Drafts,
-            PlanLocation::Plans,
-            PlanLocation::Done,
-        ] {
+        for location in [PlanLocation::Drafts, PlanLocation::Done] {
             let names = stored_names(workspace, location).unwrap_or_default();
             for name in names {
                 let path = path_for(&name, location);
@@ -217,7 +210,10 @@ impl Agent {
     ) -> Result<PlanListing> {
         self.journal.check()?;
         ensure!(valid_id(id), "Invalid plan selection.");
-        let workspace = self.tools.plan_workspace();
+        let Some(workspace) = self.tools.plan_store().open_existing()? else {
+            bail!("{NOT_FOUND}");
+        };
+        let workspace = &workspace;
         let lease = PlanLease::acquire(workspace, id)?;
         {
             let _lock = PlanCatalogLock::acquire(workspace)?;
@@ -278,13 +274,7 @@ impl Agent {
 /// `.md` names among a directory's direct children that satisfy the stored naming rules; used by
 /// leftover sweeps, with a missing directory counted as empty.
 fn stored_names(workspace: &Workspace, location: PlanLocation) -> Result<Vec<String>> {
-    let dir = match workspace.directory(
-        &[
-            OsString::from(PP_DIR_NAME),
-            OsString::from(location.dir_name()),
-        ],
-        false,
-    ) {
+    let dir = match workspace.directory(&[OsString::from(location.dir_name())], false) {
         Ok(dir) => dir,
         Err(error) if is_missing(&error) => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -369,9 +359,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
+        let plan_root = agent.tools.plan_dir().to_owned();
         let content = "# Rename\n\n- [ ] task\n";
-        write_plan(&root, PlanLocation::Drafts, "rename-me.md", content);
+        write_plan(&agent, PlanLocation::Drafts, "rename-me.md", content);
         let listing = agent.list_plans().unwrap();
         let old = entry(&listing, "rename-me.md").clone();
         agent.workflow = bound_workflow(&old.id, "rename-me.md", content);
@@ -383,16 +373,16 @@ mod tests {
         let error =
             err_message(agent.rename_listed_plan(selection.clone(), "Bad Name.md".to_owned()));
         assert!(error.contains("kebab-case"));
-        assert!(root.join(".pp/drafts/rename-me.md").exists());
+        assert!(plan_root.join("drafts/rename-me.md").exists());
 
         // A name clash is rejected.
-        write_plan(&root, PlanLocation::Plans, "taken-name.md", "# taken\n");
+        write_plan(&agent, PlanLocation::Done, "taken-name.md", "# taken\n");
         agent.list_plans().unwrap();
         let error =
             err_message(agent.rename_listed_plan(selection.clone(), "taken-name.md".to_owned()));
         assert!(error.contains("already exists"));
-        assert!(root.join(".pp/drafts/rename-me.md").exists());
-        std::fs::remove_file(root.join(".pp/plans/taken-name.md")).unwrap();
+        assert!(plan_root.join("drafts/rename-me.md").exists());
+        std::fs::remove_file(plan_root.join("done/taken-name.md")).unwrap();
 
         // Same name: succeeds as a no-op.
         agent
@@ -404,8 +394,8 @@ mod tests {
         let listing = agent
             .rename_listed_plan(selection.clone(), "renamed-plan.md".to_owned())
             .unwrap();
-        assert!(!root.join(".pp/drafts/rename-me.md").exists());
-        let renamed = root.join(".pp/drafts/renamed-plan.md");
+        assert!(!plan_root.join("drafts/rename-me.md").exists());
+        let renamed = plan_root.join("drafts/renamed-plan.md");
         assert_eq!(std::fs::read_to_string(&renamed).unwrap(), content);
         assert_eq!(entry(&listing, "renamed-plan.md").id, old.id);
         let registered = registered(&agent, "renamed-plan.md");
@@ -435,7 +425,7 @@ mod tests {
                 .contains("Plan changed")
         );
         let refreshed = agent.read_listed_plan(&old.id).unwrap();
-        assert_eq!(refreshed.path, ".pp/drafts/renamed-plan.md");
+        assert_eq!(refreshed.path, "drafts/renamed-plan.md");
         assert!(agent.verify_selection(&refreshed).is_ok());
     }
 
@@ -444,10 +434,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
+        let plan_root = agent.tools.plan_dir().to_owned();
         let content = "# Delete\n\n- [ ] task\n";
-        write_plan(&root, PlanLocation::Drafts, "delete-me.md", content);
-        write_plan(&root, PlanLocation::Plans, "leftover-name.md", content);
+        write_plan(&agent, PlanLocation::Drafts, "delete-me.md", content);
+        write_plan(&agent, PlanLocation::Done, "leftover-name.md", content);
         let listing = agent.list_plans().unwrap();
         let target = entry(&listing, "delete-me.md").clone();
         agent.workflow = bound_workflow(&target.id, "delete-me.md", content);
@@ -464,26 +454,26 @@ mod tests {
         let mut stale = selection.clone();
         stale.content = "# Stale\n".to_owned();
         assert!(err_message(agent.delete_listed_plan(stale)).contains("Plan changed"));
-        assert!(root.join(".pp/drafts/delete-me.md").exists());
+        assert!(plan_root.join("drafts/delete-me.md").exists());
         let _active = registered(&agent, "delete-me.md");
 
         // Deleting the current binding: the file and the same-inode leftover link disappear, the
         // binding is released and the mode is kept.
-        let leftover_path = root.join(".pp/plans/leftover-name.md");
+        let leftover_path = plan_root.join("done/leftover-name.md");
         std::fs::remove_file(&leftover_path).unwrap();
-        std::fs::hard_link(root.join(".pp/drafts/delete-me.md"), &leftover_path).unwrap();
+        std::fs::hard_link(plan_root.join("drafts/delete-me.md"), &leftover_path).unwrap();
         let listing = agent.delete_listed_plan(selection.clone()).unwrap();
         assert!(listing.entries.iter().all(|entry| entry.id != target.id));
-        assert!(!root.join(".pp/drafts/delete-me.md").exists());
+        assert!(!plan_root.join("drafts/delete-me.md").exists());
         assert!(!leftover_path.exists());
         assert!(agent.workflow.plan.is_none());
         assert!(agent.workflow.todos.is_empty());
         assert!(agent.workflow.todo_plan_id.is_none());
         assert_eq!(agent.workflow.mode, WorkMode::Plan);
-        let workspace = agent.tools.plan_workspace();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
         {
-            let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let tombstone = snapshot
                 .catalog
                 .entries
@@ -504,13 +494,14 @@ mod tests {
         let sessions = dir.path().join(".pp/agent/sessions");
         let root = dir.path().join("work");
         let mut agent = fixture_agent(&root, &sessions);
+        let plan_root = agent.tools.plan_dir().to_owned();
         let name = "missing-plan.md";
         let content = "# Missing plan\n";
-        write_plan(&root, PlanLocation::Drafts, name, content);
+        write_plan(&agent, PlanLocation::Drafts, name, content);
         let listing = agent.list_plans().unwrap();
         let id = entry(&listing, name).id.clone();
-        let path = ".pp/drafts/missing-plan.md";
-        let target = root.join(path);
+        let path = "drafts/missing-plan.md";
+        let target = plan_root.join(path);
         std::fs::remove_file(&target).unwrap();
         assert!(entry(&agent.list_plans().unwrap(), name).missing);
 
@@ -527,17 +518,17 @@ mod tests {
         std::fs::remove_dir(target.parent().unwrap()).unwrap();
 
         // A same-name file at a different path survives and gets a distinct ID.
-        write_plan(&root, PlanLocation::Plans, name, content);
-        let other_path = ".pp/plans/missing-plan.md";
+        write_plan(&agent, PlanLocation::Done, name, content);
+        let other_path = "done/missing-plan.md";
         assert!(
             err_message(agent.delete_missing_listed_plan(&id, other_path)).contains("Plan changed")
         );
         let listing = agent.delete_missing_listed_plan(&id, path).unwrap();
         let other = entry(&listing, name);
         assert_ne!(other.id, id);
-        assert_eq!(other.location, PlanLocation::Plans);
+        assert_eq!(other.location, PlanLocation::Done);
         assert_eq!(
-            std::fs::read_to_string(root.join(other_path)).unwrap(),
+            std::fs::read_to_string(plan_root.join(other_path)).unwrap(),
             content
         );
         assert!(err_message(agent.read_listed_plan(&id)).contains("Plan was deleted"));
@@ -548,19 +539,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
+        let plan_root = agent.tools.plan_dir().to_owned();
         let content = "# Retry\n\n- [ ] task\n";
-        write_plan(&root, PlanLocation::Drafts, "retry-me.md", content);
+        write_plan(&agent, PlanLocation::Drafts, "retry-me.md", content);
         let listing = agent.list_plans().unwrap();
         let id = entry(&listing, "retry-me.md").id.clone();
         let selection = agent.read_listed_plan(&id).unwrap();
 
         // Commit a tombstone by hand without unlinking (simulating a successful first-delete
         // registration followed by a failed deletion).
-        let workspace = agent.tools.plan_workspace();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
         {
-            let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let mut catalog = snapshot.catalog;
             let entry = catalog
                 .entries
@@ -569,27 +560,27 @@ mod tests {
                 .unwrap();
             entry.deleted = true;
             entry.deleted_file_identity = Some(
-                plan_catalog::file_identity(workspace, Path::new(&selection.path))
+                plan_catalog::file_identity(&workspace, Path::new(&selection.path))
                     .unwrap()
                     .unwrap(),
             );
-            plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+            plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
         }
         // The leftover can still be re-read to confirm the deletion; an external body change on
         // the same inode invalidates the old confirmation.
         assert_eq!(agent.read_listed_plan(&id).unwrap(), selection);
-        std::fs::write(root.join(&selection.path), "# Updated retry\n").unwrap();
+        std::fs::write(plan_root.join(&selection.path), "# Updated retry\n").unwrap();
         assert!(err_message(agent.delete_listed_plan(selection.clone())).contains("Plan changed"));
-        assert!(root.join(&selection.path).exists());
+        assert!(plan_root.join(&selection.path).exists());
         let selection = agent.read_listed_plan(&id).unwrap();
         // Retry the deletion: the same-inode leftover is cleaned up, the registration stays a
         // tombstone and is not adopted as a new ID.
         agent.delete_listed_plan(selection).unwrap();
-        assert!(!root.join(".pp/drafts/retry-me.md").exists());
-        let workspace = agent.tools.plan_workspace();
+        assert!(!plan_root.join("drafts/retry-me.md").exists());
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
         {
-            let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let tombstone = snapshot
                 .catalog
                 .entries
@@ -605,24 +596,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
-        write_plan(&root, PlanLocation::Drafts, "busy-plan.md", "# Busy\n");
+        let plan_root = agent.tools.plan_dir().to_owned();
+        write_plan(&agent, PlanLocation::Drafts, "busy-plan.md", "# Busy\n");
         let listing = agent.list_plans().unwrap();
         let id = entry(&listing, "busy-plan.md").id.clone();
         let selection = agent.read_listed_plan(&id).unwrap();
 
         // Another real PlanLease holder: rename/delete are rejected without blocking; listing
         // and preview remain readable.
-        let workspace = agent.tools.plan_workspace();
-        let holder = PlanLease::acquire(workspace, &id).unwrap();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
+        let holder = PlanLease::acquire(&workspace, &id).unwrap();
         // A second lease for the same ID conflicts immediately (non-blocking, no wait).
-        assert!(err_message(PlanLease::acquire(workspace, &id)).contains("Plan is in use"));
+        assert!(err_message(PlanLease::acquire(&workspace, &id)).contains("Plan is in use"));
         let rename_error =
             err_message(agent.rename_listed_plan(selection.clone(), "renamed-plan.md".to_owned()));
         assert!(rename_error.contains("Plan is in use"));
         let delete_error = err_message(agent.delete_listed_plan(selection));
         assert!(delete_error.contains("Plan is in use"));
-        assert!(root.join(".pp/drafts/busy-plan.md").exists());
+        assert!(plan_root.join("drafts/busy-plan.md").exists());
         assert!(agent.list_plans().is_ok());
         assert!(agent.read_listed_plan(&id).is_ok());
         drop(holder);
@@ -631,6 +622,6 @@ mod tests {
         agent
             .rename_listed_plan(selection, "renamed-plan.md".to_owned())
             .unwrap();
-        assert!(root.join(".pp/drafts/renamed-plan.md").exists());
+        assert!(plan_root.join("drafts/renamed-plan.md").exists());
     }
 }

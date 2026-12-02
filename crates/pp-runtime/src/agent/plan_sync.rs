@@ -29,32 +29,22 @@ enum PlanReconciliation {
         status: PlanStatus,
         leftover: Option<String>,
     },
-    /// First registration: register in place under the migration rules without moving the file.
+    /// First registration: register in place without moving the file.
     Register {
         file_name: String,
         location: PlanLocation,
-    },
-    /// First registration that also moves a legacy Draft/Ready Plans binding to Drafts per the migration
-    /// rules.
-    RegisterAndMove {
-        file_name: String,
-        location: PlanLocation,
-        source: (String, PlanLocation),
-        bytes: Vec<u8>,
     },
 }
 
 /// Reconcile plan identity by ID: the catalog always wins, so the bound document is synced to the
 /// canonical name/location. Pure path/status changes do not bump the body revision, but they invalidate
-/// the old path token. An unregistered legacy binding with revision>=1 registers for the first time under
-/// the migration rules: a legacy Draft/Ready Plans binding keeps its name and moves back to Drafts (a
-/// safe move), Executed stays in Plans, Abandoned stays where it is read-only, and a historical Executed
-/// registered into Done read-only syncs to Completed. When the file of a Done registration is missing the
-/// session binding is detached and the project registration is kept. Tombstones and any other missing
-/// path/body still error out; never rebuild a file from a historical snapshot or downgrade a lifecycle
-/// location.
+/// the old path token. An unregistered legacy binding with revision>=1 registers in place under its
+/// current location (`Drafts` or `Done`); a historical Executed registered into Done read-only syncs
+/// to Completed. When the file of a Done registration is missing the session binding is detached and
+/// the project registration is kept. Tombstones and any other missing path/body still error out;
+/// never rebuild a file from a historical snapshot or downgrade a lifecycle location.
 pub(super) fn reconcile_plan_state(
-    workspace: &pp_workspace::save::Workspace,
+    plan_store: &pp_workspace::save::PlanStore,
     journal: &mut SessionJournal,
     workflow: &mut WorkflowState,
 ) -> Result<()> {
@@ -71,9 +61,16 @@ pub(super) fn reconcile_plan_state(
     // A revision>=1 binding always has a resolvable path (the legacy <id>.md fallback or an explicit name).
     let previous_path = document.path().expect("saved plan has a lifecycle path");
 
+    let Some(workspace) = plan_store.open_existing()? else {
+        if previous_location == PlanLocation::Done {
+            return detach_archived_plan(journal, workflow);
+        }
+        return Err(anyhow::Error::new(rustix::io::Errno::NOENT).context("Plan file is missing."));
+    };
+
     let adopted = {
-        let _lock = plan_catalog::PlanCatalogLock::acquire(workspace)?;
-        let snapshot = plan_catalog::load_catalog(workspace)?;
+        let _lock = plan_catalog::PlanCatalogLock::acquire(&workspace)?;
+        let snapshot = plan_catalog::load_catalog(&workspace)?;
         if snapshot
             .catalog
             .entries
@@ -85,7 +82,7 @@ pub(super) fn reconcile_plan_state(
         match snapshot.catalog.active_by_id(&id) {
             Some(entry)
                 if entry.location == PlanLocation::Done
-                    && archived_plan_is_missing(workspace, &entry.file_name)? =>
+                    && archived_plan_is_missing(&workspace, &entry.file_name)? =>
             {
                 PlanReconciliation::DetachArchived
             }
@@ -115,9 +112,9 @@ pub(super) fn reconcile_plan_state(
                 }
             }
             None => {
-                // Unregistered legacy binding: register for the first time under the migration rules. Name
+                // Unregistered legacy binding: register for the first time in place. Name
                 // conflicts fail closed; never squat on another plan's name.
-                let (file_name, mut location) = match &previous_file_name {
+                let (file_name, location) = match &previous_file_name {
                     Some(name) => (name.clone(), previous_location),
                     None => (format!("{id}.md"), previous_location),
                 };
@@ -127,50 +124,19 @@ pub(super) fn reconcile_plan_state(
                 );
                 // A registration never points at an unreadable path: a missing body errors out here.
                 let source = workspace.target(Path::new(&previous_path), false)?;
-                let bytes = source.read_bounded(plan::PLAN_MAX_BYTES)?;
-                let moved = matches!(previous_status, PlanStatus::Draft | PlanStatus::Ready)
-                    && location == PlanLocation::Plans;
-                if moved {
-                    location = PlanLocation::Drafts;
-                    let target_path = plan::path_for(&file_name, location);
-                    // Publish the target link first, then register with CAS; a failure keeps the source link.
-                    workspace.link_plan(
-                        Path::new(&previous_path),
-                        Path::new(&target_path),
-                        &bytes,
-                    )?;
-                    let mut catalog = snapshot.catalog;
-                    catalog.entries.push(plan_catalog::PlanCatalogEntry {
-                        id: id.clone(),
-                        file_name: file_name.clone(),
-                        location,
-                        deleted: false,
-                        deleted_file_identity: None,
-                    });
-                    plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog)?;
-                    PlanReconciliation::RegisterAndMove {
-                        file_name,
-                        location,
-                        source: (
-                            previous_file_name.unwrap_or_else(|| format!("{id}.md")),
-                            PlanLocation::Plans,
-                        ),
-                        bytes,
-                    }
-                } else {
-                    let mut catalog = snapshot.catalog;
-                    catalog.entries.push(plan_catalog::PlanCatalogEntry {
-                        id: id.clone(),
-                        file_name: file_name.clone(),
-                        location,
-                        deleted: false,
-                        deleted_file_identity: None,
-                    });
-                    plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog)?;
-                    PlanReconciliation::Register {
-                        file_name,
-                        location,
-                    }
+                let _bytes = source.read_bounded(plan::PLAN_MAX_BYTES)?;
+                let mut catalog = snapshot.catalog;
+                catalog.entries.push(plan_catalog::PlanCatalogEntry {
+                    id: id.clone(),
+                    file_name: file_name.clone(),
+                    location,
+                    deleted: false,
+                    deleted_file_identity: None,
+                });
+                plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog)?;
+                PlanReconciliation::Register {
+                    file_name,
+                    location,
                 }
             }
         }
@@ -196,7 +162,7 @@ pub(super) fn reconcile_plan_state(
             }
             if let Some(leftover) = leftover {
                 let canonical = plan::path_for(&file_name, location);
-                plan_catalog::cleanup_confirmed_leftover(workspace, &canonical, &leftover)?;
+                plan_catalog::cleanup_confirmed_leftover(&workspace, &canonical, &leftover)?;
             }
             Ok(())
         }
@@ -214,30 +180,6 @@ pub(super) fn reconcile_plan_state(
                 *workflow = previous;
                 return Err(error);
             }
-            Ok(())
-        }
-        PlanReconciliation::RegisterAndMove {
-            file_name,
-            location,
-            source,
-            bytes,
-        } => {
-            let previous = workflow.clone();
-            {
-                let document = workflow.plan.as_mut().expect("plan bound");
-                document.file_name = Some(file_name.clone());
-                document.location = location;
-            }
-            if let Err(error) = journal.write_workflow(workflow) {
-                *workflow = previous;
-                return Err(error);
-            }
-            plan_catalog::commit_plan_move(
-                workspace,
-                (source.0.as_str(), source.1),
-                (file_name.as_str(), location),
-                &bytes,
-            )?;
             Ok(())
         }
     }
@@ -351,7 +293,7 @@ pub(super) fn sync_plan_todos(
     }
     let identity_before = plan_identity(document);
     let status_before = document.status;
-    reconcile_plan_state(tools.plan_workspace(), journal, workflow)?;
+    reconcile_plan_state(tools.plan_store(), journal, workflow)?;
     let Some(document) = workflow.plan.as_ref() else {
         if publish_snapshot {
             super::turn::publish_todo_state(workflow, emit);
@@ -517,7 +459,7 @@ pub(super) fn sync_restored_todos(
     let previous_plan = (document.id.clone(), document.revision, document.status);
     let previous_todos = workflow.todos.clone();
     let previous_source = workflow.todo_plan_id.clone();
-    reconcile_plan_state(tools.plan_workspace(), journal, workflow)?;
+    reconcile_plan_state(tools.plan_store(), journal, workflow)?;
     sync_plan_todos(tools, journal, workflow, &mut |_| {}, false)?;
     let Some(document) = workflow.plan.as_ref() else {
         return Ok(None);

@@ -78,7 +78,10 @@ mod integration {
     #[test]
     fn plan_submit_seals_input_queue_and_pending_steering_defers() {
         let dir = tempfile::tempdir().unwrap();
-        let tools = Tools::new(dir.path().into(), pp_config::config::EditMode::Replace).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut tools =
+            Tools::new(dir.path().into(), pp_config::config::EditMode::Replace).unwrap();
+        tools.set_plan_home(home.path()).unwrap();
         let content = "# Title\n- [ ] task\n";
         let mut document = PlanDocument::new().unwrap();
         document.title = "Title".into();
@@ -87,9 +90,9 @@ mod integration {
         document.content = content.into();
         document.revision = 1;
         document.status = PlanStatus::Draft;
-        let plan_path = document.path().unwrap();
-        fs::create_dir_all(dir.path().join(".pp/drafts")).unwrap();
-        fs::write(dir.path().join(&plan_path), content).unwrap();
+        let plan_path = document.path_in(tools.plan_dir()).unwrap();
+        fs::create_dir_all(plan_path.parent().unwrap()).unwrap();
+        fs::write(&plan_path, content).unwrap();
 
         let queue = InputQueue::default();
         queue.begin_run().unwrap();

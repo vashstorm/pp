@@ -42,17 +42,17 @@ impl Agent {
         )
     }
 
-    /// Automatic archival after a successful finish: only Execute + Executed + Plans may enter.
+    /// Automatic archival after a successful finish: only Execute + Executed + Drafts may enter.
     /// After safely reading the current on-disk file and syncing progress it requires total > 0
     /// with completed == total, and the current task text vector must exactly equal the
     /// approved_tasks frozen at approval time; deleted, replaced, added or reordered tasks all
     /// fail. When not everything is checked or there are zero tasks it is skipped silently
-    /// (`Ok(false)`) and Executed/Plans is kept; when the task set differs from the approved set
+    /// (`Ok(false)`) and Executed/Drafts is kept; when the task set differs from the approved set
     /// it returns `Plan tasks changed; re-plan before completing.` and likewise does not move.
     /// The move reuses the two-phase protocol (lock order PlanLease → registry lock, the task
     /// lease held by finish_task): publish the Done link and CAS-update the registration →
     /// commit workflow Completed (a pure path/status change, no body revision bump) → remove
-    /// the plans source link. If the registration was updated but the workflow commit fails, the
+    /// the drafts source link. If the registration was updated but the workflow commit fails, the
     /// source link is kept and the real error is returned, and the next ID reconciliation lands
     /// on Done/Completed; cleanup warnings after the commit do not revoke the state. Returns
     /// whether archival completed.
@@ -66,14 +66,14 @@ impl Agent {
         let Some(document) = self.workflow.plan.as_ref() else {
             return Ok(false);
         };
-        if document.status != PlanStatus::Executed || document.location != PlanLocation::Plans {
+        if document.status != PlanStatus::Executed || document.location != PlanLocation::Drafts {
             return Ok(false);
         }
         // Safely read the current on-disk file and sync progress before archiving; on failure
-        // keep Executed/Plans.
+        // keep Executed/Drafts.
         self.refresh_plan_progress(emit)?;
         let Some(document) = self.workflow.plan.as_ref().filter(|document| {
-            document.status == PlanStatus::Executed && document.location == PlanLocation::Plans
+            document.status == PlanStatus::Executed && document.location == PlanLocation::Drafts
         }) else {
             return Ok(false);
         };
@@ -98,12 +98,13 @@ impl Agent {
             .ok_or_else(|| anyhow!("{NO_PLAN}"))?;
         let id = document.id.clone();
         let expected = document.content.as_bytes().to_vec();
+        let workspace = self.tools.plan_store().open_or_create()?;
         // Publish the Done link and atomically update the registry; on failure keep
-        // Executed/Plans and the source link.
+        // Executed/Drafts and the source link.
         let warning = plan_catalog::publish_plan_move(
-            self.tools.plan_workspace(),
+            &workspace,
             &id,
-            (file_name.as_str(), PlanLocation::Plans),
+            (file_name.as_str(), PlanLocation::Drafts),
             (file_name.as_str(), PlanLocation::Done),
             &expected,
         )?;
@@ -125,11 +126,11 @@ impl Agent {
                 "Plan archival committed to the registry but the session state was not updated; the source link remains.",
             ));
         }
-        // Status committed: remove the plans source link; a directory sync failure is only a
+        // Status committed: remove the drafts source link; a directory sync failure is only a
         // warning and does not revoke it.
         if let Err(error) = plan_catalog::commit_plan_move(
-            self.tools.plan_workspace(),
-            (file_name.as_str(), PlanLocation::Plans),
+            &workspace,
+            (file_name.as_str(), PlanLocation::Drafts),
             (file_name.as_str(), PlanLocation::Done),
             &expected,
         ) {

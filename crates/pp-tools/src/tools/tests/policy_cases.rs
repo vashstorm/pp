@@ -230,19 +230,22 @@ fn policy_gates_cancel_review_plan_and_execute() {
 #[test]
 fn plan_tools_change_reporting_and_path_isolation() {
     {
-        // The save layer validates absolute arguments against the canonical root; once the temp parent is canonicalized the spelling matches.
-        let dir = tempfile::Builder::new()
-            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
-            .unwrap();
-        let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+        tools.set_plan_home(home.path()).unwrap();
         let content = "- [ ] task\n";
         let mut document = plan_document();
-        let plan_path = ".pp/drafts/create-canary.md".to_owned();
+        let plan_path = tools
+            .plan_dir()
+            .join("drafts/create-canary.md")
+            .display()
+            .to_string();
 
         // The first write registers the current plan and returns Written, without joining the ordinary file undo records.
         let execution = tools.execute(
             "write",
-            &json!({"path":".pp/drafts/create-canary.md","content":content}).to_string(),
+            &json!({"path":plan_path,"content":content}).to_string(),
             "write-call",
             ToolPolicy::Plan {
                 document: &document,
@@ -260,10 +263,8 @@ fn plan_tools_change_reporting_and_path_isolation() {
             execution.plan_change,
             Some(PlanChange::Written { .. })
         ));
-        assert_eq!(
-            std::fs::read(dir.path().join(&plan_path)).unwrap(),
-            content.as_bytes()
-        );
+        assert_eq!(std::fs::read(&plan_path).unwrap(), content.as_bytes());
+        assert!(!dir.path().join(".pp").exists());
 
         let Some(PlanChange::Written { title, .. }) = &execution.plan_change else {
             panic!("a plan write must return Written");
@@ -279,7 +280,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
         // An identical body produces no change and does not bump the revision.
         let execution = tools.execute(
             "write",
-            &json!({"path":dir.path().join(".pp/drafts/./create-canary.md"),"content":content})
+            &json!({"path":tools.plan_dir().join("drafts/./create-canary.md"),"content":content})
                 .to_string(),
             "noop-call",
             ToolPolicy::Plan {
@@ -346,23 +347,24 @@ fn plan_tools_change_reporting_and_path_isolation() {
         assert_eq!(result, json!({"ok":true,"revision":1}));
         assert!(matches!(execution.plan_change, Some(PlanChange::Submitted)));
         // The file content is untouched by submission.
-        assert_eq!(
-            std::fs::read(dir.path().join(&plan_path)).unwrap(),
-            content.as_bytes()
-        );
+        assert_eq!(std::fs::read(&plan_path).unwrap(), content.as_bytes());
     }
 
     {
         let dir = tempfile::tempdir().unwrap();
-        let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+        tools.set_plan_home(home.path()).unwrap();
         let mut document = plan_document();
         document.revision = 1;
         document.file_name = Some("create-canary.md".into());
-        let plan_path = ".pp/drafts/create-canary.md".to_owned();
-        std::fs::create_dir_all(dir.path().join(".pp/drafts")).unwrap();
-        std::fs::write(dir.path().join(&plan_path), b"- [ ] task\n").unwrap();
-        assert!(tools.is_plan_path(&plan_path, &plan_path));
-        assert!(!tools.is_plan_path("canary.txt", &plan_path));
+        let rel_path = "drafts/create-canary.md";
+        let abs_path = tools.plan_dir().join(rel_path);
+        std::fs::create_dir_all(abs_path.parent().unwrap()).unwrap();
+        std::fs::write(&abs_path, b"- [ ] task\n").unwrap();
+        assert!(tools.is_plan_path(&abs_path.display().to_string(), rel_path));
+        assert!(!tools.is_plan_path(rel_path, rel_path));
+        assert!(!tools.is_plan_path("canary.txt", rel_path));
         assert_eq!(tools.read_plan(&document).unwrap(), "- [ ] task\n");
         // Only the exact plan path is ever touched by plan IO.
         std::fs::write(dir.path().join("canary.txt"), b"unchanged\n").unwrap();
@@ -379,7 +381,9 @@ fn plan_tools_change_reporting_and_path_isolation() {
 #[test]
 fn plan_write_uses_common_write_schema_and_rejects_removed_tool_and_old_arguments() {
     let dir = tempfile::tempdir().unwrap();
-    let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+    tools.set_plan_home(home.path()).unwrap();
     let ordinary = Tools::definitions(EditMode::Replace, ToolLimits::default())
         .into_iter()
         .find(|tool| tool.name == "write")
@@ -430,6 +434,7 @@ fn plan_write_uses_common_write_schema_and_rejects_removed_tool_and_old_argument
     );
 
     let document = plan_document();
+    let plan_dir = tools.plan_dir().to_owned();
     for (name, arguments) in [
         (
             "plan_write",
@@ -437,23 +442,27 @@ fn plan_write_uses_common_write_schema_and_rejects_removed_tool_and_old_argument
         ),
         (
             "write",
-            json!({"path":".pp/drafts/removed.md","content":"- [ ] forbidden","expected_revision":0}),
+            json!({"path":plan_dir.join("drafts/removed.md"),"content":"- [ ] forbidden","expected_revision":0}),
         ),
         (
             "write",
-            json!({"path":".pp/drafts/removed.md","content":"- [ ] forbidden","title":"Old argument"}),
+            json!({"path":plan_dir.join("drafts/removed.md"),"content":"- [ ] forbidden","title":"Old argument"}),
         ),
         (
             "write",
-            json!({"path":".pp/done/removed.md","content":"- [ ] forbidden"}),
+            json!({"path":plan_dir.join("done/removed.md"),"content":"- [ ] forbidden"}),
         ),
         (
             "write",
-            json!({"path":".pp/drafts/nested/removed.md","content":"- [ ] forbidden"}),
+            json!({"path":plan_dir.join("drafts/nested/removed.md"),"content":"- [ ] forbidden"}),
         ),
         (
             "write",
-            json!({"path":".pp/plan-catalog.json","content":"{}"}),
+            json!({"path":plan_dir.join("plan-index.json"),"content":"{}"}),
+        ),
+        (
+            "write",
+            json!({"path":".pp/drafts/removed.md","content":"- [ ] forbidden"}),
         ),
     ] {
         let execution = tools.execute(

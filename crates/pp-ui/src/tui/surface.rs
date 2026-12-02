@@ -1,6 +1,7 @@
 //! Main-screen incremental commit and the alternate screen share a single output entry point.
 
 use super::transcript::NativeRow;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use crossterm::{
     SynchronizedUpdate,
     cursor::{Hide, MoveTo, Show},
@@ -23,6 +24,7 @@ use ratatui::{
 };
 use std::{
     io::{self, Write},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -199,6 +201,12 @@ impl<W: Write> Surface<W> {
 
     pub(super) fn reset_history(&mut self) {
         self.reset_pending = true;
+    }
+
+    pub(super) fn copy_path(&mut self, path: &Path) -> io::Result<()> {
+        let encoded = STANDARD.encode(path.as_os_str().as_encoded_bytes());
+        write!(self.writer, "\x1b]52;c;{encoded}\x1b\\")?;
+        self.writer.flush()
     }
 
     /// A batch of history and its trailing frame commit within one short synchronous update.

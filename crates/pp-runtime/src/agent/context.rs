@@ -976,7 +976,10 @@ impl Agent {
         let fallback_system_without_tools =
             if self.prompt_source.is_some() && self.current_model.context_window.is_some() {
                 Some(self.compose_prompt(
-                    &crate::subagent::catalog::workflow_instructions(&self.workflow),
+                    &crate::subagent::catalog::workflow_instructions(
+                        &self.workflow,
+                        self.tools.plan_dir(),
+                    ),
                     self.workflow.mode_name(),
                     &self.current_model.model,
                     Vec::new(),

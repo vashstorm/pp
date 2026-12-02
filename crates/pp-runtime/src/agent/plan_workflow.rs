@@ -168,7 +168,7 @@ impl Agent {
     ) -> Result<Session> {
         let definitions = self.tools.all_definitions(WorkMode::Execute);
         let system = self.compose_prompt(
-            &crate::subagent::catalog::workflow_instructions(workflow),
+            &crate::subagent::catalog::workflow_instructions(workflow, self.tools.plan_dir()),
             workflow.mode_name(),
             &model.choice.model,
             definitions.iter().map(|tool| tool.name.clone()).collect(),
@@ -300,7 +300,7 @@ impl Agent {
     /// actual list in the native request.
     pub(super) fn compose_system(&self, workflow: &WorkflowState) -> Result<String> {
         self.compose_prompt(
-            &crate::subagent::catalog::workflow_instructions(workflow),
+            &crate::subagent::catalog::workflow_instructions(workflow, self.tools.plan_dir()),
             workflow.mode_name(),
             &self.current_model.model,
             self.tools
@@ -513,8 +513,10 @@ impl Agent {
                 .map_err(|_| anyhow!("skill registry unavailable"))?
                 .headers();
             let summary = pp_config::skills::Skills::format_summary(&skills);
-            let instructions =
-                crate::subagent::catalog::workflow_instructions(&checkpoint.workflow);
+            let instructions = crate::subagent::catalog::workflow_instructions(
+                &checkpoint.workflow,
+                self.tools.plan_dir(),
+            );
             if let Some(source) = &self.prompt_source {
                 let context = crate::system_prompt::RenderContext::new(
                     self.tools.cwd(),

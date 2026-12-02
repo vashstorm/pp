@@ -84,8 +84,11 @@ pub(crate) fn builtin(role: ModelRole) -> &'static Definition {
     &BUILTINS[&role]
 }
 
-pub(crate) fn workflow_instructions(workflow: &pp_core::plan::WorkflowState) -> String {
-    workflow.instructions(&builtin(ModelRole::Plan).prompt)
+pub(crate) fn workflow_instructions(
+    workflow: &pp_core::plan::WorkflowState,
+    plan_root: &Path,
+) -> String {
+    workflow.instructions(&builtin(ModelRole::Plan).prompt, plan_root)
 }
 
 pub(super) fn task_roles() -> impl Iterator<Item = (ModelRole, &'static Definition)> {

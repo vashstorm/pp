@@ -109,7 +109,10 @@ impl Agent {
         );
         session.set_tools(self.tools.review_definitions());
         session.set_think_level(selection.effort);
-        append_user_to(&mut session, &review_prompt(&document));
+        append_user_to(
+            &mut session,
+            &review_prompt(&document, self.tools.plan_dir()),
+        );
         let mut models = ReviewModels {
             reference: selection.model.clone(),
             window: config.context_window,
@@ -401,19 +404,19 @@ fn final_report(text: &str) -> Result<String> {
 /// The reviewer's only user message: the original user task recorded for this
 /// plan plus the exact reviewed revision. No planning chat, native reasoning
 /// or prior tool results are attached.
-fn review_prompt(document: &PlanDocument) -> String {
+fn review_prompt(document: &PlanDocument, plan_root: &std::path::Path) -> String {
     use std::fmt::Write;
     let mut prompt = String::new();
     // The reviewer only reviews saved (revision>=1) plans; the path is always resolvable.
     let path = document
-        .path()
+        .path_in(plan_root)
         .expect("reviewed plan has a saved lifecycle path");
     write!(
         prompt,
         "Review the saved implementation plan below against the current code. Report findings as specified in the review instructions; do not modify anything and do not implement the plan.\n\nOriginal user task recorded for this plan:\n{}\n\nPlan ID: {}\nPath: {}\nRevision: {}\n\n[Plan Markdown snapshot]\n{}\n[/Plan Markdown snapshot]",
         document.origin_prompt,
         document.id,
-        path,
+        path.display(),
         document.revision,
         document.content
     )

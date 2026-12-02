@@ -13,8 +13,8 @@ mod query;
 mod submit;
 mod write;
 
+pub(crate) use query::read_plan;
 pub(super) use query::save_progress;
-pub(crate) use query::{is_plan_path, read_plan};
 use submit::{PlanSubmitArgs, submit};
 use write::write;
 
@@ -36,7 +36,7 @@ const RENAME_BOUND: &str = "Rename plans through /plan-list.";
 const MOVED_PLAN: &str = "Plan file moved; reopen it from /plan-list.";
 
 pub(crate) fn run(
-    workspace: &save::Workspace,
+    plan_store: &save::PlanStore,
     document: &PlanDocument,
     input: Option<&dyn PlanSubmitGate>,
     name: &str,
@@ -47,22 +47,22 @@ pub(crate) fn run(
             let args: WriteArgs =
                 serde_json::from_str(arguments).context("invalid write arguments")?;
             ensure_writable(document)?;
-            write(workspace, document, args)
+            write(plan_store, document, args)
         }
         "plan_submit" => {
             let args: PlanSubmitArgs =
                 serde_json::from_str(arguments).context("invalid plan_submit arguments")?;
             ensure_writable(document)?;
-            submit(workspace, document, input, args)
+            submit(plan_store, document, input, args)
         }
         _ => bail!("Tool is not available in Plan mode."),
     }
 }
 
-/// Among plans, only a Draft that went back to discussion can be saved or submitted.
+/// Only a Draft in `drafts/` can be saved or submitted in Plan mode.
 fn ensure_writable(document: &PlanDocument) -> Result<()> {
     ensure!(
-        document.location != PlanLocation::Plans || document.status == plan::PlanStatus::Draft,
+        document.location == PlanLocation::Drafts && document.status == plan::PlanStatus::Draft,
         "This plan is awaiting pre-execution review; choose a draft from /plan-list to plan again."
     );
     Ok(())
@@ -103,22 +103,31 @@ mod fixtures {
         document
     }
 
-    pub(super) fn write_args(file_name: &str, content: &str) -> WriteArgs {
+    pub(super) fn write_args(
+        plan_store: &save::PlanStore,
+        file_name: &str,
+        content: &str,
+    ) -> WriteArgs {
         WriteArgs {
-            path: plan::path_for(file_name, PlanLocation::Drafts),
+            path: plan_store
+                .path()
+                .join(plan::path_for(file_name, PlanLocation::Drafts))
+                .display()
+                .to_string(),
             content: content.to_owned(),
         }
     }
 
     /// Write an already registered entry into the registry (simulating another session's registration).
     pub(super) fn register(
-        workspace: &save::Workspace,
+        plan_store: &save::PlanStore,
         id: &str,
         file_name: &str,
         location: PlanLocation,
     ) -> plan_catalog::PlanCatalog {
-        let _lock = plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-        let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+        let workspace = plan_store.open_or_create().unwrap();
+        let _lock = plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+        let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
         let mut catalog = snapshot.catalog;
         catalog.entries.push(plan_catalog::PlanCatalogEntry {
             id: id.to_owned(),
@@ -127,28 +136,29 @@ mod fixtures {
             deleted: false,
             deleted_file_identity: None,
         });
-        plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+        plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
         catalog
     }
 
-    /// Registered Plans entry plus matching on-disk bytes for one document.
+    /// Registered Drafts entry plus matching on-disk bytes for one document.
     pub(super) fn plan_todo_registered(
-        workspace: &save::Workspace,
+        plan_store: &save::PlanStore,
         document: &PlanDocument,
         content: &str,
     ) {
+        let workspace = plan_store.open_or_create().unwrap();
         {
-            let _lock = plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let _lock = plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let mut catalog = snapshot.catalog;
             catalog.entries.push(plan_catalog::PlanCatalogEntry {
                 id: document.id.clone(),
                 file_name: document.file_name.clone().unwrap(),
-                location: PlanLocation::Plans,
+                location: document.location,
                 deleted: false,
                 deleted_file_identity: None,
             });
-            plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+            plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
         }
         let target = workspace
             .target(std::path::Path::new(&document.path().unwrap()), true)

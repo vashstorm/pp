@@ -8,7 +8,7 @@ fn todo_sync_reset_legacy_cache_and_rollback() {
                 let dir = tempfile::tempdir().unwrap();
                 let (mut agent, _, _) = executed_todo_fixture(dir.path(), protocol);
                 let document = agent.workflow.plan.as_ref().unwrap().clone();
-                let path = dir.path().join(document.path().unwrap());
+                let path = document.path_in(agent.tools.plan_dir()).unwrap();
                 let bytes = std::fs::read(&path).unwrap();
                 agent.workflow.mode = mode;
                 if !bound {
@@ -262,10 +262,9 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         seed_session(&mut agent, EXPLORATION);
         let document = agent.workflow.plan.as_ref().unwrap();
         let trusted = (document.content.clone(), document.revision);
-        let trusted_path = agent
-            .tools
-            .cwd()
-            .join(document.path().expect("saved plan path"));
+        let trusted_path = document
+            .path_in(agent.tools.plan_dir())
+            .expect("saved plan path");
         let trusted_todos = agent.workflow.todos.clone();
 
         // Rewrites, additions, deletions and reordering (even with nothing checked) are rejected
@@ -357,9 +356,10 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         }
         agent.workflow.todo_plan_id = Some(plan_id.clone());
         register_entry(&agent, &plan_id, &done_file, PlanLocation::Done);
-        let done_path = dir
-            .path()
-            .join(".pp/done")
+        let done_path = agent
+            .tools
+            .plan_dir()
+            .join("done")
             .join(format!("{}.md", agent.workflow.plan.as_ref().unwrap().id));
         std::fs::create_dir_all(done_path.parent().unwrap()).unwrap();
         std::fs::write(&done_path, &done_content).unwrap();
@@ -451,14 +451,13 @@ fn todo_resume_syncs_checkboxes_and_carries_snapshot_once() {
             let unchanged_id = unchanged.session_id().unwrap().to_owned();
             let unchanged_document = unchanged.workflow.plan.as_ref().unwrap().clone();
             let unchanged_current = root.join(format!("unchanged-current-{concurrent}"));
-            std::fs::create_dir_all(unchanged_current.join(".pp/plans")).unwrap();
-            std::fs::write(
-                unchanged_current.join(unchanged_document.path().unwrap()),
-                &unchanged_document.content,
-            )
-            .unwrap();
             drop(unchanged);
             let mut resumed = fixture_agent(&unchanged_current, &sessions, protocol);
+            let target_path = unchanged_document
+                .path_in(resumed.tools.plan_dir())
+                .unwrap();
+            std::fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+            std::fs::write(&target_path, &unchanged_document.content).unwrap();
             seed_session(&mut resumed, "current");
             let preparation = resumed
                 .resume(&unchanged_id, &CancellationToken::new())
@@ -478,7 +477,7 @@ fn todo_resume_syncs_checkboxes_and_carries_snapshot_once() {
         let executed_id = source.session_id().unwrap().to_owned();
         let plan_id = source.workflow.plan.as_ref().unwrap().id.clone();
         // On-disk progress: the first item is already checked (prepare the actual file in the
-        // execution session directory).
+        // resumed project's plan store).
         let progress = source
             .workflow
             .plan
@@ -487,15 +486,12 @@ fn todo_resume_syncs_checkboxes_and_carries_snapshot_once() {
             .content
             .replacen("- [ ]", "- [x]", 1);
         let current_dir = root.join("current");
-        std::fs::create_dir_all(current_dir.join(".pp/plans")).unwrap();
-        std::fs::write(
-            current_dir.join(".pp/plans").join(format!("{plan_id}.md")),
-            &progress,
-        )
-        .unwrap();
         drop(source);
 
         let mut agent = fixture_agent(&current_dir, &sessions, protocol);
+        let current_drafts = agent.tools.plan_dir().join("drafts");
+        std::fs::create_dir_all(&current_drafts).unwrap();
+        std::fs::write(current_drafts.join(format!("{plan_id}.md")), &progress).unwrap();
         seed_session(&mut agent, "current");
         let preparation = agent
             .resume(&executed_id, &CancellationToken::new())

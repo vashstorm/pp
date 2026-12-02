@@ -111,7 +111,7 @@ mod tests {
                         status: PlanStatus::Ready,
                         origin_prompt: "plan question".into(),
                         file_name: None,
-                        location: PlanLocation::Plans,
+                        location: PlanLocation::Drafts,
                         approved_tasks: None,
                     }),
                     ..Default::default()
@@ -438,7 +438,7 @@ mod tests {
                     status: pp_core::plan::PlanStatus::Executed,
                     origin_prompt: "original task".into(),
                     file_name: None,
-                    location: pp_core::plan::PlanLocation::Plans,
+                    location: pp_core::plan::PlanLocation::Drafts,
                     approved_tasks: None,
                 }),
                 todos: vec![TodoPhase {

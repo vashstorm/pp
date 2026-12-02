@@ -1,16 +1,17 @@
-//! Project plan identity registry (`.pp/plan-index.json`) and the plan-level auxiliary lock.
+//! Project plan identity registry (`~/.pp/plans/<hash_id>/plan-index.json`) and the plan-level
+//! auxiliary lock.
 //!
 //! The registry is the stable cross-session identity source: it stores only `{id, file_name, location, deleted,
 //! deleted_file_identity}`, never bodies, titles, progress or session information; it is not a second
-//! TODO database and grants no execution permission. All reads and writes go through the `Workspace`/`Target`
-//! NOFOLLOW safe paths; concurrent changes are rejected by the read baseline and `save_if_unchanged`,
-//! and are never retried or overwritten automatically.
+//! TODO database and grants no execution permission. All reads and writes go through the `PlanStore` /
+//! `Workspace` / `Target` NOFOLLOW safe paths; concurrent changes are rejected by the read baseline and
+//! `save_if_unchanged`, and are never retried or overwritten automatically.
 //!
-//! Lock protocol: model tasks and management actions for the same plan ID are mutually exclusive via `.pp/plan-locks/<id>.lock`
-//! (`PlanLease`); short registry transactions additionally use `.pp/plan-index.lock`
-//! (`PlanCatalogLock`). When both are held the order is fixed: plan lease → registry lock.
-//! `load_catalog`/`save_catalog` never lock on their own, so the caller must already hold
-//! `PlanCatalogLock`.
+//! Lock protocol: model tasks and management actions for the same plan ID are mutually exclusive via
+//! `plan-locks/<id>.lock` (`PlanLease`) under the project plan directory; short registry transactions
+//! additionally use `plan-index.lock` (`PlanCatalogLock`). When both are held the order is fixed:
+//! plan lease → registry lock. `load_catalog`/`save_catalog` never lock on their own, so the caller
+//! must already hold `PlanCatalogLock`.
 
 mod entries;
 mod io;
@@ -61,6 +62,6 @@ mod fixtures {
     }
 
     pub(super) fn index_path(dir: &tempfile::TempDir) -> PathBuf {
-        dir.path().join(".pp/plan-index.json")
+        dir.path().join("plan-index.json")
     }
 }

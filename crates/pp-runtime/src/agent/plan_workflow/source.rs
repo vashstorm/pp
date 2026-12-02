@@ -11,7 +11,7 @@ impl Agent {
     /// straight through; a bound document never clones its whole body.
     pub(crate) fn reconcile_plan_location(&mut self) -> Result<()> {
         reconcile_plan_state(
-            self.tools.plan_workspace(),
+            self.tools.plan_store(),
             &mut self.journal,
             &mut self.workflow,
         )

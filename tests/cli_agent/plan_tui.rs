@@ -112,11 +112,19 @@ fn plan_wait_review(pty: &mut Pty, revision: u64) {
     });
 }
 
-fn plan_path(project: &Path) -> std::path::PathBuf {
-    let files: Vec<_> = ["drafts", "plans", "done"]
+fn plan_dir(home: &Path, project: &Path) -> std::path::PathBuf {
+    pp_core::plan::project_plans_dir_in(
+        &home.canonicalize().unwrap(),
+        &project.canonicalize().unwrap(),
+    )
+}
+
+fn plan_path(home: &Path, project: &Path) -> std::path::PathBuf {
+    let root = plan_dir(home, project);
+    let files: Vec<_> = ["drafts", "done"]
         .into_iter()
         .flat_map(|location| {
-            std::fs::read_dir(project.join(".pp").join(location))
+            std::fs::read_dir(root.join(location))
                 .into_iter()
                 .flatten()
                 .map(|entry| entry.unwrap().path())
@@ -130,18 +138,33 @@ fn plan_path(project: &Path) -> std::path::PathBuf {
     files.into_iter().next().unwrap()
 }
 
-fn plan_drive_ready(pty: &mut Pty, server: &TestServer, protocol: &str, task: &str, content: &str) {
-    plan_drive_ready_with_mcp(pty, server, protocol, task, content, &[]);
+fn plan_drive_ready(
+    pty: &mut Pty,
+    server: &TestServer,
+    home: &Path,
+    project: &Path,
+    protocol: &str,
+    task: &str,
+    content: &str,
+) {
+    plan_drive_ready_with_mcp(pty, server, home, project, protocol, task, content, &[]);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_drive_ready_with_mcp(
     pty: &mut Pty,
     server: &TestServer,
+    home: &Path,
+    project: &Path,
     protocol: &str,
     task: &str,
     content: &str,
     allowed_mcp: &[&str],
 ) {
+    let draft_path = plan_dir(home, project)
+        .join("drafts/create-canary.md")
+        .to_string_lossy()
+        .into_owned();
     pty.input(&format!("{task}\r"));
     let (request, body) = pty.request_at(server, api_path(protocol));
     let names: Vec<_> = body["tools"]
@@ -182,7 +205,7 @@ fn plan_drive_ready_with_mcp(
                 protocol,
                 "plan-write",
                 "write",
-                json!({"path":".pp/drafts/create-canary.md","content":content})
+                json!({"path":&draft_path,"content":content})
             ),
             plan_call(
                 protocol,
@@ -200,7 +223,7 @@ fn plan_drive_ready_with_mcp(
                 protocol,
                 "sealed-write",
                 "write",
-                json!({"path":".pp/drafts/create-canary.md","content":"- [ ] wrong"})
+                json!({"path":&draft_path,"content":"- [ ] wrong"})
             )
         ]),
     );

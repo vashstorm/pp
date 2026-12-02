@@ -290,10 +290,7 @@ fn plan_toggle_leave_and_save_boundaries() {
         // stays on disk.
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Draft);
         write_plan_file(&agent, PLAN_CONTENT);
-        let path = plan_path(
-            dir.path(),
-            &agent.workflow.plan.as_ref().unwrap().id.clone(),
-        );
+        let path = plan_path(&agent, &agent.workflow.plan.as_ref().unwrap().id.clone());
         // The earlier confirmation cannot be used for an already saved document.
         assert_eq!(
             err_message(agent.leave_plan(
@@ -336,7 +333,7 @@ fn plan_toggle_leave_and_save_boundaries() {
             write_plan_file(&agent, PLAN_CONTENT);
             seed_session(&mut agent, EXPLORATION);
             let token = agent.read_plan().unwrap().token;
-            let path = dir.path().join(&token.path);
+            let path = agent.tools.plan_dir().join(&token.path);
             let queue = InputQueue::default();
             if scenario == "changed" {
                 std::fs::write(&path, format!("{PLAN_CONTENT}\nExternal change\n")).unwrap();
@@ -431,27 +428,23 @@ fn plan_keep_and_fresh_approval_handoff() {
             journal_workflow(dir.path(), &session_id),
             preparation.workflow
         );
-        // Approval handoff: the execution prompt points at the plans path; the Drafts source
-        // link has been cleaned up; the registry entry points at Plans.
+        // Approval handoff: the execution prompt points at the drafts path inside the project's
+        // plan store; unfinished executing plans stay in Drafts until all tasks complete.
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
-        assert!(texts[1].contains(&format!(".pp/plans/{id}.md")));
+        let expected_path = plan_path(&agent, &id);
+        assert!(texts[1].contains(&expected_path.display().to_string()));
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().location,
-            PlanLocation::Plans
+            PlanLocation::Drafts
         );
-        assert!(
-            !dir.path()
-                .join(".pp/drafts")
-                .join(format!("{id}.md"))
-                .exists()
-        );
+        assert!(expected_path.exists());
         {
-            let workspace = agent.tools.plan_workspace();
-            let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = pp_tools::plan_catalog::load_catalog(workspace).unwrap();
+            let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
+            let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = pp_tools::plan_catalog::load_catalog(&workspace).unwrap();
             let entry = snapshot.catalog.active_by_id(&id).unwrap();
             assert_eq!(entry.file_name, format!("{id}.md"));
-            assert_eq!(entry.location, PlanLocation::Plans);
+            assert_eq!(entry.location, PlanLocation::Drafts);
         }
 
         // A second approval is refused; the session token is spent.
@@ -493,7 +486,7 @@ fn plan_keep_and_fresh_approval_handoff() {
         assert_eq!(user_texts(&agent), vec![EXPLORATION.to_owned()]);
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
         assert_eq!(
-            std::fs::read(plan_path(dir.path(), &id)).unwrap(),
+            std::fs::read(plan_path(&agent, &id)).unwrap(),
             PLAN_CONTENT.as_bytes()
         );
         drop(error);
@@ -557,15 +550,11 @@ fn plan_keep_and_fresh_approval_handoff() {
             journal_workflow(dir.path(), &execution_id),
             preparation.workflow
         );
-        // Both bindings point at the same Plans path; the Drafts source link has been cleaned up.
+        // Both bindings point at the same Drafts path inside the project's plan store.
         let id = source.plan.as_ref().unwrap().id.clone();
-        assert!(texts[0].contains(&format!(".pp/plans/{id}.md")));
-        assert!(
-            !dir.path()
-                .join(".pp/drafts")
-                .join(format!("{id}.md"))
-                .exists()
-        );
+        let expected_path = plan_path(&agent, &id);
+        assert!(texts[0].contains(&expected_path.display().to_string()));
+        assert!(expected_path.exists());
         drop(preparation);
 
         // Source handoff failure keeps the planning session intact.
@@ -595,7 +584,7 @@ fn plan_keep_and_fresh_approval_handoff() {
         assert_eq!(user_texts(&agent), vec![EXPLORATION.to_owned()]);
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
         assert_eq!(
-            std::fs::read(plan_path(dir.path(), &id)).unwrap(),
+            std::fs::read(plan_path(&agent, &id)).unwrap(),
             PLAN_CONTENT.as_bytes()
         );
         drop(error);

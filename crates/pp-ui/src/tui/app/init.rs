@@ -142,6 +142,7 @@ impl App {
             context_snapshot: None,
             plan_list_panel: None,
             plan_list_pending: None,
+            pending_clipboard_path: None,
             plan_reenter_standby: false,
             plan_leave_confirmation: None,
             escape_tap: EscapeTap::default(),

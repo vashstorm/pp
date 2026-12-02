@@ -52,15 +52,19 @@ fn session_tool_count(agent: &Agent) -> usize {
         .len()
 }
 
-fn plan_path(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
-    dir.join(".pp/plans").join(format!("{id}.md"))
+fn plan_path(agent: &Agent, id: &str) -> std::path::PathBuf {
+    agent
+        .tools
+        .plan_dir()
+        .join("drafts")
+        .join(format!("{id}.md"))
 }
 
 // --- Automatic archival after a successful finish (stage 3) ---
 const CANARY_FILE: &str = "create-canary.md";
 
-/// Archive fixture for Execute + Executed + Plans: the AI file name is already bound, the
-/// registry already holds the Plans identity and the initial body is already on disk.
+/// Archive fixture for Execute + Executed + Drafts: the AI file name is already bound, the
+/// registry already holds the Drafts identity and the initial body is already on disk.
 fn archive_fixture(
     dir: &std::path::Path,
     protocol: &str,
@@ -80,17 +84,17 @@ fn archive_fixture(
         &agent,
         agent.workflow.plan.as_ref().unwrap().id.as_str(),
         CANARY_FILE,
-        PlanLocation::Plans,
+        PlanLocation::Drafts,
     );
     seed_session(&mut agent, EXPLORATION);
     write_plan_file(&agent, content);
     agent
 }
 
-fn archive_paths(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+fn archive_paths(agent: &Agent) -> (std::path::PathBuf, std::path::PathBuf) {
     (
-        dir.join(".pp/plans").join(CANARY_FILE),
-        dir.join(".pp/done").join(CANARY_FILE),
+        agent.tools.plan_dir().join("drafts").join(CANARY_FILE),
+        agent.tools.plan_dir().join("done").join(CANARY_FILE),
     )
 }
 
@@ -108,9 +112,9 @@ fn archive_error(agent: &mut Agent, content: &str) -> String {
 
 // --- Targeted regression for ID reconciliation (reconcile_plan_location) ---
 fn register_entry(agent: &Agent, id: &str, file_name: &str, location: PlanLocation) {
-    let workspace = agent.tools.plan_workspace();
-    let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-    let snapshot = pp_tools::plan_catalog::load_catalog(workspace).unwrap();
+    let workspace = agent.tools.plan_store().open_or_create().unwrap();
+    let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+    let snapshot = pp_tools::plan_catalog::load_catalog(&workspace).unwrap();
     let mut catalog = snapshot.catalog;
     catalog
         .entries
@@ -121,13 +125,13 @@ fn register_entry(agent: &Agent, id: &str, file_name: &str, location: PlanLocati
             deleted: false,
             deleted_file_identity: None,
         });
-    pp_tools::plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+    pp_tools::plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
 }
 
 fn registered_entry(agent: &Agent, id: &str) -> (String, PlanLocation) {
-    let workspace = agent.tools.plan_workspace();
-    let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-    let snapshot = pp_tools::plan_catalog::load_catalog(workspace).unwrap();
+    let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
+    let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+    let snapshot = pp_tools::plan_catalog::load_catalog(&workspace).unwrap();
     let entry = snapshot.catalog.active_by_id(id).expect("entry registered");
     (entry.file_name.clone(), entry.location)
 }
@@ -161,7 +165,7 @@ fn executed_todo_fixture(dir: &std::path::Path, protocol: &str) -> (Agent, Strin
         document.file_name = Some(file_name.clone());
         document.approved_tasks = Some(vec![FIRST.to_owned(), SECOND.to_owned()]);
     }
-    register_entry(&agent, &plan_id, &file_name, PlanLocation::Plans);
+    register_entry(&agent, &plan_id, &file_name, PlanLocation::Drafts);
     agent.workflow.todos = vec![pp_core::todo::TodoPhase {
         name: "Tasks".into(),
         tasks: vec![

@@ -201,7 +201,10 @@ impl Agent {
                     agent.tools.limits,
                     "",
                     "",
-                    &crate::subagent::catalog::workflow_instructions(&agent.workflow),
+                    &crate::subagent::catalog::workflow_instructions(
+                        &agent.workflow,
+                        agent.tools.plan_dir(),
+                    ),
                 )
                 .context(crate::system_prompt::PromptFailure)?;
         }
