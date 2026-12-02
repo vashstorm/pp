@@ -720,10 +720,10 @@ fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
                 .on_review_body()
         );
         let screen = draw(&mut ok_app, 100, 30);
-        assert!(
-            screen.contains("outdated") && screen.contains("stale findings"),
-            "{screen}"
-        );
+        assert!(screen.contains("stale findings"), "{screen}");
+        assert!(!screen.contains("Plan · r"), "{screen}");
+        assert!(!screen.contains("Review r"), "{screen}");
+        assert!(!screen.contains("outdated"), "{screen}");
         assert!(ok_req.try_recv().is_err());
 
         let (mut fail_app, fail_req, _) = plan_app();

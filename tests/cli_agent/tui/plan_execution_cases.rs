@@ -31,7 +31,7 @@ fn plan_tui_approval_case(fresh: bool) {
     std::fs::write(&path, &approved).unwrap();
     // The original review token cannot approve external bytes.
     plan_choose(&mut pty, usize::from(!fresh));
-    plan_wait_review(&mut pty, 2);
+    plan_wait_review(&mut pty);
     no_more(&fixture);
     assert!(!project.path().join("canary.txt").exists());
     plan_choose(&mut pty, usize::from(!fresh));

@@ -72,7 +72,7 @@ fn plan_tui_compact_then_execute_case(outcome: &str) {
         pty.ready();
         plan_wait_execute(&mut pty);
     } else {
-        plan_wait_review(&mut pty, if outcome == "changed" { 2 } else { 1 });
+        plan_wait_review(&mut pty);
         plan_wait_mode(&mut pty, "Plan");
         assert!(!project.path().join("canary.txt").exists());
     }

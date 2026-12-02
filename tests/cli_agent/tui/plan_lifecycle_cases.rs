@@ -266,7 +266,7 @@ fn plan_mcp_process_boundary_case(off: bool) {
     plan_wait_mode(&mut pty, "Plan");
     no_more(&fixture);
     pty.input("/plan view\r");
-    plan_wait_review(&mut pty, 1);
+    plan_wait_review(&mut pty);
     no_more(&fixture);
     pty.input("\x1b");
     pty.wait_for("closing review before checking MCP status", |screen| {
@@ -291,7 +291,7 @@ fn plan_mcp_process_boundary_case(off: bool) {
         pty.input("Explicit normal execution after leaving Plan\r");
     } else {
         pty.input("/plan view\r");
-        plan_wait_review(&mut pty, 1);
+        plan_wait_review(&mut pty);
         plan_choose(&mut pty, 1);
     }
     let (request, body) = pty.request_at(&fixture, api_path(protocol));

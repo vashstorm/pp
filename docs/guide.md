@@ -475,7 +475,7 @@ Plan 阶段只讨论、编写和审阅计划 Markdown，不生成 TODO 投影或
 
 审查提示词位于 `crates/pp-runtime/src/prompts/plan-review.md`。设计参考 Codex 的 [Plan Mode 模板](https://github.com/openai/codex/blob/23934d31b15b1127c83535f84854e5009f7cd51d/codex-rs/collaboration-mode-templates/templates/plan.md)与 [review rubric](https://github.com/openai/codex/blob/23934d31b15b1127c83535f84854e5009f7cd51d/codex-rs/prompts/templates/review/rubric.md)：采用关键决策完整、可独立交接、有证据的独立问题、去重和宁缺毋滥原则；按 pp 的计划审查场景使用 Markdown，不沿用代码 diff 审查的 JSON／行内评论格式，也不引入 Codex 允许的构建／测试能力。
 
-Esc 只关闭审阅，不退出 Plan。外部编辑后再次安全读取可直接登记新修订并进入 Ready（须有真实 TODO），不强制模型复核；无 TODO 的正文只能 Draft 查看。批准携带 session／plan／revision／精确正文 token，worker 在准备前后再次核对文件及队列。字节变化会刷新新修订并要求重审；文件缺失、非 UTF-8、过大或不安全时绝不用日志旧正文回填。报告绑定审查修订和模型，计划改变后标记 `outdated`；审查结束不会自动实施。
+Esc 只关闭审阅，不退出 Plan。外部编辑后再次安全读取可直接登记新修订并进入 Ready（须有真实 TODO），不强制模型复核；无 TODO 的正文只能 Draft 查看。批准携带 session／plan／revision／精确正文 token，worker 在准备前后再次核对文件及队列。字节变化会刷新新修订并要求重审；文件缺失、非 UTF-8、过大或不安全时绝不用日志旧正文回填。报告仍绑定审查修订和模型，但 Plan／Review 界面不显示修订号或修改版本差异；审查结束不会自动实施。
 
 三种执行方式交接成功后都保持 **EXEC**，包括成功、失败和取消；再次规划必须用户 `/plan`。`Executed` 表示已经交接，不表示全部完成。Fresh／Keep／Compact 均在首个实施请求前从批准正文绑定 todo、激活首个 unchecked，不需要模型 `init`。Markdown 是任务及完成勾选的主记录：验收后 `todo done` 只替换对应的勾选标记（H3 的 `[]` 变为 `[x]`，旧式列表的 `[ ]` 变为 `[x]`）；`start` 显式重开 completed 时同时取消勾选。active、blocked 和原因只保存在会话中，失败／取消／阻塞项保持未勾选。执行计划仅允许 `view/start/done/block/unblock`，拒绝 `init/append/rm/drop`；不能增删、重排或改写批准任务。重复文案须以完整 `task`、可选完整 `phase` 及筛选后的 `occurrence`（从 1 开始）消除歧义，同名 phase-only 操作覆盖所有同名区域；普通清单同样支持 occurrence。丢失原文先 `view`，不能默认选择第一个同文案任务。
 
