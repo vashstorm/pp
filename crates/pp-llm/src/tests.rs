@@ -113,7 +113,7 @@ fn test_client_with_rate_limit_budget(base_url: &str, budget_seconds: u64) -> Op
 }
 
 /// The client holds the temp dir itself so the usage-count database path stays valid for the client's lifetime.
-fn test_client_at(base_url: &str, budget_seconds: u64, reference: &str) -> OpenAiClient {
+pub(crate) fn test_client_at(base_url: &str, budget_seconds: u64, reference: &str) -> OpenAiClient {
     let dir = tempfile::tempdir().unwrap();
     let mut client = OpenAiClient::new(&Config {
         auth: None,
@@ -139,6 +139,7 @@ fn test_client_at(base_url: &str, budget_seconds: u64, reference: &str) -> OpenA
             lsp: Default::default(),
             mcp: Default::default(),
             web_search: Default::default(),
+            cache_keepalive: Default::default(),
             debug: false,
             notification_show_countdown: true,
             notification_timeout_seconds: 10,

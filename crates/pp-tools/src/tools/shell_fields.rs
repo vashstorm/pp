@@ -48,6 +48,11 @@ impl ModelProjection {
                         top_fields.push(("phases", phases));
                     }
                 }
+                "wait" => {
+                    if let Some(pings) = object.remove("keepalive_pings") {
+                        top_fields.push(("keepalive_pings", pings));
+                    }
+                }
                 "rg" => {
                     if has_content
                         && let Some(details) =
@@ -188,6 +193,12 @@ mod tests {
                 json!({"ok": true, "content": "Overall: 1/2", "phases": [{"name":"P"}]}),
                 vec!["phases"],
                 vec!["content"],
+            ),
+            (
+                "wait",
+                json!({"ok": true, "pending": false, "jobs": [], "keepalive_pings": 2}),
+                vec!["keepalive_pings"],
+                vec!["pending", "jobs"],
             ),
         ];
 

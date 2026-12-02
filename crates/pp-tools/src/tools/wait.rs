@@ -22,6 +22,15 @@ struct Args {
 
 pub type Job = pp_workspace::WaitJob;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepaliveTick {
+    Idle,
+    Pinged { pings: u32 },
+}
+
+pub type KeepaliveHandler<'a> =
+    dyn FnMut(&CancellationToken, &mut dyn FnMut() -> bool) -> KeepaliveTick + 'a;
+
 #[derive(Default)]
 pub(super) struct State {
     // Results returned directly by the blocking task tool are kept so a wait in the same batch does not select them again.
@@ -137,15 +146,31 @@ impl Tools {
         Ok(jobs)
     }
 
-    pub(super) fn run_wait(
+    fn has_pending_wait_jobs(&self, runs: &[String], tasks: &[String]) -> bool {
+        self.wait_jobs(
+            (!runs.is_empty()).then_some(runs),
+            (!tasks.is_empty()).then_some(tasks),
+        )
+        .is_ok_and(|jobs| jobs.iter().any(Job::pending))
+    }
+
+    pub(super) fn run_wait_with_keepalive(
         &self,
         arguments: &str,
         call_id: &str,
         token: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
+        keepalive: Option<&mut KeepaliveHandler<'_>>,
     ) -> Result<Value> {
         let started = Instant::now();
-        self.run_wait_with_elapsed(arguments, call_id, token, emit, || started.elapsed())
+        self.run_wait_inner(
+            arguments,
+            call_id,
+            token,
+            emit,
+            || started.elapsed(),
+            keepalive,
+        )
     }
 
     // A separate time source lets timeout regressions avoid a real 120-minute wait; production always uses the monotonic clock.
@@ -155,7 +180,19 @@ impl Tools {
         call_id: &str,
         token: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
+        elapsed: impl FnMut() -> Duration,
+    ) -> Result<Value> {
+        self.run_wait_inner(arguments, call_id, token, emit, elapsed, None)
+    }
+
+    fn run_wait_inner(
+        &self,
+        arguments: &str,
+        call_id: &str,
+        token: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
         mut elapsed: impl FnMut() -> Duration,
+        mut keepalive: Option<&mut KeepaliveHandler<'_>>,
     ) -> Result<Value> {
         let args: Args = serde_json::from_str(arguments)
             .with_context(|| format!("Invalid wait arguments. {TARGET_GUIDANCE}"))?;
@@ -189,6 +226,19 @@ impl Tools {
             .map(|j| j.id.clone())
             .collect::<Vec<_>>();
         let mut next_progress = Duration::ZERO;
+        let mut keepalive_pings: u32 = 0;
+        let build_result = |jobs: &[Job],
+                            pending: bool,
+                            timed_out: bool,
+                            cancelled: bool,
+                            pings: u32| {
+            let mut result = json!({"ok":!timed_out && !cancelled,"results":[],"background_results":[],"jobs":jobs,
+                "pending":pending,"timed_out":timed_out,"interrupted":false,"cancelled":cancelled});
+            if pings > 0 {
+                result["keepalive_pings"] = json!(pings);
+            }
+            result
+        };
         loop {
             let mut jobs = self.wait_jobs(
                 (!runs.is_empty()).then_some(runs.as_slice()),
@@ -204,8 +254,7 @@ impl Tools {
                 )?;
             }
             let pending = jobs.iter().any(Job::pending);
-            let mut result = json!({"ok":!timed_out && !cancelled,"results":[],"background_results":[],"jobs":jobs,
-                "pending":pending,"timed_out":timed_out,"interrupted":false,"cancelled":cancelled});
+            let mut result = build_result(&jobs, pending, timed_out, cancelled, keepalive_pings);
             if !pending {
                 if let Some(binding) = &self.subagent {
                     binding.check_lsp_cleanup()?;
@@ -242,6 +291,26 @@ impl Tools {
                     output: result.to_string(),
                 });
                 next_progress = elapsed() + PROGRESS;
+            }
+            if let Some(handler) = keepalive.as_deref_mut()
+                && let KeepaliveTick::Pinged { pings } =
+                    handler(token, &mut || !self.has_pending_wait_jobs(&runs, &tasks))
+            {
+                keepalive_pings = pings;
+                let latest = self.wait_jobs(
+                    (!runs.is_empty()).then_some(runs.as_slice()),
+                    (!tasks.is_empty()).then_some(tasks.as_slice()),
+                )?;
+                let still_pending = latest.iter().any(Job::pending);
+                if still_pending && !token.is_cancelled() {
+                    let snapshot = build_result(&latest, true, false, false, keepalive_pings);
+                    emit(AgentEvent::ToolOutputSnapshot {
+                        id: call_id.into(),
+                        output: snapshot.to_string(),
+                    });
+                    next_progress = elapsed() + PROGRESS;
+                }
+                continue;
             }
             thread::sleep(POLL.min(TIMEOUT.saturating_sub(elapsed())));
         }

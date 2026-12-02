@@ -5,7 +5,7 @@ use super::*;
 impl Tools {
     pub(in crate::tools) fn run_bash(
         &self,
-        call: &mut ExecuteCall<'_, '_>,
+        call: &mut ExecuteCall<'_, '_, '_>,
         permissions: pp_config::config::PermissionMode,
         sandbox: pp_sandbox::SandboxView<'_>,
         hook_ask: Option<&str>,

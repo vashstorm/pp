@@ -183,15 +183,15 @@ fn default_output_text_annotations(part: &mut serde_json::Value) {
 
 // Keep the SDK's core field validation and detect compatible providers' termination states and thinking extensions before conversion.
 pub(super) struct ChatChunk {
-    native: CreateChatCompletionStreamResponse,
+    pub(super) native: CreateChatCompletionStreamResponse,
     thinking: String,
     reasoning_content: Option<String>,
-    cache_write_tokens: Option<u64>,
-    termination: Option<ChatTermination>,
+    pub(super) cache_write_tokens: Option<u64>,
+    pub(super) termination: Option<ChatTermination>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ChatTermination {
+pub(super) enum ChatTermination {
     Error,
     Refusal,
 }
@@ -573,7 +573,7 @@ impl ChatStream {
 
 // Only static allowlisted descriptions cross the provider-to-user trust boundary.
 // Never format provider messages, parameters, or unrecognized codes.
-fn response_error_description(code: &str) -> &'static str {
+pub(super) fn response_error_description(code: &str) -> &'static str {
     match code {
         "invalid_request" => {
             "invalid_request: check the model's reasoning.effort (try /effort low) and other request options"
@@ -591,7 +591,7 @@ fn response_error_description(code: &str) -> &'static str {
     }
 }
 
-fn response_failure_description(code: &ResponseErrorCode) -> &'static str {
+pub(super) fn response_failure_description(code: &ResponseErrorCode) -> &'static str {
     match code {
         ResponseErrorCode::ServerError => response_error_description("server_error"),
         ResponseErrorCode::RateLimitExceeded => response_error_description("rate_limit_exceeded"),

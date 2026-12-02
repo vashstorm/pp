@@ -249,4 +249,30 @@ fn scenario_wait_card_native_history_never_freezes_partial_running_state() {
                     .contains("Surveytaskwithaverylong")),
         "{history}"
     );
+
+    // Keep-alive suffix shows only when keepalive_pings > 0 and wraps safely in narrow widths.
+    let mut ka_transcript = Transcript::new();
+    ka_transcript.begin_run();
+    tool(&mut ka_transcript, "wait-ka", "wait", json!({}));
+    let mut ka_snapshot = wait_snapshot(1, 1000);
+    ka_snapshot["keepalive_pings"] = json!(2);
+    ka_transcript.progress(AgentEvent::ToolOutputSnapshot {
+        id: "wait-ka".into(),
+        output: ka_snapshot.to_string(),
+    });
+    assert!(entry_text(&mut ka_transcript.entries[0], 100).contains("keep-alive ×2"));
+    ka_snapshot["pending"] = json!(false);
+    ka_snapshot["jobs"][0]["status"] = json!("exited");
+    ka_transcript.progress(AgentEvent::ToolFinished {
+        id: "wait-ka".into(),
+        result: ka_snapshot,
+    });
+    assert!(entry_text(&mut ka_transcript.entries[0], 100).contains("keep-alive ×2"));
+    for width in [8, 24] {
+        ka_transcript.entries[0].layout = None;
+        ka_transcript.entries[0].ensure_layout(width);
+        for line in ka_transcript.entries[0].layout.as_ref().unwrap().iter() {
+            assert!(ka_transcript.entries[0].line(line).width() <= usize::from(width));
+        }
+    }
 }

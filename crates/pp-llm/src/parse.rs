@@ -3,7 +3,7 @@
 use anyhow::{Result, bail, ensure};
 use async_openai::types::{
     chat::{
-        ChatCompletionMessageToolCalls, ChatCompletionRequestAssistantMessage,
+        ChatCompletionMessageToolCalls, ChatCompletionRequestAssistantMessage, CompletionUsage,
         CreateChatCompletionResponse, FinishReason, Role,
     },
     responses::{OutputItem, OutputMessageContent, OutputStatus, Response, Status},
@@ -14,23 +14,48 @@ use pp_core::context::TokenUsage;
 
 use super::{CompletionTurn, ResponseTurn};
 
-pub(super) fn into_completion_turn(
-    response: CreateChatCompletionResponse,
-) -> Result<CompletionTurn> {
-    // Extract server-side usage before the message validation merges or drops fields.
-    let usage = response.usage.map(|usage| TokenUsage {
+pub(super) fn completion_token_usage(
+    usage: &CompletionUsage,
+    cache_write_tokens: Option<u64>,
+) -> TokenUsage {
+    TokenUsage {
         input_tokens: u64::from(usage.prompt_tokens),
         output_tokens: u64::from(usage.completion_tokens),
-        cache_write_tokens: None,
+        cache_write_tokens,
         cached_tokens: usage
             .prompt_tokens_details
+            .as_ref()
             .and_then(|details| details.cached_tokens)
             .map(u64::from),
         reasoning_tokens: usage
             .completion_tokens_details
+            .as_ref()
             .and_then(|details| details.reasoning_tokens)
             .map(u64::from),
-    });
+    }
+}
+
+pub(super) fn response_token_usage(
+    response: &Response,
+    cache_write_tokens: Option<u64>,
+) -> Option<TokenUsage> {
+    response.usage.as_ref().map(|usage| TokenUsage {
+        input_tokens: u64::from(usage.input_tokens),
+        output_tokens: u64::from(usage.output_tokens),
+        cache_write_tokens,
+        cached_tokens: Some(u64::from(usage.input_tokens_details.cached_tokens)),
+        reasoning_tokens: Some(u64::from(usage.output_tokens_details.reasoning_tokens)),
+    })
+}
+
+pub(super) fn into_completion_turn(
+    response: CreateChatCompletionResponse,
+) -> Result<CompletionTurn> {
+    // Extract server-side usage before the message validation merges or drops fields.
+    let usage = response
+        .usage
+        .as_ref()
+        .map(|usage| completion_token_usage(usage, None));
     let choice = response
         .choices
         .into_iter()
@@ -147,13 +172,7 @@ pub(super) fn into_response_turn(response: Response) -> Result<ResponseTurn> {
     let has_calls = !ids.is_empty();
     // Preserve server totals and the cached input breakdown; cached and
     // reasoning tokens are already included in their respective totals.
-    let usage = response.usage.map(|usage| TokenUsage {
-        input_tokens: u64::from(usage.input_tokens),
-        output_tokens: u64::from(usage.output_tokens),
-        cache_write_tokens: None,
-        cached_tokens: Some(u64::from(usage.input_tokens_details.cached_tokens)),
-        reasoning_tokens: Some(u64::from(usage.output_tokens_details.reasoning_tokens)),
-    });
+    let usage = response_token_usage(&response, None);
     let has_text = |output: &[OutputItem]| {
         output.iter().any(|item| match item {
             OutputItem::Message(message) => message.content.iter().any(|part| {

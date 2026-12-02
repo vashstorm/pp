@@ -1,5 +1,6 @@
 //! Model/tool turn for the Chat Completions protocol.
 use super::super::hooks::{BatchCall, HookHalt, HookSession, PreparedBatch, prepare_batch};
+use super::super::keepalive::WaitKeepaliveState;
 use super::batch::{batch_failure, not_executed};
 use super::plan_progress::{apply_plan_change, plan_file_touched, tracked_plan_path};
 use super::request::{collect_thinking_event, push_developer, record_thinking, record_usage};
@@ -26,6 +27,7 @@ pub(in crate::agent) fn completion_turn(
         plan_dirty,
         reminder,
         hooks,
+        cache_keepalive,
     } = resources;
     tracing::info!(
         event = "model_request_started",
@@ -99,6 +101,7 @@ pub(in crate::agent) fn completion_turn(
         outcome?
     };
     cancellation::check(cancellation)?;
+    let last_model_activity = std::time::Instant::now();
     let usage = response.usage;
     let mut response = response.message;
     let text = match &response.content {
@@ -182,41 +185,53 @@ pub(in crate::agent) fn completion_turn(
     let mut attachments = Vec::new();
     let mut hook_context: Vec<String> = Vec::new();
     let mut hook_halt = prepared.as_mut().and_then(|batch| batch.halt.take());
+    let mut keepalive_state = WaitKeepaliveState::new(
+        cache_keepalive,
+        last_model_activity,
+        usage.map(|u| u.input_tokens),
+        None,
+        client.auth_provider(),
+    );
+    let keepalive_stats = journal.keepalive_stats_context(metadata);
     let batch_result = (|| -> Result<()> {
         for index in 0..count {
-            let ChatCompletionRequestMessage::Assistant(response) =
-                &request.messages[assistant_index]
-            else {
-                bail!("agent invariant: missing assistant calls");
-            };
-            let Some(ChatCompletionMessageToolCalls::Function(call)) = response
-                .tool_calls
-                .as_ref()
-                .and_then(|calls| calls.get(index))
-            else {
-                bail!("agent invariant: missing function call");
+            let (call_id, call_name, call_arguments) = {
+                let ChatCompletionRequestMessage::Assistant(response) =
+                    &request.messages[assistant_index]
+                else {
+                    bail!("agent invariant: missing assistant calls");
+                };
+                let Some(ChatCompletionMessageToolCalls::Function(call)) = response
+                    .tool_calls
+                    .as_ref()
+                    .and_then(|calls| calls.get(index))
+                else {
+                    bail!("agent invariant: missing function call");
+                };
+                (
+                    call.id.clone(),
+                    call.function.name.clone(),
+                    call.function.arguments.clone(),
+                )
             };
             if let Some(halt) = &hook_halt {
                 let serialized = not_executed(
                     journal,
                     &mut *emit,
-                    &call.id,
-                    &call.function.name,
-                    &call.function.arguments,
+                    &call_id,
+                    &call_name,
+                    &call_arguments,
                     halt,
                 );
                 request.messages.push(ChatCompletionRequestMessage::Tool(
                     ChatCompletionRequestToolMessage {
-                        tool_call_id: call.id.clone(),
+                        tool_call_id: call_id,
                         content: serialized.into(),
                     },
                 ));
                 continue;
             }
-            if !sealed
-                && tools.instruction_batch_blocked().is_none()
-                && call.function.name == "todo"
-            {
+            if !sealed && tools.instruction_batch_blocked().is_none() && call_name == "todo" {
                 plan_sync::sync_plan_todos(tools, journal, workflow, emit, false)?;
                 *plan_dirty = false;
             }
@@ -236,21 +251,54 @@ pub(in crate::agent) fn completion_turn(
                         call: prepared,
                     })
                 });
-                tools.execute_with_web(
-                    &call.function.name,
-                    &call.function.arguments,
-                    &call.id,
-                    tool_policy(workflow, sealed, queue)?,
-                    hook.as_ref().map(|h| h as &dyn pp_tools::ToolHookCall),
-                    cancellation,
-                    &mut progress,
-                    &mut |action, token| {
+                let policy = tool_policy(workflow, sealed, queue)?;
+                let hook_ref = hook.as_ref().map(|h| h as &dyn pp_tools::ToolHookCall);
+                if call_name == "wait" {
+                    let mut no_web = |_: pp_tools::web_search::WebAction<'_>,
+                                      _: &CancellationToken| {
+                        anyhow::bail!("web action unavailable during wait")
+                    };
+                    let mut keepalive =
+                        |token: &CancellationToken, is_settled: &mut dyn FnMut() -> bool| {
+                            keepalive_state.ping_completion(
+                                request,
+                                assistant_index,
+                                client,
+                                &keepalive_stats,
+                                token,
+                                is_settled,
+                            )
+                        };
+                    tools.execute_with_web_and_keepalive(
+                        &call_name,
+                        &call_arguments,
+                        &call_id,
+                        policy,
+                        hook_ref,
+                        cancellation,
+                        &mut progress,
+                        &mut no_web,
+                        Some(&mut keepalive),
+                    )
+                } else {
+                    let mut web = |action: pp_tools::web_search::WebAction<'_>,
+                                   token: &CancellationToken| {
                         crate::agent::tool_access::execute_web_action(client, action, token)
-                    },
-                )
+                    };
+                    tools.execute_with_web(
+                        &call_name,
+                        &call_arguments,
+                        &call_id,
+                        policy,
+                        hook_ref,
+                        cancellation,
+                        &mut progress,
+                        &mut web,
+                    )
+                }
             };
             // The result character count follows the text finally fed back to the model: the post hook may have rewritten the body.
-            journal.record_tool_output(&call.id, &content.output);
+            journal.record_tool_output(&call_id, &content.output);
             reminder.awaiting_progress = false;
             // Pre-hook context already comes back with `hook_context` from the tool executor and is not appended twice.
             hook_context.extend(content.hook_context);
@@ -260,11 +308,10 @@ pub(in crate::agent) fn completion_turn(
             if stop_error.is_none() {
                 stop_error = content.stop_error;
             }
-            let tool_call_id = call.id.clone();
-            attachments.push((tool_call_id.clone(), content.images));
+            attachments.push((call_id.clone(), content.images));
             request.messages.push(ChatCompletionRequestMessage::Tool(
                 ChatCompletionRequestToolMessage {
-                    tool_call_id,
+                    tool_call_id: call_id,
                     content: content.output.into(),
                 },
             ));

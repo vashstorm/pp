@@ -304,7 +304,7 @@ impl Tools {
 
     pub(super) fn authorize_call<'a>(
         &'a self,
-        call: &ExecuteCall<'_, '_>,
+        call: &ExecuteCall<'_, '_, '_>,
         hook_ask: Option<&'a str>,
     ) -> Result<AuthorizedAccess<'a>> {
         // Freeze the permission tier and the actual sandbox snapshot (including the /sandbox override) before any approval wait,

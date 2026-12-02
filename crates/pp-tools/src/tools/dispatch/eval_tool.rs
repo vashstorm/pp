@@ -8,7 +8,7 @@ use std::cell::Cell;
 impl Tools {
     pub(in crate::tools) fn run_eval(
         &self,
-        call: &mut ExecuteCall<'_, '_>,
+        call: &mut ExecuteCall<'_, '_, '_>,
         hook: Option<&dyn ToolHookCall>,
         images: &mut Vec<read::ToolImage>,
         sandbox: pp_sandbox::SandboxView<'_>,
@@ -235,6 +235,7 @@ impl Tools {
             cancellation,
             emit: &mut nested_emit,
             web,
+            wait_keepalive: None,
             nested_hook_context: Vec::new(),
             nested_hook_halt: None,
         };

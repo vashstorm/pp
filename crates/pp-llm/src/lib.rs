@@ -17,11 +17,14 @@ use tokio::runtime::Runtime;
 use pp_config::auth::http as auth;
 mod chat;
 pub mod http;
+pub mod keepalive;
 pub(crate) mod parse;
 mod responses;
 pub mod retry;
 mod streaming;
 pub mod web_search;
+
+pub use keepalive::KeepaliveOutcome;
 
 use retry::retry_after_code;
 
@@ -111,6 +114,10 @@ impl OpenAiClient {
     }
     pub fn model_reference(&self) -> &str {
         &self.model_reference
+    }
+
+    pub fn auth_provider(&self) -> Option<pp_config::auth::Provider> {
+        self.auth.as_ref().map(|auth| auth.provider)
     }
 
     /// Install mock scripts and rebuild the model HTTP connection bypassing system proxies; dev builds only.

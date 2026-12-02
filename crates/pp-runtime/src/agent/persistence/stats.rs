@@ -34,6 +34,22 @@ impl SessionJournal {
             },
         }
     }
+
+    pub(in crate::agent) fn keepalive_stats_context(
+        &self,
+        metadata: &Metadata<'_>,
+    ) -> pp_stats::RequestContext {
+        pp_stats::RequestContext {
+            database: self.stats_handle().clone(),
+            model_reference: metadata.model_reference.to_owned(),
+            cwd: metadata.cwd.to_owned(),
+            purpose: "cache_keepalive",
+            session_file: self.active_session_path(),
+            unlinked_requests: self.unlinked_stats(),
+            first_request: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            skills: Vec::new(),
+        }
+    }
     /// Stats database path; read-only queries (`session_usage`/`session_cost`) and `pp gc`
     /// still use the path.
     pub(in crate::agent) fn stats_database(&self) -> &Path {

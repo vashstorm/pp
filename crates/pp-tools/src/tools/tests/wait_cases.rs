@@ -241,4 +241,63 @@ mod integration {
             "kept"
         );
     }
+
+    #[test]
+    fn wait_keepalive_publishes_snapshot_strips_model_output_and_keeps_finished_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
+        let started = execute(
+            &tools,
+            "bash",
+            json!({"command":"while [ ! -f release ]; do sleep 0.01; done; printf 'done'", "mode":"background"}),
+        );
+        let id = started["task_id"].as_str().unwrap();
+        let mut pinged = false;
+        let mut snapshot_pings = Vec::new();
+        let mut finished_event = None;
+        let mut keepalive = |_token: &CancellationToken, is_settled: &mut dyn FnMut() -> bool| {
+            if !pinged && !is_settled() {
+                pinged = true;
+                return crate::wait::KeepaliveTick::Pinged { pings: 2 };
+            }
+            if pinged {
+                fs::write(dir.path().join("release"), "").unwrap();
+            }
+            crate::wait::KeepaliveTick::Idle
+        };
+        let workflow = WorkflowState::default();
+        let exec = tools.execute_with_web_and_keepalive(
+            "wait",
+            &json!({"task_ids":[id]}).to_string(),
+            "wait-ka",
+            ToolPolicy::Execute {
+                workflow: &workflow,
+            },
+            None,
+            &CancellationToken::new(),
+            &mut |event| match event {
+                AgentEvent::ToolOutputSnapshot { output, .. } => {
+                    let value: Value = serde_json::from_str(&output).unwrap();
+                    if let Some(pings) = value.get("keepalive_pings").and_then(Value::as_u64) {
+                        snapshot_pings.push(pings);
+                    }
+                }
+                AgentEvent::ToolFinished { result, .. } => {
+                    finished_event = Some(result);
+                }
+                _ => {}
+            },
+            &mut |_, _| anyhow::bail!("unused"),
+            Some(&mut keepalive),
+        );
+        assert!(exec.stop_error.is_none());
+        let model_output: Value = serde_json::from_str(&exec.output).unwrap();
+        assert!(
+            model_output.get("keepalive_pings").is_none(),
+            "{model_output}"
+        );
+        assert_eq!(snapshot_pings, vec![2]);
+        assert_eq!(finished_event.unwrap()["keepalive_pings"], 2);
+        tools.stop_background_tasks().unwrap();
+    }
 }

@@ -3,6 +3,7 @@ use super::*;
 
 impl Tools {
     /// Returns the handled tool result; `None` means hand off to normal match dispatch.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::tools) fn dispatch_subagent(
         &self,
         name: &str,
@@ -11,10 +12,11 @@ impl Tools {
         policy: &ToolPolicy<'_>,
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
+        wait_keepalive: Option<&mut wait::KeepaliveHandler<'_>>,
     ) -> Result<Option<Value>> {
         if name == "wait" {
             return self
-                .run_wait(arguments, call_id, cancellation, emit)
+                .run_wait_with_keepalive(arguments, call_id, cancellation, emit, wait_keepalive)
                 .map(Some);
         }
         if let Some(binding) = &self.subagent {
