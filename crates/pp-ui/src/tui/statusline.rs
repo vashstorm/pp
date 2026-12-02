@@ -420,11 +420,11 @@ fn permission_field(mode: pp_config::config::PermissionMode) -> Span<'static> {
     use pp_config::config::PermissionMode;
     let theme = themes::palette();
     let (label, color) = match mode {
-        PermissionMode::Plan => ("Plan", theme.plan_mode),
-        PermissionMode::Manual => ("Manual", theme.status_input),
-        PermissionMode::AcceptEdits => ("Accept Edits", theme.added),
-        PermissionMode::Auto => ("Auto", theme.plan_mode),
-        PermissionMode::FullAccess => ("Full Access", theme.error_border),
+        PermissionMode::Plan => ("plan", theme.plan_mode),
+        PermissionMode::Manual => ("manual", theme.status_input),
+        PermissionMode::AcceptEdits => ("accept edits", theme.added),
+        PermissionMode::Auto => ("auto", theme.plan_mode),
+        PermissionMode::FullAccess => ("full access", theme.error_border),
     };
     let icon = permission_icon(themes::current_icons());
     Span::styled(
@@ -563,13 +563,13 @@ mod tests {
             let text = line_text(&line);
             assert!(line.width() <= usize::from(width), "{width}: {text}");
             if width >= 17 {
-                assert!(text.contains("! Auto"), "{width}: {text}");
+                assert!(text.contains("! auto"), "{width}: {text}");
             }
             if width == 20 {
                 assert!(text.ends_with(" · P P"), "{text}");
             }
             if width == 100 {
-                assert!(text.contains("hig · ! Auto ·"), "{text}");
+                assert!(text.contains("hig · ! auto ·"), "{text}");
             }
         }
         themes::set_active(theme, icons);

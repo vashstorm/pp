@@ -76,9 +76,10 @@ fn plan_final(request: CapturedRequest, protocol: &str, text: &str) {
 }
 
 fn plan_wait_mode(pty: &mut Pty, mode: &str) {
+    let permission_label = mode.to_ascii_lowercase();
     pty.wait_for("authoritative workflow mode", |screen| {
         screen.contents().lines().last().is_some_and(|line| {
-            line.contains(&format!(" · \u{ed25} {mode} · "))
+            line.contains(&format!(" · \u{ed25} {permission_label} · "))
                 || line.contains(&format!(" · \u{f0132} {mode} · "))
         })
     });
@@ -89,7 +90,7 @@ fn plan_wait_execute(pty: &mut Pty) {
         screen.contents().lines().last().is_some_and(|line| {
             line.trim_start().starts_with("\u{f1d9} · ")
                 && !line.contains('\u{f0132}')
-                && !line.contains(" · \u{ed25} Plan · ")
+                && !line.contains(" · \u{ed25} plan · ")
                 && !line.contains(" · EXEC · ")
                 && !line.contains(" · E · ")
         })
