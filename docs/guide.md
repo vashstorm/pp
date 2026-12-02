@@ -285,7 +285,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/init` | 使用当前模型创建或更新项目 `AGENTS.md` | TUI / 行模式 |
 | `/compact` | 摘要较早上下文，保留近期交互和可见记录 | TUI / 行模式 |
 | `/skills` | 管理技能来源与逐项启停；另支持 `sources [enable\|disable claude\|codex]`、`enable 名称` / `disable 名称` | TUI / 行模式 |
-| `/permissions [workspace-write\|auto_review\|danger-full-access\|yolo\|read-only\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限预设，或查看、添加与撤销已保存的全局授权 | TUI / 行模式 |
+| `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或查看、添加与撤销已保存的全局授权 | TUI / 行模式 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看当前沙盒生效模式、网络状态、可写根及降级原因，或在当前会话临时覆盖模式（支持在设置中调整默认 `tools.sandbox` 后按运行时策略切换） | TUI / 行模式 |
 | `/resume` | 选择已保存会话；命令行 `pp -r` 直接打开本面板，按 ID 恢复使用 `pp -r ID` | 仅 TUI |
 | `/tree` | 浏览并回退当前有效历史，不回滚文件 | 仅 TUI |
@@ -315,7 +315,8 @@ chmod 600 ~/.pp/agent/models.yml
 | 打开／关闭 Agent Hub | ⌥ + A | Alt + A |
 | 保存菜单高亮模型为默认值 | Ctrl + S | Ctrl + S |
 | 保存菜单高亮思考档位为全局默认值 | ⌥ + S | Ctrl + S |
-| 循环允许的思考档位 | Shift + Tab | Shift + Tab |
+| 循环权限模式（含从 `plan` 切换退出） | Shift + Tab | Shift + Tab |
+| 循环允许的思考档位 | ⌥ + E | Ctrl + E |
 | 全局展开／折叠工具输出（ask 除外） | Ctrl + O | Ctrl + O |
 | 展开／收起固定 TODO 区 | ⌥ + T | Ctrl + T |
 | 翻页浏览展开的 TODO 区 | ⌥ + PgUp/PgDn | Ctrl + PgUp/PgDn |
@@ -976,25 +977,26 @@ TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草�
 
 ## 工具执行与权限
 
-启动默认使用 **Ask for approval**（`workspace-write`）。`settings.yml` 中的旧字段 `tools.permissionMode` 会被静默忽略。如需覆盖本次运行预设，可使用 `pp --permission-mode <模式>` 或 `pp --yolo`。
+启动默认使用 **Manual**（`manual`）。`settings.yml` 中的旧字段 `tools.permissionMode` 会被静默忽略。如需覆盖本次运行权限模式，可使用 `pp --permission-mode <plan|manual|acceptEdits|auto|fullAccess>` 或 `pp --yolo`。
 
 `permission.toml` 会忽略未知字段和旧顶层的 `tools`、`bash`、`version`、`permissions`。持久规则按有效的 profile、`[[rules]]` 和 `[[sandbox]]` 加载。
 
 | 底栏标签（底层标识） | 权限与沙盒 |
 |---|---|
-| `Ask for approval`（`workspace-write`，蓝色） | 工作区沙盒（可读写项目、`/tmp`、`/private/tmp`，默认 `network = false`）。读写项目内普通文件与运行常规命令无需确认；修改 `.git`（含 worktree `gitdir`）、`.agents`、`.pp` 受保护目录，编辑工作区外文件或联网均需人工审批。 |
-| `Approve for me`（`auto_review`，琥珀色） | 与 `workspace-write` 相同的工作区沙盒（默认 `network = false`）；当操作触发审批边界（如 `.git`/`.agents`、工作区外写入、出站网络或高影响命令）时，交由 `REVIEW` 角色独立无工具审阅模型返回 `pass`/`deny`：仅 `pass` 自动放行，返回 `deny` 或调用失败回落到人工确认（非交互模式直接拒绝）；Critical 危险命令与 Hook `ask` 跳过自动审阅直接人工确认。 |
-| `Full Access`（`danger-full-access`／别名 `yolo`，红色） | 关闭 pp 沙盒并跳过常规工具权限确认，可在无确认下编辑工作区外文件与联网（仍受 Plan／Review 白名单、符号链接禁令与强制 Hook 确认约束）。可用 `pp --yolo` 快捷开启。 |
-| `Read Only`（`read-only`，琥珀色） | 只读沙盒（默认 `network = false`）；允许工作区文件与纯只读命令，编辑文件、写入或联网均需人工确认。 |
+| `Plan`（`plan`，琥珀色） | 绑定只读沙盒与 Plan 工作流（仅交互 TUI 可用）：允许读取工作区，仅允许通过 Plan 工作流写入 `~/.pp/plans/`，其余写入阻断，不可从非交互 `-p` 或行模式启动或切换进入。 |
+| `Manual`（`manual`，蓝色） | 工作区沙盒（默认 `network = false`）。读写与读取工作区常规文件免弹窗（工作区外读取仍走审批），一切写入、编辑与执行（纯只读静态 Bash 命令及显式 `allow` 规则除外）均须审批。 |
+| `Accept Edits`（`acceptEdits`，绿色） | 工作区沙盒（可读写项目、`/tmp`、`/private/tmp`，默认 `network = false`）。自动放行工作区常规读写与沙盒内执行；修改 `.git`（含 worktree `gitdir`）、`.agents`、`.pp` 受保护目录，编辑工作区外文件、工作区外读取或联网均需人工审批。 |
+| `Auto`（`auto`，琥珀色） | 与 `acceptEdits` 相同的工作区沙盒（默认 `network = false`）；当操作超出工作区或触发审批边界（如 `.git`/`.agents`、工作区外读写、出站网络或高影响命令）时，交由 `REVIEW` 角色独立无工具审阅模型返回 `pass`/`deny`：仅 `pass` 自动放行，返回 `deny` 或调用失败回落到人工审批弹窗（非交互模式直接拒绝）；Critical 危险命令、超长截断命令与 Hook `ask` 跳过自动审阅直接人工确认。 |
+| `Full Access`（`fullAccess`，红色） | 仅当启动时显式传入 `pp --yolo` 或 `pp --permission-mode fullAccess` 时解锁。关闭 `pp` 沙盒、路径读保护、受保护目录与常规工具拦截，可读写一切路径并联网，仅依赖操作系统自身用户权限（强制 Hook `ask` 除外）；未携带启动标志时进程内不可切换到此模式。 |
 
-- 权限档位紧跟在底栏的 effort 后，前面有盾牌图标。ASCII 图标模式用 `!` 表示权限。
-- 权限切换独立于任务与面板状态：任何时候（包括任务运行中、审批弹窗或面板打开期间）均可通过 Alt + Shift + A 或 F6 按表中顺序循环并保留输入草稿与光标，也可通过 F7 打开 `/permissions` 模态命令浮层或直接提交 `/permissions` 查看详情、`/permissions <模式>` 切换、`/permissions rules` 查看、`/permissions allow|prompt|deny [--prefix] <命令...>` 添加规则或 `/permissions revoke <index|tool|fs:<path>|network|rule:<pattern>|bash:<pattern>>` 撤销规则；切换后的下一次工具调用立即生效。切换只在本次进程内生效，跨会话与 Plan 切换保留，重启进程恢复为 `workspace-write`。
-- `workspace-write` 与 `auto_review` 的 Bash 调用可用 `sandbox_permissions.writable` 申请增加可写目录（须为已存在绝对路径）、用 `sandbox_permissions.read` 申请额外读取 `$HOME` 中受默认范围保护的文件/目录，或通过 `sandbox_permissions.network: true` 申请开放出站网络。写入受保护目录或工作区外路径、读取 `$HOME` 受保护路径或高影响命令均先审批再执行；批准仅针对本次请求的精确范围临时解锁（如仅放行被批准的目标文件），不破坏其他受保护路径与凭据隔离。脚本解释器（`python*`、`node*`、`ruby`、`perl`、`php`、`lua*`、`osascript`、`pwsh`、`awk*`、`xargs`、`bun`/`deno`/`uv` 脚本与内联执行形式、`find -exec/-delete`）与路径可执行文件（如 `./script.sh`、`/tmp/run`、`~/bin/tool`）禁止自动记住持久 Bash 规则；超过 2048 字符的 Bash 命令会在弹窗中截断提示且禁止记住规则，超过 4096 字符时跳过 `auto_review` 强制人工确认。
+- 权限档位紧跟在底栏的 effort 后，前面有盾牌图标。ASCII 图标模式用 `!` 表示权限；当权限与工作模式同为 `Plan` 时省略尾部重复的 `Plan` 标签。按 `Shift + Tab` 或提交 `/permissions <模式>` 切换成功后，底栏显示新档位，对话区不追加 `Permissions` 卡片。
+- 权限切换独立于任务与面板状态：任何时候（包括任务运行中、审批弹窗打开期间）均可通过 `Shift + Tab` 按 `manual -> acceptEdits -> auto (-> fullAccess，仅启动解锁时) -> plan -> manual` 循环并保留输入草稿与光标（繁忙或面板阻断切入 Plan 时跳过 `plan`），也可提交 `/permissions` 查看详情、`/permissions <模式>` 切换、`/permissions rules` 查看、`/permissions allow|prompt|deny [--prefix] <命令...>` 添加规则或 `/permissions revoke <index|tool|fs:<path>|network|rule:<pattern>|bash:<pattern>>` 撤销规则；切换后的下一次工具调用立即生效。切换只在本次进程内生效，跨会话与 Plan 切换保留，重启进程恢复为 `manual`。
+- `manual`、`acceptEdits` 与 `auto` 的 Bash 调用可用 `sandbox_permissions.writable` 申请增加可写目录（须为已存在绝对路径）、用 `sandbox_permissions.read` 申请额外读取 `$HOME` 中受默认范围保护的文件/目录，或通过 `sandbox_permissions.network: true` 申请开放出站网络。写入受保护目录或工作区外路径、读取 `$HOME` 受保护路径或高影响命令均先审批再执行；批准仅针对本次请求的精确范围临时解锁（如仅放行被批准的目标文件），不破坏其他受保护路径与凭据隔离。脚本解释器（`python*`、`node*`、`ruby`、`perl`、`php`、`lua*`、`osascript`、`pwsh`、`awk*`、`xargs`、`bun`/`deno`/`uv` 脚本与内联执行形式、`find -exec/-delete`）与路径可执行文件（如 `./script.sh`、`/tmp/run`、`~/bin/tool`）禁止自动记住持久 Bash 规则；超过 2048 字符的 Bash 命令会在弹窗中截断提示且禁止记住规则，超过 4096 字符时跳过 `auto` 自动审阅强制人工确认。
 - 默认 `tools.sandbox.readScope: workspace` 下，除工作区、系统临时目录、只读工具链缓存及 `allowRead` 外，`$HOME` 内其余文件与目录对读操作默认拦截并走审批：`read`、`rg`、`glob`、`lsp`（执行与 Plan 模式）与 Bash 读命令／输入重定向（如 `ls`/`cat`/`head`/`tail`/`stat`/`wc`/`du`/`rg`/`grep`/`jq`/`diff` 及 `< path`、`~/` 静态展开）在命中 `~/.pp/agent/sessions/` 且尚未获批时请求人工确认，提供单次允许、本会话允许、全局始终允许和拒绝。记住的会话路径授权只复用于同一规范化读取路径。命中 `$HOME` 其他普通路径时也可记住授权，全局读取授权写入活动 profile 的 `filesystem` 表。父目录的普通读取授权无法穿透凭据拒读层或放开受保护的会话路径，审批返回后会复检路径。`Review` 模式保持无交互，直接由沙盒拒绝越界读取；`eval` 内直接 `open()` / 子进程文件读由 OS 沙盒拦阻，按需经 `tool.read` 等桥接走宿主权限审批；如需放开普通 `$HOME` 默认可读，可在 `settings.yml` 显式配置 `tools.sandbox.readScope: unrestricted`（仍强制拦截凭据与会话目录）。
 - TUI 的 `Permission required` 卡片依次展示工具、请求原因和授权选项，空间充足时在选项下方显示授权范围说明。按 ↑／↓ 选择，按 Enter 确认，按 Esc 取消。原因超出可见区域时，可用 PgUp／PgDn 或在原因区域内滚动查看。
 - Bash 的确认卡片会一并列出命令和它需要的沙盒权限。例如，`git add` 的确认同时涵盖命令执行和本次对 `.git` 的写入。需要单次确认的 Hook、Critical 命令或 `prompt` 规则也使用这张卡片。已有命令规则但当前仓库的 `.git` 写入尚未获批时，只需确认当前仓库的写入范围。
 - 提示提供仅此一次、本会话允许、全局始终允许（`Always allow globally`）或拒绝。全局持久授权以 Codex 风格（省略 `permissions.` 前缀）的 TOML 写入 `~/.pp/agent/permission.toml`，支持 `default_profile = "default"`、`[default.filesystem]`、`[default.filesystem.":workspace"]`、`[default.network]`、`[default.tools]`、`[[rules]]`（默认 `match = "exact"` 精确匹配完整命令与文件参数，例如 `git add aaa.txt` 保存 `pattern = ["git", "add", "aaa.txt"]`，`--prefix` 可指定 `"prefix"`）以及 `[[sandbox]]`（含 `writable`、`allow_protected`、`network`），对所有项目生效。多 `pp` 进程并发写入时通过 `permission.lock` 排他锁重读合并与原子替换避免覆盖，读取侧按文件指纹（含 `ctime`）按需重载使跨进程新增或原地覆写规则在下一次工具调用生效。文件损坏或保存失败时，持久授权无法放行。行模式和 `-p` 可以复用已保存的授权，需要新确认时返回工具错误。
-- `Ask for approval`、`Approve for me` 与 `Read Only` 均走工作区沙盒，平台探测失败时阻止依赖沙盒的操作。启动参数 `--sandbox` 或命令 `/sandbox` 可临时覆盖本次会话的沙盒模式；可通过 `tools.permission` 为单个工具配置 `allow`／`prompt`／`deny` 覆盖策略（在非 `danger-full-access` 模式下生效）。
+- `plan`、`manual`、`acceptEdits` 与 `auto` 均走工作区沙盒，平台探测失败时阻止依赖沙盒的操作。启动参数 `--sandbox` 或命令 `/sandbox` 可临时覆盖本次会话的沙盒模式；可通过 `tools.permission` 为单个工具配置 `allow`／`prompt`／`deny` 覆盖策略（在非 `fullAccess` 模式下生效）。
 
 内置 `write` 和 `edit` 支持工作区、`/tmp`（及 `/private/tmp`），在受批或 `Full Access` 下也支持绝对工作区外普通文件（逐级目录句柄 `O_NOFOLLOW` 防符号链接），单次提交采用原子替换并始终拒绝符号链接。MCP stdio 与 LSP 服务进程在本地沙盒外运行，其中 `lsp` 在执行、Plan 与 Review 下都会前置核验所涉及目标路径的沙盒读取边界与审批门禁。会话与统计可能包含源码和对话。
 
@@ -1003,7 +1005,7 @@ TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草�
 - **Linux Bubblewrap 边界**：依赖系统已安装的 `bwrap`（要求支持 `--perms` 的 0.5 及以上版本）及非特权用户命名空间（无内置二进制）。通过 `--ro-bind / /` 与 `--dev /dev` 挂载只读根并降权（`--cap-drop ALL`、`--die-with-parent`），按配置叠加 `--bind-try` 可写根（含 `/tmp`、`/var/tmp`、`$TMPDIR`、`$XDG_CACHE_HOME` 及通用工具链缓存；`read-only` 下仅放行 `/tmp`、`/var/tmp`、`.pp-cache`、当次 scratch 与非工作区可写根）。与 macOS 的差异包括：(1) `protect` 与 `denyRead` 仅能覆盖磁盘上**已存在**的路径（若工作区尚无 `.pp`／`.agents`，沙盒内仍可新建，创建后下一次调用生效）；(2) 默认 `readScope: workspace` 下先以 `--perms 0111 --tmpfs $HOME` 收紧 `$HOME` 目录枚举，再对只读工具链、`allowRead`、批准的 `home_allow_read` 挂载 `--ro-bind-try` 并对工作区等挂载可写绑定；拒读目录使用只读空 `tmpfs`（无 `allowRead` 子项为 `0000` 权限，访问报 `Permission denied`；含 `allowRead` 子项为 `0111`，只可穿越不可列目录，未放行条目不可见），拒读文件及 `docker.sock`（`/run/docker.sock`、`/var/run/docker.sock`、`$XDG_RUNTIME_DIR/docker.sock`、`~/.docker/run/docker.sock`）覆盖为 `/dev/null`（不可读或为空内容）；(3) `network: false`（默认）使用 `--unshare-net` 隔离网络命名空间，既阻止外网也无法访问宿主 `127.0.0.1` 服务；(4) 不启用 `--unshare-pid`，以保持进程组信号与 `eval` 的 `SIGINT` 优雅中断一致，沙盒内仍可见宿主进程列表并可向同 uid 进程发信号，且不可用 `sudo`/setuid。
 - **已知平台与实现边界**：(1) 受 macOS `(allow default)` + LaunchServices XPC（`com.apple.lsd`）机制限制，`open` 等通过系统服务拉起外部 App 的调用无法仅靠 Seatbelt 文件/exec 规则完全阻断；(2) `bash` 中外部命令与 `exec` 由内核级 `sandbox-exec`／`bwrap` 强制执行，而嵌入式 `brush` 进程内的重定向、`source` 与内置文件操作由宿主在 `open_file` 前做规范路径守卫，极高并发符号链接切换存在理论 TOCTOU 窗口；(3) 上述保护面向防止模型误操作与常见凭据外泄，不构成对抗恶意本地提权的完全隔离边界。
 
-在非 `danger-full-access` 模式下，显式 `tools.permission` 中的 `allow`／`deny`／`prompt` 规则及 bash 危险命令检查均生效，需要确认但没有交互界面时返回工具错误；`danger-full-access`（`yolo`）模式跳过常规工具权限检查与内置危险命令确认（强制 Hook `ask` 除外）。
+在非 `fullAccess` 模式下，显式 `tools.permission` 中的 `allow`／`deny`／`prompt` 规则及 bash 危险命令检查均生效，需要确认但没有交互界面时返回工具错误；`fullAccess`（`--yolo`）模式跳过沙盒与常规工具权限、路径拦截及内置危险命令确认（强制 Hook `ask` 除外）。
 
 - 启动时固定规范化工作目录。`read` 允许目录外读取及符号链接；`write/edit` 接受启动目录内的相对或绝对路径，以及临时目录（`/tmp` 与其真实路径 `/private/tmp` 是同一目录的两种拼写）下的绝对路径，其他路径越界即拒绝，写入路径上的符号链接（包括指向项目内的链接）同样拒绝。临时目录内的文件用真实绝对路径作为变更、撤销与快照的键，`/tmp/a` 与 `/private/tmp/a` 因此是同一条记录；Plan 与 LSP 的结构校验仍只按启动目录相对路径判定。父目录通过目录句柄逐级打开，保存不重新按完整路径追踪链接。允许不越出受管根的 `..`；项目规则按[分层 AGENTS.md](#项目级-agentsmd)发现与检查，skill 仅扫描全局配置指定的目录。
 - `read({path})`：仅接受 `path`，范围直接写入路径，例如 `src/main.rs:20-60`。`:20` 从第 20 行开始，`:20-60` 包含两端，`:20+40` 读取 40 行，`:-30` 读取末尾 30 行，`:5-10,20-30` 读取多个区间（排序并合并重叠或相邻区间，最多 128 个）；也支持 `L20-L60`、`20..60` 和开放结尾 `20-`。所有范围精确读取，不自动增加上下文。真实存在的完整本地文件名优先于冒号后缀解析，`skill://` 始终按虚拟资源处理。
@@ -1071,7 +1073,7 @@ Stop:
 - `command` 不得为空白；给出 `args` 时直接 exec（不经 shell，空格不被拆分），否则执行 `bash --noprofile --norc -c`。子进程工作目录是事件 `cwd`，继承环境但移除 `BASH_ENV`；宿主 cwd 与环境不变，不注入 `CLAUDE_*`。`timeout` 默认 30 秒，允许 1–3600；`onFailure` 只接受 `block`／`continue`。
 - `matcher` 只对三个工具事件生效，按 pp 原生工具名匹配：缺省、空串与 `*` 匹配全部；只含字母数字、`_`、`-`、空格、逗号、`|` 的写法是逗号／`|` 分割的精确名称列表；其余按 Rust `regex`（区分大小写、未锚定）编译。不要在 `UserPromptSubmit`／`Stop` 上写名称或正则。无效正则阻止 Agent 构造，错误只报事件名与下标。
 - 资格：根 Agent 的 Execute 拿到全部五个事件，可写子 Agent 只有三个工具事件；Plan、Review、只读子 Agent、人工 `run_shell`、任务标题与压缩请求都不启动任何 hook 进程。`bash` 等人工命令不会命中工具事件。
-- stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的 `.zst` 会话日志，不是 Claude transcript；读取时需逐帧解码 Zstd 并展开共享值表，不能直接当文本逐行读取）、`cwd`、`permission_mode`（`bypassPermissions`／`auto_review`／`default`／`read-only`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
+- stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的 `.zst` 会话日志，不是 Claude transcript；读取时需逐帧解码 Zstd 并展开共享值表，不能直接当文本逐行读取）、`cwd`、`permission_mode`（`fullAccess`／`auto`／`acceptEdits`／`manual`／`plan`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
 - stdout 为空表示没有决定；`{`／`[` 开头的输出按 JSON 对象解析，损坏、尾部多余文本或非对象都是协议错误。普通文本只有 `UserPromptSubmit` 会作为额外上下文注入。决定字段为顶层 `continue`、`stopReason`、`systemMessage`、`decision`、`reason`，以及 `hookSpecificOutput` 内的 `hookEventName`、`permissionDecision`、`permissionDecisionReason`、`updatedInput`、`additionalContext`、`updatedToolOutput`。未知或不适用于该事件的字段、非对象 `updatedInput`／`updatedToolOutput`、`updatedMCPToolOutput` 与 `defer` 都被明确拒绝。顶层 `decision:"block"` 缺少 `reason` 时仍按默认拒绝理由阻止执行（`PostToolUse` 作为模型反馈注入）。`stopReason` 只作为 `continue:false` 的停止理由，单独出现不停止任务；空白理由回落到固定默认理由。
 - 退出码 `0` 表示按 JSON 决定；`2` 表示拒绝（`UserPromptSubmit` 拒绝输入、`PreToolUse` 拒绝工具、`Stop` 用 stderr 理由续跑、post 只注入 stderr 反馈）；其他退出码、启动失败、超时、输出超限与协议错误在控制点默认阻止任务，post 默认告警并保留原结果，`onFailure` 可显式改判。取消与无法确认回收的进程组错误永远停止任务。
 - 同一事件按配置顺序串行执行（用户级在前、项目级在后）：`PreToolUse` 各 handler 看到同一份原始调用，最后一个有效 `updatedInput` 生效；`PostToolUse` 看到上一个 handler 修订后的结果，`updatedToolOutput` 只能改模型所见 JSON，`ok`／`cancelled` 必须保持原值且不能凭空新增，图片结果的 `kind:"image"` 必须保留（缺失补回、改值拒绝），真实工具状态、卡片与文件不变；统计的 `result_chars` 按改写后的模型文本采集。`additionalContext` 按顺序累计，在整批工具结果之后作为 developer 消息追加；`UserPromptSubmit` 的上下文跟随该条输入一起提交。

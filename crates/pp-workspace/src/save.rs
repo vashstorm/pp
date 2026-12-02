@@ -516,6 +516,32 @@ impl Workspace {
         open_target_at(parent, name)
     }
 
+    /// Unrestricted target handle for `fullAccess` mode: relies on OS permissions and follows
+    /// ordinary parent symlinks rather than enforcing pp's workspace/symlink jail, while keeping
+    /// the same atomic temporary-file commit path.
+    pub fn unrestricted_target(&self, path: &Path, create_parents: bool) -> Result<Target> {
+        ensure!(
+            path.is_absolute(),
+            "unrestricted write/edit target must be an absolute path"
+        );
+        let name = path
+            .file_name()
+            .context("write/edit requires a file path")?
+            .to_os_string();
+        let parent_path = path
+            .parent()
+            .context("write/edit target must have a parent directory")?;
+        if create_parents {
+            std::fs::create_dir_all(parent_path).context("creating parent directory")?;
+        }
+        let parent = File::open(parent_path).context("opening parent directory")?;
+        ensure!(
+            parent.metadata()?.is_dir(),
+            "parent path must be a directory"
+        );
+        open_target_at(parent, name)
+    }
+
     /// Resource operation entry: resolve the parent directory of the final name. With
     /// `create=false` a missing parent means the target does not exist yet (`Ok(None)`), so preview
     /// creates no directories; every existing level is verified through a NOFOLLOW directory handle

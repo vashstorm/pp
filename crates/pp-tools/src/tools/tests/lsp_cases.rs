@@ -212,7 +212,10 @@ mod integration {
             let mut tools = tools_with_lsp(&dir);
             tools.set_lsp_readonly(true);
             tools.permission.set_config(ToolsSettings::default());
-            tools.permission.select(Some(PermissionMode::ReadOnly));
+            tools
+                .permission
+                .select(Some(PermissionMode::Manual))
+                .unwrap();
             tools.permission.set_handler(deny_handler(&prompts));
 
             let result = run_lsp(
@@ -236,10 +239,13 @@ mod integration {
             let prompts = Arc::new(AtomicUsize::new(0));
             let mut tools = tools_with_lsp(&dir);
             tools.permission.set_config(ToolsSettings::default());
-            tools.permission.select(Some(PermissionMode::ReadOnly));
+            tools
+                .permission
+                .select(Some(PermissionMode::Manual))
+                .unwrap();
             tools.permission.set_handler(deny_handler(&prompts));
 
-            // reload is write tier: under always-ask it must go through a permission prompt, and the prompt happens before dispatch.
+            // reload is write tier: under manual it must go through a permission prompt, and the prompt happens before dispatch.
             let result = run_lsp(
                 &tools,
                 json!({"action":"reload"}),
@@ -265,7 +271,10 @@ mod integration {
             let prompts = Arc::new(AtomicUsize::new(0));
             let mut tools = tools_with_lsp(&dir);
             tools.permission.set_config(ToolsSettings::default());
-            tools.permission.select(Some(PermissionMode::ReadOnly));
+            tools
+                .permission
+                .select(Some(PermissionMode::Manual))
+                .unwrap();
             tools.permission.set_handler(deny_handler(&prompts));
 
             // An extension without a matching server: the action is read tier, approval is skipped and the tool returns a no-server result.

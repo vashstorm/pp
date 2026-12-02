@@ -96,6 +96,7 @@ pub(super) enum WorkerCommand {
     LeavePlan {
         cancellation: CancellationToken,
         discard_plan_id: Option<String>,
+        target_permission: Option<pp_config::config::PermissionMode>,
     },
     SavePlanAndLeave {
         token: ReviewToken,

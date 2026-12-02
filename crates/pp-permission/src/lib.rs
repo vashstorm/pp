@@ -84,6 +84,10 @@ struct ModeState {
     startup: Option<PermissionMode>,
     selected: Option<PermissionMode>,
     manage_sandbox: bool,
+    full_access_unlocked: bool,
+    last_execute_mode: PermissionMode,
+    pre_plan_selected: Option<Option<PermissionMode>>,
+    pre_plan_manage_sandbox: Option<bool>,
 }
 
 impl ModeState {
@@ -93,11 +97,11 @@ impl ModeState {
 
     fn sandbox_mode(&self) -> Option<SandboxMode> {
         self.manage_sandbox.then(|| match self.current() {
-            PermissionMode::DangerFullAccess => SandboxMode::Off,
-            PermissionMode::WorkspaceWrite | PermissionMode::AutoReview => {
+            PermissionMode::FullAccess => SandboxMode::Off,
+            PermissionMode::Manual | PermissionMode::AcceptEdits | PermissionMode::Auto => {
                 SandboxMode::WorkspaceWrite
             }
-            PermissionMode::ReadOnly => SandboxMode::ReadOnly,
+            PermissionMode::Plan => SandboxMode::ReadOnly,
         })
     }
 }
@@ -132,7 +136,7 @@ impl Default for Gate {
 
 impl Gate {
     pub fn new() -> Self {
-        let default_mode = PermissionMode::DangerFullAccess;
+        let default_mode = PermissionMode::FullAccess;
         Self {
             default_mode,
             grants: Default::default(),
@@ -145,6 +149,8 @@ impl Gate {
             auto_review: Default::default(),
             modes: Arc::new(Mutex::new(ModeState {
                 configured: default_mode,
+                full_access_unlocked: true,
+                last_execute_mode: PermissionMode::FullAccess,
                 ..Default::default()
             })),
             sandbox_grants: Default::default(),
@@ -157,7 +163,12 @@ impl Gate {
         startup: Option<PermissionMode>,
         _sandbox_override: bool,
     ) -> Self {
-        let default_mode = PermissionMode::WorkspaceWrite;
+        let default_mode = PermissionMode::Manual;
+        let full_access_unlocked = startup == Some(PermissionMode::FullAccess);
+        let last_execute_mode = match startup {
+            Some(mode) if mode != PermissionMode::Plan => mode,
+            _ => PermissionMode::Manual,
+        };
         Self {
             default_mode,
             modes: Arc::new(Mutex::new(ModeState {
@@ -166,6 +177,10 @@ impl Gate {
                 startup,
                 selected: None,
                 manage_sandbox: startup.is_some(),
+                full_access_unlocked,
+                last_execute_mode,
+                pre_plan_selected: None,
+                pre_plan_manage_sandbox: None,
             })),
             store: Some(rules::Store::new(agent_dir)),
             ..Self::new()
@@ -207,15 +222,101 @@ impl Gate {
             .unwrap_or_default()
     }
 
-    pub fn select(&self, requested: Option<PermissionMode>) {
+    pub fn full_access_unlocked(&self) -> bool {
+        self.modes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .full_access_unlocked
+    }
+
+    pub fn last_execute_mode(&self) -> PermissionMode {
+        self.modes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .last_execute_mode
+    }
+
+    pub fn next_mode(&self, include_plan: bool) -> PermissionMode {
+        let state = self.modes.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .current()
+            .next_in_cycle(state.full_access_unlocked, include_plan)
+    }
+
+    pub fn select(&self, requested: Option<PermissionMode>) -> Result<PermissionMode> {
         let mut state = self.modes.lock().unwrap_or_else(|error| error.into_inner());
         let current = state.current();
-        let selected = requested.unwrap_or_else(|| current.next());
+        let selected =
+            requested.unwrap_or_else(|| current.next_in_cycle(state.full_access_unlocked, true));
+        if selected == PermissionMode::FullAccess && !state.full_access_unlocked {
+            bail!("fullAccess requires starting pp with --yolo or --permission-mode fullAccess.");
+        }
         state.selected = Some(selected);
+        if selected != PermissionMode::Plan {
+            state.last_execute_mode = selected;
+            state.pre_plan_selected = None;
+            state.pre_plan_manage_sandbox = None;
+        }
         state.manage_sandbox = true;
         if current != selected {
             self.clear_session();
         }
+        Ok(selected)
+    }
+
+    pub fn enter_plan_mode(&self) {
+        let mut state = self.modes.lock().unwrap_or_else(|error| error.into_inner());
+        let current = state.current();
+        if current != PermissionMode::Plan {
+            state.pre_plan_selected = Some(state.selected);
+            state.pre_plan_manage_sandbox = Some(state.manage_sandbox);
+            state.last_execute_mode = current;
+            state.selected = Some(PermissionMode::Plan);
+            state.manage_sandbox = true;
+            self.clear_session();
+        }
+    }
+
+    pub fn leave_plan_mode(&self, requested: Option<PermissionMode>) -> Result<PermissionMode> {
+        let mut state = self.modes.lock().unwrap_or_else(|error| error.into_inner());
+        let current = state.current();
+        if let Some(target) = requested {
+            if target == PermissionMode::Plan {
+                bail!("cannot leave Plan mode into plan permission.");
+            }
+            if target == PermissionMode::FullAccess && !state.full_access_unlocked {
+                bail!(
+                    "fullAccess requires starting pp with --yolo or --permission-mode fullAccess."
+                );
+            }
+            state.pre_plan_selected = None;
+            state.pre_plan_manage_sandbox = None;
+            state.last_execute_mode = target;
+            state.selected = Some(target);
+            state.manage_sandbox = true;
+            if current != target {
+                self.clear_session();
+            }
+            return Ok(target);
+        }
+        if current != PermissionMode::Plan {
+            return Ok(current);
+        }
+        let target = state.last_execute_mode;
+        let prev_selected = state.pre_plan_selected.take().unwrap_or(Some(target));
+        let prev_manage_sandbox = state.pre_plan_manage_sandbox.take().unwrap_or(true);
+        if state.startup == Some(PermissionMode::Plan) && prev_selected.is_none() {
+            state.selected = Some(target);
+            state.manage_sandbox = true;
+        } else {
+            state.selected = prev_selected;
+            state.manage_sandbox = prev_manage_sandbox;
+        }
+        let next = state.current();
+        if current != next {
+            self.clear_session();
+        }
+        Ok(next)
     }
 
     pub fn clear_session(&self) {
@@ -305,6 +406,10 @@ impl Gate {
         cancellation: &CancellationToken,
     ) -> Result<()> {
         pp_core::cancellation::check(cancellation)?;
+        let mode = self.snapshot();
+        if mode == PermissionMode::FullAccess {
+            return Ok(());
+        }
         if self
             .sandbox_grants
             .lock()
@@ -329,8 +434,7 @@ impl Gate {
             reason.push_str(&format!("\nSaved permissions unavailable: {message}"));
         }
         let persistent_grant = self.store.is_some() && load_error.is_none();
-        let mode = self.snapshot();
-        if mode == PermissionMode::AutoReview
+        if mode == PermissionMode::Auto
             && let Some(reviewer) = self
                 .auto_review
                 .lock()

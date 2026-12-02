@@ -106,7 +106,7 @@ fn background_esc_cancels_managed_tasks_and_cleans_before_ready_without_replay()
         )
         .unwrap();
         let path = api_path(protocol);
-        let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+        let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
         pty.ready();
         let start = BackgroundStart {
             prompt: "background esc prompt",

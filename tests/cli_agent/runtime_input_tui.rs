@@ -25,7 +25,7 @@ fn runtime_input_start(
     settings_extra: &str,
 ) -> (tempfile::TempDir, Pty) {
     let home = runtime_input_home(server, protocol, settings_extra);
-    let mut pty = Pty::start_with_args(home.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(home.path(), home.path(), &["--yolo"]);
     pty.ready();
     (home, pty)
 }

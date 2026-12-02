@@ -1,4 +1,4 @@
-//! Independent security review contract for `auto_review` (Approve for me).
+//! Independent security review contract for `auto` permission mode.
 //!
 //! `pp-permission` stays purely synchronous with no LLM/network dependency; at runtime a callback injects
 //! an independent reviewer backed by `ModelRole::Review`.

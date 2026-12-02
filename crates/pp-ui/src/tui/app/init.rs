@@ -84,7 +84,7 @@ impl App {
             sandbox: std::sync::Arc::new(pp_sandbox::Sandbox::disabled()),
             permission_mode: None,
             permission_worker: None,
-            permission_overlay: None,
+            pending_permission_after_plan_leave: None,
             next_shell_id: 0,
             active_cancellation: None,
             input_queue: InputQueue::default(),
@@ -651,8 +651,13 @@ impl App {
                                 WorkerCommand::LeavePlan {
                                     cancellation,
                                     discard_plan_id,
+                                    target_permission,
                                 } => (
-                                    agent.leave_plan(&cancellation, discard_plan_id.as_deref()),
+                                    agent.leave_plan_to_permission(
+                                        &cancellation,
+                                        discard_plan_id.as_deref(),
+                                        target_permission,
+                                    ),
                                     cancellation,
                                 ),
                                 WorkerCommand::SavePlanAndLeave {

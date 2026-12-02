@@ -140,7 +140,7 @@ fn tui_cancel_tool_batch_stops_process_group_and_pairs_results_on_next_request()
             response_models(&fixture, Some(protocol)),
         )
         .unwrap();
-        let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+        let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
         pty.ready();
         cancel_drive_batch(
             &mut pty,
@@ -208,7 +208,7 @@ fn cancel_terminal_state_case(protocol: &str, phase: CancelPhase) {
             )
             .unwrap();
             let path = api_path(protocol);
-            let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+            let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
             pty.ready();
             let mut pid_before = Vec::new();
             let mut child_before = Vec::new();
@@ -265,7 +265,7 @@ fn cancel_terminal_state_case(protocol: &str, phase: CancelPhase) {
 
             // Interactive -r resume: replay the accepted user message, append no notice block, and show no
             // bogus interrupted banner.
-            let mut resumed = Pty::start_with_args(project.path(), home.path(), &["-r", &id]);
+            let mut resumed = Pty::start_with_args(project.path(), home.path(), &["--yolo", "-r", &id]);
             resumed.wait_for("resuming a cancelled session: accepted user message and idle input", |screen| {
                 input_is_ready(screen) && screen.contents().contains("persist cancel prompt")
             });
@@ -439,7 +439,7 @@ fn tui_cancel_journal_failure_reports_persisting_session_not_success() {
         .unwrap();
         // ulimit -f 256: the header/user records still fit, while incompressible large streamed
         // content makes the cancel settle's native commit exceed the limit even after Zstd compression.
-        let mut pty = Pty::start_with_file_limit(project.path(), home.path(), 256, &[]);
+        let mut pty = Pty::start_with_file_limit(project.path(), home.path(), 256, &["--yolo"]);
         pty.ready();
         pty.input("overflow cancel batch\r");
         let (request, _) = pty.request_at(&fixture, api_path(protocol));

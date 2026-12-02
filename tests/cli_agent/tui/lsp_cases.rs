@@ -113,7 +113,7 @@ fn lsp_tui_late_card_is_independent_and_does_not_request_model_again() {
     let cwd = tempfile::tempdir().unwrap();
     let (barriers, log) = lsp_tui_fixture(home.path(), cwd.path(), &provider, "full", 1);
     let fifo = lsp_tui_fifo(&barriers, "tui-late");
-    let mut pty = Pty::start_with_args(cwd.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(cwd.path(), home.path(), &["--yolo"]);
     pty.ready();
     let before = pty.contents();
     lsp_tui_write_task(

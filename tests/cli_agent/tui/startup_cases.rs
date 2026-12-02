@@ -345,7 +345,6 @@ const TIPS_COMMANDS: &[&str] = &[
 fn tips_shortcuts() -> Vec<&'static str> {
     if cfg!(target_os = "macos") {
         vec![
-            "Alt + Shift + A",
             "Ctrl + A",
             "Ctrl + C",
             "Ctrl + E",
@@ -358,14 +357,13 @@ fn tips_shortcuts() -> Vec<&'static str> {
             "Esc",
             "Esc Esc",
             "F1",
-            "F6",
-            "F7",
             "PgUp/PgDn",
             "Shift + Enter",
             "Shift + Tab",
             "Tab",
             "↑ / ↓",
             "⌥ + A",
+            "⌥ + E",
             "⌥ + Enter",
             "⌥ + P",
             "⌥ + PgUp/PgDn",
@@ -378,7 +376,6 @@ fn tips_shortcuts() -> Vec<&'static str> {
         vec![
             "Alt + A",
             "Alt + Enter",
-            "Alt + Shift + A",
             "Ctrl + A",
             "Ctrl + C",
             "Ctrl + E",
@@ -397,8 +394,6 @@ fn tips_shortcuts() -> Vec<&'static str> {
             "Esc",
             "Esc Esc",
             "F1",
-            "F6",
-            "F7",
             "PgUp/PgDn",
             "Shift + Enter",
             "Shift + Tab",

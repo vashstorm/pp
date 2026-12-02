@@ -42,7 +42,7 @@ mod integration {
             );
             tools.permission = pp_permission::Gate::for_process(
                 &home.join(".pp/agent"),
-                Some(pp_config::config::PermissionMode::WorkspaceWrite),
+                Some(pp_config::config::PermissionMode::AcceptEdits),
                 false,
             );
             let marker = workspace.path().join("started");
@@ -95,11 +95,8 @@ mod integration {
                 SandboxMode::WorkspaceWrite,
                 ProbeResult::Available,
             );
-            tools.permission = pp_permission::Gate::for_process(
-                &agent,
-                Some(PermissionMode::WorkspaceWrite),
-                true,
-            );
+            tools.permission =
+                pp_permission::Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), true);
             let read = |tools: &Tools, path: String| execute(tools, "read", json!({"path": path}));
             let request_path = format!("{}:2-2:raw", target.display());
             let result = read(&tools, request_path.clone());
@@ -157,12 +154,27 @@ mod integration {
             fs::write(home.join(".ssh/known_hosts"), "KNOWN_HOST\n").unwrap();
 
             let ws_dir = tempfile::Builder::new().tempdir_in(&ws).unwrap();
-            let tools = tools_with_sandbox(
+            let mut tools = tools_with_sandbox(
                 &ws_dir,
                 &home,
                 SandboxMode::WorkspaceWrite,
                 ProbeResult::Available,
             );
+            // FullAccess does not block any reads via pp-sandbox.
+            let full_read = execute(
+                &tools,
+                "read",
+                json!({"path": home.join(".ssh/id_ed25519")}),
+            );
+            assert_eq!(full_read["ok"], true, "{full_read}");
+
+            tools
+                .permission
+                .select(Some(pp_config::config::PermissionMode::AcceptEdits))
+                .unwrap();
+            tools
+                .permission
+                .set_handler(Box::new(|_, _| Ok(PermissionDecision::Approve)));
 
             // read: denies credentials, allows allowRead, reads ordinary files normally
             let denied = execute(
@@ -276,18 +288,38 @@ mod integration {
                     sbx.set_mode_override(Some(mode));
                 }
                 tools.set_sandbox(sbx);
-                let startup = if case.contains("auto degraded") {
+                let is_degraded = case.contains("auto degraded");
+                let startup = if is_degraded {
                     None
                 } else {
-                    Some(PermissionMode::WorkspaceWrite)
+                    Some(PermissionMode::AcceptEdits)
                 };
                 tools.permission =
                     pp_permission::Gate::for_process(&agent_dir, startup, mode_override.is_some());
+                let mut permission_map = std::collections::BTreeMap::new();
+                if is_degraded {
+                    permission_map.insert(
+                        "write".to_owned(),
+                        pp_config::config::PermissionPolicy::Allow,
+                    );
+                    permission_map.insert(
+                        "edit".to_owned(),
+                        pp_config::config::PermissionPolicy::Allow,
+                    );
+                }
                 tools.permission.set_config(ToolsSettings {
+                    permission: permission_map,
                     sandbox: sandbox_settings,
                     ..Default::default()
                 });
-                assert_eq!(tools.permission.snapshot(), PermissionMode::WorkspaceWrite);
+                assert_eq!(
+                    tools.permission.snapshot(),
+                    if is_degraded {
+                        PermissionMode::Manual
+                    } else {
+                        PermissionMode::AcceptEdits
+                    }
+                );
 
                 let expect_auto = case.contains("available workspace-write");
                 for (tool, arguments, marker) in [
@@ -337,7 +369,7 @@ mod integration {
             )));
             tools.permission = pp_permission::Gate::for_process(
                 &agent_dir,
-                Some(PermissionMode::WorkspaceWrite),
+                Some(PermissionMode::AcceptEdits),
                 false,
             );
             tools.permission.set_config(ToolsSettings::default());
@@ -383,7 +415,8 @@ mod integration {
             });
             tools.permission.set_handler(Box::new(|request, _| {
                 assert!(
-                    request.reason.contains("outside the workspace sandbox"),
+                    request.reason.contains("outside the workspace sandbox")
+                        || request.reason.contains("manual mode"),
                     "{reason}",
                     reason = request.reason
                 );
@@ -412,7 +445,8 @@ mod integration {
             });
             tools
                 .permission
-                .select(Some(PermissionMode::WorkspaceWrite));
+                .select(Some(PermissionMode::AcceptEdits))
+                .unwrap();
             let result = execute(
                 &tools,
                 "bash",
@@ -448,16 +482,24 @@ mod integration {
                 Some(Path::new("/tmp")),
                 ProbeResult::Available,
             )));
-            tools.permission =
-                pp_permission::Gate::for_process(&agent_dir, Some(PermissionMode::ReadOnly), false);
+            tools.permission = pp_permission::Gate::for_process(
+                &agent_dir,
+                Some(PermissionMode::FullAccess),
+                false,
+            );
             tools.permission.set_config(ToolsSettings::default());
+            tools
+                .permission
+                .select(Some(PermissionMode::Manual))
+                .unwrap();
 
             let first = execute(&tools, "write", json!({"path": "a.txt", "content": "one"}));
             assert_eq!(first["ok"], false, "{first}");
 
             tools
                 .permission
-                .select(Some(PermissionMode::DangerFullAccess));
+                .select(Some(PermissionMode::FullAccess))
+                .unwrap();
             let second = execute(&tools, "write", json!({"path": "a.txt", "content": "one"}));
             assert_eq!(second["ok"], true, "{second}");
             let third = execute(
@@ -492,13 +534,13 @@ mod integration {
             sandbox.set_mode_override(Some(SandboxMode::ReadOnly));
             tools.set_sandbox(Arc::clone(&sandbox));
             tools.permission =
-                pp_permission::Gate::for_process(&agent_dir, Some(PermissionMode::ReadOnly), true);
+                pp_permission::Gate::for_process(&agent_dir, Some(PermissionMode::Manual), true);
             tools.permission.set_config(ToolsSettings::default());
 
             let gate = tools.permission.clone();
             let sbx = Arc::clone(&sandbox);
             tools.permission.set_handler(Box::new(move |_, _| {
-                gate.select(Some(PermissionMode::WorkspaceWrite));
+                gate.select(Some(PermissionMode::AcceptEdits)).unwrap();
                 sbx.set_mode_override(None);
                 Ok(PermissionDecision::Approve)
             }));
@@ -545,6 +587,10 @@ mod integration {
                 ),
             ] {
                 let mut tools = Tools::new(root.path().to_path_buf(), EditMode::Replace).unwrap();
+                tools
+                    .permission
+                    .select(Some(pp_config::config::PermissionMode::AcceptEdits))
+                    .unwrap();
                 tools.set_sandbox(Arc::new(Sandbox::with_probe_for_test(
                     SandboxSettings {
                         mode,
@@ -592,7 +638,8 @@ mod integration {
             tools.permission.set_config(ToolsSettings::default());
             tools
                 .permission
-                .select(Some(PermissionMode::WorkspaceWrite));
+                .select(Some(PermissionMode::AcceptEdits))
+                .unwrap();
 
             for (mode, decision, marker, expected) in [
                 ("foreground", PermissionDecision::Deny, "denied", false),
@@ -677,7 +724,7 @@ mod integration {
             yolo_sandboxed.set_sandbox(sandbox);
             yolo_sandboxed.permission = pp_permission::Gate::for_process(
                 &agent_dir,
-                Some(PermissionMode::DangerFullAccess),
+                Some(PermissionMode::FullAccess),
                 true,
             );
             yolo_sandboxed
@@ -692,12 +739,13 @@ mod integration {
                 }),
             );
 
-            for (mode, override_mode, probe, startup) in [
+            for (mode, override_mode, probe, startup, expected_mode) in [
                 (
                     SandboxMode::WorkspaceWrite,
                     Some(SandboxMode::Off),
                     ProbeResult::Available,
-                    Some(PermissionMode::WorkspaceWrite),
+                    Some(PermissionMode::AcceptEdits),
+                    PermissionMode::AcceptEdits,
                 ),
                 (
                     SandboxMode::Auto,
@@ -706,6 +754,7 @@ mod integration {
                         reason: "degraded".into(),
                     },
                     None,
+                    PermissionMode::Manual,
                 ),
             ] {
                 let mut tools = Tools::new(dir.path().to_path_buf(), EditMode::Replace).unwrap();
@@ -731,7 +780,7 @@ mod integration {
                     sandbox: settings,
                     ..Default::default()
                 });
-                assert_eq!(tools.permission.snapshot(), PermissionMode::WorkspaceWrite);
+                assert_eq!(tools.permission.snapshot(), expected_mode);
                 let res = execute(
                     &tools,
                     "bash",
@@ -774,10 +823,14 @@ mod integration {
             )));
             tools.permission = pp_permission::Gate::for_process(
                 &agent_dir,
-                Some(PermissionMode::WorkspaceWrite),
+                Some(PermissionMode::FullAccess),
                 false,
             );
             tools.permission.set_config(ToolsSettings::default());
+            tools
+                .permission
+                .select(Some(PermissionMode::AcceptEdits))
+                .unwrap();
 
             for path in [
                 ws.join(".agents/skill.md"),
@@ -805,7 +858,8 @@ mod integration {
             }));
             tools
                 .permission
-                .select(Some(PermissionMode::DangerFullAccess));
+                .select(Some(PermissionMode::FullAccess))
+                .unwrap();
             let yolo_ext = outside.join("yolo.txt");
             let res = execute(
                 &tools,
@@ -857,7 +911,7 @@ mod integration {
                 Tools::with_mcp(root.clone(), EditMode::Replace, Arc::clone(&mcp)).unwrap();
             tools.permission = pp_permission::Gate::for_process(
                 &agent_dir,
-                Some(PermissionMode::WorkspaceWrite),
+                Some(PermissionMode::AcceptEdits),
                 false,
             );
             tools.permission.set_config(ToolsSettings::default());
@@ -873,7 +927,7 @@ mod integration {
                 Tools::with_mcp(root.clone(), EditMode::Replace, Arc::clone(&mcp)).unwrap();
             reused.permission = pp_permission::Gate::for_process(
                 &agent_dir,
-                Some(PermissionMode::WorkspaceWrite),
+                Some(PermissionMode::AcceptEdits),
                 false,
             );
             reused.permission.set_config(ToolsSettings::default());
@@ -925,11 +979,8 @@ mod integration {
                 SandboxMode::WorkspaceWrite,
                 ProbeResult::Available,
             );
-            tools.permission = pp_permission::Gate::for_process(
-                &agent,
-                Some(PermissionMode::WorkspaceWrite),
-                true,
-            );
+            tools.permission =
+                pp_permission::Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), true);
             tools.permission.set_config(ToolsSettings::default());
 
             let run_policy = |tools: &Tools, name: &str, args: Value, policy: ToolPolicy<'_>| {
@@ -1083,16 +1134,6 @@ mod integration {
                 .status()
                 .effective
                 != pp_sandbox::EffectiveMode::Off;
-            if live_supported {
-                let blocked = execute(&tools, "bash", json!({"command": "touch .pp/hooks.yml"}));
-                assert_eq!(blocked["ok"], false, "{blocked}");
-                assert_eq!(blocked["sandbox"]["blocked"], true, "{blocked}");
-
-                let allowed = execute(&tools, "bash", json!({"command": "echo hi > ok.txt"}));
-                assert_eq!(allowed["ok"], true, "{allowed}");
-                assert!(allowed.get("sandbox").is_none(), "{allowed}");
-            }
-
             let defs = tools.all_definitions(WorkMode::Execute);
             let bash_def = defs.iter().find(|d| d.name == "bash").unwrap();
             let bash_desc = bash_def.description.as_deref().unwrap();
@@ -1105,18 +1146,37 @@ mod integration {
                 bash_def.parameters.as_ref().unwrap()["properties"]
                     .get("sandbox_permissions")
                     .is_none(),
-                "YOLO mode must not expose sandbox_permissions"
+                "fullAccess mode must not expose sandbox_permissions"
             );
+            if live_supported {
+                let unrestricted = execute(&tools, "bash", json!({"command": "touch .pp/full_ok"}));
+                assert_eq!(unrestricted["ok"], true, "{unrestricted}");
+                assert!(root.path().join(".pp/full_ok").exists());
+            }
             tools
                 .permission
-                .select(Some(pp_config::config::PermissionMode::WorkspaceWrite));
+                .select(Some(pp_config::config::PermissionMode::AcceptEdits))
+                .unwrap();
+            if live_supported {
+                let blocked = execute(
+                    &tools,
+                    "bash",
+                    json!({"command": "p=.pp/hooks.yml; touch \"$p\""}),
+                );
+                assert_eq!(blocked["ok"], false, "{blocked}");
+                assert_eq!(blocked["sandbox"]["blocked"], true, "{blocked}");
+
+                let allowed = execute(&tools, "bash", json!({"command": "echo hi > ok.txt"}));
+                assert_eq!(allowed["ok"], true, "{allowed}");
+                assert!(allowed.get("sandbox").is_none(), "{allowed}");
+            }
             let non_yolo_defs = tools.all_definitions(WorkMode::Execute);
             let non_yolo_bash = non_yolo_defs.iter().find(|d| d.name == "bash").unwrap();
             assert!(
                 non_yolo_bash.parameters.as_ref().unwrap()["properties"]
                     .get("sandbox_permissions")
                     .is_some(),
-                "active sandbox in non-YOLO mode must expose sandbox_permissions"
+                "active sandbox in non-fullAccess mode must expose sandbox_permissions"
             );
 
             let mut off_tools =
@@ -1157,6 +1217,10 @@ mod integration {
                     reason: "nested".into(),
                 },
             );
+            fail_closed
+                .permission
+                .select(Some(pp_config::config::PermissionMode::AcceptEdits))
+                .unwrap();
             let err = execute(&fail_closed, "bash", json!({"command": "echo hi"}));
             assert_eq!(err["ok"], false, "{err}");
             assert!(
@@ -1189,7 +1253,7 @@ mod integration {
                 );
                 tools.permission = pp_permission::Gate::for_process(
                     &home.join(".pp/agent"),
-                    Some(PermissionMode::WorkspaceWrite),
+                    Some(PermissionMode::AcceptEdits),
                     true,
                 );
                 tools
@@ -1249,7 +1313,7 @@ mod integration {
                 tools.configure_eval(&EvalSettings::default());
                 tools.permission = pp_permission::Gate::for_process(
                     &home.join(".pp/agent"),
-                    Some(PermissionMode::WorkspaceWrite),
+                    Some(PermissionMode::AcceptEdits),
                     true,
                 );
 

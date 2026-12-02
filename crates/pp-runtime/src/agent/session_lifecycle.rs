@@ -100,6 +100,10 @@ impl Agent {
         // Permission config follows the current settings.yml and is not restored from the old checkpoint;
         // session-level grants were never serialized in the first place.
         tools.permission.set_config(config.settings.tools.clone());
+        if checkpoint.workflow.mode == pp_core::plan::WorkMode::Plan {
+            tools.permission.enter_plan_mode();
+            tools.sandbox().set_mode_override(None);
+        }
         // Reuse the process-wide singleton: the background connect at startup may still be running, so only the target access is registered here and the first
         // task entry waits and refreshes the tool table uniformly, keeping session switches non-blocking for the UI.
         if tools.allows_any_mcp() {

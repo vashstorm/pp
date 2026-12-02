@@ -9,7 +9,6 @@ impl App {
     /// Completion follows main input box focus and is never gated on background task state.
     pub(in crate::tui) fn completion_input_focused(&self) -> bool {
         self.auth_panel.is_none()
-            && self.permission_overlay.is_none()
             && self.active_settings_tab().is_none()
             && self.first_setting.is_none()
             && self.ask_panel.is_none()
@@ -162,13 +161,13 @@ impl App {
             Some(("/permissions", argument)) => {
                 use pp_config::config::PermissionMode;
                 let query = argument.trim().to_ascii_lowercase();
+                let full_access_unlocked = self.permission.full_access_unlocked();
                 PermissionMode::ALL
                     .into_iter()
                     .filter(|mode| {
-                        mode.as_str().starts_with(&query)
-                            || mode.title().to_ascii_lowercase().starts_with(&query)
-                            || (mode == &PermissionMode::DangerFullAccess
-                                && "yolo".starts_with(&query))
+                        (*mode != PermissionMode::FullAccess || full_access_unlocked)
+                            && (mode.as_str().to_ascii_lowercase().starts_with(&query)
+                                || mode.title().to_ascii_lowercase().starts_with(&query))
                     })
                     .map(|mode| MenuItem {
                         value: MenuAction::PermissionMode(mode),
@@ -824,7 +823,6 @@ impl App {
             || self.queue_paused
             || self.mcp_panel.is_some()
             || self.ask_panel.is_some()
-            || self.permission_overlay.is_some()
             || self.active_settings_tab().is_some()
             || self.skills_pending
             || self.session_panel.is_some()

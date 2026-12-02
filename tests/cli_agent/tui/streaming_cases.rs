@@ -15,7 +15,7 @@ fn thinking_and_bash_cards_stream_with_default_style_and_expand_without_editing_
         response_models(&server, Some(protocol)),
     )
     .unwrap();
-    let mut pty = Pty::start_with_existing_files(dir.path());
+    let mut pty = Pty::start_with_args(dir.path(), dir.path(), &["--yolo"]);
     pty.ready();
     pty.input("inspect\r");
     let path = if protocol == "completion" {

@@ -134,11 +134,11 @@ struct Args {
     )]
     continue_session: Option<Option<String>>,
 
-    /// Select a permission preset for this run (workspace-write, auto_review, danger-full-access, yolo, read-only)
+    /// Select a permission preset for this run (plan, manual, acceptEdits, auto, fullAccess)
     #[arg(long, value_name = "MODE", conflicts_with = "sandbox")]
     permission_mode: Option<pp_config::config::PermissionMode>,
 
-    /// Shortcut for --permission-mode danger-full-access (Full Access)
+    /// Shortcut for --permission-mode fullAccess (Full Access)
     #[arg(long, conflicts_with_all = ["permission_mode", "sandbox"])]
     yolo: bool,
 
@@ -625,6 +625,16 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         server
     };
     let use_tui = !print_mode && io::stdin().is_terminal() && io::stdout().is_terminal();
+    let startup_permission = if args.yolo {
+        Some(pp_config::config::PermissionMode::FullAccess)
+    } else {
+        args.permission_mode
+    };
+    if !use_tui && startup_permission == Some(pp_config::config::PermissionMode::Plan) {
+        return Err(usage_error(
+            "`--permission-mode plan` requires an interactive terminal.",
+        ));
+    }
     let continue_requested = continue_session.is_some();
     let resume_id = args
         .resume
@@ -796,11 +806,6 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         logging::perf::mark("skills_ready");
         let sandbox = pp_sandbox::SharedSandbox::default();
         let sandbox_override = args.sandbox.map(Into::into);
-        let startup_permission = if args.yolo {
-            Some(pp_config::config::PermissionMode::DangerFullAccess)
-        } else {
-            args.permission_mode
-        };
         let bootstrap = global_dir.as_ref().ok().map(|dir| {
             let permission = pp_permission::Gate::for_process(
                 dir,
@@ -944,6 +949,12 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
             }
         }
         if use_tui {
+            if let Ok(agent) = agent.as_mut()
+                && startup_permission == Some(pp_config::config::PermissionMode::Plan)
+                && agent.workflow().mode != plan::WorkMode::Plan
+            {
+                agent.enter_plan(&cancellation::CancellationToken::new())?;
+            }
             if agent.is_err()
                 && let (Some(bootstrap), Ok((_, loaded_settings))) = (&bootstrap, &settings)
             {

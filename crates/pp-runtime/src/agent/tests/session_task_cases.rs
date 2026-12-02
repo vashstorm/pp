@@ -911,7 +911,8 @@ mod integration {
             agent
                 .tools
                 .permission
-                .select(Some(pp_config::config::PermissionMode::DangerFullAccess));
+                .select(Some(pp_config::config::PermissionMode::FullAccess))
+                .unwrap();
             let release = dir.path().join("release");
             let command = format!(
                 "while [ ! -f '{}' ]; do sleep 0.02; done; printf bg-done",

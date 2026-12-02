@@ -141,6 +141,7 @@ impl App {
         self.plan_list_pending = None;
         self.plan_reenter_standby = false;
         self.plan_leave_confirmation = None;
+        self.pending_permission_after_plan_leave = None;
         self.plan_panel = None;
         self.reopen_plan_after_discussion = false;
         self.plan_after_enter = None;
@@ -170,6 +171,9 @@ impl App {
         self.todo_panel
             .update(pp_core::events::TodoState::from_workflow(&workflow));
         self.workflow = workflow;
+        if self.permission_mode.is_some() {
+            self.permission_mode = Some(self.permission.snapshot());
+        }
         if let (Some(panel), Some(document)) = (&mut self.plan_panel, &self.workflow.plan) {
             panel.sync_document(document);
         }
@@ -344,22 +348,8 @@ impl App {
         self.append("You", &text);
     }
 
-    /// Mode switching/approval is allowed only in Ready with no pending work and no other
-    /// modal; while busy it reports an explicit error and does not queue.
-    pub(in crate::tui) fn plan_transition_ready(&mut self, pending_message: &str) -> bool {
-        if !matches!(self.state, State::Ready) {
-            self.notify(
-                Level::Error,
-                "Cancel the current task before changing Plan mode.".into(),
-            );
-            return false;
-        }
-        if self.has_pending() {
-            self.notify(Level::Error, pending_message.into());
-            return false;
-        }
-        if self.ask_panel.is_some()
-            || self.permission_overlay.is_some()
+    pub(in crate::tui) fn has_blocking_plan_panel(&self) -> bool {
+        self.ask_panel.is_some()
             || self.skill_panel.is_some()
             || self.skills_pending
             || self.session_panel.is_some()
@@ -374,7 +364,23 @@ impl App {
             || self.first_setting.is_some()
             || self.queue_menu
             || self.plan_leave_confirmation.is_some()
-        {
+    }
+
+    /// Mode switching/approval is allowed only in Ready with no pending work and no other
+    /// modal; while busy it reports an explicit error and does not queue.
+    pub(in crate::tui) fn plan_transition_ready(&mut self, pending_message: &str) -> bool {
+        if !matches!(self.state, State::Ready) {
+            self.notify(
+                Level::Error,
+                "Cancel the current task before changing Plan mode.".into(),
+            );
+            return false;
+        }
+        if self.has_pending() {
+            self.notify(Level::Error, pending_message.into());
+            return false;
+        }
+        if self.has_blocking_plan_panel() {
             self.notify(
                 Level::Error,
                 "Close the open panel before changing Plan mode.".into(),
@@ -479,10 +485,14 @@ impl App {
             self.close_plan_list();
         }
         self.plan_reenter_standby = reenter;
+        let target_permission = (!reenter)
+            .then(|| self.pending_permission_after_plan_leave.take())
+            .flatten();
         self.start_plan_transition(
             |cancellation| WorkerCommand::LeavePlan {
                 cancellation,
                 discard_plan_id,
+                target_permission,
             },
             State::ChangingPlan,
             "Leaving Plan mode...",
@@ -494,6 +504,7 @@ impl App {
             plan_leave::Action::None => {}
             plan_leave::Action::Cancel => {
                 self.plan_leave_confirmation = None;
+                self.pending_permission_after_plan_leave = None;
             }
             plan_leave::Action::Discard => {
                 let Some(panel) = self.plan_leave_confirmation.take() else {
@@ -690,7 +701,6 @@ impl App {
             || self.plan_panel.is_some()
             || self.review_transcript.is_some()
             || self.ask_panel.is_some()
-            || self.permission_overlay.is_some()
             || self.menu.is_some()
             || self.model_panel.is_some()
     }

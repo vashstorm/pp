@@ -150,7 +150,7 @@ fn transcript_blocks_diff_replace_edit_and_write_cards() {
         .unwrap();
         std::fs::write(project.path().join("demo.txt"), "old\nkeep\n").unwrap();
         let path = api_path(protocol);
-        let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+        let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
         pty.ready();
         pty.input("diff-blocks edit demo\r");
 

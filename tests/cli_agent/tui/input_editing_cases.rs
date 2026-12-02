@@ -4,7 +4,13 @@ use super::*;
 fn tui_real_task_keeps_draft_and_preserves_multiline() {
     let server = server();
     let dir = tempfile::tempdir().unwrap();
-    let mut pty = Pty::start(&server, dir.path());
+    std::fs::write(config_path(dir.path(), "settings.yml"), fixture_settings()).unwrap();
+    std::fs::write(
+        config_path(dir.path(), "models.yml"),
+        fixture_models(&server),
+    )
+    .unwrap();
+    let mut pty = Pty::start_with_args(dir.path(), dir.path(), &["--yolo"]);
     pty.ready();
     pty.text("fixture/primary");
     pty.input("line one\x0aline two\r");

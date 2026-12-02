@@ -8,7 +8,7 @@ fn session_failures_keep_executed_tool_results_and_display_only_fragments() {
         let project = tempfile::tempdir().unwrap();
         let launch = tempfile::tempdir().unwrap();
 
-        let mut cli = start_configured(api, &server, home.path(), project.path(), &[]);
+        let mut cli = start_configured(api, &server, home.path(), project.path(), &["--yolo"]);
         cli.input("use the tools\n");
         let (request, _) = api.receive(&server);
         api.calls_reply(
@@ -134,7 +134,7 @@ fn session_failures_keep_executed_tool_results_and_display_only_fragments() {
             &server,
             home.path(),
             launch.path(),
-            &["-r", &id, "-p", "what happened"],
+            &["--yolo", "-r", &id, "-p", "what happened"],
         );
         let (request, body) = api.receive(&server);
         assert_eq!(api.tool_result(&body, "w")["bytes_written"], 4);

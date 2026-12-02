@@ -25,8 +25,28 @@ impl Agent {
         cancellation: &CancellationToken,
         discard_plan_id: Option<&str>,
     ) -> Result<ExecutionPreparation> {
+        self.leave_plan_to_permission(cancellation, discard_plan_id, None)
+    }
+
+    pub fn leave_plan_to_permission(
+        &mut self,
+        cancellation: &CancellationToken,
+        discard_plan_id: Option<&str>,
+        target_permission: Option<pp_config::config::PermissionMode>,
+    ) -> Result<ExecutionPreparation> {
         cancellation::check(cancellation)?;
         ensure!(self.workflow.mode == WorkMode::Plan, "{NOT_PLAN}");
+        if let Some(target) = target_permission {
+            ensure!(
+                target != pp_config::config::PermissionMode::Plan,
+                "cannot leave Plan mode into plan permission."
+            );
+            ensure!(
+                target != pp_config::config::PermissionMode::FullAccess
+                    || self.tools.permission.full_access_unlocked(),
+                "fullAccess requires starting pp with --yolo or --permission-mode fullAccess."
+            );
+        }
         if let Some(id) = discard_plan_id {
             ensure!(
                 self.workflow
@@ -58,7 +78,11 @@ impl Agent {
             .commit_plan_exit(&metadata, (&session).into(), &workflow)?;
         self.session = session;
         self.workflow = workflow;
+        self.tools.permission.leave_plan_mode(target_permission)?;
+        self.tools.sandbox().set_mode_override(None);
+        self.tools.invalidate_definitions();
         self.install_execution_model(model);
+        let _ = self.refresh_instructions_changed();
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),
             session_id: self.journal.id().map(str::to_owned),
@@ -187,7 +211,11 @@ impl Agent {
         };
         self.session = session;
         self.workflow = workflow;
+        let _ = self.tools.permission.leave_plan_mode(None);
+        self.tools.sandbox().set_mode_override(None);
+        self.tools.invalidate_definitions();
         self.install_execution_model(model);
+        let _ = self.refresh_instructions_changed();
         if let Some(journal) = fork {
             self.reset_lsp_diagnostics();
             self.tools.permission.clear_session();

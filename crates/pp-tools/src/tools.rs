@@ -730,7 +730,7 @@ impl Tools {
         let sandbox_status = self.sandbox.view(sandbox_mode).status();
         let sandbox_active = sandbox_status.effective != pp_sandbox::EffectiveMode::Off;
         let include_sandbox_permissions =
-            sandbox_active && permissions != pp_config::config::PermissionMode::DangerFullAccess;
+            sandbox_active && permissions != pp_config::config::PermissionMode::FullAccess;
         let eval_in_mode = self.eval_available()
             && mode == WorkMode::Execute
             && self

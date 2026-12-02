@@ -73,75 +73,108 @@ impl OutputSettings {
 /// Selects both the tool permission policy and the sandbox boundary (in-process state, no longer persisted to the configuration file).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PermissionMode {
+    #[serde(rename = "plan")]
+    Plan,
     #[default]
-    #[serde(rename = "workspace-write")]
-    WorkspaceWrite,
-    #[serde(rename = "auto_review")]
-    AutoReview,
-    #[serde(rename = "danger-full-access", alias = "yolo")]
-    DangerFullAccess,
-    #[serde(rename = "read-only")]
-    ReadOnly,
+    #[serde(rename = "manual")]
+    Manual,
+    #[serde(rename = "acceptEdits")]
+    AcceptEdits,
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "fullAccess")]
+    FullAccess,
 }
 
 impl PermissionMode {
-    pub const ALL: [Self; 4] = [
-        Self::WorkspaceWrite,
-        Self::AutoReview,
-        Self::DangerFullAccess,
-        Self::ReadOnly,
+    pub const ALL: [Self; 5] = [
+        Self::Manual,
+        Self::AcceptEdits,
+        Self::Auto,
+        Self::FullAccess,
+        Self::Plan,
     ];
-    pub const OPTIONS: &str = "workspace-write, auto_review, danger-full-access (yolo), read-only";
+    pub const OPTIONS: &str = "plan, manual, acceptEdits, auto, fullAccess";
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::WorkspaceWrite => "workspace-write",
-            Self::AutoReview => "auto_review",
-            Self::DangerFullAccess => "danger-full-access",
-            Self::ReadOnly => "read-only",
+            Self::Plan => "plan",
+            Self::Manual => "manual",
+            Self::AcceptEdits => "acceptEdits",
+            Self::Auto => "auto",
+            Self::FullAccess => "fullAccess",
         }
     }
 
     pub const fn title(self) -> &'static str {
         match self {
-            Self::WorkspaceWrite => "Ask for approval",
-            Self::AutoReview => "Approve for me",
-            Self::DangerFullAccess => "Full Access",
-            Self::ReadOnly => "Read Only",
+            Self::Plan => "Plan",
+            Self::Manual => "Manual",
+            Self::AcceptEdits => "Accept Edits",
+            Self::Auto => "Auto",
+            Self::FullAccess => "Full Access",
         }
     }
 
     pub const fn short_label(self) -> &'static str {
         match self {
-            Self::WorkspaceWrite => "Ask",
-            Self::AutoReview => "Auto",
-            Self::DangerFullAccess => "YOLO",
-            Self::ReadOnly => "RO",
+            Self::Plan => "Plan",
+            Self::Manual => "Manual",
+            Self::AcceptEdits => "Edits",
+            Self::Auto => "Auto",
+            Self::FullAccess => "Full",
         }
     }
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::WorkspaceWrite => {
-                "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace"
+            Self::Plan => {
+                "Read workspace files and write plans only under ~/.pp/plans; enters Plan mode"
             }
-            Self::AutoReview => "Only ask for actions detected as potentially unsafe",
-            Self::DangerFullAccess => {
-                "Use with caution: pp can edit files outside this workspace and access the internet without approval"
+            Self::Manual => {
+                "Read workspace files freely; prompt for permission on file writes and shell execution"
             }
-            Self::ReadOnly => {
-                "Read workspace files, with approval required for edits or internet access"
+            Self::AcceptEdits => {
+                "Read and write workspace files and run sandboxed commands; prompt for protected or external targets"
+            }
+            Self::Auto => {
+                "Read and write workspace files; review out-of-workspace actions via the review model and prompt if denied"
+            }
+            Self::FullAccess => {
+                "Unrestricted access enforced only by operating system user permissions"
             }
         }
     }
 
-    pub const fn next(self) -> Self {
+    /// Cycle through permission modes according to Shift+Tab rules:
+    /// `manual -> acceptEdits -> auto (-> fullAccess when unlocked) -> plan -> manual`.
+    /// When `include_plan` is false (e.g. while a task is running), `plan` is skipped.
+    pub const fn next_in_cycle(self, allow_full_access: bool, include_plan: bool) -> Self {
         match self {
-            Self::WorkspaceWrite => Self::AutoReview,
-            Self::AutoReview => Self::DangerFullAccess,
-            Self::DangerFullAccess => Self::ReadOnly,
-            Self::ReadOnly => Self::WorkspaceWrite,
+            Self::Manual => Self::AcceptEdits,
+            Self::AcceptEdits => Self::Auto,
+            Self::Auto => {
+                if allow_full_access {
+                    Self::FullAccess
+                } else if include_plan {
+                    Self::Plan
+                } else {
+                    Self::Manual
+                }
+            }
+            Self::FullAccess => {
+                if include_plan {
+                    Self::Plan
+                } else {
+                    Self::Manual
+                }
+            }
+            Self::Plan => Self::Manual,
         }
+    }
+
+    pub const fn next(self) -> Self {
+        self.next_in_cycle(true, true)
     }
 }
 
@@ -151,10 +184,11 @@ impl std::str::FromStr for PermissionMode {
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
         let normalized = raw.trim().to_ascii_lowercase();
         match normalized.as_str() {
-            "workspace-write" => Ok(Self::WorkspaceWrite),
-            "auto_review" => Ok(Self::AutoReview),
-            "danger-full-access" | "yolo" => Ok(Self::DangerFullAccess),
-            "read-only" => Ok(Self::ReadOnly),
+            "plan" => Ok(Self::Plan),
+            "manual" => Ok(Self::Manual),
+            "acceptedits" => Ok(Self::AcceptEdits),
+            "auto" => Ok(Self::Auto),
+            "fullaccess" => Ok(Self::FullAccess),
             _ => Err(anyhow::anyhow!("expected one of {}", Self::OPTIONS)),
         }
     }

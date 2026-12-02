@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn tui_effort_and_shift_tab_apply_to_each_continuation_while_busy() {
+fn tui_effort_and_shortcut_apply_to_each_continuation_while_busy() {
     let server = server();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("draft.txt"), "draft body").unwrap();
@@ -48,10 +48,10 @@ fn tui_effort_and_shift_tab_apply_to_each_continuation_while_busy() {
                     .is_some_and(|line| line.contains(" off ·"))
         },
     );
-    // Shift + Tab registers only the expected level too, while the same task's next round is streaming.
-    pty.input("\u{1b}[Z");
+    // Effort shortcut registers only the expected level too, while the same task's next round is streaming.
+    pty.function_key('e');
     pty.wait_for(
-        "Shift + Tab while running registers a pending level",
+        "Effort shortcut while running registers a pending level",
         |screen| screen.contents().contains("pending next request"),
     );
     calls_reply(

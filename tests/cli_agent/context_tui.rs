@@ -67,7 +67,7 @@ fn context_tui_start_with_policy(
         context_tui_models(server, protocol, window),
     )
     .unwrap();
-    let mut pty = Pty::start_with_existing_files(home.path());
+    let mut pty = Pty::start_with_args(home.path(), home.path(), &["--yolo"]);
     pty.ready();
     (home, pty)
 }

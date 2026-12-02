@@ -1,7 +1,6 @@
 use crate::commands::PermissionCommand;
 use crate::tui::{
-    App, Event, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind, State, WorkerCommand,
-    commands, editor, permissions,
+    App, KeyCode, KeyModifiers, Level, PendingKind, State, WorkerCommand, editor, permissions,
 };
 use crossterm::event::KeyEvent;
 use pp_core::interaction::{AskArgs, AskOption, AskQuestion, AskRequest};
@@ -11,23 +10,21 @@ const ONCE: &str = "Allow once";
 const SESSION: &str = "Allow for this session";
 const PERSIST: &str = "Always allow globally";
 
-pub(super) fn is_permission_shortcut(key: KeyEvent) -> bool {
-    let alt_or_meta = KeyModifiers::ALT | KeyModifiers::META;
-    let modifiers = key.modifiers - alt_or_meta;
-    match key.code {
-        KeyCode::F(6) => key.modifiers.is_empty(),
-        // Some terminals report Alt through Meta and others only reflect Shift in the case of
-        // the character.
-        KeyCode::Char('a' | 'A') if key.modifiers.intersects(alt_or_meta) => {
-            modifiers == KeyModifiers::SHIFT
-                || (modifiers.is_empty() && key.code == KeyCode::Char('A'))
-        }
-        _ => false,
-    }
+pub(super) fn is_shift_tab(key: KeyEvent) -> bool {
+    (key.code == KeyCode::BackTab
+        && matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT))
+        || (key.code == KeyCode::Tab && key.modifiers == KeyModifiers::SHIFT)
 }
 
-pub(super) fn is_permission_command_shortcut(key: KeyEvent) -> bool {
-    key.code == KeyCode::F(7) && key.modifiers.is_empty()
+pub(super) fn is_effort_shortcut(key: KeyEvent) -> bool {
+    if key.code != KeyCode::Char('e') {
+        return false;
+    }
+    if cfg!(target_os = "macos") {
+        key.modifiers == KeyModifiers::ALT || key.modifiers == KeyModifiers::META
+    } else {
+        key.modifiers == KeyModifiers::CONTROL
+    }
 }
 
 impl App {
@@ -78,74 +75,6 @@ impl App {
         }
     }
 
-    pub(in crate::tui) fn permission_status_text(&self) -> String {
-        PermissionCommand::Status
-            .apply_with(&self.permission, &self.sandbox)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| format!("Permission mode: {}", self.permission.snapshot().as_str()))
-    }
-
-    pub(super) fn toggle_permission_overlay(&mut self) {
-        if self.permission_overlay.is_some() {
-            self.permission_overlay = None;
-        } else {
-            self.permission_overlay =
-                Some(permissions::Overlay::new(self.permission_status_text()));
-        }
-    }
-
-    pub(super) fn handle_permission_overlay_event(
-        &mut self,
-        event: Event,
-        dirty: &mut bool,
-    ) -> bool {
-        *dirty = true;
-        match event {
-            Event::Key(key)
-                if key.code == KeyCode::Char('c')
-                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                key.kind == KeyEventKind::Press
-            }
-            Event::Key(key) => {
-                let action = self
-                    .permission_overlay
-                    .as_mut()
-                    .map_or(permissions::OverlayAction::None, |overlay| overlay.key(key));
-                match action {
-                    permissions::OverlayAction::None => {}
-                    permissions::OverlayAction::Close => self.permission_overlay = None,
-                    permissions::OverlayAction::Submit(raw) => {
-                        match permissions::Overlay::parse_input(&raw) {
-                            Ok(command) => {
-                                self.apply_permission_command(command);
-                                if let Some(overlay) = &mut self.permission_overlay {
-                                    overlay.reset_input();
-                                }
-                            }
-                            Err(error) => {
-                                let message =
-                                    pp_core::logging::diagnostic_text(&format!("{error:#}"));
-                                if let Some(overlay) = &mut self.permission_overlay {
-                                    overlay.set_error(message);
-                                }
-                            }
-                        }
-                    }
-                }
-                false
-            }
-            Event::Paste(text) => {
-                if let Some(overlay) = &mut self.permission_overlay {
-                    overlay.paste(&text);
-                }
-                false
-            }
-            _ => false,
-        }
-    }
-
     /// Permission commands run before the panel/resource loading guards; commands other than
     /// `/permissions` return `false`.
     pub(super) fn try_submit_permission_command(&mut self) -> bool {
@@ -161,7 +90,7 @@ impl App {
         if !is_permissions {
             return false;
         }
-        match commands::parse(&prompt, &self.file_commands) {
+        match crate::tui::commands::parse(&prompt, &self.file_commands) {
             Ok(Some(crate::commands::Command::Permissions(command))) => {
                 self.mcp_panel = None;
                 self.help_panel = None;
@@ -190,20 +119,13 @@ impl App {
         confirm && self.submit(PendingKind::Steering)
     }
 
-    fn dispatch_permission_rule_op(
-        &mut self,
-        request: permissions::RuleRequest,
-        pending_label: &str,
-    ) {
+    fn dispatch_permission_rule_op(&mut self, request: permissions::RuleRequest) {
         let worker = match self.permission_worker.as_ref() {
             Some(worker) => worker,
             None => match permissions::Worker::new() {
                 Ok(worker) => self.permission_worker.insert(worker),
                 Err(error) => {
                     let message = pp_core::logging::diagnostic_text(&format!("{error:#}"));
-                    if let Some(overlay) = &mut self.permission_overlay {
-                        overlay.set_error(message.clone());
-                    }
                     self.notify(Level::Error, message);
                     return;
                 }
@@ -212,14 +134,7 @@ impl App {
         if let Err(error) = worker.send(request) {
             self.permission_worker = None;
             let message = pp_core::logging::diagnostic_text(&format!("{error:#}"));
-            if let Some(overlay) = &mut self.permission_overlay {
-                overlay.set_error(message.clone());
-            }
             self.notify(Level::Error, message);
-            return;
-        }
-        if let Some(overlay) = &mut self.permission_overlay {
-            overlay.set_pending(pending_label);
         }
     }
 
@@ -233,15 +148,9 @@ impl App {
             match reply {
                 Ok(message) => {
                     self.append("Permissions", &message);
-                    if let Some(overlay) = &mut self.permission_overlay {
-                        overlay.set_output(message);
-                    }
                 }
                 Err(error) => {
                     let message = pp_core::logging::diagnostic_text(&format!("{error:#}"));
-                    if let Some(overlay) = &mut self.permission_overlay {
-                        overlay.set_error(message.clone());
-                    }
                     self.notify(Level::Error, message);
                 }
             }
@@ -250,73 +159,102 @@ impl App {
         changed
     }
 
-    pub(super) fn apply_permission_command(&mut self, command: PermissionCommand) {
+    pub(super) fn cycle_permission_mode(&mut self) {
+        use pp_config::config::PermissionMode;
+        use pp_core::plan::WorkMode;
+
+        if self.workflow.mode == WorkMode::Plan
+            || self.permission.snapshot() == PermissionMode::Plan
+        {
+            if !self.plan_transition_ready("Apply pending input before leaving Plan mode.") {
+                return;
+            }
+            self.pending_permission_after_plan_leave = Some(PermissionMode::Manual);
+            self.request_plan_leave(false);
+            return;
+        }
+        let can_enter_plan = matches!(self.state, State::Ready)
+            && !self.has_pending()
+            && !self.has_blocking_plan_panel()
+            && self.commands.is_some();
+        let target = self.permission.next_mode(can_enter_plan);
+        if target == PermissionMode::Plan {
+            self.apply_plan_command(crate::commands::PlanCommand::Toggle);
+        } else {
+            self.apply_permission_command(PermissionCommand::Select(target));
+        }
+    }
+
+    fn apply_permission_command(&mut self, command: PermissionCommand) {
+        use pp_config::config::PermissionMode;
+        use pp_core::plan::WorkMode;
+
         // Rule queries and revocations touch the `permission.toml` / `permission.lock` disk
         // locks, so they are handed to the dedicated worker, while in-memory mode switching and
         // status queries stay immediate.
         match command {
+            PermissionCommand::Status => {
+                self.permission_mode = Some(self.permission.snapshot());
+                let status = PermissionCommand::status_with(&self.permission, &self.sandbox);
+                self.append("Permissions", &status);
+            }
             PermissionCommand::Rules => {
-                self.dispatch_permission_rule_op(
-                    permissions::RuleRequest::List(self.permission.clone()),
-                    "Loading saved permission rules...",
-                );
-                return;
+                self.dispatch_permission_rule_op(permissions::RuleRequest::List(
+                    self.permission.clone(),
+                ));
             }
             PermissionCommand::AddBashRule(rule) => {
-                self.dispatch_permission_rule_op(
-                    permissions::RuleRequest::SaveBash {
-                        gate: self.permission.clone(),
-                        rule,
-                    },
-                    "Saving bash permission rule...",
-                );
-                return;
+                self.dispatch_permission_rule_op(permissions::RuleRequest::SaveBash {
+                    gate: self.permission.clone(),
+                    rule,
+                });
             }
             PermissionCommand::Revoke(target) => {
-                self.dispatch_permission_rule_op(
-                    permissions::RuleRequest::Revoke {
-                        gate: self.permission.clone(),
-                        target,
-                    },
-                    "Revoking saved permission rule...",
-                );
-                return;
+                self.dispatch_permission_rule_op(permissions::RuleRequest::Revoke {
+                    gate: self.permission.clone(),
+                    target,
+                });
             }
-            _ => {}
-        }
-        let changed = matches!(
-            command,
-            PermissionCommand::Cycle | PermissionCommand::Select(_)
-        );
-        match command.apply_with(&self.permission, &self.sandbox) {
-            Ok(message) => {
+            PermissionCommand::Select(PermissionMode::Plan) => {
+                if self.workflow.mode == WorkMode::Plan {
+                    self.permission.enter_plan_mode();
+                    self.permission_mode = Some(self.permission.snapshot());
+                } else {
+                    self.apply_plan_command(crate::commands::PlanCommand::Toggle);
+                }
+            }
+            PermissionCommand::Select(mode) if self.workflow.mode == WorkMode::Plan => {
+                if mode == PermissionMode::FullAccess && !self.permission.full_access_unlocked() {
+                    self.notify(
+                        Level::Error,
+                        "fullAccess requires starting pp with --yolo or --permission-mode fullAccess."
+                            .into(),
+                    );
+                    return;
+                }
+                if !self.plan_transition_ready("Apply pending input before leaving Plan mode.") {
+                    return;
+                }
+                self.pending_permission_after_plan_leave = Some(mode);
+                self.request_plan_leave(false);
+            }
+            PermissionCommand::Select(mode) => {
+                if let Err(error) =
+                    PermissionCommand::select_mode(mode, &self.permission, &self.sandbox)
+                {
+                    let message = pp_core::logging::diagnostic_text(&format!("{error:#}"));
+                    self.notify(Level::Error, message);
+                    return;
+                }
                 self.permission_mode = Some(self.permission.snapshot());
-                if let Some(message) = &message {
-                    self.append("Permissions", message);
+                if self.menu.is_some() {
+                    self.refresh_candidates(false);
                 }
-                if self.permission_overlay.is_some() {
-                    let status = message.unwrap_or_else(|| self.permission_status_text());
-                    if let Some(overlay) = &mut self.permission_overlay {
-                        overlay.set_output(status);
-                    }
+                if let Some(commands) = &self.commands
+                    && commands.send(WorkerCommand::SyncPermissions).is_err()
+                {
+                    self.fail_worker();
                 }
-                if changed {
-                    if self.menu.is_some() {
-                        self.refresh_candidates(false);
-                    }
-                    if let Some(commands) = &self.commands
-                        && commands.send(WorkerCommand::SyncPermissions).is_err()
-                    {
-                        self.fail_worker();
-                    }
-                }
-            }
-            Err(error) => {
-                let message = pp_core::logging::diagnostic_text(&format!("{error:#}"));
-                if let Some(overlay) = &mut self.permission_overlay {
-                    overlay.set_error(message.clone());
-                }
-                self.notify(Level::Error, message);
             }
         }
     }

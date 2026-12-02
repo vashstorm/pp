@@ -22,7 +22,7 @@ fn tui_shows_opencode_go_region_restriction_in_error_card() {
     )
     .unwrap();
     std::fs::write(config_path(home.path(), "models.yml"), fixture_models(&server)).unwrap();
-    let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
     pty.ready_model("fixture/primary");
     pty.input("Check model access\r");
     let (request, _) = pty.request(&server);
@@ -62,7 +62,7 @@ fn markdown_blocks_start(fixture: &TestServer, protocol: &str, home: &Path, proj
         response_models(fixture, Some(protocol)),
     )
     .unwrap();
-    Pty::start_with_args(project, home, &[])
+    Pty::start_with_args(project, home, &["--yolo"])
 }
 
 // Locate needle on the screen: returns (row, col). Every needle used for color sampling has only
@@ -189,7 +189,7 @@ fn transcript_blocks_markdown_thinking_streams_styles_and_replays() {
             response_models(&fixture, Some(protocol)),
         )
         .unwrap();
-        let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+        let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
         pty.ready();
         pty.input("render thinking markdown\r");
         let (request, _) = pty.request_at(&fixture, api_path(protocol));

@@ -161,7 +161,8 @@ fn definitions_revision_tracks_inputs_and_separates_modes_and_live_sandbox_state
             |tools, _| {
                 tools
                     .permission
-                    .select(Some(pp_config::config::PermissionMode::DangerFullAccess))
+                    .select(Some(pp_config::config::PermissionMode::FullAccess))
+                    .unwrap();
             },
             false,
         ),
@@ -240,7 +241,8 @@ fn definitions_revision_tracks_inputs_and_separates_modes_and_live_sandbox_state
     // cycle visible without any explicit invalidation.
     tools
         .permission
-        .select(Some(pp_config::config::PermissionMode::ReadOnly));
+        .select(Some(pp_config::config::PermissionMode::Plan))
+        .unwrap();
     tools.set_sandbox(test_sandbox(dir.path()));
     let restricted = tools.definitions_revision(WorkMode::Execute);
     assert_ne!(

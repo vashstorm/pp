@@ -3,13 +3,12 @@ use pp_config::config::{PermissionMode, PermissionPolicy};
 use pp_permission::BashRule;
 use pp_runtime::agent::Agent;
 
-const USAGE: &str = "usage: /permissions [workspace-write|auto_review|danger-full-access|yolo|read-only|rules|allow [--prefix] <cmd...>|prompt [--prefix] <cmd...>|deny [--prefix] <cmd...>|revoke <index|rule>]";
+const USAGE: &str = "usage: /permissions [plan|manual|acceptEdits|auto|fullAccess|rules|allow [--prefix] <cmd...>|prompt [--prefix] <cmd...>|deny [--prefix] <cmd...>|revoke <index|rule>]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PermissionCommand {
     Status,
     Select(PermissionMode),
-    Cycle,
     Rules,
     AddBashRule(BashRule),
     Revoke(String),
@@ -36,8 +35,6 @@ fn parse_bash_rule(words: &[&str], policy: PermissionPolicy) -> Result<BashRule>
 }
 
 impl PermissionCommand {
-    pub(crate) const USAGE: &str = USAGE;
-
     pub(crate) fn parse(argument: &str) -> Result<Self> {
         let words = argument.split_whitespace().collect::<Vec<_>>();
         Ok(match words.as_slice() {
@@ -58,23 +55,40 @@ impl PermissionCommand {
         })
     }
 
-    pub(crate) fn apply_with(
+    pub(crate) fn select_mode(
+        mode: PermissionMode,
+        permission: &pp_permission::Gate,
+        sandbox: &pp_sandbox::Sandbox,
+    ) -> Result<()> {
+        permission.select(Some(mode))?;
+        sandbox.set_mode_override(None);
+        Ok(())
+    }
+
+    pub(crate) fn status_with(
+        permission: &pp_permission::Gate,
+        sandbox: &pp_sandbox::Sandbox,
+    ) -> String {
+        let mode = permission.snapshot();
+        format!(
+            "Permission mode: {} ({})\n{}",
+            mode.title(),
+            mode.as_str(),
+            sandbox.view(permission.sandbox_mode()).status().summary()
+        )
+    }
+
+    fn apply_with(
         self,
         permission: &pp_permission::Gate,
         sandbox: &pp_sandbox::Sandbox,
     ) -> Result<Option<String>> {
         match self {
-            Self::Cycle => {
-                permission.select(None);
-                sandbox.set_mode_override(None);
-                Ok(sandbox.view(permission.sandbox_mode()).status().warning())
-            }
             Self::Select(mode) => {
-                permission.select(Some(mode));
-                sandbox.set_mode_override(None);
-                Ok(Some(status_with(permission, sandbox)))
+                Self::select_mode(mode, permission, sandbox)?;
+                Ok(Some(Self::status_with(permission, sandbox)))
             }
-            Self::Status => Ok(Some(status_with(permission, sandbox))),
+            Self::Status => Ok(Some(Self::status_with(permission, sandbox))),
             Self::Rules => permission.list_rules().map(Some),
             Self::AddBashRule(rule) => {
                 let pattern = rule.display_pattern();
@@ -89,7 +103,10 @@ impl PermissionCommand {
     }
 
     pub(crate) fn apply(self, agent: &mut Agent) -> Result<Option<String>> {
-        let changed = matches!(self, Self::Cycle | Self::Select(_));
+        if matches!(self, Self::Select(PermissionMode::Plan)) {
+            bail!("plan mode requires the TUI; run pp in a terminal.");
+        }
+        let changed = matches!(self, Self::Select(_));
         let permission = agent.permission_gate();
         let sandbox = agent.sandbox();
         let output = self.apply_with(&permission, &sandbox)?;
@@ -98,14 +115,4 @@ impl PermissionCommand {
         }
         Ok(output)
     }
-}
-
-fn status_with(permission: &pp_permission::Gate, sandbox: &pp_sandbox::Sandbox) -> String {
-    let mode = permission.snapshot();
-    format!(
-        "Permission mode: {} ({})\n{}",
-        mode.title(),
-        mode.as_str(),
-        sandbox.view(permission.sandbox_mode()).status().summary()
-    )
 }

@@ -24,7 +24,7 @@ fn bang_shell_start(
         response_models(server, Some(protocol)),
     )
     .unwrap();
-    let mut pty = Pty::start_with_args(project, home, &[]);
+    let mut pty = Pty::start_with_args(project, home, &["--yolo"]);
     pty.ready();
     pty
 }
