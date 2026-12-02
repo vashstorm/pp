@@ -983,13 +983,13 @@ TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草�
 
 | 底栏标签（底层标识） | 权限与沙盒 |
 |---|---|
-| `Plan`（`plan`，琥珀色） | 绑定只读沙盒与 Plan 工作流（仅交互 TUI 可用）：允许读取工作区，仅允许通过 Plan 工作流写入 `~/.pp/plans/`，其余写入阻断，不可从非交互 `-p` 或行模式启动或切换进入。 |
-| `Manual`（`manual`，蓝色） | 工作区沙盒（默认 `network = false`）。读写与读取工作区常规文件免弹窗（工作区外读取仍走审批），一切写入、编辑与执行（纯只读静态 Bash 命令及显式 `allow` 规则除外）均须审批。 |
-| `Accept Edits`（`acceptEdits`，绿色） | 工作区沙盒（可读写项目、`/tmp`、`/private/tmp`，默认 `network = false`）。自动放行工作区常规读写与沙盒内执行；修改 `.git`（含 worktree `gitdir`）、`.agents`、`.pp` 受保护目录，编辑工作区外文件、工作区外读取或联网均需人工审批。 |
-| `Auto`（`auto`，琥珀色） | 与 `acceptEdits` 相同的工作区沙盒（默认 `network = false`）；当操作超出工作区或触发审批边界（如 `.git`/`.agents`、工作区外读写、出站网络或高影响命令）时，交由 `REVIEW` 角色独立无工具审阅模型返回 `pass`/`deny`：仅 `pass` 自动放行，返回 `deny` 或调用失败回落到人工审批弹窗（非交互模式直接拒绝）；Critical 危险命令、超长截断命令与 Hook `ask` 跳过自动审阅直接人工确认。 |
-| `Full Access`（`fullAccess`，红色） | 仅当启动时显式传入 `pp --yolo` 或 `pp --permission-mode fullAccess` 时解锁。关闭 `pp` 沙盒、路径读保护、受保护目录与常规工具拦截，可读写一切路径并联网，仅依赖操作系统自身用户权限（强制 Hook `ask` 除外）；未携带启动标志时进程内不可切换到此模式。 |
+| `plan`（`plan`，琥珀色） | 绑定只读沙盒与 Plan 工作流（仅交互 TUI 可用）：允许读取工作区，仅允许通过 Plan 工作流写入 `~/.pp/plans/`，其余写入阻断，不可从非交互 `-p` 或行模式启动或切换进入。 |
+| `manual`（`manual`，蓝色） | 工作区沙盒（默认 `network = false`）。读写与读取工作区常规文件免弹窗（工作区外读取仍走审批），一切写入、编辑与执行（纯只读静态 Bash 命令及显式 `allow` 规则除外）均须审批。 |
+| `accept edits`（`acceptEdits`，绿色） | 工作区沙盒（可读写项目、`/tmp`、`/private/tmp`，默认 `network = false`）。自动放行工作区常规读写与沙盒内执行；修改 `.git`（含 worktree `gitdir`）、`.agents`、`.pp` 受保护目录，编辑工作区外文件、工作区外读取或联网均需人工审批。 |
+| `auto`（`auto`，琥珀色） | 与 `acceptEdits` 相同的工作区沙盒（默认 `network = false`）；当操作超出工作区或触发审批边界（如 `.git`/`.agents`、工作区外读写、出站网络或高影响命令）时，交由 `REVIEW` 角色独立无工具审阅模型返回 `pass`/`deny`：仅 `pass` 自动放行，返回 `deny` 或调用失败回落到人工审批弹窗（非交互模式直接拒绝）；Critical 危险命令、超长截断命令与 Hook `ask` 跳过自动审阅直接人工确认。 |
+| `full access`（`fullAccess`，红色） | 仅当启动时显式传入 `pp --yolo` 或 `pp --permission-mode fullAccess` 时解锁。关闭 `pp` 沙盒、路径读保护、受保护目录与常规工具拦截，可读写一切路径并联网，仅依赖操作系统自身用户权限（强制 Hook `ask` 除外）；未携带启动标志时进程内不可切换到此模式。 |
 
-- 权限档位紧跟在底栏的 effort 后，前面有盾牌图标。ASCII 图标模式用 `!` 表示权限；当权限与工作模式同为 `Plan` 时省略尾部重复的 `Plan` 标签。按 `Shift + Tab` 或提交 `/permissions <模式>` 切换成功后，底栏显示新档位，对话区不追加 `Permissions` 卡片。
+- 权限档位紧跟在底栏的 effort 后，前面有盾牌图标。ASCII 图标模式用 `!` 表示权限；当权限为 `plan` 且处于 Plan 工作模式时省略尾部重复的 `Plan` 标签。按 `Shift + Tab` 或提交 `/permissions <模式>` 切换成功后，底栏显示新档位，对话区不追加 `Permissions` 卡片。
 - 权限切换独立于任务与面板状态：任何时候（包括任务运行中、审批弹窗打开期间）均可通过 `Shift + Tab` 按 `manual -> acceptEdits -> auto (-> fullAccess，仅启动解锁时) -> plan -> manual` 循环并保留输入草稿与光标（繁忙或面板阻断切入 Plan 时跳过 `plan`），也可提交 `/permissions` 查看详情、`/permissions <模式>` 切换、`/permissions rules` 查看、`/permissions allow|prompt|deny [--prefix] <命令...>` 添加规则或 `/permissions revoke <index|tool|fs:<path>|network|rule:<pattern>|bash:<pattern>>` 撤销规则；切换后的下一次工具调用立即生效。切换只在本次进程内生效，跨会话与 Plan 切换保留，重启进程恢复为 `manual`。
 - `manual`、`acceptEdits` 与 `auto` 的 Bash 调用可用 `sandbox_permissions.writable` 申请增加可写目录（须为已存在绝对路径）、用 `sandbox_permissions.read` 申请额外读取 `$HOME` 中受默认范围保护的文件/目录，或通过 `sandbox_permissions.network: true` 申请开放出站网络。写入受保护目录或工作区外路径、读取 `$HOME` 受保护路径或高影响命令均先审批再执行；批准仅针对本次请求的精确范围临时解锁（如仅放行被批准的目标文件），不破坏其他受保护路径与凭据隔离。脚本解释器（`python*`、`node*`、`ruby`、`perl`、`php`、`lua*`、`osascript`、`pwsh`、`awk*`、`xargs`、`bun`/`deno`/`uv` 脚本与内联执行形式、`find -exec/-delete`）与路径可执行文件（如 `./script.sh`、`/tmp/run`、`~/bin/tool`）禁止自动记住持久 Bash 规则；超过 2048 字符的 Bash 命令会在弹窗中截断提示且禁止记住规则，超过 4096 字符时跳过 `auto` 自动审阅强制人工确认。
 - 默认 `tools.sandbox.readScope: workspace` 下，除工作区、系统临时目录、只读工具链缓存及 `allowRead` 外，`$HOME` 内其余文件与目录对读操作默认拦截并走审批：`read`、`rg`、`glob`、`lsp`（执行与 Plan 模式）与 Bash 读命令／输入重定向（如 `ls`/`cat`/`head`/`tail`/`stat`/`wc`/`du`/`rg`/`grep`/`jq`/`diff` 及 `< path`、`~/` 静态展开）在命中 `~/.pp/agent/sessions/` 且尚未获批时请求人工确认，提供单次允许、本会话允许、全局始终允许和拒绝。记住的会话路径授权只复用于同一规范化读取路径。命中 `$HOME` 其他普通路径时也可记住授权，全局读取授权写入活动 profile 的 `filesystem` 表。父目录的普通读取授权无法穿透凭据拒读层或放开受保护的会话路径，审批返回后会复检路径。`Review` 模式保持无交互，直接由沙盒拒绝越界读取；`eval` 内直接 `open()` / 子进程文件读由 OS 沙盒拦阻，按需经 `tool.read` 等桥接走宿主权限审批；如需放开普通 `$HOME` 默认可读，可在 `settings.yml` 显式配置 `tools.sandbox.readScope: unrestricted`（仍强制拦截凭据与会话目录）。

@@ -25,14 +25,14 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
     permission_fixture(home.path());
     let default_footer = |screen: &vt100::Screen| {
         let (rows, cols) = screen.size();
-        permission_label(screen, "Manual", Rgb(125, 207, 255))
+        permission_label(screen, "manual", Rgb(125, 207, 255))
             && screen
                 .rows(0, cols)
                 .nth(usize::from(rows - 1))
-                .is_some_and(|row| row.contains("off · \u{ed25} Manual ·"))
+                .is_some_and(|row| row.contains("off · \u{ed25} manual ·"))
     };
     let mut pty = Pty::start_with_existing_files(home.path());
-    pty.wait_for("default startup shows Manual with a shield after effort", default_footer);
+    pty.wait_for("default startup shows manual with a shield after effort", default_footer);
     pty.input("permission draft");
     pty.draft("permission draft");
     pty.input("\x1b[D");
@@ -40,14 +40,14 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
     pty.wait_for("cursor inside the draft", |screen| screen.cursor_position() == (row, column.saturating_sub(1)));
     let cursor = pty.parser.screen().cursor_position();
     for (keys, label, color) in [
-        ("\x1b[Z", "Accept Edits", Rgb(137, 210, 129)),
-        ("\x1b[9;2u", "Auto", Rgb(254, 188, 56)),
-        ("\x1b[27;2;9~", "Plan", Rgb(254, 188, 56)),
-        ("\x1b[Z", "Manual", Rgb(125, 207, 255)),
-        ("\x1b[Z", "Accept Edits", Rgb(137, 210, 129)),
-        ("\x1b[Z", "Auto", Rgb(254, 188, 56)),
-        ("\x1b[Z", "Plan", Rgb(254, 188, 56)),
-        ("\x1b[Z", "Manual", Rgb(125, 207, 255)),
+        ("\x1b[Z", "accept edits", Rgb(137, 210, 129)),
+        ("\x1b[9;2u", "auto", Rgb(254, 188, 56)),
+        ("\x1b[27;2;9~", "plan", Rgb(254, 188, 56)),
+        ("\x1b[Z", "manual", Rgb(125, 207, 255)),
+        ("\x1b[Z", "accept edits", Rgb(137, 210, 129)),
+        ("\x1b[Z", "auto", Rgb(254, 188, 56)),
+        ("\x1b[Z", "plan", Rgb(254, 188, 56)),
+        ("\x1b[Z", "manual", Rgb(125, 207, 255)),
     ] {
         pty.input(keys);
         pty.wait_for(&format!("{keys:?} switches to {label}"), |screen| {
@@ -58,31 +58,31 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
         assert!(!pty.parser.screen().contents().contains("Permission mode:"));
     }
     pty.resize(24, 22);
-    pty.wait_for("narrow screen Manual", |screen| {
-        permission_label(screen, "Manual", Rgb(125, 207, 255))
+    pty.wait_for("narrow screen manual", |screen| {
+        permission_label(screen, "manual", Rgb(125, 207, 255))
     });
     pty.input("\x1b[Z\x1b[Z");
-    pty.wait_for("narrow screen Auto", |screen| {
-        permission_label(screen, "Auto", Rgb(254, 188, 56))
+    pty.wait_for("narrow screen auto", |screen| {
+        permission_label(screen, "auto", Rgb(254, 188, 56))
     });
     pty.input("\x03");
     pty.finish();
 
     let mut restarted = Pty::start_with_existing_files(home.path());
-    restarted.wait_for("restart restores the default Manual", default_footer);
+    restarted.wait_for("restart restores the default manual", default_footer);
     restarted.input("\x03");
     restarted.finish();
 
     let mut yolo_pty = Pty::start_with_args(home.path(), home.path(), &["--yolo"]);
-    yolo_pty.wait_for("yolo starts in Full Access", |screen| {
-        permission_label(screen, "Full Access", Rgb(224, 108, 117))
+    yolo_pty.wait_for("yolo starts in full access", |screen| {
+        permission_label(screen, "full access", Rgb(224, 108, 117))
     });
     for (label, color) in [
-        ("Plan", Rgb(254, 188, 56)),
-        ("Manual", Rgb(125, 207, 255)),
-        ("Accept Edits", Rgb(137, 210, 129)),
-        ("Auto", Rgb(254, 188, 56)),
-        ("Full Access", Rgb(224, 108, 117)),
+        ("plan", Rgb(254, 188, 56)),
+        ("manual", Rgb(125, 207, 255)),
+        ("accept edits", Rgb(137, 210, 129)),
+        ("auto", Rgb(254, 188, 56)),
+        ("full access", Rgb(224, 108, 117)),
     ] {
         yolo_pty.input("\x1b[Z");
         yolo_pty.wait_for(&format!("yolo cycle switches to {label}"), |screen| {
@@ -93,12 +93,12 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
     yolo_pty.finish();
 
     let mut plan_pty = Pty::start_with_args(home.path(), home.path(), &["--permission-mode", "plan"]);
-    plan_pty.wait_for("--permission-mode plan starts in Plan", |screen| {
-        permission_label(screen, "Plan", Rgb(254, 188, 56))
+    plan_pty.wait_for("--permission-mode plan starts in plan", |screen| {
+        permission_label(screen, "plan", Rgb(254, 188, 56))
     });
     plan_pty.input("\x1b[Z");
-    plan_pty.wait_for("Shift+Tab leaves startup Plan to Manual", |screen| {
-        permission_label(screen, "Manual", Rgb(125, 207, 255))
+    plan_pty.wait_for("Shift+Tab leaves startup plan for manual", |screen| {
+        permission_label(screen, "manual", Rgb(125, 207, 255))
     });
     plan_pty.input("\x03");
     plan_pty.finish();
