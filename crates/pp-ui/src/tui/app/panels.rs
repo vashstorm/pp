@@ -1,6 +1,6 @@
 use crate::tui::{
     App, COMMANDS, Command, Level, MenuAction, ModelPickerDraft, PendingKind, PlanCommand, Result,
-    State, WorkerCommand, commands, editor, files, help, model, skills,
+    State, ThinkLevel, WorkerCommand, commands, editor, files, help, model, skills,
 };
 use anyhow::Context;
 
@@ -85,24 +85,61 @@ impl App {
         self.restore_model_picker_draft();
     }
 
+    fn commit_model_selection(&mut self, reference: String, effort: ThinkLevel) {
+        let same_model = self
+            .current_model
+            .as_ref()
+            .is_some_and(|choice| choice.reference == reference);
+        let same_effort = self.think_level == effort;
+        if !same_model
+            || !same_effort
+            || self.pending_model.is_some()
+            || self.pending_think.is_some()
+        {
+            self.request_model_switch_with_effort(reference, Some(effort));
+        }
+        self.close_model_panel();
+    }
+
     pub(in crate::tui) fn apply_model_action(&mut self, action: model::Action) {
         match action {
             model::Action::Cancel => self.close_model_panel(),
-            model::Action::Select(index)
+            model::Action::SelectModel(index)
                 if matches!(
                     self.state,
                     State::Ready | State::Running | State::Cancelling | State::ReviewingPlan
                 ) =>
             {
-                let reference = self.choices[index].reference.clone();
-                let current = self
-                    .current_model
-                    .as_ref()
-                    .is_some_and(|choice| choice.reference == reference);
-                if !current || self.pending_model.is_some() {
-                    self.request_model_switch(reference);
+                let Some(choice) = self.choices.get(index).cloned() else {
+                    return;
+                };
+                let levels: Vec<_> = choice.thinking.levels().collect();
+                if levels.len() <= 1 {
+                    let effort = levels.first().copied().unwrap_or(ThinkLevel::None);
+                    self.commit_model_selection(choice.reference, effort);
+                } else if let Some(panel) = &mut self.model_panel {
+                    let is_current = self
+                        .current_model
+                        .as_ref()
+                        .is_some_and(|current| current.reference == choice.reference);
+                    let current_effort = self
+                        .pending_think
+                        .map_or(self.think_level, |(_, level)| level);
+                    panel.open_effort(
+                        &choice,
+                        is_current,
+                        current_effort,
+                        self.default_think_level,
+                    );
                 }
-                self.close_model_panel();
+            }
+            model::Action::SelectEffort { reference, effort }
+                if matches!(
+                    self.state,
+                    State::Ready | State::Running | State::Cancelling | State::ReviewingPlan
+                ) =>
+            {
+                self.commit_model_selection(reference, effort);
             }
             model::Action::Favorite(index) if matches!(self.state, State::Ready) => {
                 self.send(
@@ -819,7 +856,7 @@ impl App {
                 return confirm && self.submit(PendingKind::Steering);
             }
             MenuAction::Model(index) if confirm => {
-                self.apply_model_action(model::Action::Select(index))
+                self.apply_model_action(model::Action::SelectModel(index))
             }
             MenuAction::Model(index) => {
                 let reference = self.choices[index].reference.clone();

@@ -121,16 +121,27 @@ impl App {
         ) || self.shortcut_ready()
     }
     pub(in crate::tui) fn request_model_switch(&mut self, reference: String) -> bool {
+        self.request_model_switch_with_effort(reference, None)
+    }
+
+    pub(in crate::tui) fn request_model_switch_with_effort(
+        &mut self,
+        reference: String,
+        effort: Option<ThinkLevel>,
+    ) -> bool {
         if let Some(control) = &self.model_control {
-            // A manual choice is recorded as an override; the target effort follows the
-            // shared policy in pp-config (explicit model default -> keep current level ->
-            // that model's effective default).
-            let selection = match control.resolve_reference(&reference, Some(self.think_level)) {
-                Ok(selection) => selection,
-                Err(error) => {
-                    self.notify(Level::Error, format!("{error:#}"));
-                    return false;
-                }
+            // A manual choice is recorded as an override; when no effort was explicitly picked,
+            // the target effort follows the shared policy in pp-config (explicit model default ->
+            // keep current level -> that model's effective default).
+            let selection = match effort {
+                Some(effort) => crate::tui::Selection { reference, effort },
+                None => match control.resolve_reference(&reference, Some(self.think_level)) {
+                    Ok(selection) => selection,
+                    Err(error) => {
+                        self.notify(Level::Error, format!("{error:#}"));
+                        return false;
+                    }
+                },
             };
             let accepted = control.submit(pp_runtime::model_control::Change::Override(selection));
             if !accepted {
@@ -138,7 +149,10 @@ impl App {
             }
             accepted
         } else {
-            self.send(WorkerCommand::SwitchModel(reference), State::SwitchingModel)
+            self.send(
+                WorkerCommand::SwitchModel(reference, effort),
+                State::SwitchingModel,
+            )
         }
     }
 
@@ -354,6 +368,13 @@ impl App {
                         {
                             self.pending_model = None;
                             self.secondary_status = None;
+                        }
+                        if self
+                            .pending_think
+                            .as_ref()
+                            .is_some_and(|(pending, _)| *pending <= revision)
+                        {
+                            self.pending_think = None;
                         }
                     }
                 }

@@ -73,7 +73,7 @@ pub(super) enum WorkerCommand {
     Reset,
     /// A session root switch (/resume, /tree, /new) stops the old subagent root; the Hub rebuilds on demand while open.
     EnsureSubagents,
-    SwitchModel(String),
+    SwitchModel(String, Option<ThinkLevel>),
     ApplyModelTargets,
     SaveDefaultThinkLevel(ThinkLevel),
     SaveDefaultModel(String),

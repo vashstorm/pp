@@ -60,6 +60,8 @@ fn plan_tui_model_compaction_new_and_tree_never_restore_execute_authority() {
     assert!(!pty.parser.screen().contents().contains("No saved plan."));
     no_more(&fixture);
     pty.input("/model second/primary\r");
+    pty.text("Select effort · second/primary");
+    pty.input("\r");
     pty.ready_model("second/primary");
     plan_wait_mode(&mut pty, "Plan");
     pty.input("Research after model change\r");

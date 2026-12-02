@@ -333,11 +333,14 @@ fn model_thinking_tui_effort_menu_follows_model_policy_across_switches() {
     pty.draft("");
     pty.ready_effort("high");
 
-    // Function key P switches to B: the explicit default medium overrides the current level.
+    // Function key P switches to B: selecting a multi-effort model opens the effort picker with
+    // B's explicit default medium pre-selected.
     pty.function_key('p');
     pty.text("fixture/b");
     pty.input("\x1b[B\t");
     pty.model_search("fixture/b");
+    pty.input("\r");
+    pty.text("Select effort · fixture/b");
     pty.input("\r");
     pty.ready_model("fixture/b");
     pty.ready_effort("medium");
@@ -410,15 +413,37 @@ fn model_thinking_tui_effort_menu_follows_model_policy_across_switches() {
     pty.draft("");
     pty.ready_effort("medium");
 
-    // Switch back to A: the explicit default high overrides the current level (instead of falling
-    // back to the lowest allowed level, low).
+    // Switch back to A: the explicit default high is pre-selected in the effort step (instead of
+    // falling back to the lowest allowed level, low).
     pty.function_key('p');
     pty.text("fixture/a");
     pty.input("\x1b[A\t");
     pty.model_search("fixture/a");
     pty.input("\r");
+    pty.text("Select effort · fixture/a");
+    pty.input("\r");
     pty.ready_model("fixture/a");
     pty.ready_effort("high");
+
+    // Pick a non-default effort (max) on B via the effort step.
+    pty.function_key('p');
+    pty.text("fixture/b");
+    pty.input("fixture/b");
+    pty.model_search("fixture/b");
+    pty.input("\r");
+    pty.text("Select effort · fixture/b");
+    pty.input("\x1b[B\r");
+    pty.ready_model("fixture/b");
+    pty.ready_effort("max");
+
+    // Pick single-effort model C: skips the effort step and auto-selects medium with one Enter.
+    pty.function_key('p');
+    pty.text("fixture/c");
+    pty.input("fixture/c");
+    pty.model_search("fixture/c");
+    pty.input("\r");
+    pty.ready_model("fixture/c");
+    pty.ready_effort("medium");
     pty.input("\x03");
     pty.finish();
     no_more(&server);

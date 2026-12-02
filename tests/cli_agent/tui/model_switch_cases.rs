@@ -32,6 +32,8 @@ fn tui_model_switch_safe_boundary_and_failure() {
     pty.input("hold busy history\r");
     let (pending, first) = pty.request(&a);
     pty.input("/models gateway/team/secondary\r");
+    pty.text("Select effort · gateway/team/secondary");
+    pty.input("\r");
     pty.text("pending safe boundary");
     pty.input("draft-中");
     pty.draft("draft-中");
@@ -62,6 +64,8 @@ fn tui_model_switch_safe_boundary_and_failure() {
     pty.ready_model("gateway/team/secondary");
 
     pty.input("/model bad/broken\r");
+    pty.text("Select effort · bad/broken");
+    pty.input("\r");
     pty.wait_for("failed switch is a red local error popup", |screen| {
         notification_bounds(screen, "Error", vt100::Color::Rgb(224, 108, 117)).is_some()
             && screen.contents().to_lowercase().contains("header")

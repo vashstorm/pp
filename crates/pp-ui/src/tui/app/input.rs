@@ -44,6 +44,9 @@ impl App {
                 self.default_model_reference.as_deref(),
                 &self.favorite_models,
                 &self.model_usage,
+                self.pending_think
+                    .map_or(self.think_level, |(_, level)| level),
+                self.default_think_level,
                 edited,
             );
             return;

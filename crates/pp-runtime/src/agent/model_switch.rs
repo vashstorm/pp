@@ -241,9 +241,23 @@ impl Agent {
     }
 
     pub fn switch_model(&mut self, reference: &str) -> Result<()> {
-        let selection = self
-            .models
-            .resolve_reference(reference, Some(self.think_level))?;
+        self.switch_model_selection(reference, None)
+    }
+
+    pub fn switch_model_selection(
+        &mut self,
+        reference: &str,
+        effort: Option<ThinkLevel>,
+    ) -> Result<()> {
+        let selection = match effort {
+            Some(effort) => Selection {
+                reference: reference.to_owned(),
+                effort,
+            },
+            None => self
+                .models
+                .resolve_reference(reference, Some(self.think_level))?,
+        };
         self.apply_override_selection(selection)
     }
 
