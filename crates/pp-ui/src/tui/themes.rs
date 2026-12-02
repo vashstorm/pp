@@ -346,6 +346,10 @@ impl Panel {
         }
     }
 
+    pub(super) fn focus_sidebar(&mut self) {
+        self.sidebar_focus = true;
+    }
+
     pub(super) fn selected_icons(&self) -> IconMode {
         IconMode::ALL[self.icon_index]
     }

@@ -115,8 +115,18 @@ impl App {
                 }
             }
             settings::Tab::Roles => self.open_roles(),
-            settings::Tab::Themes => self.open_themes(),
-            settings::Tab::Skills => self.request_skills(skills::Request::Open),
+            settings::Tab::Themes => {
+                self.open_themes();
+                if let Some(panel) = &mut self.themes_panel {
+                    panel.focus_sidebar();
+                }
+            }
+            settings::Tab::Skills => {
+                self.request_skills(skills::Request::Open);
+                if let Some(panel) = &mut self.skill_panel {
+                    panel.focus_sidebar();
+                }
+            }
         }
     }
 
