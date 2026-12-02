@@ -72,6 +72,10 @@ pub(super) enum SettingId {
     AutoCompactThresholdPercent,
     RequestTimeoutSeconds,
     RateLimitRetryBudgetSeconds,
+    CacheKeepaliveEnabled,
+    CacheKeepaliveIntervalSeconds,
+    CacheKeepaliveMinTokens,
+    CacheKeepaliveMaxPings,
     LspEnabled,
     LspLazy,
     LspDiagnosticsOnWrite,
@@ -122,6 +126,12 @@ impl SettingItem {
             SettingId::RateLimitRetryBudgetSeconds => {
                 format!("{}s", settings.rate_limit_retry_budget_seconds)
             }
+            SettingId::CacheKeepaliveEnabled => bool_label(settings.cache_keepalive.enabled),
+            SettingId::CacheKeepaliveIntervalSeconds => {
+                format!("{}s", settings.cache_keepalive.interval_seconds)
+            }
+            SettingId::CacheKeepaliveMinTokens => settings.cache_keepalive.min_tokens.to_string(),
+            SettingId::CacheKeepaliveMaxPings => settings.cache_keepalive.max_pings.to_string(),
             SettingId::LspEnabled => bool_label(settings.lsp.enabled),
             SettingId::LspLazy => bool_label(settings.lsp.lazy),
             SettingId::LspDiagnosticsOnWrite => bool_label(settings.lsp.diagnostics_on_write),
@@ -157,6 +167,11 @@ impl SettingItem {
             SettingId::RateLimitRetryBudgetSeconds => {
                 settings.rate_limit_retry_budget_seconds.to_string()
             }
+            SettingId::CacheKeepaliveIntervalSeconds => {
+                settings.cache_keepalive.interval_seconds.to_string()
+            }
+            SettingId::CacheKeepaliveMinTokens => settings.cache_keepalive.min_tokens.to_string(),
+            SettingId::CacheKeepaliveMaxPings => settings.cache_keepalive.max_pings.to_string(),
             SettingId::LspRequestTimeout => settings.lsp.request_timeout.to_string(),
             SettingId::TaskMaxConcurrency => settings.task.max_concurrency.to_string(),
             SettingId::TaskIdleTtlMs => settings.task.idle_ttl_ms.to_string(),
@@ -182,6 +197,11 @@ impl SettingItem {
             SettingId::RateLimitRetryBudgetSeconds => {
                 settings.rate_limit_retry_budget_seconds as i128
             }
+            SettingId::CacheKeepaliveIntervalSeconds => {
+                i128::from(settings.cache_keepalive.interval_seconds)
+            }
+            SettingId::CacheKeepaliveMinTokens => i128::from(settings.cache_keepalive.min_tokens),
+            SettingId::CacheKeepaliveMaxPings => i128::from(settings.cache_keepalive.max_pings),
             SettingId::LspRequestTimeout => settings.lsp.request_timeout as i128,
             SettingId::TaskMaxConcurrency => settings.task.max_concurrency as i128,
             SettingId::TaskIdleTtlMs => settings.task.idle_ttl_ms as i128,
@@ -226,6 +246,17 @@ impl SettingItem {
             SettingId::RateLimitRetryBudgetSeconds => SettingPatch::RateLimitRetryBudgetSeconds(
                 u64::try_from(value).context("value too large")?,
             ),
+            SettingId::CacheKeepaliveIntervalSeconds => {
+                SettingPatch::CacheKeepaliveIntervalSeconds(
+                    u64::try_from(value).context("value out of range")?,
+                )
+            }
+            SettingId::CacheKeepaliveMinTokens => SettingPatch::CacheKeepaliveMinTokens(
+                u64::try_from(value).context("value too large")?,
+            ),
+            SettingId::CacheKeepaliveMaxPings => SettingPatch::CacheKeepaliveMaxPings(
+                u32::try_from(value).context("value out of range")?,
+            ),
             SettingId::LspRequestTimeout => {
                 SettingPatch::LspRequestTimeout(u64::try_from(value).context("value too large")?)
             }
@@ -255,6 +286,9 @@ impl SettingItem {
                     SettingPatch::WebSearchKeyless(!settings.web_search.keyless)
                 }
                 SettingId::AutoCompact => SettingPatch::AutoCompact(!settings.auto_compact),
+                SettingId::CacheKeepaliveEnabled => {
+                    SettingPatch::CacheKeepaliveEnabled(!settings.cache_keepalive.enabled)
+                }
                 SettingId::LspEnabled => SettingPatch::LspEnabled(!settings.lsp.enabled),
                 SettingId::LspLazy => SettingPatch::LspLazy(!settings.lsp.lazy),
                 SettingId::LspDiagnosticsOnWrite => {
@@ -527,6 +561,50 @@ pub(super) const ITEMS: &[SettingItem] = &[
             step: 60,
             min: 0,
             max: None,
+        },
+    },
+    SettingItem {
+        id: SettingId::CacheKeepaliveEnabled,
+        category: Category::ContextModel,
+        key: "cache_keepalive.enabled",
+        label: "Cache keepalive",
+        description: "Refresh the prompt cache while the wait tool blocks; next launch",
+        kind: ValueKind::Bool,
+    },
+    SettingItem {
+        id: SettingId::CacheKeepaliveIntervalSeconds,
+        category: Category::ContextModel,
+        key: "cache_keepalive.interval_seconds",
+        label: "Keepalive interval",
+        description: "Time between cache refresh attempts (1..=3600s); next launch",
+        kind: ValueKind::Int {
+            step: 30,
+            min: 1,
+            max: Some(3600),
+        },
+    },
+    SettingItem {
+        id: SettingId::CacheKeepaliveMinTokens,
+        category: Category::ContextModel,
+        key: "cache_keepalive.min_tokens",
+        label: "Keepalive min tokens",
+        description: "Minimum prompt prefix length eligible for cache refresh; next launch",
+        kind: ValueKind::Int {
+            step: 512,
+            min: 1,
+            max: Some(u64::MAX as i128),
+        },
+    },
+    SettingItem {
+        id: SettingId::CacheKeepaliveMaxPings,
+        category: Category::ContextModel,
+        key: "cache_keepalive.max_pings",
+        label: "Keepalive max pings",
+        description: "Maximum successful cache refreshes per model turn (1..=60); next launch",
+        kind: ValueKind::Int {
+            step: 1,
+            min: 1,
+            max: Some(60),
         },
     },
     // LSP

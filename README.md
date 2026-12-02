@@ -119,6 +119,8 @@ On macOS, allow notifications from the sending app in System Settings under Noti
 
 Model requests have no total time limit. `request_timeout_seconds` defaults to 300 seconds and limits connection setup and idle reads; incoming text, reasoning, and SSE heartbeats reset the idle timer. Explicitly configured values still apply.
 
+In `/setting general`, select **Context & Model** to configure prompt cache keepalive during `wait`. You can toggle it and set the refresh interval, minimum prefix token count, and maximum pings. Changes are saved under `cache_keepalive` in `settings.yml` and take effect after restarting pp.
+
 Automatic compaction is enabled only when the model has an explicit `context_window`. Reasoning levels must match the provider's capabilities. Use `thinking.efforts` and `thinking.defaultLevel` in the model configuration to restrict available levels and set a default.
 
 See the [configuration guide (Chinese)](docs/guide.md#配置) for full examples and validation rules. Model and application settings are loaded only from `~/.pp/agent/`; project files with the same names and provider environment variables are not read. [System prompt overrides](docs/guide.md#系统提示词) can also be loaded from the startup directory's `.pp/`.

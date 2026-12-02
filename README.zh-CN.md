@@ -112,6 +112,8 @@ macOS 需要在「系统设置 → 通知」中允许发送应用的通知，发
 
 模型请求不限制总耗时。`request_timeout_seconds` 默认 300 秒，限制建连及连续无数据的闲置等待；收到正文、思考或 SSE 心跳后重新计时，已有显式配置值仍生效。
 
+在 `/setting general` 的 **Context & Model** 分类中，可以设置 `wait` 期间的提示词缓存保活开关、刷新间隔、前缀最少 token 数及探测次数上限。修改保存到 `settings.yml` 的 `cache_keepalive` 小节，重启 pp 后生效。
+
 自动压缩仅在模型显式配置 `context_window` 时启用。思考档位须与供应商实际能力匹配，可在模型配置中使用 `thinking.efforts` 和 `thinking.defaultLevel` 限定可选档位与默认值。
 
 完整示例与校验规则见[配置指南](docs/guide.md#配置)。模型与应用设置只从 `~/.pp/agent/` 加载，不读取项目同名文件或供应商环境变量；[系统提示词](docs/guide.md#系统提示词)也可从启动目录的 `.pp/` 加载。

@@ -1,6 +1,8 @@
 use super::*;
 use crate::tui::settings;
-use pp_config::config::{EditMode, IconMode, Theme, ToolStyle, read_settings};
+use pp_config::config::{
+    CacheKeepaliveSettings, EditMode, IconMode, Theme, ToolStyle, read_settings,
+};
 use std::time::{Duration, Instant};
 
 struct ThemeGuard(crate::tui::themes::Appearance);
@@ -93,6 +95,74 @@ fn assert_first_sidebar_item(screen: &str, label: &str) {
 fn setting_general_tabs_persist_revert_and_geometry() {
     scenario_setting_aliases_and_general_tab_persist_and_complete();
     scenario_setting_tabs_switch_revert_and_keep_stable_geometry();
+}
+
+#[test]
+fn setting_general_edits_and_persists_cache_keepalive() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.yml");
+    std::fs::write(
+        &path,
+        "cache_keepalive: {enabled: true, interval_seconds: 120, min_tokens: 2048, max_pings: 10}\n",
+    )
+    .unwrap();
+    let (mut app, _requests, _events) = plan_app();
+    app.settings_path = Some(path.clone());
+    app.insert_input("/setting general".into());
+    app.submit(PendingKind::Steering);
+    flush_settings(&mut app);
+
+    app.handle(key(KeyCode::Down), &mut false);
+    let screen = draw(&mut app, 110, 30);
+    for (label, value) in [
+        ("Cache keepalive", "on"),
+        ("Keepalive interval", "120s"),
+        ("Keepalive min tokens", "2048"),
+        ("Keepalive max pings", "10"),
+    ] {
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains(label) && line.contains(value)),
+            "{screen}"
+        );
+    }
+
+    app.handle(key(KeyCode::Tab), &mut false);
+    for _ in 0..4 {
+        app.handle(key(KeyCode::Down), &mut false);
+    }
+    app.handle(key(KeyCode::Char(' ')), &mut false);
+    flush_settings(&mut app);
+
+    app.handle(key(KeyCode::Down), &mut false);
+    app.handle(key(KeyCode::Char('+')), &mut false);
+    flush_settings(&mut app);
+
+    app.handle(key(KeyCode::Down), &mut false);
+    app.handle(key(KeyCode::Enter), &mut false);
+    for _ in 0..4 {
+        app.handle(key(KeyCode::Backspace), &mut false);
+    }
+    for digit in "8192".chars() {
+        app.handle(key(KeyCode::Char(digit)), &mut false);
+    }
+    app.handle(key(KeyCode::Enter), &mut false);
+    flush_settings(&mut app);
+
+    app.handle(key(KeyCode::Down), &mut false);
+    app.handle(key(KeyCode::Char('-')), &mut false);
+    flush_settings(&mut app);
+
+    assert_eq!(
+        read_settings(&path).unwrap().cache_keepalive,
+        CacheKeepaliveSettings {
+            enabled: false,
+            interval_seconds: 150,
+            min_tokens: 8192,
+            max_pings: 9,
+        }
+    );
 }
 
 fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
