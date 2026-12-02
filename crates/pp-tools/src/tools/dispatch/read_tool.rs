@@ -48,13 +48,16 @@ impl Tools {
             .map(|result| (result.value, None, None));
         }
         if let Some(local) = read::local_path(&args.path, &self.cwd)? {
-            if let Some(policy) = read_policy.as_deref() {
-                policy.check_read(&local)?;
-            } else {
-                sandbox.check_read(&local)?;
+            if permissions != pp_config::config::PermissionMode::FullAccess {
+                if let Some(policy) = read_policy.as_deref() {
+                    policy.check_read(&local)?;
+                } else {
+                    sandbox.check_read(&local)?;
+                }
             }
         } else if read::is_http_url(&args.path, &self.cwd)? {
-            let network_enabled = sandbox.policy()?.is_none_or(|policy| policy.network());
+            let network_enabled = permissions == pp_config::config::PermissionMode::FullAccess
+                || sandbox.policy()?.is_none_or(|policy| policy.network());
             self.permission.authorize_network(
                 permissions,
                 "read",

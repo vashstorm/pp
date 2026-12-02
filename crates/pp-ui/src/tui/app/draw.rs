@@ -131,13 +131,7 @@ impl App {
         known: Option<&MainLayout>,
         exiting: bool,
     ) {
-        let area = frame.area();
         self.draw_base_layout(frame, context, known, exiting);
-        if !self.native_render
-            && let Some(overlay) = &mut self.permission_overlay
-        {
-            overlay.draw(frame, area);
-        }
     }
 
     fn draw_base_layout(

@@ -25,7 +25,11 @@ impl Tools {
             self.limits.bash_max_timeout_seconds,
             self.limits.bash_timeout_seconds
         );
-        let mut policy = sandbox.policy()?;
+        let mut policy = if permissions == pp_config::config::PermissionMode::FullAccess {
+            None
+        } else {
+            sandbox.policy()?
+        };
         let (extra_writable, extra_session_reads, extra_outside_reads, extra_network) =
             if let Some(request) = args.sandbox_permissions {
                 ensure!(
@@ -40,7 +44,7 @@ impl Tools {
                         let network = request.network && !base.network();
                         (writable, session_reads, outside_reads, network)
                     }
-                    None if permissions == pp_config::config::PermissionMode::DangerFullAccess => {
+                    None if permissions == pp_config::config::PermissionMode::FullAccess => {
                         (Vec::new(), Vec::new(), Vec::new(), false)
                     }
                     None => bail!("sandbox is unavailable"),

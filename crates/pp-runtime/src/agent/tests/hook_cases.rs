@@ -640,7 +640,8 @@ echo ran >> {}",
                 );
                 agent
                     .permission_gate()
-                    .select(Some(pp_config::config::PermissionMode::ReadOnly));
+                    .select(Some(pp_config::config::PermissionMode::Manual))
+                    .unwrap();
                 agent.set_permission_handler(Box::new(|_request, _cancellation| {
                     Ok(pp_tools::permission::PermissionDecision::Deny)
                 }));
@@ -1145,7 +1146,7 @@ printf '{{"decision":"block","reason":"finish the report"}}'"#,
                 )
                 .unwrap();
                 assert_eq!(second["stop_hook_active"], true);
-                assert_eq!(second["permission_mode"], "bypassPermissions");
+                assert_eq!(second["permission_mode"], "fullAccess");
                 let developer = developer_texts(protocol, &bodies[1]).join("\n");
                 assert!(developer.contains("finish the report"), "{developer}");
             }

@@ -609,7 +609,7 @@ struct App {
     sandbox: std::sync::Arc<pp_sandbox::Sandbox>,
     permission_mode: Option<pp_config::config::PermissionMode>,
     permission_worker: Option<permissions::Worker>,
-    permission_overlay: Option<permissions::Overlay>,
+    pending_permission_after_plan_leave: Option<pp_config::config::PermissionMode>,
     next_shell_id: u64,
     active_cancellation: Option<CancellationToken>,
     input_queue: InputQueue,

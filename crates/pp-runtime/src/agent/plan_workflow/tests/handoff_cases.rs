@@ -246,10 +246,22 @@ fn plan_toggle_leave_and_save_boundaries() {
         seed_session(&mut agent, EXPLORATION);
         let session_id = agent.session_id().unwrap().to_owned();
 
+        agent
+            .set_permission_mode(Some(pp_config::config::PermissionMode::AcceptEdits))
+            .unwrap();
+        assert_eq!(
+            agent.permission_mode(),
+            pp_config::config::PermissionMode::AcceptEdits
+        );
+
         // Entering Plan only stands by: Plan+None, no document allocated and no file created.
         let workflow = agent.enter_plan(&CancellationToken::new()).unwrap();
         assert_eq!(workflow.mode, WorkMode::Plan);
         assert!(workflow.plan.is_none());
+        assert_eq!(
+            agent.permission_mode(),
+            pp_config::config::PermissionMode::Plan
+        );
         assert_eq!(journal_workflow(dir.path(), &session_id), workflow);
 
         // Tasks were committed but revision-0 is not saved yet: leaving is rejected and the
@@ -279,6 +291,10 @@ fn plan_toggle_leave_and_save_boundaries() {
             .leave_plan(&CancellationToken::new(), Some(&id))
             .unwrap();
         assert_eq!(preparation.workflow, WorkflowState::default());
+        assert_eq!(
+            agent.permission_mode(),
+            pp_config::config::PermissionMode::AcceptEdits
+        );
         assert_eq!(preparation.session_id.as_deref(), Some(session_id.as_str()));
         assert!(preparation.replay.is_none());
         assert_eq!(
@@ -289,6 +305,7 @@ fn plan_toggle_leave_and_save_boundaries() {
         // Leaving with a saved draft releases the binding instead of marking Abandoned; the file
         // stays on disk.
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Draft);
+        agent.permission_gate().enter_plan_mode();
         write_plan_file(&agent, PLAN_CONTENT);
         let path = plan_path(&agent, &agent.workflow.plan.as_ref().unwrap().id.clone());
         // The earlier confirmation cannot be used for an already saved document.
@@ -299,7 +316,17 @@ fn plan_toggle_leave_and_save_boundaries() {
             )),
             "Plan changed; confirm leaving again."
         );
-        let preparation = agent.leave_plan(&CancellationToken::new(), None).unwrap();
+        let preparation = agent
+            .leave_plan_to_permission(
+                &CancellationToken::new(),
+                None,
+                Some(pp_config::config::PermissionMode::Manual),
+            )
+            .unwrap();
+        assert_eq!(
+            agent.permission_mode(),
+            pp_config::config::PermissionMode::Manual
+        );
         assert_eq!(preparation.workflow.mode, WorkMode::Execute);
         assert!(preparation.workflow.plan.is_none());
         assert!(preparation.replay.is_none());

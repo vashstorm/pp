@@ -184,7 +184,11 @@ fn plan_tui_approval_case(fresh: bool) {
     );
     pty.input("\x03");
     pty.finish();
-    let mut resumed = Pty::start_with_args(project.path(), home.path(), &["-r", &execution_id]);
+    let mut resumed = Pty::start_with_args(
+        project.path(),
+        home.path(),
+        &["--yolo", "-r", &execution_id],
+    );
     resumed.ready();
     plan_wait_execute(&mut resumed);
     resumed.input("/plan view\r");

@@ -35,7 +35,7 @@ impl crate::Gate {
         cancellation: &CancellationToken,
     ) -> Result<()> {
         self.authorize_path_reads(
-            PermissionMode::WorkspaceWrite,
+            self.snapshot(),
             "read",
             Path::new("/"),
             &[target.to_path_buf()],
@@ -61,18 +61,19 @@ impl crate::Gate {
         cancellation: &CancellationToken,
     ) -> Result<()> {
         pp_core::cancellation::check(cancellation)?;
+        if mode == PermissionMode::FullAccess && hook_ask.is_none() {
+            return Ok(());
+        }
         if session_reads.is_empty() && outside_reads.is_empty() && hook_ask.is_none() {
             return Ok(());
         }
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(tool, doc.as_deref());
-        if mode != PermissionMode::DangerFullAccess
-            && matches!(policy, Some(PermissionPolicy::Deny))
-        {
+        if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny)) {
             bail!("{tool} is blocked by permission policy.");
         }
 
-        if mode != PermissionMode::DangerFullAccess {
+        if mode != PermissionMode::FullAccess {
             for path in outside_reads {
                 if matches!(
                     self.lookup_fs_access(doc.as_deref(), cwd, path),
@@ -99,15 +100,18 @@ impl crate::Gate {
                 .join(", ")
         };
 
-        let unapproved_session_reads =
-            self.unapproved_session_reads(doc.as_deref(), session_reads)?;
-        let unapproved_outside = if mode == PermissionMode::DangerFullAccess {
+        let unapproved_session_reads = if mode == PermissionMode::FullAccess {
+            Vec::new()
+        } else {
+            self.unapproved_session_reads(doc.as_deref(), session_reads)?
+        };
+        let unapproved_outside = if mode == PermissionMode::FullAccess {
             Vec::new()
         } else {
             self.unapproved_read_paths(doc.as_deref(), cwd, outside_reads)
         };
-        let policy_prompt = mode != PermissionMode::DangerFullAccess
-            && matches!(policy, Some(PermissionPolicy::Prompt));
+        let policy_prompt =
+            mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Prompt));
         let forced_prompt = policy_prompt || hook_ask.is_some();
         if unapproved_session_reads.is_empty() && unapproved_outside.is_empty() && !forced_prompt {
             return Ok(());
@@ -330,8 +334,7 @@ impl crate::Gate {
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(name, doc.as_deref());
         if let Some(reason) = hook_ask {
-            if mode != PermissionMode::DangerFullAccess
-                && matches!(policy, Some(PermissionPolicy::Deny))
+            if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny))
             {
                 bail!("{name} is blocked by permission policy.")
             }
@@ -349,7 +352,7 @@ impl crate::Gate {
             )?;
             return Ok(ApprovedBashScope::default());
         }
-        if mode == PermissionMode::DangerFullAccess {
+        if mode == PermissionMode::FullAccess {
             return Ok(ApprovedBashScope::default());
         }
         match policy {
@@ -412,24 +415,16 @@ impl crate::Gate {
         }
 
         let needs_prompt = match (mode, tier) {
-            (PermissionMode::DangerFullAccess, _) => false,
-            (PermissionMode::WorkspaceWrite | PermissionMode::AutoReview, _)
-                if access.sandboxed =>
-            {
-                false
-            }
+            (PermissionMode::FullAccess, _) => false,
+            (PermissionMode::AcceptEdits | PermissionMode::Auto, _) if access.sandboxed => false,
+            (_, pp_workspace::Tier::Read) => false,
             (
-                PermissionMode::WorkspaceWrite | PermissionMode::AutoReview,
-                pp_workspace::Tier::Read,
-            ) => false,
-            (
-                PermissionMode::WorkspaceWrite | PermissionMode::AutoReview,
+                PermissionMode::Manual
+                | PermissionMode::AcceptEdits
+                | PermissionMode::Auto
+                | PermissionMode::Plan,
                 pp_workspace::Tier::Write | pp_workspace::Tier::Exec,
             ) => true,
-            (PermissionMode::ReadOnly, pp_workspace::Tier::Read) => false,
-            (PermissionMode::ReadOnly, pp_workspace::Tier::Write | pp_workspace::Tier::Exec) => {
-                true
-            }
         };
         if !needs_prompt {
             return Ok(ApprovedBashScope::default());
@@ -445,11 +440,12 @@ impl crate::Gate {
         }
 
         let trigger = match mode {
-            PermissionMode::ReadOnly => "tool requires permission in read-only mode.",
-            PermissionMode::WorkspaceWrite | PermissionMode::AutoReview => {
+            PermissionMode::Manual => "tool requires permission in manual mode.",
+            PermissionMode::Plan => "tool requires permission in plan mode.",
+            PermissionMode::AcceptEdits | PermissionMode::Auto => {
                 "tool runs outside the workspace sandbox and requires permission."
             }
-            PermissionMode::DangerFullAccess => unreachable!(),
+            PermissionMode::FullAccess => unreachable!(),
         };
         let summary = pp_core::logging::diagnostic_text(&format!("tool={name} args={arguments}"));
         self.decide_with_optional_review(
@@ -496,8 +492,7 @@ impl crate::Gate {
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(tool, doc.as_deref());
         if let Some(reason) = hook_ask {
-            if mode != PermissionMode::DangerFullAccess
-                && matches!(policy, Some(PermissionPolicy::Deny))
+            if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny))
             {
                 bail!("{tool} is blocked by permission policy.");
             }
@@ -514,8 +509,11 @@ impl crate::Gate {
                 cancellation,
             );
         }
-        if mode == PermissionMode::DangerFullAccess {
+        if mode == PermissionMode::FullAccess {
             return Ok(());
+        }
+        if mode == PermissionMode::Plan {
+            bail!("Write outside the plan directory is blocked in plan mode.");
         }
         match policy {
             Some(PermissionPolicy::Deny) => bail!("{tool} is blocked by permission policy."),
@@ -554,15 +552,12 @@ impl crate::Gate {
                 }
             }
         } else if matches!(kind, PathWriteKind::WorkspaceRegular)
-            && matches!(
-                mode,
-                PermissionMode::WorkspaceWrite | PermissionMode::AutoReview
-            )
+            && matches!(mode, PermissionMode::AcceptEdits | PermissionMode::Auto)
         {
             return Ok(());
         }
 
-        // Tool-level preapproved/grants may only open an "ordinary in-workspace path + ReadOnly mode";
+        // Tool-level preapproved/grants may only open an "ordinary in-workspace path + Manual mode";
         // protected directories (.git/.agents/.pp) and files outside the workspace need an exact path grant!
         if matches!(kind, PathWriteKind::WorkspaceRegular)
             && (self.is_preapproved(tool)
@@ -630,7 +625,7 @@ impl crate::Gate {
                 )
             }
             PathWriteKind::WorkspaceRegular => (
-                format!("Write requires approval in read-only mode: {display_target}"),
+                format!("Write requires approval in manual mode: {display_target}"),
                 Vec::new(),
                 Vec::new(),
                 Some(GrantTarget::HostPath(target_path.to_path_buf())),
@@ -680,8 +675,7 @@ impl crate::Gate {
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(tool, doc.as_deref());
         if let Some(reason) = hook_ask {
-            if mode != PermissionMode::DangerFullAccess
-                && matches!(policy, Some(PermissionPolicy::Deny))
+            if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny))
             {
                 bail!("{tool} is blocked by permission policy.");
             }
@@ -698,7 +692,7 @@ impl crate::Gate {
                 cancellation,
             );
         }
-        if mode == PermissionMode::DangerFullAccess && network_enabled {
+        if mode == PermissionMode::FullAccess {
             return Ok(());
         }
         match policy {
@@ -779,7 +773,7 @@ impl crate::Gate {
         load_error: Option<&str>,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        if mode == PermissionMode::AutoReview
+        if mode == PermissionMode::Auto
             && let Some(reviewer) = self
                 .auto_review
                 .lock()

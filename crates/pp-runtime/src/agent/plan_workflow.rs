@@ -406,6 +406,7 @@ impl Agent {
         self.stop_subagents()?;
         cancellation::check(cancellation)?;
         if self.workflow.mode == WorkMode::Plan {
+            self.tools.permission.enter_plan_mode();
             self.ensure_plan_mcp_access(cancellation)?;
             return Ok(self.workflow.clone());
         }
@@ -424,6 +425,9 @@ impl Agent {
             },
         );
         self.commit_workflow(previous)?;
+        self.tools.permission.enter_plan_mode();
+        self.tools.sandbox().set_mode_override(None);
+        self.tools.invalidate_definitions();
         self.cancel_lsp_diagnostics();
         self.ensure_plan_mcp_access(cancellation)?;
         let previous_catalog = std::mem::replace(&mut self.catalog, catalog);

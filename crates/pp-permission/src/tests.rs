@@ -16,7 +16,7 @@ fn settings(policy: &[(&str, PermissionPolicy)]) -> ToolsSettings {
 fn gate(mode: PermissionMode, policy: &[(&str, PermissionPolicy)]) -> Gate {
     let gate = Gate::new();
     gate.set_config(settings(policy));
-    gate.select(Some(mode));
+    gate.select(Some(mode)).unwrap();
     gate
 }
 
@@ -77,7 +77,7 @@ fn sandbox_grant(command: &str) -> SandboxGrant {
 #[test]
 fn permission_modes_tiers_policies_and_hooks() {
     {
-        let mut parent = gate(PermissionMode::ReadOnly, &[]);
+        let mut parent = gate(PermissionMode::Manual, &[]);
         parent.set_handler(session_handler());
         let child = parent.clone();
         parent
@@ -108,7 +108,7 @@ fn permission_modes_tiers_policies_and_hooks() {
             (PermissionPolicy::Deny, "blocked by"),
             (PermissionPolicy::Prompt, "permission"),
         ] {
-            let gate = gate(PermissionMode::ReadOnly, &[(name, policy)]);
+            let gate = gate(PermissionMode::Manual, &[(name, policy)]);
             let error = gate
                 .enforce(name, "{}", Tier::Read, None, &token)
                 .unwrap_err();
@@ -116,26 +116,23 @@ fn permission_modes_tiers_policies_and_hooks() {
         }
     }
     {
-        // Full Access (yolo) must not bypass the hook's ask either.
-        let mut yolo = gate(PermissionMode::DangerFullAccess, &[]);
+        // Full Access must not bypass the hook's ask either.
+        let mut yolo = gate(PermissionMode::FullAccess, &[]);
         yolo.set_handler(approve_handler());
         enforce_with_ask(&yolo, "write", "confirm the write").unwrap();
-        let mut prompted = gate(PermissionMode::ReadOnly, &[]);
+        let mut prompted = gate(PermissionMode::Manual, &[]);
         prompted.set_handler(deny_handler());
         let error = enforce_with_ask(&prompted, "write", "confirm the write").unwrap_err();
         assert!(error.to_string().contains("denied by the user"), "{error}");
 
-        let mut denied = gate(
-            PermissionMode::ReadOnly,
-            &[("write", PermissionPolicy::Deny)],
-        );
+        let mut denied = gate(PermissionMode::Manual, &[("write", PermissionPolicy::Deny)]);
         denied.set_handler(approve_handler());
         let error = enforce_with_ask(&denied, "write", "confirm the write").unwrap_err();
         assert!(
             error.to_string().contains("blocked by permission policy"),
             "{error}"
         );
-        let bare = gate(PermissionMode::DangerFullAccess, &[]);
+        let bare = gate(PermissionMode::FullAccess, &[]);
         let error = enforce_with_ask(&bare, "write", "confirm the write").unwrap_err();
         assert!(error.to_string().contains("no interactive UI"), "{error}");
     }
@@ -152,19 +149,19 @@ fn permission_modes_tiers_policies_and_hooks() {
             PermissionPolicy::Deny,
         ] {
             for name in ["read", "write", "bash", "lsp", "mcp__local__tool"] {
-                let mut gate = self::gate(PermissionMode::DangerFullAccess, &[(name, policy)]);
+                let mut gate = self::gate(PermissionMode::FullAccess, &[(name, policy)]);
                 gate.set_handler(Box::new(|_, _| {
-                    panic!("YOLO must not trigger the permission callback")
+                    panic!("FullAccess must not trigger the permission callback")
                 }));
                 enforce(&gate, name, &bash("rm -rf /")).unwrap();
             }
         }
     }
     {
-        let gate = gate(PermissionMode::WorkspaceWrite, &[]);
+        let gate = gate(PermissionMode::AcceptEdits, &[]);
         let token = CancellationToken::new();
         gate.enforce_for(
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             "read",
             r#"{"path":"a"}"#,
             ToolAccess {
@@ -182,7 +179,7 @@ fn permission_modes_tiers_policies_and_hooks() {
             ("bash", Tier::Exec),
         ] {
             gate.enforce_for(
-                PermissionMode::WorkspaceWrite,
+                PermissionMode::AcceptEdits,
                 name,
                 "{}",
                 ToolAccess {
@@ -201,7 +198,8 @@ fn permission_modes_tiers_policies_and_hooks() {
         assert!(error.to_string().contains("no interactive UI"), "{error}");
     }
     {
-        let gate = gate(PermissionMode::ReadOnly, &[]);
+        // Manual mode allows workspace reads, but prompts on writes/exec even inside the workspace.
+        let gate = gate(PermissionMode::Manual, &[]);
         enforce(&gate, "read", r#"{"path":"a"}"#).unwrap();
         enforce(&gate, "rg", r#"{"pattern":"a"}"#).unwrap();
         for (name, args) in [
@@ -215,6 +213,45 @@ fn permission_modes_tiers_policies_and_hooks() {
                 "{name}: {error}"
             );
         }
+        let cwd = Path::new("/tmp/manual-ws");
+        let err = gate
+            .authorize_path_write(
+                PermissionMode::Manual,
+                "write",
+                cwd,
+                &cwd.join("main.rs"),
+                PathWriteKind::WorkspaceRegular,
+                None,
+                &CancellationToken::new(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("no interactive UI"), "{err}");
+
+        let edits_gate = self::gate(PermissionMode::AcceptEdits, &[]);
+        edits_gate
+            .authorize_path_write(
+                PermissionMode::AcceptEdits,
+                "write",
+                cwd,
+                &cwd.join("main.rs"),
+                PathWriteKind::WorkspaceRegular,
+                None,
+                &CancellationToken::new(),
+            )
+            .unwrap();
+        let plan_gate = self::gate(PermissionMode::Plan, &[]);
+        let err = plan_gate
+            .authorize_path_write(
+                PermissionMode::Plan,
+                "write",
+                cwd,
+                &cwd.join("main.rs"),
+                PathWriteKind::WorkspaceRegular,
+                None,
+                &CancellationToken::new(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("blocked in plan mode"), "{err}");
     }
 }
 
@@ -234,9 +271,10 @@ fn critical_commands_mode_cycling_and_auto_review() {
         ] {
             enforce(&Gate::new(), "bash", &bash(command)).unwrap();
             for mode in [
-                PermissionMode::WorkspaceWrite,
-                PermissionMode::AutoReview,
-                PermissionMode::ReadOnly,
+                PermissionMode::Manual,
+                PermissionMode::AcceptEdits,
+                PermissionMode::Auto,
+                PermissionMode::Plan,
             ] {
                 let mut gate = gate(mode, &[]);
                 gate.set_auto_review_handler(Arc::new(|_, _| {
@@ -257,29 +295,55 @@ fn critical_commands_mode_cycling_and_auto_review() {
     {
         let dir = tempfile::tempdir().unwrap();
         let gate = Gate::for_process(dir.path(), None, false);
-        assert_eq!(gate.snapshot(), PermissionMode::WorkspaceWrite);
+        assert_eq!(gate.snapshot(), PermissionMode::Manual);
         assert_eq!(gate.sandbox_mode(), None);
-        // set_config must not override the process default Ask for approval mode; without an explicit override it does not take over auto degradation
+        assert!(!gate.full_access_unlocked());
+        // set_config must not override the process default Manual mode; without an explicit override it does not take over auto degradation
         gate.set_config(ToolsSettings::default());
-        assert_eq!(gate.snapshot(), PermissionMode::WorkspaceWrite);
+        assert_eq!(gate.snapshot(), PermissionMode::Manual);
         assert_eq!(gate.sandbox_mode(), None);
+        assert!(gate.select(Some(PermissionMode::FullAccess)).is_err());
 
         let child = gate.clone();
         for (expected, expected_sandbox) in [
             (
-                PermissionMode::AutoReview,
+                PermissionMode::AcceptEdits,
                 Some(SandboxMode::WorkspaceWrite),
             ),
-            (PermissionMode::DangerFullAccess, Some(SandboxMode::Off)),
-            (PermissionMode::ReadOnly, Some(SandboxMode::ReadOnly)),
-            (
-                PermissionMode::WorkspaceWrite,
-                Some(SandboxMode::WorkspaceWrite),
-            ),
+            (PermissionMode::Auto, Some(SandboxMode::WorkspaceWrite)),
+            (PermissionMode::Plan, Some(SandboxMode::ReadOnly)),
+            (PermissionMode::Manual, Some(SandboxMode::WorkspaceWrite)),
         ] {
-            gate.select(None);
+            gate.select(None).unwrap();
             assert_eq!(child.snapshot(), expected);
             assert_eq!(child.sandbox_mode(), expected_sandbox);
+        }
+
+        // Entering/leaving Plan restores last execute mode and sandbox management state.
+        let plan_gate = Gate::for_process(dir.path(), None, false);
+        plan_gate.select(Some(PermissionMode::AcceptEdits)).unwrap();
+        plan_gate.enter_plan_mode();
+        assert_eq!(plan_gate.snapshot(), PermissionMode::Plan);
+        assert_eq!(plan_gate.sandbox_mode(), Some(SandboxMode::ReadOnly));
+        assert_eq!(
+            plan_gate.leave_plan_mode(None).unwrap(),
+            PermissionMode::AcceptEdits
+        );
+        assert_eq!(plan_gate.sandbox_mode(), Some(SandboxMode::WorkspaceWrite));
+
+        let full_gate = Gate::for_process(dir.path(), Some(PermissionMode::FullAccess), false);
+        assert!(full_gate.full_access_unlocked());
+        assert_eq!(full_gate.snapshot(), PermissionMode::FullAccess);
+        assert_eq!(full_gate.sandbox_mode(), Some(SandboxMode::Off));
+        for expected in [
+            PermissionMode::Plan,
+            PermissionMode::Manual,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ] {
+            full_gate.select(None).unwrap();
+            assert_eq!(full_gate.snapshot(), expected);
         }
     }
     {
@@ -288,9 +352,9 @@ fn critical_commands_mode_cycling_and_auto_review() {
         let token = CancellationToken::new();
 
         // 1. REVIEW returns Pass -> allowed automatically, no prompt
-        let mut pass_gate = Gate::for_process(&root, Some(PermissionMode::AutoReview), false);
+        let mut pass_gate = Gate::for_process(&root, Some(PermissionMode::Auto), false);
         pass_gate.set_auto_review_handler(Arc::new(|req, _| {
-            assert_eq!(req.mode, PermissionMode::AutoReview);
+            assert_eq!(req.mode, PermissionMode::Auto);
             Ok(AutoReviewVerdict {
                 decision: AutoReviewDecision::Pass,
                 reason: "Safe staging of a workspace file.".into(),
@@ -299,7 +363,7 @@ fn critical_commands_mode_cycling_and_auto_review() {
         pass_gate.set_handler(Box::new(|_, _| panic!("pass should not prompt user")));
         let scope = pass_gate
             .authorize_bash(
-                PermissionMode::AutoReview,
+                PermissionMode::Auto,
                 ToolAccess {
                     tier: Tier::Exec,
                     sandboxed: true,
@@ -319,7 +383,7 @@ fn critical_commands_mode_cycling_and_auto_review() {
         assert_eq!(scope.allow_protected, vec![root.join(".git")]);
 
         // 2. REVIEW returns Deny -> fall back to the human prompt and show the reason
-        let mut deny_gate = Gate::for_process(&root, Some(PermissionMode::AutoReview), false);
+        let mut deny_gate = Gate::for_process(&root, Some(PermissionMode::Auto), false);
         deny_gate.set_auto_review_handler(Arc::new(|_, _| {
             Ok(AutoReviewVerdict {
                 decision: AutoReviewDecision::Deny,
@@ -334,7 +398,7 @@ fn critical_commands_mode_cycling_and_auto_review() {
         }));
         let err = deny_gate
             .authorize_bash(
-                PermissionMode::AutoReview,
+                PermissionMode::Auto,
                 ToolAccess {
                     tier: Tier::Exec,
                     sandboxed: true,
@@ -361,12 +425,12 @@ fn critical_commands_mode_cycling_and_auto_review() {
         );
 
         // 3. REVIEW fails (e.g. timeout/model unavailable) -> non-interactive without a handler denies, with a handler it falls back to the prompt
-        let mut err_gate = Gate::for_process(&root, Some(PermissionMode::AutoReview), false);
+        let mut err_gate = Gate::for_process(&root, Some(PermissionMode::Auto), false);
         err_gate.set_auto_review_handler(Arc::new(|_, _| anyhow::bail!("review timeout")));
         assert!(
             err_gate
                 .authorize_network(
-                    PermissionMode::AutoReview,
+                    PermissionMode::Auto,
                     "web_search",
                     &root,
                     "rust docs",
@@ -384,7 +448,7 @@ fn critical_commands_mode_cycling_and_auto_review() {
         }));
         err_gate
             .authorize_network(
-                PermissionMode::AutoReview,
+                PermissionMode::Auto,
                 "web_search",
                 &root,
                 "rust docs",
@@ -412,14 +476,14 @@ fn toml_persistence_sandbox_grants_and_fingerprint() {
         let token = CancellationToken::new();
 
         // 1. Writing protected directory .agents/note.md -> persisted to [default.filesystem.":workspace"]
-        let mut gate = Gate::for_process(&root, Some(PermissionMode::WorkspaceWrite), false);
+        let mut gate = Gate::for_process(&root, Some(PermissionMode::AcceptEdits), false);
         gate.set_handler(Box::new(|request, _| {
             assert!(request.session_grant);
             assert!(request.persistent_grant);
             Ok(PermissionDecision::ApprovePersistently)
         }));
         gate.authorize_path_write(
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             "write",
             &cwd,
             &cwd.join(".agents/note.md"),
@@ -437,9 +501,9 @@ fn toml_persistence_sandbox_grants_and_fingerprint() {
         assert!(!text.contains("[permissions."), "{text}");
 
         // Another file in the same directory, .agents/other.md, still needs approval!
-        let bare = Gate::for_process(&root, Some(PermissionMode::WorkspaceWrite), false);
+        let bare = Gate::for_process(&root, Some(PermissionMode::AcceptEdits), false);
         bare.authorize_path_write(
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             "write",
             &cwd,
             &cwd.join(".agents/note.md"),
@@ -449,7 +513,7 @@ fn toml_persistence_sandbox_grants_and_fingerprint() {
         )
         .unwrap();
         bare.authorize_path_write(
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             "write",
             &cwd,
             &cwd.join(".agents/other.md"),
@@ -460,11 +524,11 @@ fn toml_persistence_sandbox_grants_and_fingerprint() {
         .unwrap_err();
 
         // 2. Network approval persists as [default.network] enabled = true
-        let mut net_gate = Gate::for_process(&root, Some(PermissionMode::WorkspaceWrite), false);
+        let mut net_gate = Gate::for_process(&root, Some(PermissionMode::AcceptEdits), false);
         net_gate.set_handler(Box::new(|_, _| Ok(PermissionDecision::ApprovePersistently)));
         net_gate
             .authorize_network(
-                PermissionMode::WorkspaceWrite,
+                PermissionMode::AcceptEdits,
                 "web_search",
                 &cwd,
                 "query=codex",
@@ -475,10 +539,10 @@ fn toml_persistence_sandbox_grants_and_fingerprint() {
             .unwrap();
         let text = std::fs::read_to_string(root.join("permission.toml")).unwrap();
         assert!(text.contains("[default.network]\nenabled = true"), "{text}");
-        let restarted = Gate::for_process(&root, Some(PermissionMode::WorkspaceWrite), false);
+        let restarted = Gate::for_process(&root, Some(PermissionMode::AcceptEdits), false);
         restarted
             .authorize_network(
-                PermissionMode::WorkspaceWrite,
+                PermissionMode::AcceptEdits,
                 "web_search",
                 &cwd,
                 "query=another",
@@ -535,7 +599,7 @@ extra = true
     {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let mut gate = Gate::for_process(&root, Some(PermissionMode::WorkspaceWrite), false);
+        let mut gate = Gate::for_process(&root, Some(PermissionMode::AcceptEdits), false);
         let grant = sandbox_grant("printf \"test\"\t# toml");
         let token = CancellationToken::new();
         for decision in [
@@ -570,7 +634,7 @@ extra = true
         assert!(toml_text.contains("[[sandbox]]"), "{toml_text}");
         assert!(toml_text.contains("network = true"), "{toml_text}");
 
-        let restarted = Gate::for_process(&root, Some(PermissionMode::WorkspaceWrite), false);
+        let restarted = Gate::for_process(&root, Some(PermissionMode::AcceptEdits), false);
         restarted
             .authorize_sandbox(grant.clone(), Some(&root), &token)
             .unwrap();
@@ -598,7 +662,7 @@ extra = true
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let original_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
 
-        let gate = Gate::for_process(&root, Some(PermissionMode::ReadOnly), false);
+        let gate = Gate::for_process(&root, Some(PermissionMode::Manual), false);
         let token = CancellationToken::new();
         gate.enforce("write", "{}", Tier::Write, None, &token)
             .unwrap();
@@ -630,7 +694,7 @@ fn preapproved_bash_and_protected_read_approvals() {
         assert!(check_bash_command_rules(&bash("echo ok && pwd"), Some(&patterns), &[]).is_err());
         assert!(check_bash_command_rules(&bash("eval 'echo ok'"), Some(&patterns), &[]).is_err());
 
-        let gate = self::gate(PermissionMode::ReadOnly, &[]);
+        let gate = self::gate(PermissionMode::Manual, &[]);
         gate.grant_allowed_tools([], Vec::new(), false, patterns);
         enforce(&gate, "bash", &bash("echo safe && git status")).unwrap();
         assert!(enforce(&gate, "bash", &bash("touch foo")).is_err());
@@ -649,7 +713,7 @@ fn preapproved_bash_and_protected_read_approvals() {
         std::fs::write(&other_session, "{}").unwrap();
         std::fs::write(&outside_path, "outside").unwrap();
 
-        let mut gate = Gate::for_process(&agent, Some(PermissionMode::WorkspaceWrite), false);
+        let mut gate = Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), false);
         gate.set_config(ToolsSettings::default());
         gate.store
             .as_ref()
@@ -668,7 +732,7 @@ fn preapproved_bash_and_protected_read_approvals() {
         }));
         let read = |gate: &Gate, tool, protected: &Path, outside: &[PathBuf]| {
             gate.authorize_path_reads(
-                PermissionMode::WorkspaceWrite,
+                PermissionMode::AcceptEdits,
                 tool,
                 &ws,
                 &[protected.to_path_buf()],
@@ -702,7 +766,7 @@ fn preapproved_bash_and_protected_read_approvals() {
         assert!(calls[2].contains(session_path.to_str().unwrap()));
         assert!(calls[2].contains(outside_path.to_str().unwrap()));
 
-        let reloaded = Gate::for_process(&agent, Some(PermissionMode::WorkspaceWrite), false);
+        let reloaded = Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), false);
         read(
             &reloaded,
             "read",

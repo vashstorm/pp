@@ -11,6 +11,7 @@ impl Tools {
         call: &mut ExecuteCall<'_, '_, '_>,
         hook: Option<&dyn ToolHookCall>,
         images: &mut Vec<read::ToolImage>,
+        permissions: pp_config::config::PermissionMode,
         sandbox: pp_sandbox::SandboxView<'_>,
     ) -> Result<(Value, Option<PlanChange>, Option<todo::TodoChange>)> {
         let args = EvalArgs::parse(call.arguments)?;
@@ -56,7 +57,11 @@ impl Tools {
             self.limits.eval_timeout_seconds
         );
         let cache_dir = self.workspace.cache_dir()?;
-        let sandbox_policy = sandbox.policy()?;
+        let sandbox_policy = if permissions == pp_config::config::PermissionMode::FullAccess {
+            None
+        } else {
+            sandbox.policy()?
+        };
         let sink = output::OutputSink::new(self.limits.output, self.artifacts.clone());
 
         let policy = call.policy;

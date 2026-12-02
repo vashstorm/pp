@@ -357,7 +357,8 @@ fn instruction_input_changes_reach_the_next_round() {
                 agent
                     .tools
                     .permission
-                    .select(Some(pp_config::config::PermissionMode::ReadOnly));
+                    .select(Some(pp_config::config::PermissionMode::Manual))
+                    .unwrap();
                 agent.tools.invalidate_definitions();
             },
             tool: None,

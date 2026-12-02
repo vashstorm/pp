@@ -62,7 +62,7 @@ fn sandboxed_bash_in(
 fn ast_quoting_wrappers_and_read_only_safety() {
     {
         let dir = tempfile::tempdir().unwrap();
-        let gate = process_gate(dir.path(), PermissionMode::WorkspaceWrite);
+        let gate = process_gate(dir.path(), PermissionMode::AcceptEdits);
         for command in [
             r#"git log --grep="fix shutdown bug and mkfs error""#,
             r#"rg "rm -rf /" crates/"#,
@@ -75,7 +75,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
                 None,
                 "unexpected critical match for {command}"
             );
-            sandboxed_bash(&gate, PermissionMode::WorkspaceWrite, command).unwrap();
+            sandboxed_bash(&gate, PermissionMode::AcceptEdits, command).unwrap();
         }
     }
     {
@@ -92,7 +92,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
             "FOO=1 > /etc/sudoers",
             "cp ./evil /etc/shadow",
         ] {
-            let mut gate = process_gate(dir.path(), PermissionMode::WorkspaceWrite);
+            let mut gate = process_gate(dir.path(), PermissionMode::AcceptEdits);
             let seen = Arc::new(Mutex::new(Vec::new()));
             let recorded = Arc::clone(&seen);
             gate.set_handler(Box::new(move |request, _| {
@@ -102,7 +102,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
                     .push((request.session_grant, request.persistent_grant));
                 Ok(PermissionDecision::ApproveSession)
             }));
-            sandboxed_bash(&gate, PermissionMode::WorkspaceWrite, command).unwrap();
+            sandboxed_bash(&gate, PermissionMode::AcceptEdits, command).unwrap();
             assert_eq!(
                 *seen.lock().unwrap(),
                 vec![(false, false)],
@@ -112,7 +112,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
     }
     {
         let dir = tempfile::tempdir().unwrap();
-        let gate = process_gate(dir.path(), PermissionMode::ReadOnly);
+        let gate = process_gate(dir.path(), PermissionMode::Manual);
 
         for readonly in [
             "pwd",
@@ -122,7 +122,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
             "find crates -name '*.rs' | sort",
             "cd crates && cargo metadata --no-deps",
         ] {
-            sandboxed_bash(&gate, PermissionMode::ReadOnly, readonly).unwrap();
+            sandboxed_bash(&gate, PermissionMode::Manual, readonly).unwrap();
         }
 
         for mutating in [
@@ -132,7 +132,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
             "git status && cargo test -p pp-permission",
             "rm -f ./tmp.txt",
         ] {
-            let err = sandboxed_bash(&gate, PermissionMode::ReadOnly, mutating).unwrap_err();
+            let err = sandboxed_bash(&gate, PermissionMode::Manual, mutating).unwrap_err();
             assert!(
                 err.to_string().contains("no interactive UI"),
                 "{mutating}: {err}"
@@ -149,7 +149,7 @@ fn git_add_and_forced_bash_scope_confirmation() {
         let cwd = root.join("repo");
         std::fs::create_dir_all(cwd.join(".git")).unwrap();
 
-        let mut gate = process_gate(&root, PermissionMode::WorkspaceWrite);
+        let mut gate = process_gate(&root, PermissionMode::AcceptEdits);
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&prompts);
         gate.set_handler(Box::new(move |request, _| {
@@ -160,7 +160,7 @@ fn git_add_and_forced_bash_scope_confirmation() {
         // Approve `git add aaa.txt` persistently
         let scope = sandboxed_bash_in(
             &gate,
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &cwd,
             "git add ./aaa.txt",
         )
@@ -181,10 +181,10 @@ fn git_add_and_forced_bash_scope_confirmation() {
 
         // Restart a fresh Gate: the exact same-file command `git add aaa.txt` is allowed directly,
         // but `git add bbb.txt` or `git add .` must still trigger the approval prompt!
-        let restarted = process_gate(&root, PermissionMode::WorkspaceWrite);
+        let restarted = process_gate(&root, PermissionMode::AcceptEdits);
         let scope2 = sandboxed_bash_in(
             &restarted,
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &cwd,
             "git add aaa.txt",
         )
@@ -195,7 +195,7 @@ fn git_add_and_forced_bash_scope_confirmation() {
         std::fs::create_dir_all(other_repo.join(".git")).unwrap();
         let err = sandboxed_bash_in(
             &restarted,
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &other_repo,
             "git add aaa.txt",
         )
@@ -203,7 +203,7 @@ fn git_add_and_forced_bash_scope_confirmation() {
         assert!(err.to_string().contains("no interactive UI"), "{err}");
 
         for other in ["git add bbb.txt", "git add .", "git add -A"] {
-            let err = sandboxed_bash_in(&restarted, PermissionMode::WorkspaceWrite, &cwd, other)
+            let err = sandboxed_bash_in(&restarted, PermissionMode::AcceptEdits, &cwd, other)
                 .unwrap_err();
             assert!(
                 err.to_string().contains("no interactive UI"),
@@ -229,7 +229,7 @@ fn git_add_and_forced_bash_scope_confirmation() {
         .unwrap();
         assert!(policy.check_write(&git_dir.join("index.lock")).is_err());
 
-        let mode = PermissionMode::AutoReview;
+        let mode = PermissionMode::Auto;
         for (command, hook, tool_prompt, rule_prompt, expected_reason, network) in [
             (
                 "git fetch origin",
@@ -348,7 +348,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
     {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let gate = process_gate(&root, PermissionMode::ReadOnly);
+        let gate = process_gate(&root, PermissionMode::Manual);
 
         gate.save_bash_rule(BashRule::prefix(
             vec!["git".into()],
@@ -372,17 +372,12 @@ fn rules_precedence_protected_agents_and_config_overrides() {
         .unwrap();
 
         // The exact rule allows the matching arguments and no others
-        sandboxed_bash(
-            &gate,
-            PermissionMode::ReadOnly,
-            "cargo test -p pp-permission",
-        )
-        .unwrap();
-        sandboxed_bash(&gate, PermissionMode::ReadOnly, "cargo test -p pp-ui").unwrap_err();
+        sandboxed_bash(&gate, PermissionMode::Manual, "cargo test -p pp-permission").unwrap();
+        sandboxed_bash(&gate, PermissionMode::Manual, "cargo test -p pp-ui").unwrap_err();
 
         let denied = sandboxed_bash_in(
             &gate,
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &root,
             "git push origin main",
         )
@@ -413,7 +408,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
         let cwd = root.join("repo");
         std::fs::create_dir_all(cwd.join(".agents")).unwrap();
 
-        let gate = process_gate(&root, PermissionMode::WorkspaceWrite);
+        let gate = process_gate(&root, PermissionMode::AcceptEdits);
         for cmd in [
             "echo '# rule' > .agents/guide.md",
             "rm -f .agents/guide.md",
@@ -421,8 +416,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
             "npm install express",
             "git fetch origin",
         ] {
-            let err =
-                sandboxed_bash_in(&gate, PermissionMode::WorkspaceWrite, &cwd, cmd).unwrap_err();
+            let err = sandboxed_bash_in(&gate, PermissionMode::AcceptEdits, &cwd, cmd).unwrap_err();
             assert!(
                 err.to_string().contains("no interactive UI"),
                 "{cmd}: {err}"
@@ -432,7 +426,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
         // Read-only access to files under .agents does not trigger write approval
         sandboxed_bash_in(
             &gate,
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &cwd,
             "cat .agents/guide.md",
         )
@@ -441,7 +435,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
     {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let mut gate = process_gate(&root, PermissionMode::WorkspaceWrite);
+        let mut gate = process_gate(&root, PermissionMode::AcceptEdits);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&seen);
         gate.set_handler(Box::new(move |request, _| {
@@ -459,7 +453,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
             "npm --prefix ./pkg publish",
         ] {
             seen.lock().unwrap().clear();
-            sandboxed_bash(&gate, PermissionMode::WorkspaceWrite, cmd).unwrap();
+            sandboxed_bash(&gate, PermissionMode::AcceptEdits, cmd).unwrap();
             assert_eq!(*seen.lock().unwrap(), vec![(false, false)], "{cmd}");
         }
         assert!(!root.join("permission.toml").exists());
@@ -470,8 +464,8 @@ fn rules_precedence_protected_agents_and_config_overrides() {
 fn ast_wrappers_expansions_redirects_and_memorization() {
     {
         let dir = tempfile::tempdir().unwrap();
-        let gate = process_gate(dir.path(), PermissionMode::WorkspaceWrite);
-        sandboxed_bash(&gate, PermissionMode::WorkspaceWrite, "command -v rm").unwrap();
+        let gate = process_gate(dir.path(), PermissionMode::AcceptEdits);
+        sandboxed_bash(&gate, PermissionMode::AcceptEdits, "command -v rm").unwrap();
         for cmd in [
             "command rm -rf /",
             "command -- rm -rf /",
@@ -485,7 +479,7 @@ fn ast_wrappers_expansions_redirects_and_memorization() {
             );
         }
 
-        let preapproved = Gate::for_process(dir.path(), Some(PermissionMode::ReadOnly), true);
+        let preapproved = Gate::for_process(dir.path(), Some(PermissionMode::Manual), true);
         preapproved.set_config(ToolsSettings::default());
         preapproved.grant_allowed_tools(
             Vec::<String>::new(),
@@ -498,7 +492,7 @@ fn ast_wrappers_expansions_redirects_and_memorization() {
         );
         preapproved
             .enforce_for(
-                PermissionMode::ReadOnly,
+                PermissionMode::Manual,
                 "bash",
                 &bash_args("git status"),
                 ToolAccess {
@@ -513,7 +507,7 @@ fn ast_wrappers_expansions_redirects_and_memorization() {
         assert!(
             preapproved
                 .enforce_for(
-                    PermissionMode::ReadOnly,
+                    PermissionMode::Manual,
                     "bash",
                     &bash_args("git status > out.txt"),
                     ToolAccess {
@@ -607,7 +601,7 @@ fn ast_wrappers_expansions_redirects_and_memorization() {
         assert!(crate::bash_ast::ProgramAnalysis::suggested_rules(&memorizable.leaves).is_some());
 
         // The oversized-command truncation notice disables memorable grants and skips auto_review.
-        let mut gate = Gate::for_process(&root, Some(PermissionMode::AutoReview), false);
+        let mut gate = Gate::for_process(&root, Some(PermissionMode::Auto), false);
         gate.set_config(ToolsSettings::default());
         gate.set_auto_review_handler(Arc::new(|_request, _token| {
             panic!("oversized command must skip auto_review")
@@ -623,7 +617,7 @@ fn ast_wrappers_expansions_redirects_and_memorization() {
         }));
         let long_cmd = format!("touch .pp/{}", "a".repeat(5000));
         gate.authorize_bash(
-            PermissionMode::AutoReview,
+            PermissionMode::Auto,
             ToolAccess {
                 tier: Tier::Exec,
                 sandboxed: true,

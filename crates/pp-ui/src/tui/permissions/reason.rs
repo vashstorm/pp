@@ -26,7 +26,7 @@ const PATH_LABELS: &[&str] = &[
     "Modifies protected path(s)",
     "Extra writable directories",
     "Edit outside workspace requires approval",
-    "Write requires approval in read-only mode",
+    "Write requires approval in manual mode",
 ];
 
 /// Other reason-line prefixes that appear after a command and can mark the end of a multi-line command.

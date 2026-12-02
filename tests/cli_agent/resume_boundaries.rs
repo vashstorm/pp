@@ -54,7 +54,7 @@ fn resume_boundary_create_session_with(
     crate::write_settings(home, settings).unwrap();
     std::fs::write(config_path(home, "models.yml"), models).unwrap();
     let before = resume_boundary_session_ids(home);
-    let mut pty = Pty::start_with_args(cwd, home, &[]);
+    let mut pty = Pty::start_with_args(cwd, home, &["--yolo"]);
     pty.ready();
     pty.input(&format!("{user_message}\r"));
     let (request, _) = pty.request(server);
@@ -161,7 +161,7 @@ fn tui_slash_resume_pins_persist_reorder_search_and_report_save_failure() {
     resume_boundary_set_modified(&resume_boundary_journal(home.path(), &newer), epoch + Duration::from_secs(2000));
     let original = std::fs::read(resume_boundary_journal(home.path(), &older)).unwrap();
 
-    let mut pty = Pty::start_with_args(launch.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(launch.path(), home.path(), &["--yolo"]);
     pty.ready();
     resume_boundary_open(&mut pty);
     pty.wait_for("new sessions sort before old ones by default", |screen| {
@@ -249,7 +249,7 @@ fn tui_slash_resume_locked_session_keeps_current_session_and_cwd() {
     ).unwrap();
     rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
 
-    let mut pty = Pty::start_with_args(launch.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(launch.path(), home.path(), &["--yolo"]);
     pty.ready();
     pty.input("locked test context\r");
     let (request, _) = pty.request(&server);

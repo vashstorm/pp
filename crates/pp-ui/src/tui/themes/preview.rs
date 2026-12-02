@@ -582,7 +582,7 @@ fn draw_status_bar(frame: &mut Frame, area: Rect, p: &Palette, selected_icons: I
     let perm = vec![
         sep(),
         Span::styled(
-            format!("{perm_icon} Ask for approval"),
+            format!("{perm_icon} Manual"),
             Style::default()
                 .fg(p.status_input)
                 .bg(bg)

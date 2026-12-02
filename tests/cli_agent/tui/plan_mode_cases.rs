@@ -20,7 +20,7 @@ fn plan_tui_prompt_enters_before_request_and_reuses_plan_mode() {
         response_models(&fixture, Some(protocol)),
     )
     .unwrap();
-    let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
     pty.ready();
     pty.input("/plan Research the login flow\r");
     let (request, body) = pty.request_at(&fixture, api_path(protocol));

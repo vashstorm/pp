@@ -276,7 +276,8 @@ mod tests {
         // 3. mcp_call strictly follows pp-permission rules (applied to the target's canonical name mcp__local__echo).
         tools
             .permission
-            .select(Some(PermissionMode::WorkspaceWrite));
+            .select(Some(PermissionMode::AcceptEdits))
+            .unwrap();
         tools.permission.set_config(ToolsSettings {
             permission: BTreeMap::from([("mcp__local__echo".to_owned(), PermissionPolicy::Deny)]),
             ..ToolsSettings::default()

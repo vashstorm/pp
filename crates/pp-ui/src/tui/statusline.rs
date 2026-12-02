@@ -420,10 +420,11 @@ fn permission_field(mode: pp_config::config::PermissionMode) -> Span<'static> {
     use pp_config::config::PermissionMode;
     let theme = themes::palette();
     let (label, color) = match mode {
-        PermissionMode::WorkspaceWrite => ("Ask for approval", theme.status_input),
-        PermissionMode::AutoReview => ("Approve for me", theme.plan_mode),
-        PermissionMode::DangerFullAccess => ("Full Access", theme.error_border),
-        PermissionMode::ReadOnly => ("Read Only", theme.plan_mode),
+        PermissionMode::Plan => ("Plan", theme.plan_mode),
+        PermissionMode::Manual => ("Manual", theme.status_input),
+        PermissionMode::AcceptEdits => ("Accept Edits", theme.added),
+        PermissionMode::Auto => ("Auto", theme.plan_mode),
+        PermissionMode::FullAccess => ("Full Access", theme.error_border),
     };
     let icon = permission_icon(themes::current_icons());
     Span::styled(
@@ -451,17 +452,18 @@ pub(super) fn primary(
     );
     let mode_slot = |text: &str| SEPARATOR_WIDTH + FIELD_ICON_WIDTH + Line::from(text).width();
     let budget_total = remaining.saturating_sub(1 + ICON_WIDTH);
-    let (mode_text, budget) = if mode == Mode::Execute {
-        ("", budget_total)
-    } else if budget_total >= mode_slot("Plan") + MIN_AFTER_MODE {
-        ("Plan", budget_total - mode_slot("Plan"))
-    } else if budget_total >= mode_slot("P") + MIN_AFTER_MODE {
-        ("P", budget_total - mode_slot("P"))
-    } else if budget_total >= mode_slot("P") {
-        ("P", 0)
-    } else {
-        ("", budget_total)
-    };
+    let (mode_text, budget) =
+        if mode == Mode::Execute || permissions == Some(pp_config::config::PermissionMode::Plan) {
+            ("", budget_total)
+        } else if budget_total >= mode_slot("Plan") + MIN_AFTER_MODE {
+            ("Plan", budget_total - mode_slot("Plan"))
+        } else if budget_total >= mode_slot("P") + MIN_AFTER_MODE {
+            ("P", budget_total - mode_slot("P"))
+        } else if budget_total >= mode_slot("P") {
+            ("P", 0)
+        } else {
+            ("", budget_total)
+        };
     let model = model.map_or("—", |choice| choice.reference.as_str());
     let fields = status_line(
         model,
@@ -474,13 +476,18 @@ pub(super) fn primary(
     if let Some(permission) = permission
         && (remaining == 0
             || fields.width() > width
-            || (mode == Mode::Plan && mode_text.is_empty()))
+            || (mode == Mode::Plan
+                && permissions != Some(pp_config::config::PermissionMode::Plan)
+                && mode_text.is_empty()))
     {
         let mut spans = vec![Span::styled(
             compact(&permission.content, width, false),
             permission.style,
         )];
-        if mode == Mode::Plan && remaining > 0 {
+        if mode == Mode::Plan
+            && permissions != Some(pp_config::config::PermissionMode::Plan)
+            && remaining > 0
+        {
             let label = if remaining >= "Plan".len() {
                 "Plan"
             } else {
@@ -549,20 +556,20 @@ mod tests {
                 None,
                 ThinkLevel::High,
                 WorkMode::Plan,
-                Some(PermissionMode::AutoReview),
+                Some(PermissionMode::Auto),
                 &StatusContext::default(),
                 width,
             );
             let text = line_text(&line);
             assert!(line.width() <= usize::from(width), "{width}: {text}");
             if width >= 17 {
-                assert!(text.contains("! Approve for me"), "{width}: {text}");
+                assert!(text.contains("! Auto"), "{width}: {text}");
             }
             if width == 20 {
-                assert!(text.ends_with(" · P"), "{text}");
+                assert!(text.ends_with(" · P P"), "{text}");
             }
             if width == 100 {
-                assert!(text.contains("hig · ! Approve for me ·"), "{text}");
+                assert!(text.contains("hig · ! Auto ·"), "{text}");
             }
         }
         themes::set_active(theme, icons);

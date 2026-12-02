@@ -82,7 +82,7 @@ const KEYBOARD_TIPS: [(&str, &str); 7] = [
     ("Enter", "send a message"),
     ("Shift + Enter", "insert a newline"),
     ("Esc", "cancel the running task"),
-    ("Shift + Tab", "cycle thinking levels"),
+    ("Shift + Tab", "cycle permissions"),
     ("Tab", "complete commands/paths"),
     ("↑ / ↓", "recall input history"),
     ("Ctrl + O", "toggle tool output"),

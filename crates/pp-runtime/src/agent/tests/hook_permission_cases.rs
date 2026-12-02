@@ -72,16 +72,18 @@ mod integration {
                 Some(&hook_yaml("PostToolUse", &script)),
             );
             let gate = agent.permission_gate();
-            gate.select(Some(pp_config::config::PermissionMode::ReadOnly));
+            gate.select(Some(pp_config::config::PermissionMode::Manual))
+                .unwrap();
             let prompt_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let count_ref = Arc::clone(&prompt_count);
             agent.set_permission_handler(Box::new(move |_request, _| {
                 let n = count_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(
                     n, 0,
-                    "later calls in the same batch must not ask again after switching to YOLO"
+                    "later calls in the same batch must not ask again after switching to FullAccess"
                 );
-                gate.select(Some(pp_config::config::PermissionMode::DangerFullAccess));
+                gate.select(Some(pp_config::config::PermissionMode::FullAccess))
+                    .unwrap();
                 Ok(pp_permission::PermissionDecision::Approve)
             }));
 
@@ -139,7 +141,7 @@ mod integration {
             let lines: Vec<_> = logged.lines().collect();
             assert_eq!(
                 lines,
-                vec!["call-1:bypassPermissions", "call-2:bypassPermissions"],
+                vec!["call-1:fullAccess", "call-2:fullAccess"],
                 "{logged}"
             );
         }

@@ -304,12 +304,13 @@ fn model_thinking_tui_effort_menu_follows_model_policy_across_switches() {
     pty.input("\x01\x0b");
     pty.draft("");
 
-    // Shift-Tab only cycles between the allowed levels and keeps the Chinese draft (wide characters
+    // Effort shortcut only cycles between the allowed levels and keeps the Chinese draft (wide characters
     // plus an emoji) intact.
-    pty.input("草稿🙂\x1b[Z");
+    pty.input("草稿🙂");
+    pty.function_key('e');
     pty.ready_effort("low");
     pty.draft("草稿🙂");
-    pty.input("\x1b[Z");
+    pty.function_key('e');
     pty.ready_effort("high");
     pty.draft("草稿🙂");
 

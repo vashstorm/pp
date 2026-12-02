@@ -1,4 +1,4 @@
-//! `auto_review` (Approve for me) standalone reviewer: runs a single tool-less safety decision with the `REVIEW` role.
+//! `auto` mode standalone reviewer: runs a single tool-less safety decision with the `REVIEW` role.
 
 use super::{Agent, Session, fallback, turn::append_user_to};
 use anyhow::{Context, Result, bail};
@@ -467,7 +467,7 @@ mod tests {
                     AutoReviewRequest {
                         tool: "bash".into(),
                         agent: None,
-                        mode: PermissionMode::AutoReview,
+                        mode: PermissionMode::Auto,
                         cwd: dir.path().to_path_buf(),
                         trigger_reason: "Modifies protected path .git".into(),
                         action_summary: "git add aaa.txt".into(),

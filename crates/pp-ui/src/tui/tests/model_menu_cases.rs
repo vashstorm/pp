@@ -762,11 +762,14 @@ fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
         app.navigate_history(true);
         let cursor = app.input.cursor();
         let mut dirty = false;
-        let encodings = [
-            KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE),
-            KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
-            KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT),
-        ];
+        let encodings = if cfg!(target_os = "macos") {
+            vec![
+                KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT),
+                KeyEvent::new(KeyCode::Char('e'), KeyModifiers::META),
+            ]
+        } else {
+            vec![KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL)]
+        };
         for (index, (level, label)) in [
             (ThinkLevel::Low, "low"),
             (ThinkLevel::Medium, "med"),
@@ -969,18 +972,18 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
             State::Unavailable,
         ] {
             app.state = state;
-            app.handle(key(KeyCode::BackTab), &mut dirty);
+            app.handle(function_key('e'), &mut dirty);
             app.handle(function_key('p'), &mut dirty);
             assert_eq!(app.input.lines(), &["草稿🙂"]);
             assert!(app.model_picker_draft.is_none());
         }
         app.state = State::Ready;
         app.skills_pending = true;
-        app.handle(key(KeyCode::BackTab), &mut dirty);
+        app.handle(function_key('e'), &mut dirty);
         app.handle(function_key('p'), &mut dirty);
         app.skills_pending = false;
         for mut ev in [
-            KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('e'), FUNCTION_MODIFIER),
             KeyEvent::new(KeyCode::Char('p'), FUNCTION_MODIFIER),
             KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
         ] {
@@ -993,10 +996,7 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
         assert!(app.model_picker_draft.is_none());
         app.clear_input();
         app.handle(Event::Paste("/effort ".into()), &mut dirty);
-        app.handle(
-            Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT)),
-            &mut dirty,
-        );
+        app.handle(function_key('e'), &mut dirty);
         assert_eq!(app.input.lines(), &["/effort "]);
         assert!(app.menu.is_some() && requests.try_recv().is_err() && app.input_history.is_empty());
 
@@ -1018,6 +1018,11 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
         }
         let screen = draw(&mut help_app, 180, 40);
         assert!(screen.contains("Shift + Tab"));
+        assert!(screen.contains(if cfg!(target_os = "macos") {
+            "⌥ + E"
+        } else {
+            "Ctrl + E"
+        }));
         assert!(screen.contains(if cfg!(target_os = "macos") {
             "⌥ + P"
         } else {

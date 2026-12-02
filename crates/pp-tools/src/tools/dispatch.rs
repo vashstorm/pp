@@ -22,7 +22,7 @@ pub(in crate::tools) struct MutationTarget {
 
 impl Tools {
     /// Resolve and authorize `write` / `edit` target paths: workspace regular files, `/tmp`,
-    /// protected directories (`.git` / `.agents` / `.pp`, requiring approval) and absolute paths outside the workspace (`Full Access` skips approval, other modes require it).
+    /// protected directories (`.git` / `.agents` / `.pp`, requiring approval) and absolute paths outside the workspace (`fullAccess` skips approval, other modes require it).
     #[allow(clippy::too_many_arguments)]
     pub(in crate::tools) fn prepare_mutation_target(
         &self,
@@ -45,23 +45,40 @@ impl Tools {
                 (key, abs, false)
             }
             Err(err) => {
-                let candidate = Path::new(raw_path);
-                if !candidate.is_absolute() {
-                    return Err(err);
+                if permissions == pp_config::config::PermissionMode::FullAccess {
+                    let candidate = expand_tilde_for_full_access(raw_path);
+                    let joined = if candidate.is_absolute() {
+                        candidate
+                    } else {
+                        self.cwd.join(candidate)
+                    };
+                    let abs = lexically_clean_abs(&joined);
+                    (abs.clone(), abs, true)
+                } else {
+                    let candidate = Path::new(raw_path);
+                    if !candidate.is_absolute() {
+                        return Err(err);
+                    }
+                    let abs = lexically_clean_abs(candidate);
+                    (abs.clone(), abs, true)
                 }
-                let abs = lexically_clean_abs(candidate);
-                (abs.clone(), abs, true)
             }
         };
 
-        ensure!(
-            !self.permission.protects_path(&abs_path),
-            "permission rules must be managed with /permissions"
-        );
+        if permissions != pp_config::config::PermissionMode::FullAccess {
+            ensure!(
+                !self.permission.protects_path(&abs_path),
+                "permission rules must be managed with /permissions"
+            );
+        }
 
-        let policy = match sandbox {
-            Some(view) => view.policy()?,
-            None => None,
+        let policy = if permissions == pp_config::config::PermissionMode::FullAccess {
+            None
+        } else {
+            match sandbox {
+                Some(view) => view.policy()?,
+                None => None,
+            }
         };
         let fallback_protected = protected_ancestor(&self.cwd, &abs_path);
         let sandbox_protected = policy
@@ -112,7 +129,10 @@ impl Tools {
             cancellation,
         )?;
 
-        let target = if is_external {
+        let target = if permissions == pp_config::config::PermissionMode::FullAccess {
+            self.workspace
+                .unrestricted_target(&abs_path, create_parents)?
+        } else if is_external {
             self.workspace.external_target(&abs_path, create_parents)?
         } else {
             self.workspace.target(Path::new(raw_path), create_parents)?
@@ -145,8 +165,7 @@ impl Tools {
         )? {
             return Ok((value, None, None));
         }
-        let file_sandbox = (access.permissions
-            != pp_config::config::PermissionMode::DangerFullAccess)
+        let file_sandbox = (access.permissions != pp_config::config::PermissionMode::FullAccess)
             .then_some(sandbox);
         match call.name {
             "yield" => {
@@ -198,11 +217,16 @@ impl Tools {
             }
             "bash" => self.run_bash(call, access.permissions, sandbox, access.hook_ask),
             "bash_task" => self.run_bash_task(call.arguments, call.call_id, call.emit),
-            "eval" => return self.run_eval(call, hook, images, sandbox),
+            "eval" => return self.run_eval(call, hook, images, access.permissions, sandbox),
             "rg" => {
-                let policy = match access.read_policy {
-                    Some(policy) => Some(policy),
-                    None => sandbox.policy()?,
+                let policy = if access.permissions == pp_config::config::PermissionMode::FullAccess
+                {
+                    None
+                } else {
+                    match access.read_policy {
+                        Some(policy) => Some(policy),
+                        None => sandbox.policy()?,
+                    }
                 };
                 rg::run_with_policy(
                     &self.cwd,
@@ -217,9 +241,14 @@ impl Tools {
                 )
             }
             "glob" => {
-                let policy = match access.read_policy {
-                    Some(policy) => Some(policy),
-                    None => sandbox.policy()?,
+                let policy = if access.permissions == pp_config::config::PermissionMode::FullAccess
+                {
+                    None
+                } else {
+                    match access.read_policy {
+                        Some(policy) => Some(policy),
+                        None => sandbox.policy()?,
+                    }
                 };
                 glob::run_with_policy(&self.cwd, call.arguments, call.cancellation, policy)
             }
@@ -321,6 +350,18 @@ fn protected_ancestor(cwd: &Path, abs_path: &Path) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+fn expand_tilde_for_full_access(raw_path: &str) -> PathBuf {
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        if raw_path == "~" {
+            return PathBuf::from(home);
+        }
+        if let Some(rest) = raw_path.strip_prefix("~/") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    PathBuf::from(raw_path)
 }
 
 fn lexically_clean_abs(path: &Path) -> PathBuf {

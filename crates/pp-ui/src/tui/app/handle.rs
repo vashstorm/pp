@@ -145,33 +145,6 @@ impl App {
         {
             self.escape_tap.reset();
         }
-        // Permission switching is independent of task state and panel focus: it applies at any
-        // time and takes effect on the next tool call.
-        if let Event::Key(key) = &event
-            && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            && super::permissions::is_permission_shortcut(*key)
-        {
-            if key.kind == KeyEventKind::Press {
-                self.apply_permission_command(crate::commands::PermissionCommand::Cycle);
-            }
-            *dirty = true;
-            return false;
-        }
-        // F7 opens/closes the `/permissions` command entry in any state, including confirmation
-        // dialogs and full-screen modal panels.
-        if let Event::Key(key) = &event
-            && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            && super::permissions::is_permission_command_shortcut(*key)
-        {
-            if key.kind == KeyEventKind::Press {
-                self.toggle_permission_overlay();
-            }
-            *dirty = true;
-            return false;
-        }
-        if self.permission_overlay.is_some() {
-            return self.handle_permission_overlay_event(event, dirty);
-        }
         if let Some(wizard) = &mut self.first_setting {
             if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
             {
@@ -449,6 +422,18 @@ impl App {
                     }
                     return false;
                 }
+                if super::permissions::is_shift_tab(key)
+                    && self.ask_panel.is_some()
+                    && self
+                        .ask_id
+                        .as_deref()
+                        .is_some_and(crate::tui::permissions::is_prompt)
+                {
+                    if key.kind == KeyEventKind::Press {
+                        self.cycle_permission_mode();
+                    }
+                    return false;
+                }
                 if let Some(panel) = &mut self.ask_panel {
                     let action = panel.key(key);
                     self.apply_ask_action(action);
@@ -626,10 +611,16 @@ impl App {
                     }
                     return false;
                 }
-                let shift_tab = (key.code == KeyCode::BackTab
-                    && matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT))
-                    || (key.code == KeyCode::Tab && key.modifiers == KeyModifiers::SHIFT);
-                if shift_tab {
+                if super::permissions::is_shift_tab(key) {
+                    if key.kind == KeyEventKind::Press
+                        && self.menu.is_none()
+                        && self.model_picker_draft.is_none()
+                    {
+                        self.cycle_permission_mode();
+                    }
+                    return false;
+                }
+                if super::permissions::is_effort_shortcut(key) {
                     if key.kind == KeyEventKind::Press
                         && self.menu.is_none()
                         && self.model_picker_draft.is_none()

@@ -20,7 +20,7 @@ fn plan_tui_model_compaction_new_and_tree_never_restore_execute_authority() {
     std::fs::write(config_path(home.path(),"models.yml"),json!({"providers":{
             "first": {"protocol":protocol,"api_key":"fixture-key","base_url":base,"models":{"primary": {"model":"first-model"}}},
             "second": {"protocol":other,"api_key":"fixture-key","base_url":base,"models":{"primary": {"model":"second-model"}}}}}).to_string()).unwrap();
-    let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
     pty.ready();
     pty.input("Execute history before entering Plan\r");
     let (request, _) = pty.request_at(&fixture, api_path(protocol));

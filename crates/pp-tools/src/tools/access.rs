@@ -485,7 +485,9 @@ impl Tools {
             // platform fails closed, returning an error before approval or any side effect.
             let sandbox_checked_tool = matches!(call.policy, ToolPolicy::Execute { .. })
                 && matches!(name, "write" | "edit" | "bash" | "bash_task" | "eval");
-            let policy = if sandbox_checked_tool
+            let policy = if permissions == PermissionMode::FullAccess {
+                None
+            } else if sandbox_checked_tool
                 || (matches!(call.policy, ToolPolicy::Execute { .. }) && name == "web_search")
                 || (matches!(
                     call.policy,
@@ -508,97 +510,91 @@ impl Tools {
 
             let mut path_reads_authorized = false;
             if is_read_checked_tool && let Some(policy) = policy.as_ref() {
-                if permissions == PermissionMode::DangerFullAccess {
-                    read_policy = Some(policy.without_home_restriction());
-                } else {
-                    let raw_targets: Vec<PathBuf> = match name {
-                        "read" => read_target
-                            .as_ref()
-                            .and_then(|target| target.local_path(&self.cwd))
-                            .into_iter()
-                            .collect(),
-                        "rg" => super::rg::inspect_roots(&self.cwd, arguments)?,
-                        "glob" => super::glob::inspect_root(&self.cwd, arguments)?
-                            .into_iter()
-                            .collect(),
-                        "lsp" => pp_lsp::tool::resolve_read_targets(
-                            &self.cwd,
-                            arguments,
-                            call.cancellation,
-                        )?,
-                        _ => Vec::new(),
-                    };
+                let raw_targets: Vec<PathBuf> = match name {
+                    "read" => read_target
+                        .as_ref()
+                        .and_then(|target| target.local_path(&self.cwd))
+                        .into_iter()
+                        .collect(),
+                    "rg" => super::rg::inspect_roots(&self.cwd, arguments)?,
+                    "glob" => super::glob::inspect_root(&self.cwd, arguments)?
+                        .into_iter()
+                        .collect(),
+                    "lsp" => {
+                        pp_lsp::tool::resolve_read_targets(&self.cwd, arguments, call.cancellation)?
+                    }
+                    _ => Vec::new(),
+                };
 
-                    let mut session_checks = Vec::new();
-                    let mut outside_checks = Vec::new();
-                    let mut session_reads = Vec::new();
-                    let mut outside_reads = Vec::new();
-                    for local in raw_targets {
-                        match policy.classify_read(&local) {
-                            pp_sandbox::ReadAccessCheck::Allowed => {}
-                            pp_sandbox::ReadAccessCheck::ImmutableDenied(msg) => bail!("{msg}"),
-                            pp_sandbox::ReadAccessCheck::NeedsSessionApproval(path) => {
-                                if name == "read" {
-                                    ensure!(path.is_file(), "read requires a regular file");
-                                }
-                                session_checks.push((local, path.clone()));
-                                if !session_reads.contains(&path) {
-                                    session_reads.push(path);
-                                }
+                let mut session_checks = Vec::new();
+                let mut outside_checks = Vec::new();
+                let mut session_reads = Vec::new();
+                let mut outside_reads = Vec::new();
+                for local in raw_targets {
+                    match policy.classify_read(&local) {
+                        pp_sandbox::ReadAccessCheck::Allowed => {}
+                        pp_sandbox::ReadAccessCheck::ImmutableDenied(msg) => bail!("{msg}"),
+                        pp_sandbox::ReadAccessCheck::NeedsSessionApproval(path) => {
+                            if name == "read" {
+                                ensure!(path.is_file(), "read requires a regular file");
                             }
-                            pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(path) => {
-                                outside_checks.push((local, path.clone()));
-                                if !outside_reads.contains(&path) {
-                                    outside_reads.push(path);
-                                }
+                            session_checks.push((local, path.clone()));
+                            if !session_reads.contains(&path) {
+                                session_reads.push(path);
+                            }
+                        }
+                        pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(path) => {
+                            outside_checks.push((local, path.clone()));
+                            if !outside_reads.contains(&path) {
+                                outside_reads.push(path);
                             }
                         }
                     }
+                }
 
-                    if !session_reads.is_empty() || !outside_reads.is_empty() {
-                        self.permission.authorize_path_reads(
-                            permissions,
-                            perm_name,
-                            &self.cwd,
-                            &session_reads,
-                            &outside_reads,
-                            hook_ask,
-                            call.cancellation,
-                        )?;
-                        for (local, expected) in &session_checks {
-                            ensure!(
-                                policy.classify_read(local)
-                                    == pp_sandbox::ReadAccessCheck::NeedsSessionApproval(
-                                        expected.clone()
-                                    ),
-                                "approved session path changed during permission check"
-                            );
-                        }
-                        for (local, expected) in &outside_checks {
-                            ensure!(
-                                matches!(
-                                    policy.classify_read(local),
-                                    pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(ref current)
-                                        if current == expected
-                                ) || matches!(
-                                    policy.classify_read(local),
-                                    pp_sandbox::ReadAccessCheck::Allowed
+                if !session_reads.is_empty() || !outside_reads.is_empty() {
+                    self.permission.authorize_path_reads(
+                        permissions,
+                        perm_name,
+                        &self.cwd,
+                        &session_reads,
+                        &outside_reads,
+                        hook_ask,
+                        call.cancellation,
+                    )?;
+                    for (local, expected) in &session_checks {
+                        ensure!(
+                            policy.classify_read(local)
+                                == pp_sandbox::ReadAccessCheck::NeedsSessionApproval(
+                                    expected.clone()
                                 ),
-                                "approved read path changed during permission check"
-                            );
-                        }
-                        let scoped = policy.with_approved_reads(&session_reads, &outside_reads)?;
-                        if name == "read"
-                            && let Some(target) = read_target
-                            && let [only_session] = session_reads.as_slice()
-                        {
-                            approved_session_read = Some((target, only_session.clone()));
-                        }
-                        read_policy = Some(scoped);
-                        path_reads_authorized = true;
-                    } else {
-                        read_policy = Some(std::sync::Arc::clone(policy));
+                            "approved session path changed during permission check"
+                        );
                     }
+                    for (local, expected) in &outside_checks {
+                        ensure!(
+                            matches!(
+                                policy.classify_read(local),
+                                pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(ref current)
+                                    if current == expected
+                            ) || matches!(
+                                policy.classify_read(local),
+                                pp_sandbox::ReadAccessCheck::Allowed
+                            ),
+                            "approved read path changed during permission check"
+                        );
+                    }
+                    let scoped = policy.with_approved_reads(&session_reads, &outside_reads)?;
+                    if name == "read"
+                        && let Some(target) = read_target
+                        && let [only_session] = session_reads.as_slice()
+                    {
+                        approved_session_read = Some((target, only_session.clone()));
+                    }
+                    read_policy = Some(scoped);
+                    path_reads_authorized = true;
+                } else {
+                    read_policy = Some(std::sync::Arc::clone(policy));
                 }
             }
 

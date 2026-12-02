@@ -199,7 +199,7 @@ for i in {1..60}; do printf 'resume-history-bash-%03d\\n' \"$i\"; done";
         // turn, streamed reasoning, a bash+read batch with a long read
         // result, then two more text turns.
         {
-            let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+            let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
             pty.ready();
             pty.input("resume-history U1 ask\r");
             let (request, _) = pty.request_at(&server, path);
@@ -265,7 +265,7 @@ for i in {1..60}; do printf 'resume-history-bash-%03d\\n' \"$i\"; done";
         );
 
         // Phase 2: reopen interactively and resume through /resume.
-        let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+        let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
         pty.ready();
         pty.input("/resume\r");
         pty.wait_for("session panel listing the saved summary", |screen| {
@@ -485,7 +485,7 @@ fn resume_history_model_case(saved_protocol: &str, current_protocol: &str) {
             )}}).to_string()).unwrap();
 
             // Save history containing tool calls and reasoning output, then delete the old model configuration.
-            let mut saved = Pty::start_with_args(project.path(), home.path(), &[]);
+            let mut saved = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
             saved.ready_model("fixture/primary");
             saved.input("matrix old prompt\r");
             let (request, _) = saved.request_at(&server, api_path(saved_protocol));
@@ -517,7 +517,7 @@ fn resume_history_model_case(saved_protocol: &str, current_protocol: &str) {
             std::fs::write(&models, &current_models).unwrap();
             std::fs::write(&settings,
                 r#"{"edit":"replace","notification_timeout_seconds":1}"#).unwrap();
-            let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+            let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
             pty.ready_model("fixture/primary");
             pty.input("/model fixture/selected\r");
             pty.ready_model("fixture/selected");
@@ -563,7 +563,7 @@ fn resume_history_model_case(saved_protocol: &str, current_protocol: &str) {
             // The manual selection lives only in memory (slot a) and is dropped on restart; the restored model
             // returns to the configuration default (slot b).
             std::fs::write(&models, &current_models).unwrap();
-            let mut reloaded = Pty::start_with_args(project.path(), home.path(), &["--resume", &id]);
+            let mut reloaded = Pty::start_with_args(project.path(), home.path(), &["--yolo", "--resume", &id]);
             reloaded.ready_model("fixture/primary");
             reloaded.input("matrix third prompt\r");
             let (request, body) = reloaded.request_at(&server, api_path(current_protocol));

@@ -36,7 +36,7 @@ fn edit_preview_tui_streams_before_commit_both_protocols_and_edit_modes() {
             std::fs::write(config_path(home.path(), "models.yml"), response_models(&provider, Some(protocol))).unwrap();
             let target = project.path().join("demo.txt");
             std::fs::write(&target, "old\nkeep\n").unwrap();
-            let mut pty = Pty::start_with_args(project.path(), home.path(), &[]);
+            let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
             pty.ready();
             pty.input("stream-edit-task\r");
             let path = api_path(protocol);

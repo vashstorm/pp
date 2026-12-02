@@ -357,7 +357,10 @@ fn scenario_task_cancel_waits_and_committed_token_isolation() {
     );
     assert!(app.model_panel.is_some());
     app.handle(key(KeyCode::Esc), &mut dirty);
-    app.handle(key(KeyCode::BackTab), &mut dirty);
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('e'), FUNCTION_MODIFIER)),
+        &mut dirty,
+    );
     assert!(requests.try_recv().is_err());
     assert_eq!(app.input.lines(), &["保留草稿"]);
     assert_eq!(app.input.cursor(), cursor);
@@ -597,32 +600,30 @@ fn scenario_permission_switches_independently_across_states_queues_and_panels() 
     let (mut app, requests, _events) = plan_app();
     app.permission = gate.clone();
     app.permission_mode = Some(gate.snapshot());
+    assert_eq!(gate.snapshot(), PermissionMode::Manual);
     app.input.insert_str("保留草稿");
 
-    // 1. While running, cancelling, reviewing a Plan or unavailable, F6 / Alt+Shift+A cycle the level and keep the draft.
+    // 1. While running, cancelling, reviewing a Plan or unavailable, Shift+Tab cycles Manual -> AcceptEdits -> Auto -> Manual and keeps the draft.
     for (state, key_event, expected) in [
         (
             State::Running,
-            key(KeyCode::F(6)),
-            PermissionMode::AutoReview,
+            key(KeyCode::BackTab),
+            PermissionMode::AcceptEdits,
         ),
         (
             State::Cancelling,
-            Event::Key(KeyEvent::new(
-                KeyCode::Char('A'),
-                KeyModifiers::ALT | KeyModifiers::SHIFT,
-            )),
-            PermissionMode::DangerFullAccess,
+            Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT)),
+            PermissionMode::Auto,
         ),
         (
             State::ReviewingPlan,
-            key(KeyCode::F(6)),
-            PermissionMode::ReadOnly,
+            key(KeyCode::BackTab),
+            PermissionMode::Manual,
         ),
         (
             State::Unavailable,
-            key(KeyCode::F(6)),
-            PermissionMode::WorkspaceWrite,
+            key(KeyCode::BackTab),
+            PermissionMode::AcceptEdits,
         ),
     ] {
         app.state = state;
@@ -636,16 +637,32 @@ fn scenario_permission_switches_independently_across_states_queues_and_panels() 
         ));
     }
 
-    // 2. With a queued input and an ask dialog / panel open, the shortcut still works and does not close the dialog.
+    // Legacy F6, F7, and Alt+Shift+A bindings no longer switch permissions.
+    app.state = State::Ready;
+    for ignored in [
+        key(KeyCode::F(6)),
+        key(KeyCode::F(7)),
+        Event::Key(KeyEvent::new(
+            KeyCode::Char('A'),
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+        )),
+    ] {
+        app.handle(ignored, &mut false);
+    }
+    assert_eq!(gate.snapshot(), PermissionMode::AcceptEdits);
+    assert!(requests.try_recv().is_err());
+
+    // 2. With a queued input and a permission ask dialog open, Shift+Tab switches mode without closing the dialog.
     app.state = State::Running;
     app.input_queue
         .enqueue(PendingKind::Steering, "queued".into(), None, true)
         .unwrap();
     assert!(app.has_pending());
     let (_answers, _token) = ask_fixture(&mut app);
-    app.handle(key(KeyCode::F(6)), &mut false);
-    assert_eq!(gate.snapshot(), PermissionMode::AutoReview);
-    assert_eq!(app.permission_mode, Some(PermissionMode::AutoReview));
+    app.ask_id = Some("permission-dialog".into());
+    app.handle(key(KeyCode::BackTab), &mut false);
+    assert_eq!(gate.snapshot(), PermissionMode::Auto);
+    assert_eq!(app.permission_mode, Some(PermissionMode::Auto));
     assert!(app.ask_panel.is_some());
     assert!(matches!(
         requests.try_recv(),
@@ -656,17 +673,53 @@ fn scenario_permission_switches_independently_across_states_queues_and_panels() 
     app.ask_id = None;
     app.ask_cancellation = None;
 
-    // 3. Submitting `/permissions` during a Plan review or with a queued input also takes effect immediately.
+    // 3. Selecting `/permissions fullAccess` fails unless unlocked at startup, while `/permissions manual` works during Review.
     app.state = State::ReviewingPlan;
     app.clear_input();
-    app.insert_input("/permissions yolo".into());
+    app.insert_input("/permissions fullAccess".into());
     app.submit(PendingKind::Steering);
-    assert_eq!(gate.snapshot(), PermissionMode::DangerFullAccess);
-    assert_eq!(app.permission_mode, Some(PermissionMode::DangerFullAccess));
+    assert_eq!(gate.snapshot(), PermissionMode::Auto);
+    assert!(draw(&mut app, 100, 30).contains("--yolo or --permission-mode fullAccess"));
+    app.insert_input("/permissions manual".into());
+    app.submit(PendingKind::Steering);
+    assert_eq!(gate.snapshot(), PermissionMode::Manual);
+    assert_eq!(app.permission_mode, Some(PermissionMode::Manual));
     assert_eq!(app.input.lines(), &[""]);
+    assert!(!draw(&mut app, 100, 30).contains("Permission mode:"));
     assert!(matches!(
         requests.try_recv(),
         Ok(WorkerCommand::SyncPermissions)
+    ));
+
+    app.insert_input("/permissions".into());
+    app.submit(PendingKind::Steering);
+    assert!(draw(&mut app, 100, 30).contains("Permission mode: Manual (manual)"));
+
+    // 4. When unlocked via FullAccess and Ready, Shift+Tab reaches FullAccess -> Plan (EnterPlan) -> Manual (LeavePlan).
+    let unlocked =
+        pp_permission::Gate::for_process(dir.path(), Some(PermissionMode::FullAccess), false);
+    let (mut app, requests, _events) = plan_app();
+    app.permission = unlocked.clone();
+    app.permission_mode = Some(unlocked.snapshot());
+    app.state = State::Ready;
+    app.workflow.mode = pp_core::plan::WorkMode::Execute;
+    app.handle(key(KeyCode::BackTab), &mut false);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(WorkerCommand::EnterPlan { .. })
+    ));
+    app.state = State::Ready;
+    app.workflow.mode = pp_core::plan::WorkMode::Plan;
+    unlocked.enter_plan_mode();
+    app.permission_mode = Some(unlocked.snapshot());
+    app.handle(key(KeyCode::BackTab), &mut false);
+    assert_eq!(app.pending_permission_after_plan_leave, None);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(WorkerCommand::LeavePlan {
+            target_permission: Some(PermissionMode::Manual),
+            ..
+        })
     ));
 }
 
@@ -786,13 +839,13 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
         let mut app = App::new(Err(anyhow::anyhow!("missing models.yml"))).unwrap();
         app.bootstrap = Some(bootstrap);
         app.bind_bootstrap_permissions();
-        assert_eq!(app.permission_mode, Some(PermissionMode::WorkspaceWrite));
-        assert_eq!(app.permission.snapshot(), PermissionMode::WorkspaceWrite);
+        assert_eq!(app.permission_mode, Some(PermissionMode::Manual));
+        assert_eq!(app.permission.snapshot(), PermissionMode::Manual);
 
-        // The first F6 press should go from the default WorkspaceWrite to AutoReview.
-        app.handle(key(KeyCode::F(6)), &mut false);
-        assert_eq!(app.permission_mode, Some(PermissionMode::AutoReview));
-        assert_eq!(app.permission.snapshot(), PermissionMode::AutoReview);
+        // The first Shift+Tab press should go from the default Manual to AcceptEdits.
+        app.handle(key(KeyCode::BackTab), &mut false);
+        assert_eq!(app.permission_mode, Some(PermissionMode::AcceptEdits));
+        assert_eq!(app.permission.snapshot(), PermissionMode::AcceptEdits);
     }
 
     {
@@ -811,49 +864,20 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
         app.permission_mode = Some(gate.snapshot());
         app.state = State::Running;
 
-        let type_text = |app: &mut App, text: &str| {
-            for ch in text.chars() {
-                app.handle(key(KeyCode::Char(ch)), &mut false);
-            }
-        };
-
-        // 1. With the permission dialog open, real keys F7 -> type `yolo` -> Enter switch the level directly without closing the dialog underneath.
-        let (_answers, _token) = ask_fixture(&mut app);
-        app.handle(key(KeyCode::F(7)), &mut false);
-        assert!(app.permission_overlay.is_some());
-        assert!(
-            draw(&mut app, 100, 30).contains("Permission mode: Ask for approval (workspace-write)")
-        );
-        type_text(&mut app, "yolo");
-        app.handle(key(KeyCode::Enter), &mut false);
-        assert_eq!(gate.snapshot(), PermissionMode::DangerFullAccess);
-        assert_eq!(app.permission_mode, Some(PermissionMode::DangerFullAccess));
-        assert!(app.ask_panel.is_some());
+        // 1. `/permissions` selection runs directly when submitted even while Running or with context_panel open.
+        app.context_panel = Some(crate::tui::context_panel::Panel::new());
+        app.insert_input("/permissions auto".into());
+        app.submit(PendingKind::Steering);
+        assert_eq!(gate.snapshot(), PermissionMode::Auto);
+        assert_eq!(app.permission_mode, Some(PermissionMode::Auto));
+        assert!(app.context_panel.is_some());
         assert!(matches!(
             requests.try_recv(),
             Ok(WorkerCommand::SyncPermissions)
         ));
-        app.handle(key(KeyCode::Esc), &mut false);
-        assert!(app.permission_overlay.is_none());
-        assert!(app.ask_panel.is_some());
-        app.ask_panel = None;
-        app.ask_reply = None;
-        app.ask_id = None;
-        app.ask_cancellation = None;
+        app.context_panel = None;
 
-        // 2. With a full-screen modal panel (context_panel) open, F7 -> Enter still shows details and switches the level.
-        app.context_panel = Some(crate::tui::context_panel::Panel::new());
-        app.handle(key(KeyCode::F(7)), &mut false);
-        app.handle(key(KeyCode::Enter), &mut false);
-        assert!(
-            draw(&mut app, 100, 30).contains("Permission mode: Full Access (danger-full-access)")
-        );
-        type_text(&mut app, "auto_review");
-        app.handle(key(KeyCode::Enter), &mut false);
-        assert_eq!(gate.snapshot(), PermissionMode::AutoReview);
-        assert!(app.context_panel.is_some());
-
-        // 3. While another handle holds an exclusive lock on permission.lock, `/permissions revoke` goes to a dedicated worker and does not block the event loop.
+        // 2. While another handle holds an exclusive lock on permission.lock, `/permissions revoke` goes to a dedicated worker and does not block the event loop.
         use std::os::fd::AsRawFd;
         let lock_file = std::fs::OpenOptions::new()
             .read(true)
@@ -873,15 +897,14 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
             0
         );
 
-        type_text(&mut app, "revoke write");
-        app.handle(key(KeyCode::Enter), &mut false);
-        assert!(draw(&mut app, 100, 30).contains("Revoking saved permission rule..."));
-        // The event loop is not blocked while the lock is held: pressing F6 immediately still switches the in-memory permission level.
-        app.handle(key(KeyCode::F(6)), &mut false);
-        assert_eq!(gate.snapshot(), PermissionMode::DangerFullAccess);
-        assert!(
-            draw(&mut app, 100, 30).contains("Permission mode: Full Access (danger-full-access)")
-        );
+        app.insert_input("/permissions revoke write".into());
+        app.submit(PendingKind::Steering);
+        app.receive();
+        assert!(!draw(&mut app, 100, 30).contains("Saved permission revoked."));
+        // The event loop is not blocked while the lock is held: pressing Shift+Tab immediately still switches the in-memory permission level.
+        app.handle(key(KeyCode::BackTab), &mut false);
+        assert_eq!(gate.snapshot(), PermissionMode::Manual);
+        assert!(!draw(&mut app, 100, 30).contains("Permission mode: Manual (manual)"));
 
         // After the lock is released the background worker finishes the revoke and reports the result.
         drop(lock_file);
@@ -893,9 +916,9 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
         }
         assert_eq!(gate.list_rules().unwrap(), "No saved permission rules.");
 
-        // 4. Add a command-level prefix rule through the overlay `/permissions allow cargo test` and revoke it as `bash:cargo test`.
-        type_text(&mut app, "allow cargo test");
-        app.handle(key(KeyCode::Enter), &mut false);
+        // 3. Add a command-level prefix rule through `/permissions allow cargo test` and revoke it as `bash:cargo test`.
+        app.insert_input("/permissions allow cargo test".into());
+        app.submit(PendingKind::Steering);
         let deadline = Instant::now() + Duration::from_secs(5);
         while !draw(&mut app, 100, 30).contains("Saved bash permission rule: cargo test") {
             assert!(Instant::now() < deadline, "save bash rule timed out");
@@ -907,10 +930,14 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
                 .unwrap()
                 .contains("Rule (exact, allow): cargo test")
         );
-        type_text(&mut app, "revoke bash:cargo test");
-        app.handle(key(KeyCode::Enter), &mut false);
+        app.insert_input("/permissions revoke bash:cargo test".into());
+        app.submit(PendingKind::Steering);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !draw(&mut app, 100, 30).contains("Saved permission revoked.") {
+        while draw(&mut app, 100, 30)
+            .matches("Saved permission revoked.")
+            .count()
+            < 2
+        {
             assert!(Instant::now() < deadline, "revoke bash rule timed out");
             app.receive();
             std::thread::sleep(Duration::from_millis(10));

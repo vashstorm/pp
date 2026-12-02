@@ -15,7 +15,7 @@ Use lsp for semantic code navigation, diagnostics, and modification suggestions 
 MUST use edit for surgical edits. NEVER use sed, perl, or python via bash to issue individual edits.
 </critical>
 {{/if}}
-{{#if has_writes}}write/edit are atomic per call and default to workspace paths (including `/tmp`); writing `.git`/`.agents`/`.pp` or outside cwd may require approval outside `danger-full-access`, and symlinks are rejected.{{/if}}
+{{#if has_writes}}write/edit are atomic per call and default to workspace paths (including `/tmp`); writing `.git`/`.agents`/`.pp` or outside cwd may require approval outside `fullAccess`, and symlinks are rejected.{{/if}}
 {{#if has_bash}}
 Use bash for real binaries, builds, tests, lints, checks, and short pipelines—NEVER specialized-tool work{{#if has_eval}} or scripts/data-processing that belong in `eval`{{/if}}.
 NEVER mask exit status of tests/builds/lints/checks with `| head`, `| tail`, `| grep`, `; true`, or `|| true`; run them bare. Read overflow `artifact://` URIs with built-in read/rg{{#if has_eval}} (or parse/filter them in `eval` via `read("artifact://...")`){{/if}}—NEVER pass them to shell commands. Prefix `set -o pipefail;` when a pipeline is functionally necessary.

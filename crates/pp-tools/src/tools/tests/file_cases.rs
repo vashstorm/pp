@@ -129,7 +129,7 @@ mod integration {
             let mut tools = Tools::new(dir.path().into(), mode).unwrap();
             tools.permission = pp_permission::Gate::for_process(
                 &agent_dir,
-                Some(pp_config::config::PermissionMode::WorkspaceWrite),
+                Some(pp_config::config::PermissionMode::AcceptEdits),
                 false,
             );
             for path in [path.clone(), dir.path().join("link")] {

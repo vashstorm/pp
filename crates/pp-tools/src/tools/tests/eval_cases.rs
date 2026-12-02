@@ -237,7 +237,10 @@ mod integration {
                 permission: policy_map,
                 ..Default::default()
             });
-        tools.permission.select(Some(PermissionMode::ReadOnly));
+        tools
+            .permission
+            .select(Some(PermissionMode::Manual))
+            .unwrap();
         let prompts: Arc<Mutex<Vec<PermissionRequest>>> = Arc::new(Mutex::new(Vec::new()));
         let prompts_ref = prompts.clone();
         tools.permission.set_handler(Box::new(move |req, _| {
@@ -270,7 +273,8 @@ mod integration {
             .set_config(pp_config::config::ToolsSettings::default());
         tools
             .permission
-            .select(Some(PermissionMode::DangerFullAccess));
+            .select(Some(PermissionMode::FullAccess))
+            .unwrap();
         let mut hook = StubHook::new();
         hook.deny_tool = Some("rg".to_owned());
         hook.rewrite_write_content = Some("hook-rewritten\n".to_owned());
@@ -583,7 +587,10 @@ mod integration {
                 permission: policy_map,
                 ..Default::default()
             });
-        tools.permission.select(Some(PermissionMode::ReadOnly));
+        tools
+            .permission
+            .select(Some(PermissionMode::Manual))
+            .unwrap();
         let prompts: Arc<Mutex<Vec<PermissionRequest>>> = Arc::new(Mutex::new(Vec::new()));
         let prompts_ref = prompts.clone();
         tools.permission.set_handler(Box::new(move |req, _| {
@@ -613,7 +620,8 @@ mod integration {
             .set_config(pp_config::config::ToolsSettings::default());
         tools
             .permission
-            .select(Some(PermissionMode::DangerFullAccess));
+            .select(Some(PermissionMode::FullAccess))
+            .unwrap();
         let mut hook = StubHook::new();
         hook.deny_tool = Some("rg".to_owned());
         hook.rewrite_write_content = Some("hook-js-rewritten\n".to_owned());

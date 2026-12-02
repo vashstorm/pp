@@ -12,7 +12,7 @@ fn gate(mode: PermissionMode, policies: &[(&str, PermissionPolicy)]) -> Gate {
             .collect(),
         ..Default::default()
     });
-    gate.select(Some(mode));
+    gate.select(Some(mode)).unwrap();
     gate
 }
 
@@ -62,7 +62,7 @@ fn lsp_write(action: &str) -> String {
 #[test]
 fn lsp_action_tier_classification_policy_overrides_and_prompt_handler() {
     {
-        let gate = gate(PermissionMode::ReadOnly, &[]);
+        let gate = gate(PermissionMode::Manual, &[]);
         for action in [
             "definition",
             "type_definition",
@@ -90,18 +90,18 @@ fn lsp_action_tier_classification_policy_overrides_and_prompt_handler() {
     }
 
     {
-        let workspace_write = gate(PermissionMode::WorkspaceWrite, &[]);
+        let accept_edits = gate(PermissionMode::AcceptEdits, &[]);
         for action in ["reload", "request"] {
-            enforce(&workspace_write, "lsp", &lsp_write(action)).unwrap_err();
+            enforce(&accept_edits, "lsp", &lsp_write(action)).unwrap_err();
         }
-        let read_only = gate(PermissionMode::ReadOnly, &[]);
+        let manual = gate(PermissionMode::Manual, &[]);
         for action in ["reload", "request"] {
-            enforce(&read_only, "lsp", &lsp_write(action)).unwrap_err();
+            enforce(&manual, "lsp", &lsp_write(action)).unwrap_err();
         }
     }
 
     {
-        let yolo = gate(PermissionMode::DangerFullAccess, &[]);
+        let full_access = gate(PermissionMode::FullAccess, &[]);
         for arguments in [
             "{broken",
             "{}",
@@ -110,28 +110,25 @@ fn lsp_action_tier_classification_policy_overrides_and_prompt_handler() {
             r#"{"action":42}"#,
             r#"{"action":"rename","unexpected":true}"#,
         ] {
-            enforce(&yolo, "lsp", arguments).unwrap();
+            enforce(&full_access, "lsp", arguments).unwrap();
             assert_eq!(tier_of_arguments("lsp", arguments), Tier::Write);
         }
-        let read_only = gate(PermissionMode::ReadOnly, &[]);
+        let manual = gate(PermissionMode::Manual, &[]);
         for arguments in ["{broken", "{}", r#"{"action":"bogus"}"#] {
-            enforce(&read_only, "lsp", arguments).unwrap_err();
+            enforce(&manual, "lsp", arguments).unwrap_err();
         }
     }
 
     {
         let denied = gate(
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &[("lsp", PermissionPolicy::Deny)],
         );
         enforce(&denied, "lsp", &lsp_read("definition")).unwrap_err();
-        let allowed = gate(
-            PermissionMode::ReadOnly,
-            &[("lsp", PermissionPolicy::Allow)],
-        );
+        let allowed = gate(PermissionMode::Manual, &[("lsp", PermissionPolicy::Allow)]);
         enforce(&allowed, "lsp", &lsp_write("rename")).unwrap();
         let prompted = gate(
-            PermissionMode::WorkspaceWrite,
+            PermissionMode::AcceptEdits,
             &[("lsp", PermissionPolicy::Prompt)],
         );
         enforce(&prompted, "lsp", &lsp_read("hover")).unwrap_err();
@@ -139,7 +136,7 @@ fn lsp_action_tier_classification_policy_overrides_and_prompt_handler() {
 
     // A mutating action prompts once per call and records the session grant.
     {
-        let mut gate = gate(PermissionMode::ReadOnly, &[]);
+        let mut gate = gate(PermissionMode::Manual, &[]);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&seen);
         gate.set_handler(Box::new(move |request, _cancellation| {

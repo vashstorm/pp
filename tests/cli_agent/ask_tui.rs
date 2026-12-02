@@ -189,7 +189,7 @@ fn ask_tui_start(server: &TestServer, home: &Path, project: &Path, protocol: &st
         response_models(server, Some(protocol)),
     )
     .unwrap();
-    Pty::start_with_args(project, home, &[])
+    Pty::start_with_args(project, home, &["--yolo"])
 }
 
 // The message area has no custom entry point; only a rounded Ask title and Other appearing together mean

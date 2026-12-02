@@ -303,6 +303,8 @@ fn session_continue_sends_exactly_the_saved_native_request() {
             home.path(),
             project.path(),
             &[
+                "--permission-mode",
+                "acceptEdits",
                 "--allowed-tools",
                 "*,Task",
                 "-p",
@@ -455,7 +457,13 @@ fn session_continue_sends_exactly_the_saved_native_request() {
         // file would reappear before any new model answer.
         fs::remove_file(project.path().join("marker.txt")).unwrap();
 
-        let mut cli = start_configured(api, &server, home.path(), launch.path(), &["-c", &id]);
+        let mut cli = start_configured(
+            api,
+            &server,
+            home.path(),
+            launch.path(),
+            &["--permission-mode", "acceptEdits", "-c", &id],
+        );
         cli.wait_for(Pipe::Err, &format!("Resumed session: {id}"));
         let (request, body) = api.receive(&server);
         // The continued request is the saved native request rebuilt from the

@@ -91,14 +91,15 @@ tools:
             .starts_with("# keep\n")
     );
 
-    assert_eq!(PermissionMode::default(), PermissionMode::WorkspaceWrite);
+    assert_eq!(PermissionMode::default(), PermissionMode::Manual);
     for (raw, expected) in [
-        ("workspace-write", PermissionMode::WorkspaceWrite),
-        ("auto_review", PermissionMode::AutoReview),
-        ("danger-full-access", PermissionMode::DangerFullAccess),
-        ("yolo", PermissionMode::DangerFullAccess),
-        (" YOLO ", PermissionMode::DangerFullAccess),
-        ("read-only", PermissionMode::ReadOnly),
+        ("plan", PermissionMode::Plan),
+        ("manual", PermissionMode::Manual),
+        ("acceptEdits", PermissionMode::AcceptEdits),
+        (" acceptedits ", PermissionMode::AcceptEdits),
+        ("auto", PermissionMode::Auto),
+        ("fullAccess", PermissionMode::FullAccess),
+        (" FULLACCESS ", PermissionMode::FullAccess),
     ] {
         assert_eq!(
             raw.parse::<PermissionMode>().unwrap(),
@@ -106,7 +107,49 @@ tools:
             "raw={raw}"
         );
     }
-    for legacy in ["always-ask", "accept-edits", "unknown"] {
+    for legacy in [
+        "default",
+        "workspace-write",
+        "auto_review",
+        "danger-full-access",
+        "yolo",
+        "read-only",
+        "always-ask",
+        "accept-edits",
+        "unknown",
+    ] {
         assert!(legacy.parse::<PermissionMode>().is_err(), "legacy={legacy}");
     }
+    assert_eq!(
+        PermissionMode::Manual.next_in_cycle(false, true),
+        PermissionMode::AcceptEdits
+    );
+    assert_eq!(
+        PermissionMode::AcceptEdits.next_in_cycle(false, true),
+        PermissionMode::Auto
+    );
+    assert_eq!(
+        PermissionMode::Auto.next_in_cycle(false, true),
+        PermissionMode::Plan
+    );
+    assert_eq!(
+        PermissionMode::Auto.next_in_cycle(false, false),
+        PermissionMode::Manual
+    );
+    assert_eq!(
+        PermissionMode::Auto.next_in_cycle(true, true),
+        PermissionMode::FullAccess
+    );
+    assert_eq!(
+        PermissionMode::FullAccess.next_in_cycle(true, true),
+        PermissionMode::Plan
+    );
+    assert_eq!(
+        PermissionMode::FullAccess.next_in_cycle(true, false),
+        PermissionMode::Manual
+    );
+    assert_eq!(
+        PermissionMode::Plan.next_in_cycle(true, true),
+        PermissionMode::Manual
+    );
 }

@@ -327,12 +327,12 @@ impl Agent {
     pub fn set_permission_mode(
         &mut self,
         mode: Option<pp_config::config::PermissionMode>,
-    ) -> Result<()> {
-        self.tools.permission.select(mode);
+    ) -> Result<pp_config::config::PermissionMode> {
+        let selected = self.tools.permission.select(mode)?;
         self.tools.sandbox().set_mode_override(None);
         self.tools.invalidate_definitions();
         self.sync_permission_mode()?;
-        Ok(())
+        Ok(selected)
     }
 
     pub fn list_permission_rules(&self) -> Result<String> {

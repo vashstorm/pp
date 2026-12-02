@@ -32,14 +32,21 @@ impl crate::Gate {
         cancellation: &CancellationToken,
     ) -> Result<ApprovedBashScope> {
         pp_core::cancellation::check(cancellation)?;
+        if mode == PermissionMode::FullAccess && hook_ask.is_none() {
+            return Ok(ApprovedBashScope {
+                writable: extra_writable.to_vec(),
+                network: extra_network,
+                session_reads: extra_session_reads.to_vec(),
+                outside_reads: extra_outside_reads.to_vec(),
+                ..Default::default()
+            });
+        }
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy("bash", doc.as_deref());
-        if mode != PermissionMode::DangerFullAccess
-            && matches!(policy, Some(PermissionPolicy::Deny))
-        {
+        if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny)) {
             bail!("bash is blocked by permission policy.");
         }
-        let analysis = (mode != PermissionMode::DangerFullAccess)
+        let analysis = (mode != PermissionMode::FullAccess)
             .then(|| bash_ast::analyze_bash_arguments(arguments))
             .flatten();
 
@@ -61,7 +68,7 @@ impl crate::Gate {
         outside_reads.sort_unstable();
         outside_reads.dedup();
 
-        if mode != PermissionMode::DangerFullAccess {
+        if mode != PermissionMode::FullAccess {
             for path in &outside_reads {
                 if matches!(
                     self.lookup_fs_access(doc.as_deref(), cwd, path),
@@ -75,14 +82,17 @@ impl crate::Gate {
             }
         }
 
-        let unapproved_outside_reads = if mode == PermissionMode::DangerFullAccess {
+        let unapproved_outside_reads = if mode == PermissionMode::FullAccess {
             Vec::new()
         } else {
             self.unapproved_read_paths(doc.as_deref(), cwd, &outside_reads)
         };
 
-        let unapproved_session_reads =
-            self.unapproved_session_reads(doc.as_deref(), &session_reads)?;
+        let unapproved_session_reads = if mode == PermissionMode::FullAccess {
+            Vec::new()
+        } else {
+            self.unapproved_session_reads(doc.as_deref(), &session_reads)?
+        };
         let read_reason = (!unapproved_session_reads.is_empty()).then(|| {
             let paths = display_paths(&unapproved_session_reads);
             let raw_command = extract_bash_command(arguments).unwrap_or_default();
@@ -111,7 +121,7 @@ impl crate::Gate {
                     None,
                     cancellation,
                 )?;
-            } else if mode != PermissionMode::DangerFullAccess {
+            } else if mode != PermissionMode::FullAccess {
                 return self.authorize_tool_call(
                     mode,
                     "bash",
@@ -332,7 +342,8 @@ impl crate::Gate {
             session_rules.iter().any(|rule| leaf.matches_rule(rule))
         };
 
-        let ask_all = mode == PermissionMode::ReadOnly || !access.sandboxed;
+        let ask_all =
+            matches!(mode, PermissionMode::Manual | PermissionMode::Plan) || !access.sandboxed;
         let mut unapproved_leaves = Vec::new();
         let mut has_high_impact = false;
         for leaf in &analysis.leaves {
@@ -378,8 +389,10 @@ impl crate::Gate {
                 reasons.push(
                     "bash runs outside the workspace sandbox and requires permission.".to_owned(),
                 );
+            } else if mode == PermissionMode::Plan {
+                reasons.push("bash requires permission in plan mode.".to_owned());
             } else {
-                reasons.push("bash requires permission in read-only mode.".to_owned());
+                reasons.push("bash requires permission in manual mode.".to_owned());
             }
         }
         if let Some(reason) = read_reason {
@@ -470,7 +483,7 @@ impl crate::Gate {
         let skip_auto_review =
             cmd_truncated_for_prompt || command_text.chars().count() > AUTO_REVIEW_CMD_MAX_CHARS;
         if skip_auto_review {
-            let reason = if mode == PermissionMode::AutoReview {
+            let reason = if mode == PermissionMode::Auto {
                 append_load_error(
                     &format!(
                         "Auto-review skipped for oversized command; manual approval required.\n{trigger}"

@@ -79,10 +79,11 @@ pub(crate) fn scope(
 
 fn permission_mode(mode: PermissionMode) -> &'static str {
     match mode {
-        PermissionMode::DangerFullAccess => "bypassPermissions",
-        PermissionMode::AutoReview => "auto_review",
-        PermissionMode::WorkspaceWrite => "default",
-        PermissionMode::ReadOnly => "read-only",
+        PermissionMode::FullAccess => "fullAccess",
+        PermissionMode::Auto => "auto",
+        PermissionMode::AcceptEdits => "acceptEdits",
+        PermissionMode::Manual => "manual",
+        PermissionMode::Plan => "plan",
     }
 }
 
@@ -519,7 +520,9 @@ mod tests {
 
         let runner = std::sync::Arc::new(Runner::compile(&settings).unwrap());
         let permission = pp_tools::permission::Gate::new();
-        permission.select(Some(PermissionMode::WorkspaceWrite));
+        permission
+            .select(Some(PermissionMode::AcceptEdits))
+            .unwrap();
         let hook_scope = HookScope {
             runner,
             role: Some(HookRole::Root),

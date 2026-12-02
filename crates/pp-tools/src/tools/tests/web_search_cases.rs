@@ -121,6 +121,10 @@ mod integration {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let mut tools = Tools::new(dir.path().to_path_buf(), EditMode::Replace).unwrap();
+        tools
+            .permission
+            .select(Some(pp_config::config::PermissionMode::AcceptEdits))
+            .unwrap();
         tools.set_sandbox(Arc::new(Sandbox::with_probe_for_test(
             SandboxSettings {
                 mode: SandboxMode::ReadOnly,
@@ -227,7 +231,7 @@ mod integration {
         )));
         approved_tools.permission = pp_permission::Gate::for_process(
             home.path(),
-            Some(pp_config::config::PermissionMode::WorkspaceWrite),
+            Some(pp_config::config::PermissionMode::AcceptEdits),
             false,
         );
         approved_tools.permission.set_handler(Box::new(|req, _| {

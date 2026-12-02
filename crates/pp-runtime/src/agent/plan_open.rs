@@ -195,6 +195,9 @@ impl Agent {
         self.think_level = selection.effort;
         self.prompt_cache_key_enabled = config.prompt_cache_key;
         self.prompt_cache_retention = config.prompt_cache_retention;
+        self.tools.permission.enter_plan_mode();
+        self.tools.sandbox().set_mode_override(None);
+        self.tools.invalidate_definitions();
         self.tools.permission.clear_session();
         self.journal = journal;
         self.tools.artifacts = Default::default();
@@ -210,6 +213,7 @@ impl Agent {
         self.clear_session_cost();
         self.pending_instructions = None;
         self.invalidate_instruction_refresh();
+        let _ = self.refresh_instructions_changed();
         drop(verified);
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),
