@@ -520,6 +520,8 @@ fn resume_history_model_case(saved_protocol: &str, current_protocol: &str) {
             let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
             pty.ready_model("fixture/primary");
             pty.input("/model fixture/selected\r");
+            pty.text("Select effort · fixture/selected");
+            pty.input("\r");
             pty.ready_model("fixture/selected");
             pty.input("/effort low\r");
             pty.ready_effort("low");

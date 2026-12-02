@@ -2,14 +2,15 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use super::{
-    MenuAction, ModelChoice, editor,
+    MenuAction, ModelChoice, ThinkLevel, editor,
     menu::{MenuEvent, MenuItem, SelectionMenu},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use pp_config::config::IconMode;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::Style,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear},
 };
@@ -18,35 +19,30 @@ use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 const MAX_HEIGHT: u16 = 15;
 const LIST_ROWS: usize = 11;
 const HINT: &str = "Enter select · Esc cancel · ↑↓/PgUp/PgDn/Wheel · Tab complete · Ctrl + F favorite · Ctrl + S default";
+const EFFORT_HINT: &str = "Enter select · Esc back · ↑↓/←→/Tab/Wheel";
 
-fn hint(width: u16) -> Line<'static> {
-    let icons = match super::themes::current_icons() {
-        pp_config::config::IconMode::Nerd => {
-            [("", "favorite"), ("", "default"), ("", "current")]
-        }
-        pp_config::config::IconMode::Unicode => {
-            [("★", "favorite"), ("⚑", "default"), ("✓", "current")]
-        }
-        pp_config::config::IconMode::Ascii => {
-            [("*", "favorite"), ("#", "default"), ("+", "current")]
-        }
-    };
+fn legend_spans(icons: &[(&'static str, &'static str)]) -> Vec<Span<'static>> {
     let mut legend = Vec::new();
-    for (index, (icon, description)) in icons.into_iter().enumerate() {
+    for (index, &(icon, description)) in icons.iter().enumerate() {
         if index > 0 {
             legend.push(Span::raw(" · "));
         }
         legend.push(Span::styled(icon, super::menu::model_icon_style(icon)));
         legend.push(Span::raw(format!(" {description}")));
     }
+    legend
+}
+
+fn hint_line(
+    width: u16,
+    actions_list: &[&'static str],
+    legend: Vec<Span<'static>>,
+) -> Line<'static> {
     let legend_width = legend.iter().map(Span::width).sum::<usize>();
-    let actions = [
-        HINT,
-        "Enter/Esc · ↑↓/Pg/Wheel · Tab · Ctrl + F/Ctrl + S",
-        "Enter/Esc · Ctrl + F/Ctrl + S",
-    ]
-    .into_iter()
-    .find(|actions| Line::from(*actions).width() + 3 + legend_width <= usize::from(width));
+    let actions = actions_list
+        .iter()
+        .copied()
+        .find(|actions| Line::from(*actions).width() + 3 + legend_width <= usize::from(width));
     let mut spans = Vec::new();
     if let Some(actions) = actions {
         spans.push(Span::raw(actions));
@@ -56,9 +52,138 @@ fn hint(width: u16) -> Line<'static> {
     Line::from(spans)
 }
 
+fn hint(width: u16) -> Line<'static> {
+    let icons = match super::themes::current_icons() {
+        IconMode::Nerd => [("", "favorite"), ("", "default"), ("", "current")],
+        IconMode::Unicode => [("★", "favorite"), ("⚑", "default"), ("✓", "current")],
+        IconMode::Ascii => [("*", "favorite"), ("#", "default"), ("+", "current")],
+    };
+    hint_line(
+        width,
+        &[
+            HINT,
+            "Enter/Esc · ↑↓/Pg/Wheel · Tab · Ctrl + F/Ctrl + S",
+            "Enter/Esc · Ctrl + F/Ctrl + S",
+        ],
+        legend_spans(&icons),
+    )
+}
+
+fn effort_hint(width: u16) -> Line<'static> {
+    let icons = match super::themes::current_icons() {
+        IconMode::Nerd => [("", "default"), ("", "current")],
+        IconMode::Unicode => [("⚑", "default"), ("✓", "current")],
+        IconMode::Ascii => [("#", "default"), ("+", "current")],
+    };
+    hint_line(
+        width,
+        &[EFFORT_HINT, "Enter/Esc · ↑↓/←→/Tab/Wheel", "Enter/Esc"],
+        legend_spans(&icons),
+    )
+}
+
+fn effort_description(level: ThinkLevel) -> &'static str {
+    match level {
+        ThinkLevel::None => "Disable thinking",
+        ThinkLevel::Low => "Light thinking",
+        ThinkLevel::Medium => "Moderate thinking",
+        ThinkLevel::High => "Deep thinking",
+        ThinkLevel::Xhigh => "Extra-deep thinking",
+        ThinkLevel::Max => "Highest level the model supports",
+    }
+}
+
+fn effort_suffix(is_default: bool, is_current: bool, icons: IconMode) -> Option<&'static str> {
+    match (is_default, is_current, icons) {
+        (true, true, IconMode::Nerd) => Some("  "),
+        (true, false, IconMode::Nerd) => Some(" "),
+        (false, true, IconMode::Nerd) => Some(" "),
+        (true, true, IconMode::Unicode) => Some(" ⚑ ✓"),
+        (true, false, IconMode::Unicode) => Some(" ⚑"),
+        (false, true, IconMode::Unicode) => Some(" ✓"),
+        (true, true, IconMode::Ascii) => Some(" # +"),
+        (true, false, IconMode::Ascii) => Some(" #"),
+        (false, true, IconMode::Ascii) => Some(" +"),
+        (false, false, _) => None,
+    }
+}
+
+fn build_effort_entries(
+    choice: &ModelChoice,
+    is_current_model: bool,
+    current_effort: ThinkLevel,
+    default_think_level: ThinkLevel,
+    selected_effort: Option<ThinkLevel>,
+) -> (Vec<MenuItem<MenuAction>>, Vec<Option<&'static str>>, usize) {
+    let icons = super::themes::current_icons();
+    let default_level = choice.thinking.effective_default(default_think_level);
+    let levels: Vec<_> = choice.thinking.levels().collect();
+    let items: Vec<_> = levels
+        .iter()
+        .copied()
+        .map(|level| MenuItem {
+            value: MenuAction::Effort(level),
+            label: level.label().into(),
+            description: effort_description(level).into(),
+            icon: Some(super::transcript_style::think_icon(level)),
+            current: is_current_model && level == current_effort,
+        })
+        .collect();
+    let suffixes: Vec<_> = levels
+        .iter()
+        .copied()
+        .map(|level| {
+            effort_suffix(
+                level == default_level,
+                is_current_model && level == current_effort,
+                icons,
+            )
+        })
+        .collect();
+    let target = selected_effort
+        .filter(|level| choice.thinking.supports(*level))
+        .unwrap_or_else(|| {
+            if is_current_model && choice.thinking.supports(current_effort) {
+                current_effort
+            } else {
+                choice.thinking.explicit_default().unwrap_or_else(|| {
+                    if choice.thinking.supports(current_effort) {
+                        current_effort
+                    } else {
+                        default_level
+                    }
+                })
+            }
+        });
+    let preferred = levels
+        .iter()
+        .position(|&level| level == target)
+        .unwrap_or(0);
+    (items, suffixes, preferred)
+}
+
+struct EffortPicker {
+    reference: String,
+    menu: SelectionMenu<MenuAction>,
+}
+
+impl EffortPicker {
+    fn selected(&self) -> Option<ThinkLevel> {
+        match self
+            .menu
+            .selected_index()
+            .map(|index| self.menu.items()[index].value)
+        {
+            Some(MenuAction::Effort(level)) => Some(level),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Panel {
     pub(super) search: TextArea<'static>,
     pub(super) menu: SelectionMenu<MenuAction>,
+    effort: Option<EffortPicker>,
     area: Rect,
     initial_height: u16,
 }
@@ -66,7 +191,11 @@ pub(super) struct Panel {
 pub(super) enum Action {
     None,
     Cancel,
-    Select(usize),
+    SelectModel(usize),
+    SelectEffort {
+        reference: String,
+        effort: ThinkLevel,
+    },
     Favorite(usize),
     Default(usize),
 }
@@ -76,6 +205,7 @@ impl Panel {
         let mut panel = Self {
             search: editor(),
             menu: SelectionMenu::new(Vec::new(), 0),
+            effort: None,
             area: Rect::default(),
             // The height is fixed from the full model list on open, so later filtering does not move the search box or hint row.
             initial_height: (4 + model_count.clamp(1, LIST_ROWS) as u16).min(MAX_HEIGHT),
@@ -85,6 +215,45 @@ impl Panel {
         panel
     }
 
+    #[cfg(test)]
+    pub(super) fn active_menu(&self) -> &SelectionMenu<MenuAction> {
+        self.effort
+            .as_ref()
+            .map_or(&self.menu, |effort| &effort.menu)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_selecting_effort(&self) -> bool {
+        self.effort.is_some()
+    }
+
+    pub(super) fn open_effort(
+        &mut self,
+        choice: &ModelChoice,
+        is_current_model: bool,
+        current_effort: ThinkLevel,
+        default_think_level: ThinkLevel,
+    ) {
+        let (items, suffixes, preferred) = build_effort_entries(
+            choice,
+            is_current_model,
+            current_effort,
+            default_think_level,
+            None,
+        );
+        let menu = SelectionMenu::new(items, preferred)
+            .with_model_style()
+            .with_label_suffixes(suffixes)
+            .with_max_rows(LIST_ROWS)
+            .with_scrollbar()
+            .with_hint(EFFORT_HINT);
+        self.effort = Some(EffortPicker {
+            reference: choice.reference.clone(),
+            menu,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn refresh(
         &mut self,
         choices: &[ModelChoice],
@@ -92,6 +261,8 @@ impl Panel {
         default: Option<&str>,
         favorites: &[String],
         usage: &BTreeMap<String, u64>,
+        current_effort: ThinkLevel,
+        default_think_level: ThinkLevel,
         edited: bool,
     ) {
         let query = self.search.lines()[0].trim();
@@ -132,54 +303,81 @@ impl Panel {
                     item.current,
                     icons,
                 ) {
-                    (true, true, true, pp_config::config::IconMode::Nerd) => Some("   "),
-                    (true, true, false, pp_config::config::IconMode::Nerd) => Some("  "),
-                    (true, false, true, pp_config::config::IconMode::Nerd) => Some("  "),
-                    (true, false, false, pp_config::config::IconMode::Nerd) => Some(" "),
-                    (false, true, true, pp_config::config::IconMode::Nerd) => Some("  "),
-                    (false, true, false, pp_config::config::IconMode::Nerd) => Some(" "),
-                    (false, false, true, pp_config::config::IconMode::Nerd) => Some(" "),
-                    (true, true, true, pp_config::config::IconMode::Unicode) => Some(" ★ ⚑ ✓"),
-                    (true, true, false, pp_config::config::IconMode::Unicode) => Some(" ★ ⚑"),
-                    (true, false, true, pp_config::config::IconMode::Unicode) => Some(" ★ ✓"),
-                    (true, false, false, pp_config::config::IconMode::Unicode) => Some(" ★"),
-                    (false, true, true, pp_config::config::IconMode::Unicode) => Some(" ⚑ ✓"),
-                    (false, true, false, pp_config::config::IconMode::Unicode) => Some(" ⚑"),
-                    (false, false, true, pp_config::config::IconMode::Unicode) => Some(" ✓"),
-                    (true, true, true, pp_config::config::IconMode::Ascii) => Some(" * # +"),
-                    (true, true, false, pp_config::config::IconMode::Ascii) => Some(" * #"),
-                    (true, false, true, pp_config::config::IconMode::Ascii) => Some(" * +"),
-                    (true, false, false, pp_config::config::IconMode::Ascii) => Some(" *"),
-                    (false, true, true, pp_config::config::IconMode::Ascii) => Some(" # +"),
-                    (false, true, false, pp_config::config::IconMode::Ascii) => Some(" #"),
-                    (false, false, true, pp_config::config::IconMode::Ascii) => Some(" +"),
+                    (true, true, true, IconMode::Nerd) => Some("   "),
+                    (true, true, false, IconMode::Nerd) => Some("  "),
+                    (true, false, true, IconMode::Nerd) => Some("  "),
+                    (true, false, false, IconMode::Nerd) => Some(" "),
+                    (false, true, true, IconMode::Nerd) => Some("  "),
+                    (false, true, false, IconMode::Nerd) => Some(" "),
+                    (false, false, true, IconMode::Nerd) => Some(" "),
+                    (true, true, true, IconMode::Unicode) => Some(" ★ ⚑ ✓"),
+                    (true, true, false, IconMode::Unicode) => Some(" ★ ⚑"),
+                    (true, false, true, IconMode::Unicode) => Some(" ★ ✓"),
+                    (true, false, false, IconMode::Unicode) => Some(" ★"),
+                    (false, true, true, IconMode::Unicode) => Some(" ⚑ ✓"),
+                    (false, true, false, IconMode::Unicode) => Some(" ⚑"),
+                    (false, false, true, IconMode::Unicode) => Some(" ✓"),
+                    (true, true, true, IconMode::Ascii) => Some(" * # +"),
+                    (true, true, false, IconMode::Ascii) => Some(" * #"),
+                    (true, false, true, IconMode::Ascii) => Some(" * +"),
+                    (true, false, false, IconMode::Ascii) => Some(" *"),
+                    (false, true, true, IconMode::Ascii) => Some(" # +"),
+                    (false, true, false, IconMode::Ascii) => Some(" #"),
+                    (false, false, true, IconMode::Ascii) => Some(" +"),
                     (false, false, false, _) => None,
                 },
                 _ => None,
             })
             .collect();
-        if !edited && self.menu.items() == items && self.menu.label_suffixes() == suffixes {
-            return;
-        }
-        let selected = (!edited).then(|| self.selected()).flatten();
-        let preferred = items
-            .iter()
-            .position(|item| Some(item.value) == selected.map(MenuAction::Model))
-            .or_else(|| {
-                items.iter().position(|item| match item.value {
-                    MenuAction::Model(index) => choices[index].reference == query,
-                    _ => false,
+        if edited || self.menu.items() != items || self.menu.label_suffixes() != suffixes {
+            let selected = (!edited).then(|| self.selected()).flatten();
+            let preferred = items
+                .iter()
+                .position(|item| Some(item.value) == selected.map(MenuAction::Model))
+                .or_else(|| {
+                    items.iter().position(|item| match item.value {
+                        MenuAction::Model(index) => choices[index].reference == query,
+                        _ => false,
+                    })
                 })
-            })
-            .or_else(|| items.iter().position(|item| item.current))
-            .unwrap_or(0);
-        self.menu = SelectionMenu::new(items, preferred)
-            .with_model_style()
-            .with_label_suffixes(suffixes)
-            .with_empty_message("No matching models")
-            .with_max_rows(LIST_ROWS)
-            .with_scrollbar()
-            .with_hint(HINT);
+                .or_else(|| items.iter().position(|item| item.current))
+                .unwrap_or(0);
+            self.menu = SelectionMenu::new(items, preferred)
+                .with_model_style()
+                .with_label_suffixes(suffixes)
+                .with_empty_message("No matching models")
+                .with_max_rows(LIST_ROWS)
+                .with_scrollbar()
+                .with_hint(HINT);
+        }
+        if let Some(effort) = &mut self.effort {
+            let Some(choice) = choices
+                .iter()
+                .find(|choice| choice.reference == effort.reference)
+            else {
+                self.effort = None;
+                return;
+            };
+            let is_current = current == Some(choice.reference.as_str());
+            let selected = effort.selected();
+            let (effort_items, effort_suffixes, preferred) = build_effort_entries(
+                choice,
+                is_current,
+                current_effort,
+                default_think_level,
+                selected,
+            );
+            if effort.menu.items() != effort_items
+                || effort.menu.label_suffixes() != effort_suffixes
+            {
+                effort.menu = SelectionMenu::new(effort_items, preferred)
+                    .with_model_style()
+                    .with_label_suffixes(effort_suffixes)
+                    .with_max_rows(LIST_ROWS)
+                    .with_scrollbar()
+                    .with_hint(EFFORT_HINT);
+            }
+        }
     }
 
     fn selected(&self) -> Option<usize> {
@@ -195,6 +393,43 @@ impl Panel {
 
     pub(super) fn key(&mut self, key: KeyEvent, choices: &[ModelChoice]) -> (Action, bool) {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return (Action::None, false);
+        }
+        if let Some(effort) = &mut self.effort {
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+                if key.kind == KeyEventKind::Press {
+                    self.effort = None;
+                }
+                return (Action::None, false);
+            }
+            if key.modifiers.is_empty()
+                || (key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT)
+            {
+                let mapped = match key.code {
+                    KeyCode::Left | KeyCode::BackTab => KeyEvent {
+                        code: KeyCode::Up,
+                        modifiers: KeyModifiers::NONE,
+                        ..key
+                    },
+                    KeyCode::Right | KeyCode::Tab => KeyEvent {
+                        code: KeyCode::Down,
+                        modifiers: KeyModifiers::NONE,
+                        ..key
+                    },
+                    _ => key,
+                };
+                if let MenuEvent::Confirm(MenuAction::Effort(level)) =
+                    effort.menu.handle_key(mapped)
+                {
+                    return (
+                        Action::SelectEffort {
+                            reference: effort.reference.clone(),
+                            effort: level,
+                        },
+                        false,
+                    );
+                }
+            }
             return (Action::None, false);
         }
         if key.modifiers == KeyModifiers::CONTROL {
@@ -231,7 +466,7 @@ impl Panel {
             match self.menu.handle_key(key) {
                 MenuEvent::Cancel => return (Action::Cancel, false),
                 MenuEvent::Confirm(MenuAction::Model(index)) => {
-                    return (Action::Select(index), false);
+                    return (Action::SelectModel(index), false);
                 }
                 MenuEvent::Complete(MenuAction::Model(index)) => {
                     self.search = editor();
@@ -255,6 +490,9 @@ impl Panel {
     }
 
     pub(super) fn paste(&mut self, text: &str) {
+        if self.effort.is_some() {
+            return;
+        }
         self.search
             .insert_str(text.replace("\r\n", " ").replace(['\r', '\n'], " "));
     }
@@ -263,16 +501,26 @@ impl Panel {
         if !self.area.contains((mouse.column, mouse.row).into()) {
             return false;
         }
+        let menu = self
+            .effort
+            .as_mut()
+            .map_or(&mut self.menu, |effort| &mut effort.menu);
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.menu.wheel(true, lines),
-            MouseEventKind::ScrollDown => self.menu.wheel(false, lines),
+            MouseEventKind::ScrollUp => menu.wheel(true, lines),
+            MouseEventKind::ScrollDown => menu.wheel(false, lines),
             _ => return false,
         }
         true
     }
 
     pub(super) fn height(&self, available: u16) -> u16 {
-        self.initial_height.min(available)
+        let preferred = match &self.effort {
+            Some(effort) => {
+                (4 + effort.menu.items().len().clamp(1, LIST_ROWS) as u16).min(MAX_HEIGHT)
+            }
+            None => self.initial_height,
+        };
+        preferred.min(available)
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect) {
@@ -282,22 +530,46 @@ impl Panel {
             return;
         }
         frame.render_widget(Clear, area);
-        let search_height = if area.height >= 5 { 3 } else { 1 };
-        let search = Rect::new(area.x, area.y, area.width, search_height);
-        let inner = if search_height == 3 {
+        let header_height = if area.height >= 5 { 3 } else { 1 };
+        let header = Rect::new(area.x, area.y, area.width, header_height);
+        let inner = if header_height == 3 {
             let block = Block::default()
                 .borders(Borders::TOP | Borders::BOTTOM)
                 .border_style(Style::default().fg(super::menu::selected()));
-            let inner = block.inner(search);
-            frame.render_widget(block, search);
+            let inner = block.inner(header);
+            frame.render_widget(block, header);
             inner
         } else {
-            search
+            header
         };
+        let rows = Rect::new(
+            area.x,
+            header.bottom(),
+            area.width,
+            area.height - header_height,
+        );
+        if let Some(effort) = &mut self.effort {
+            let title = Line::from(vec![
+                Span::styled(
+                    "Select effort · ",
+                    Style::default().fg(super::themes::palette().muted),
+                ),
+                Span::styled(
+                    pp_core::text::display_text(&effort.reference).into_owned(),
+                    Style::default()
+                        .fg(super::menu::selected())
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]);
+            frame.render_widget(title, Rect::new(inner.x, inner.y, inner.width, 1));
+            effort.menu.set_hint(effort_hint(rows.width));
+            effort.menu.draw(frame, rows);
+            return;
+        }
         let search_icon = Line::from(match super::themes::current_icons() {
-            pp_config::config::IconMode::Nerd => " ",
-            pp_config::config::IconMode::Unicode => "⌕ ",
-            pp_config::config::IconMode::Ascii => "/ ",
+            IconMode::Nerd => " ",
+            IconMode::Unicode => "⌕ ",
+            IconMode::Ascii => "/ ",
         });
         let prefix = (search_icon.width() as u16).min(inner.width.saturating_sub(1));
         frame.render_widget(search_icon, Rect::new(inner.x, inner.y, prefix, 1));
@@ -329,12 +601,6 @@ impl Panel {
                 frame.set_cursor_position((input.x + column as u16, input.y));
             }
         }
-        let rows = Rect::new(
-            area.x,
-            search.bottom(),
-            area.width,
-            area.height - search_height,
-        );
         self.menu.set_hint(hint(rows.width));
         self.menu.draw(frame, rows);
     }

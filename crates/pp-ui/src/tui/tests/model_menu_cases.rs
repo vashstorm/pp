@@ -167,8 +167,12 @@ fn scenario_model_panel_layout_search_resize_and_wheel_isolation() {
         assert!(draw(&mut app, 100, 30).contains("❯ fixture/model-24"));
         assert!(matches!(requests.try_recv(), Err(TryRecvError::Empty)));
         app.handle(key(KeyCode::Enter), &mut dirty);
+        assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+        assert!(matches!(requests.try_recv(), Err(TryRecvError::Empty)));
+        assert!(draw(&mut app, 100, 30).contains("Select effort · fixture/model-24"));
+        app.handle(key(KeyCode::Enter), &mut dirty);
         assert!(
-            matches!(requests.try_recv(), Ok(WorkerCommand::SwitchModel(reference)) if reference == "fixture/model-24")
+            matches!(requests.try_recv(), Ok(WorkerCommand::SwitchModel(reference, Some(ThinkLevel::None))) if reference == "fixture/model-24")
         );
         assert_eq!(
             app.current_model.as_ref().unwrap().reference,
@@ -466,8 +470,10 @@ fn scenario_model_favorites_search_and_sqlite_usage_ordering() {
         assert_eq!(app.input.lines(), &[""]);
         assert_eq!(model_query(&app), "gateway/team/Gamma");
         app.handle(key(KeyCode::Enter), &mut dirty);
+        assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+        app.handle(key(KeyCode::Enter), &mut dirty);
         assert!(
-            matches!(requests.try_recv(), Ok(WorkerCommand::SwitchModel(reference)) if reference == "gateway/team/Gamma")
+            matches!(requests.try_recv(), Ok(WorkerCommand::SwitchModel(reference, Some(ThinkLevel::None))) if reference == "gateway/team/Gamma")
         );
 
         let mut plain = super::app();
@@ -744,6 +750,7 @@ fn shortcuts_levels_picker_and_defaults() {
     scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults();
     scenario_effort_space_opens_inline_menu_and_confirms_only_after_enter();
     scenario_model_picker_submits_override_and_statusline_hides_source_until_fallback();
+    scenario_model_picker_effort_step_and_single_effort_auto_select();
 }
 
 fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
@@ -877,14 +884,18 @@ fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
 
         app.handle(function_key('p'), &mut dirty);
         app.handle(key(KeyCode::Enter), &mut dirty);
+        assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+        app.handle(key(KeyCode::Enter), &mut dirty);
         assert_eq!(app.input.lines(), &["草稿", "🙂结尾"]);
         assert!(matches!(requests.try_recv(), Err(TryRecvError::Empty)));
         for succeeds in [false, true] {
             app.handle(function_key('p'), &mut dirty);
             app.handle(key(KeyCode::Down), &mut dirty);
             app.handle(key(KeyCode::Enter), &mut dirty);
+            assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+            app.handle(key(KeyCode::Enter), &mut dirty);
             assert!(
-                matches!(requests.try_recv(), Ok(WorkerCommand::SwitchModel(reference)) if reference == "fixture/second")
+                matches!(requests.try_recv(), Ok(WorkerCommand::SwitchModel(reference, Some(ThinkLevel::None))) if reference == "fixture/second")
             );
             assert_eq!(app.input.lines(), &["草稿", "🙂结尾"]);
             assert_eq!(app.input.cursor(), cursor);
@@ -1355,14 +1366,23 @@ fn scenario_model_picker_submits_override_and_statusline_hides_source_until_fall
         app.handle(function_key('p'), &mut dirty);
         app.handle(key(KeyCode::Down), &mut dirty);
         app.handle(key(KeyCode::Enter), &mut dirty);
+        assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+        assert_eq!(
+            menu_values(&app),
+            vec![
+                MenuAction::Effort(ThinkLevel::Low),
+                MenuAction::Effort(ThinkLevel::High)
+            ]
+        );
+        // The global default level High is supported by two, so High is pre-selected.
+        assert_eq!(active_menu(&app).selected_index(), Some(1));
+        app.handle(key(KeyCode::Enter), &mut dirty);
         assert!(
             matches!(requests.try_recv(), Err(TryRecvError::Empty)),
             "the model_control path must not send worker commands"
         );
         let selection = wait_for_override(&mut app, "fixture/two");
-        // The target level follows the existing policy: two has no explicit defaultLevel, and neither the current off level nor the global default is among
-        // its allowed low/high, so it lands on the model's first allowed level, Low.
-        assert_eq!(selection.effort, ThinkLevel::Low);
+        assert_eq!(selection.effort, ThinkLevel::High);
         // The target is recorded but not yet applied by the Agent: the status bar still shows the old model, and the source updates after application.
         assert!(app.pending_model.is_some());
         assert_eq!(app.current_model.as_ref().unwrap().reference, "fixture/one");
@@ -1412,4 +1432,147 @@ fn scenario_model_picker_submits_override_and_statusline_hides_source_until_fall
         let status = screen.lines().last().unwrap();
         assert!(!status.contains("fallback"), "{status}");
     }
+}
+
+fn scenario_model_picker_effort_step_and_single_effort_auto_select() {
+    let (control, _binding, choices) = model_control_with(
+        r#"{"providers":{"fixture":{"api_key":"fixture","models":{
+            "multi":{"model":"multi","thinking":{"efforts":["low","medium","high"],"defaultLevel":"medium"}},
+            "single":{"model":"single","thinking":{"efforts":["high"]}},
+            "noreason":{"model":"noreason","thinking":{"efforts":["low"]}}
+        }}}}"#,
+    );
+    let (mut app, requests, _events) = plan_app();
+    app.model_control = Some(control);
+    app.choices = choices;
+    // Also exercise ModelThinking::without_reasoning() (single level: None).
+    app.choices[2].thinking = pp_config::models::ModelThinking::without_reasoning();
+    app.current_model = Some(app.choices[0].clone());
+    app.think_level = ThinkLevel::Low;
+    app.input.insert_str("keep draft");
+    let mut dirty = false;
+
+    // 1. Selecting the current multi-effort model opens the effort step with the active effort (Low) pre-selected.
+    app.handle(function_key('p'), &mut dirty);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+    assert_eq!(
+        menu_values(&app),
+        vec![
+            MenuAction::Effort(ThinkLevel::Low),
+            MenuAction::Effort(ThinkLevel::Medium),
+            MenuAction::Effort(ThinkLevel::High),
+        ]
+    );
+    assert_eq!(active_menu(&app).selected_index(), Some(0));
+    let screen = draw(&mut app, 100, 30);
+    assert!(screen.contains("Select effort · fixture/multi"), "{screen}");
+    assert!(screen.contains("Light thinking"), "{screen}");
+    assert!(screen.contains("Moderate thinking"), "{screen}");
+    assert!(screen.contains("Deep thinking"), "{screen}");
+
+    // 2. Navigation with Right/Tab/Left/Shift+Tab/Home/End and mouse wheel works, and paste/typing does not mutate the search query.
+    app.handle(key(KeyCode::Right), &mut dirty);
+    assert_eq!(active_menu(&app).selected_index(), Some(1));
+    app.handle(key(KeyCode::Tab), &mut dirty);
+    assert_eq!(active_menu(&app).selected_index(), Some(2));
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+        &mut dirty,
+    );
+    assert_eq!(active_menu(&app).selected_index(), Some(1));
+    app.handle(key(KeyCode::Left), &mut dirty);
+    assert_eq!(active_menu(&app).selected_index(), Some(0));
+    app.handle(key(KeyCode::End), &mut dirty);
+    assert_eq!(active_menu(&app).selected_index(), Some(2));
+    app.handle(Event::Paste("ignored".into()), &mut dirty);
+    app.handle(key(KeyCode::Char('x')), &mut dirty);
+    assert_eq!(model_query(&app), "");
+    for (width, height) in [(20, 6), (1, 1), (100, 30)] {
+        draw(&mut app, width, height);
+        assert_eq!(active_menu(&app).selected_index(), Some(2));
+    }
+
+    // 3. Esc returns to the model list (preserving search query) instead of closing the whole panel; second Esc closes and restores draft.
+    app.handle(key(KeyCode::Esc), &mut dirty);
+    assert!(!app.model_panel.as_ref().unwrap().is_selecting_effort());
+    app.handle(Event::Paste("mul".into()), &mut dirty);
+    assert_eq!(model_query(&app), "mul");
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+    app.handle(key(KeyCode::Esc), &mut dirty);
+    assert!(!app.model_panel.as_ref().unwrap().is_selecting_effort());
+    assert_eq!(model_query(&app), "mul");
+    app.handle(key(KeyCode::Esc), &mut dirty);
+    assert!(app.model_panel.is_none());
+    assert_eq!(app.input.lines(), &["keep draft"]);
+
+    // 4. Selecting the current model with a DIFFERENT effort submits an override with that effort.
+    app.handle(function_key('p'), &mut dirty);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    app.handle(key(KeyCode::End), &mut dirty);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(app.model_panel.is_none());
+    assert_eq!(app.input.lines(), &["keep draft"]);
+    let selection = wait_for_override(&mut app, "fixture/multi");
+    assert_eq!(selection.effort, ThinkLevel::High);
+
+    // 5. Selecting a single-effort model skips the effort step completely and auto-selects its sole effort.
+    app.pending_model = None;
+    app.handle(function_key('p'), &mut dirty);
+    app.handle(Event::Paste("single".into()), &mut dirty);
+    assert_eq!(menu_values(&app), vec![MenuAction::Model(1)]);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(app.model_panel.is_none());
+    assert_eq!(app.input.lines(), &["keep draft"]);
+    let selection = wait_for_override(&mut app, "fixture/single");
+    assert_eq!(selection.effort, ThinkLevel::High);
+
+    // 6. Selecting a non-reasoning model (without_reasoning -> single effort None) also skips the effort step.
+    let (mut no_ctrl, no_ctrl_requests, _events) = plan_app();
+    no_ctrl.choices = app.choices.clone();
+    no_ctrl.current_model = Some(no_ctrl.choices[0].clone());
+    no_ctrl.think_level = ThinkLevel::Medium;
+    no_ctrl.input.insert_str("draft");
+    no_ctrl.handle(function_key('p'), &mut dirty);
+    no_ctrl.handle(Event::Paste("noreason".into()), &mut dirty);
+    no_ctrl.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(no_ctrl.model_panel.is_none());
+    assert_eq!(no_ctrl.input.lines(), &["draft"]);
+    assert!(matches!(
+        no_ctrl_requests.try_recv(),
+        Ok(WorkerCommand::SwitchModel(reference, Some(ThinkLevel::None))) if reference == "fixture/noreason"
+    ));
+
+    // 7. Background ModelsReloaded while in effort step preserves selection if model remains, and falls back to model list if removed.
+    app.handle(function_key('p'), &mut dirty);
+    app.handle(Event::Paste("multi".into()), &mut dirty);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    app.handle(key(KeyCode::Down), &mut dirty);
+    assert_eq!(active_menu(&app).selected_index(), Some(1));
+    app.receive_event_for_test(WorkerEvent::ModelsReloaded(Ok(crate::tui::ModelListing {
+        roles: Default::default(),
+        default_effort: ThinkLevel::High,
+        choices: app.choices.clone(),
+        default_reference: "fixture/multi".into(),
+        favorites: Vec::new(),
+        usage: Default::default(),
+        override_selection: None,
+        source: ModelSource::Default,
+    })));
+    assert!(app.model_panel.as_ref().unwrap().is_selecting_effort());
+    assert_eq!(active_menu(&app).selected_index(), Some(1));
+    app.receive_event_for_test(WorkerEvent::ModelsReloaded(Ok(crate::tui::ModelListing {
+        roles: Default::default(),
+        default_effort: ThinkLevel::High,
+        choices: vec![app.choices[1].clone()],
+        default_reference: "fixture/single".into(),
+        favorites: Vec::new(),
+        usage: Default::default(),
+        override_selection: None,
+        source: ModelSource::Default,
+    })));
+    assert!(!app.model_panel.as_ref().unwrap().is_selecting_effort());
+    app.close_model_panel();
+    let _ = requests;
 }

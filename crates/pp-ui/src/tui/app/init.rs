@@ -548,10 +548,10 @@ impl App {
                             let _ = agent.apply_runtime_models();
                             WorkerEvent::model_state(&agent)
                         }
-                        WorkerCommand::SwitchModel(reference) => {
+                        WorkerCommand::SwitchModel(reference, effort) => {
                             let result = agent
                                 .reload_models()
-                                .and_then(|()| agent.switch_model(&reference))
+                                .and_then(|()| agent.switch_model_selection(&reference, effort))
                                 .map(|()| (agent.current_model().clone(), agent.think_level()));
                             if result.is_ok() {
                                 push_runtime_snapshot(&agent, &mut snapshots);

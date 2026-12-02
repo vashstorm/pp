@@ -85,7 +85,7 @@ fn assert_notification(app: &mut App, color: Color) {
 fn active_menu(app: &App) -> &SelectionMenu<MenuAction> {
     app.model_panel
         .as_ref()
-        .map(|panel| &panel.menu)
+        .map(|panel| panel.active_menu())
         .or(app.menu.as_ref())
         .unwrap()
 }
@@ -97,7 +97,7 @@ fn model_query(app: &App) -> &str {
 fn menu_values(app: &App) -> Vec<MenuAction> {
     app.model_panel
         .as_ref()
-        .map(|panel| &panel.menu)
+        .map(|panel| panel.active_menu())
         .or(app.menu.as_ref())
         .map_or_else(Vec::new, |menu| {
             menu.items().iter().map(|item| item.value).collect()

@@ -66,6 +66,8 @@ fn tui_slash_model_picker_preserves_history() {
     pty.resize(30, 100);
     pty.text("gateway/team/secondary");
     pty.input("\r");
+    pty.text("Select effort · gateway/team/secondary");
+    pty.input("\r");
     pty.ready_model("gateway/team/secondary");
     pty.text("picker alpha retained");
     no_more(&a);
@@ -91,6 +93,8 @@ fn tui_slash_model_picker_preserves_history() {
     pty.input("/model\r");
     pty.text("a/primary");
     pty.input("\r");
+    pty.text("Select effort · gateway/team/secondary");
+    pty.input("\r");
     pty.wait_for("current model confirmation closes picker", |screen| {
         let text = screen.contents();
         input_is_ready(screen)
@@ -112,6 +116,8 @@ fn tui_slash_model_picker_preserves_history() {
     no_more(&a);
     no_more(&b);
     pty.input("/model a/primary\r");
+    pty.text("Select effort · a/primary");
+    pty.input("\r");
     pty.ready_model("a/primary");
     pty.input("direct model recall\r");
     let (request, body) = pty.request(&a);
