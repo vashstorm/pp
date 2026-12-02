@@ -1,12 +1,12 @@
-//! Shared top tab bar drawing/hit testing and two-column rendering of the `General` page.
+//! Shared settings frame and tab hit testing, plus the grouped General page.
 use super::*;
-use crate::tui::themes::palette;
+use crate::tui::themes::{Palette, palette};
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    layout::{Constraint, Layout, Rect},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
 struct TabSlot {
@@ -16,9 +16,9 @@ struct TabSlot {
     end_col: u16,
 }
 
-pub(in crate::tui) fn sidebar_width(width: u16) -> u16 {
+fn sidebar_width(width: u16) -> u16 {
     if width >= 54 {
-        (width / 4).clamp(20, 26)
+        (width / 4).clamp(20, 36)
     } else {
         0
     }
@@ -42,251 +42,181 @@ fn tab_label(tab: Tab) -> String {
     format!("{icon} {}", tab.label())
 }
 
-fn tab_layout(active: Tab, suffix: Option<&str>, area: Rect) -> (Vec<TabSlot>, &'static str, bool) {
-    let avail = usize::from(area.width.saturating_sub(2));
-    let full_slots: Vec<_> = Tab::ALL
-        .into_iter()
-        .map(|tab| format!(" {} ", tab_label(tab)))
-        .collect();
-    // Leading/trailing spaces, the separator between tabs and the optional suffix.
-    let suffix_len = suffix.map_or(0, |s| 3 + Line::from(s).width());
-    let full_width = 2
-        + full_slots
-            .iter()
-            .map(|s| Line::from(s.as_str()).width())
-            .sum::<usize>()
-        + (Tab::ALL.len() - 1) * 3;
-    if avail >= full_width + suffix_len {
-        return build_slots(full_slots, " · ", area.x, active);
+fn tab_slots(active: Tab, area: Rect) -> Vec<TabSlot> {
+    let labels = Tab::ALL.map(tab_label);
+    let widths: u16 = labels
+        .iter()
+        .map(|text| Line::from(text.as_str()).width() as u16)
+        .sum();
+    let avail = area.width.saturating_sub(2);
+    let gaps = Tab::ALL.len() as u16 - 1;
+    let (tabs, gap) = if widths + gaps <= avail {
+        (
+            Tab::ALL.into_iter().zip(labels).collect::<Vec<_>>(),
+            ((avail - widths) / gaps).clamp(1, 5),
+        )
+    } else if Tab::ALL
+        .iter()
+        .map(|tab| tab.label().len() as u16)
+        .sum::<u16>()
+        + gaps
+        <= avail
+    {
+        (
+            Tab::ALL
+                .into_iter()
+                .map(|tab| (tab, tab.label().to_owned()))
+                .collect(),
+            1,
+        )
+    } else {
+        (vec![(active, tab_label(active))], 1)
+    };
+
+    let mut cursor = area.x + 1;
+    tabs.into_iter()
+        .map(|(tab, text)| {
+            let start_col = cursor;
+            let end_col = start_col
+                .saturating_add(Line::from(text.as_str()).width() as u16)
+                .min(area.right());
+            cursor = end_col.saturating_add(gap);
+            TabSlot {
+                tab,
+                text,
+                start_col,
+                end_col,
+            }
+        })
+        .collect()
+}
+
+pub(in crate::tui) fn draw_frame(frame: &mut Frame, area: Rect, active: Tab, p: &Palette) -> Rect {
+    if area.is_empty() {
+        return area;
     }
-    let compact_slots = full_slots;
-    let compact_width = 2
-        + compact_slots
-            .iter()
-            .map(|s| Line::from(s.as_str()).width())
-            .sum::<usize>()
-        + (Tab::ALL.len() - 1);
-    if avail >= compact_width + suffix_len || avail >= compact_width {
-        return build_slots(compact_slots, " ", area.x, active);
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .style(Style::default().bg(p.panel_bg).fg(p.text))
+        .border_style(Style::default().fg(p.panel_border))
+        .title(Line::styled(" Settings ", Style::default().fg(p.accent)).left_aligned());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.is_empty() {
+        return inner;
     }
-    let tight_slots: Vec<_> = Tab::ALL.into_iter().map(tab_label).collect();
-    let tight_width = 2
-        + tight_slots
-            .iter()
-            .map(|s| Line::from(s.as_str()).width())
-            .sum::<usize>()
-        + (Tab::ALL.len() - 1);
-    if avail >= tight_width {
-        return build_slots(tight_slots, " ", area.x, active);
+    for slot in tab_slots(active, inner) {
+        let style = if slot.tab == active {
+            Style::default().fg(p.text).bg(p.panel_alt_bg)
+        } else {
+            Style::default().fg(p.activity)
+        };
+        frame.render_widget(
+            Line::styled(slot.text, style),
+            Rect::new(slot.start_col, inner.y, slot.end_col - slot.start_col, 1),
+        );
     }
-    // A narrow terminal renders only the active tab name so even a tiny screen does not overflow.
-    let text = tab_label(active);
-    (
-        vec![TabSlot {
-            tab: active,
-            start_col: area.x + 2,
-            end_col: area.x + 2 + Line::from(text.as_str()).width() as u16,
-            text,
-        }],
-        "",
-        false,
+    let header_height = if inner.height >= 3 { 2 } else { 1 };
+    if header_height == 2 {
+        let rule = Line::from(vec![
+            Span::raw("├"),
+            Span::raw("─".repeat(usize::from(inner.width))),
+            Span::raw("┤"),
+        ])
+        .style(Style::default().fg(p.panel_border));
+        frame.render_widget(rule, Rect::new(area.x, inner.y + 1, area.width, 1));
+    }
+    Rect::new(
+        inner.x,
+        inner.y + header_height,
+        inner.width,
+        inner.height - header_height,
     )
 }
 
-fn build_slots(
-    texts: Vec<String>,
-    separator: &'static str,
-    area_x: u16,
-    _active: Tab,
-) -> (Vec<TabSlot>, &'static str, bool) {
-    let sep_len = Line::from(separator).width() as u16;
-    let mut cursor = area_x + 2;
-    let mut slots = Vec::with_capacity(texts.len());
-    for (idx, (tab, text)) in Tab::ALL.into_iter().zip(texts).enumerate() {
-        if idx > 0 {
-            cursor += sep_len;
-        }
-        let w = Line::from(text.as_str()).width() as u16;
-        slots.push(TabSlot {
-            tab,
-            text,
-            start_col: cursor,
-            end_col: cursor + w,
-        });
-        cursor += w;
-    }
-    (slots, separator, true)
-}
-
-pub(in crate::tui) fn tabs_title(
-    active: Tab,
-    suffix: Option<&str>,
-    area: Rect,
-    accent: Color,
-    text: Color,
-    muted: Color,
-) -> Line<'static> {
-    let (_slots, separator, _show_suffix_check) = tab_layout(active, suffix, area);
-    let slots = _slots;
-    let mut spans = vec![Span::raw(" ")];
-    for (idx, slot) in slots.iter().enumerate() {
-        if idx > 0 {
-            spans.push(Span::styled(separator, Style::default().fg(muted)));
-        }
-        let style = if slot.tab == active {
-            Style::default().fg(accent).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(text)
-        };
-        spans.push(Span::styled(slot.text.clone(), style));
-    }
-    if let Some(suffix) = suffix {
-        let used: usize = spans.iter().map(Span::width).sum();
-        let avail = usize::from(area.width.saturating_sub(2));
-        let extra = 3 + Line::from(suffix).width() + 1;
-        if avail >= used + extra {
-            spans.push(Span::styled(" · ", Style::default().fg(muted)));
-            spans.push(Span::styled(suffix.to_owned(), Style::default().fg(text)));
-        }
-    }
-    spans.push(Span::raw(" "));
-    Line::from(spans)
-}
-
-pub(in crate::tui) fn tab_at_column(
-    active: Tab,
-    suffix: Option<&str>,
-    area: Rect,
-    column: u16,
-    row: u16,
-) -> Option<Tab> {
-    if row != area.y || area.width < 4 || area.height < 3 {
+pub(in crate::tui) fn tab_at_column(active: Tab, area: Rect, column: u16, row: u16) -> Option<Tab> {
+    let inner = area.inner(ratatui::layout::Margin::new(1, 1));
+    if row != inner.y || !inner.contains((column, row).into()) {
         return None;
     }
-    let (slots, _, multi) = tab_layout(active, suffix, area);
-    if !multi {
-        return None;
-    }
-    slots
+    tab_slots(active, inner)
         .into_iter()
         .find(|slot| column >= slot.start_col && column < slot.end_col)
         .map(|slot| slot.tab)
 }
 
+fn section_heading(label: impl Into<String>, p: &Palette) -> Line<'static> {
+    Line::from(vec![
+        Span::raw("  "),
+        Span::styled(
+            label.into(),
+            Style::default()
+                .fg(p.activity)
+                .add_modifier(Modifier::UNDERLINED),
+        ),
+    ])
+}
+
+pub(in crate::tui) fn split_body(frame: &mut Frame, body: Rect, p: &Palette) -> (Rect, Rect) {
+    let width = sidebar_width(body.width);
+    if body.is_empty() || width == 0 {
+        return (Rect::default(), body);
+    }
+    let sidebar = Rect::new(body.x, body.y, width, body.height);
+    let divider = Rect::new(sidebar.right(), body.y, 1, body.height);
+    frame.render_widget(
+        Paragraph::new(vec![Line::raw("│"); usize::from(divider.height)])
+            .style(Style::default().fg(p.muted)),
+        divider,
+    );
+    let content = Rect::new(divider.right(), body.y, body.width - width - 1, body.height);
+    (sidebar, content)
+}
+
 impl Panel {
     pub(in crate::tui) fn draw(&mut self, frame: &mut Frame, area: Rect) {
         self.area = area;
-        if area.is_empty() {
-            return;
-        }
+        self.sidebar_area = Rect::default();
+        self.list_area = Rect::default();
         let p = palette();
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
-            area,
-        );
-        if area.width < 10 || area.height < 6 {
-            return;
-        }
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(p.panel_border))
-            .title(tabs_title(
-                Tab::General,
-                None,
-                area,
-                p.accent,
-                p.text,
-                p.muted,
-            ));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-        if inner.width < 6 || inner.height < 4 {
+        let inner = draw_frame(frame, area, Tab::General, p);
+        if inner.is_empty() {
             return;
         }
 
-        let (body, detail_area, footer_area) = if inner.height >= 8 {
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(2),
-                    Constraint::Min(3),
-                    Constraint::Length(1),
-                    Constraint::Length(2),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
+        let (body, detail_area, footer_area) = if inner.height >= 6 {
+            let sections = Layout::vertical([
+                Constraint::Min(2),
+                Constraint::Length(1),
+                Constraint::Length(2),
+                Constraint::Length(1),
+            ])
+            .split(inner);
             frame.render_widget(
                 Line::styled(
-                    "General — -/+ or Space adjust · Enter edit numeric values",
+                    "─".repeat(usize::from(sections[1].width)),
                     Style::default().fg(p.muted),
                 ),
-                Rect::new(sections[0].x, sections[0].y, sections[0].width, 1),
+                sections[1],
             );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[0].width)),
-                    Style::default().fg(p.panel_border),
-                ),
-                Rect::new(sections[0].x, sections[0].y + 1, sections[0].width, 1),
-            );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[2].width)),
-                    Style::default().fg(p.panel_border),
-                ),
-                sections[2],
-            );
-            (sections[1], sections[3], sections[4])
+            (sections[0], sections[2], sections[3])
+        } else if inner.height >= 3 {
+            let sections =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+            (sections[0], Rect::default(), sections[1])
         } else {
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Min(3),
-                    Constraint::Length(2),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-            (sections[0], sections[1], sections[2])
+            (inner, Rect::default(), Rect::default())
         };
 
-        let sidebar_width = sidebar_width(body.width);
-        if sidebar_width > 0 {
-            let cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Length(sidebar_width),
-                    Constraint::Length(1),
-                    Constraint::Min(10),
-                ])
-                .split(body);
-            self.sidebar_area = cols[0];
-            self.list_area = cols[2];
-            self.draw_sidebar(frame, cols[0], p);
-            frame.render_widget(
-                Paragraph::new(vec![Line::raw("│"); usize::from(cols[1].height)])
-                    .style(Style::default().fg(p.panel_border)),
-                cols[1],
-            );
-            self.draw_items(frame, cols[2], p);
-        } else {
-            self.sidebar_area = Rect::default();
+        (self.sidebar_area, self.list_area) = split_body(frame, body, p);
+        if self.sidebar_area.is_empty() {
             self.sidebar_focus = false;
-            let narrow = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(1)])
-                .split(body);
-            frame.render_widget(
-                Line::styled(
-                    format!(" Category: {} (Tab next)", self.selected_category().label()),
-                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
-                ),
-                narrow[0],
-            );
-            self.list_area = narrow[1];
-            self.draw_items(frame, narrow[1], p);
+        } else {
+            self.draw_sidebar(frame, self.sidebar_area, p);
         }
-
+        self.draw_items(frame, self.list_area, p);
         self.draw_detail(frame, detail_area, p);
         self.draw_footer(frame, footer_area, p);
     }
@@ -294,7 +224,7 @@ impl Panel {
     fn draw_sidebar(&self, frame: &mut Frame, area: Rect, p: &crate::tui::themes::Palette) {
         let mut lines = Vec::with_capacity(Category::ALL.len());
         for (idx, category) in Category::ALL.iter().enumerate() {
-            let selected = idx == self.category_index;
+            let selected = idx == self.category_index();
             let prefix = if selected && self.sidebar_focus {
                 "❯ "
             } else {
@@ -303,77 +233,92 @@ impl Panel {
             let style = if selected {
                 Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(p.text)
+                Style::default().fg(p.activity)
             };
             lines.push(Line::styled(format!("{prefix}{}", category.label()), style));
         }
         frame.render_widget(Paragraph::new(lines), area);
     }
 
-    fn draw_items(&mut self, frame: &mut Frame, area: Rect, p: &crate::tui::themes::Palette) {
+    fn draw_items(&mut self, frame: &mut Frame, area: Rect, p: &Palette) {
         let Some(settings) = &self.settings else {
             let msg = if self.busy {
                 "Loading settings.yml..."
             } else {
                 "Failed to load settings.yml"
             };
-            frame.render_widget(
-                Paragraph::new(Line::styled(msg, Style::default().fg(p.muted))),
-                area,
-            );
+            frame.render_widget(Line::styled(msg, Style::default().fg(p.activity)), area);
             return;
         };
-        let items = self.category_items();
-        if self.item_index >= items.len() {
-            self.item_index = items.len().saturating_sub(1);
+        let visible = usize::from(area.height);
+        if area.is_empty() {
+            return;
         }
-        let visible = usize::from(area.height).max(1);
-        if self.item_index < self.item_scroll {
-            self.item_scroll = self.item_index;
-        } else if self.item_index >= self.item_scroll + visible {
-            self.item_scroll = self.item_index + 1 - visible;
-        }
-
-        let label_width = items
-            .iter()
-            .map(|item| item.label.chars().count())
-            .max()
-            .unwrap_or(18)
-            .min(usize::from(area.width).saturating_sub(12));
-
-        let mut lines = Vec::new();
-        for (idx, item) in items
-            .iter()
-            .enumerate()
-            .skip(self.item_scroll)
-            .take(visible)
+        let rows: Vec<_> = setting_rows().collect();
+        let current = self.selected_row;
+        let group_start = if matches!(
+            rows.get(current.saturating_sub(1)),
+            Some(SettingRow::Heading(_))
+        ) && visible > 1
         {
-            let selected = idx == self.item_index && !self.sidebar_focus;
-            let value_text = if selected && let Some(edit) = &self.editing {
-                format!("[{}|]", edit.buffer)
-            } else {
-                item.display_value(settings)
-            };
-            let prefix = if selected { "❯ " } else { "  " };
-            let row_style = if selected {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(p.text)
-            };
-            let val_style = if selected {
-                row_style
-            } else {
-                Style::default().fg(p.accent)
-            };
-            let padded_label = format!("{:<width$}", item.label, width = label_width);
-            lines.push(Line::from(vec![
-                Span::styled(prefix, row_style),
-                Span::styled(padded_label, row_style),
-                Span::styled("  ", row_style),
-                Span::styled(value_text, val_style),
-            ]));
+            current.saturating_sub(1)
+        } else {
+            current
+        };
+        self.item_scroll = self
+            .item_scroll
+            .min(rows.len().saturating_sub(visible))
+            .min(group_start)
+            .max((current + 1).saturating_sub(visible));
+
+        let item_indent = if area.width >= 12 { 2 } else { 0 };
+        let item_width = area.width - item_indent;
+        let value_offset = item_width
+            .saturating_sub((item_width / 3).clamp(1, 12))
+            .min(34);
+        let active_group = self.selected_category();
+        for (i, row) in rows.iter().enumerate().skip(self.item_scroll).take(visible) {
+            let y = area.y + (i - self.item_scroll) as u16;
+            match row {
+                SettingRow::Heading(category) => {
+                    frame.render_widget(
+                        section_heading(category.label(), p),
+                        Rect::new(area.x, y, area.width, 1),
+                    );
+                }
+                SettingRow::Item(item) => {
+                    let selected = i == current && !self.sidebar_focus;
+                    let value = if selected && let Some(edit) = &self.editing {
+                        format!("[{}|]", edit.buffer)
+                    } else {
+                        item.display_value(settings)
+                    };
+                    let (prefix, label, value_color) = if selected {
+                        ("❯ ", p.accent, p.accent)
+                    } else if item.category == active_group {
+                        ("  ", p.text, p.activity)
+                    } else {
+                        ("  ", p.activity, p.activity)
+                    };
+                    frame.render_widget(
+                        Line::styled(
+                            format!("{prefix}{}", item.label),
+                            Style::default().fg(label),
+                        ),
+                        Rect::new(area.x + item_indent, y, value_offset.saturating_sub(1), 1),
+                    );
+                    frame.render_widget(
+                        Line::styled(value, Style::default().fg(value_color)),
+                        Rect::new(
+                            area.x + item_indent + value_offset,
+                            y,
+                            item_width - value_offset,
+                            1,
+                        ),
+                    );
+                }
+            }
         }
-        frame.render_widget(Paragraph::new(lines), area);
     }
 
     fn draw_detail(&self, frame: &mut Frame, area: Rect, p: &crate::tui::themes::Palette) {

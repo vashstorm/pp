@@ -1,87 +1,26 @@
 //! Drawing of the sidebar, role rows and the model/level list.
 
 use super::*;
+use crate::tui::settings::{Tab, render as settings_render};
 
 impl Panel {
     pub(in crate::tui) fn draw(&mut self, frame: &mut Frame, area: Rect) {
         self.area = area;
-        if area.is_empty() {
+        self.body = Rect::default();
+        self.sidebar_area = Rect::default();
+        let p = super::super::themes::palette();
+        let inner = settings_render::draw_frame(frame, area, Tab::Roles, p);
+        if inner.is_empty() {
             return;
         }
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(bg()).fg(text_fg())),
-            area,
+        let main_area = Rect::new(
+            inner.x,
+            inner.y,
+            inner.width,
+            inner.height.saturating_sub(1),
         );
-        if area.width < 4 || area.height < 4 {
-            return;
-        }
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(border()))
-            .title(super::super::settings::render::tabs_title(
-                super::super::settings::Tab::Roles,
-                None,
-                area,
-                gold(),
-                text_fg(),
-                muted(),
-            ));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        if inner.width == 0 || inner.height == 0 {
-            return;
-        }
-        let header = match self.view {
-            View::Roles => {
-                "Model roles — Space or click the switch icon to toggle; only enabled roles are offered to the model".to_owned()
-            }
-            View::Models => format!(
-                "Select a model for {}{} · type to search · Enter to choose effort",
-                self.role().name(), if self.editing_fallback { " · fallback" } else { "" }
-            ),
-            View::Effort => format!(
-                "{} · {}",
-                self.role().name(),
-                self.pending
-                    .as_ref()
-                    .map_or("", |assignment| if self.editing_fallback { assignment.fallback.as_ref().map_or("", |f| f.model.as_str()) } else { assignment.model.as_str() })
-            ),
-        };
-        let header_text = pp_core::text::display_text(&header).into_owned();
-        self.has_top_bar = inner.height >= 8;
-        let main_area = if self.has_top_bar {
-            frame.render_widget(
-                Line::styled(header_text.clone(), Style::default().fg(muted())),
-                Rect::new(inner.x, inner.y, inner.width, 1),
-            );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(inner.width)),
-                    Style::default().fg(border()),
-                ),
-                Rect::new(inner.x, inner.y + 1, inner.width, 1),
-            );
-            Rect::new(
-                inner.x,
-                inner.y + 2,
-                inner.width,
-                inner.height.saturating_sub(3),
-            )
-        } else {
-            Rect::new(
-                inner.x,
-                inner.y,
-                inner.width,
-                inner.height.saturating_sub(1),
-            )
-        };
-        let sidebar_width = super::super::settings::render::sidebar_width(main_area.width);
-        self.sidebar_area = if sidebar_width > 0 {
-            Rect::new(main_area.x, main_area.y, sidebar_width, main_area.height)
-        } else {
-            Rect::default()
-        };
+        (self.sidebar_area, self.body) = settings_render::split_body(frame, main_area, p);
+        let sidebar_width = self.sidebar_area.width;
         if sidebar_width > 0 {
             let mut lines = vec![];
             for index in 0..self.providers.len() + 2 {
@@ -162,43 +101,75 @@ impl Panel {
                 Paragraph::new(lines).scroll((offset.min(u16::MAX as usize) as u16, 0)),
                 self.sidebar_area,
             );
-            frame.render_widget(
-                Paragraph::new(vec![Line::from("│"); usize::from(main_area.height)])
-                    .style(Style::default().fg(border())),
-                Rect::new(
-                    main_area.x + sidebar_width,
-                    main_area.y,
-                    1,
-                    main_area.height,
-                ),
-            );
         }
-        let body_x = main_area.x + sidebar_width + u16::from(sidebar_width > 0);
-        self.body = Rect::new(
-            body_x,
-            main_area.y,
-            main_area
-                .width
-                .saturating_sub(sidebar_width + u16::from(sidebar_width > 0)),
-            main_area.height,
-        );
-        if !self.has_top_bar && self.body.height > 0 {
+        let content_offset = self.content_offset();
+        if content_offset > 1 {
+            let caption = match self.view {
+                View::Models => format!(
+                    "Select a model for {}{}",
+                    self.role().name(),
+                    if self.editing_fallback {
+                        " · fallback"
+                    } else {
+                        ""
+                    }
+                ),
+                View::Effort => format!(
+                    "{} · {}",
+                    self.role().name(),
+                    self.pending.as_ref().map_or("", |assignment| {
+                        if self.editing_fallback {
+                            assignment
+                                .fallback
+                                .as_ref()
+                                .map_or("", |fallback| fallback.model.as_str())
+                        } else {
+                            assignment.model.as_str()
+                        }
+                    })
+                ),
+                View::Roles => String::new(),
+            };
             frame.render_widget(
-                Line::styled(header_text, Style::default().fg(muted())),
+                Line::styled(
+                    pp_core::text::display_text(&caption),
+                    Style::default().fg(muted()),
+                ),
                 Rect::new(self.body.x, self.body.y, self.body.width, 1),
             );
         }
-        let content_offset = self.content_offset();
-        let subheader_y = self.body.y + u16::from(!self.has_top_bar);
-        if self.body.height <= content_offset {
-            return;
-        }
+        let subheader_y = self.body.y + content_offset - 1;
         let content = Rect::new(
             self.body.x,
-            self.body.y + content_offset,
+            self.body
+                .y
+                .saturating_add(content_offset)
+                .min(self.body.bottom()),
             self.body.width,
-            self.body.height - content_offset,
+            self.body.height.saturating_sub(content_offset),
         );
+        let hint = if self.busy {
+            "Saving…"
+        } else if !self.message.is_empty() {
+            &self.message
+        } else if self.view == View::Models {
+            "↑/↓ rows · Enter pick · Ctrl + F favorite · type to search · Esc back"
+        } else if self.view == View::Effort {
+            if inner.width >= 51 {
+                "←/→ or Tab to switch effort · Enter pick · Esc back"
+            } else {
+                "←/→ Move · Enter Save · Esc Back"
+            }
+        } else {
+            "↑/↓ rows · Enter pick · f fallback · x clear · t thinking · Space toggle · Delete remove · Backspace clear override · Esc back"
+        };
+        frame.render_widget(
+            Line::styled(hint, Style::default().fg(muted())),
+            Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
+        );
+        if self.body.is_empty() {
+            return;
+        }
         match self.view {
             View::Roles => {
                 // The read-only Override row is pinned above the role list; it shows none without an override.
@@ -403,25 +374,6 @@ impl Panel {
                 );
             }
         }
-        let hint = if self.busy {
-            "Saving…"
-        } else if !self.message.is_empty() {
-            &self.message
-        } else if self.view == View::Models {
-            "↑/↓ rows · Enter pick · Ctrl + F favorite · type to search · Esc back"
-        } else if self.view == View::Effort {
-            if inner.width >= 51 {
-                "←/→ or Tab to switch effort · Enter pick · Esc back"
-            } else {
-                "←/→ Move · Enter Save · Esc Back"
-            }
-        } else {
-            "↑/↓ rows · Enter pick · f fallback · x clear · t thinking · Space toggle · Delete remove · Backspace clear override · Esc back"
-        };
-        frame.render_widget(
-            Line::styled(hint, Style::default().fg(muted())),
-            Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
-        );
     }
 }
 

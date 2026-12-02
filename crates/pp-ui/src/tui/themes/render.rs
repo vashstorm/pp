@@ -1,10 +1,11 @@
 use super::*;
+use crate::tui::settings::{Tab, render as settings_render};
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
+    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 
 pub(super) const MAX_LIST_ROWS: u16 = 8;
@@ -15,111 +16,27 @@ impl Panel {
         self.sidebar_area = Rect::default();
         self.list_area = Rect::default();
         self.preview_area = Rect::default();
-        if area.is_empty() {
-            return;
-        }
         let appearance = self.preview_appearance();
         let p = palette_for(appearance.theme);
-
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
-            area,
-        );
-        if area.width < 10 || area.height < 6 {
+        let inner = settings_render::draw_frame(frame, area, Tab::Themes, p);
+        if inner.is_empty() {
             return;
         }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(p.panel_border))
-            .title(super::super::settings::render::tabs_title(
-                super::super::settings::Tab::Themes,
-                None,
-                area,
-                p.accent,
-                p.text,
-                p.muted,
-            ));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-        if inner.width < 6 || inner.height < 4 {
-            return;
-        }
-
-        let (body, footer_area) = if inner.height >= 8 {
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(2),
-                    Constraint::Min(1),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-            let header = format!(
-                "Themes — {} · saved: {}",
-                self.category_label(),
-                match self.category {
-                    Category::IconMode => self.saved.icons.label(),
-                    Category::Theme => self.saved.theme.label(),
-                    Category::Tools => self.saved.tools.label(),
-                }
-            );
-            frame.render_widget(
-                Line::styled(header, Style::default().fg(p.muted)),
-                Rect::new(sections[0].x, sections[0].y, sections[0].width, 1),
-            );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[0].width)),
-                    Style::default().fg(p.panel_border),
-                ),
-                Rect::new(sections[0].x, sections[0].y + 1, sections[0].width, 1),
-            );
-            (sections[1], sections[2])
-        } else {
-            let sections = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(1), Constraint::Length(1)])
-                .split(inner);
+        let (body, footer_area) = if inner.height >= 2 {
+            let sections =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
             (sections[0], sections[1])
-        };
-
-        let sidebar_width = super::super::settings::render::sidebar_width(body.width);
-        if sidebar_width == 0 {
-            self.sidebar_focus = false;
-        }
-        let right_area = if sidebar_width > 0 {
-            let cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Length(sidebar_width),
-                    Constraint::Length(1),
-                    Constraint::Min(10),
-                ])
-                .split(body);
-            self.sidebar_area = cols[0];
-            self.draw_sidebar(frame, cols[0], p, appearance.icons);
-            frame.render_widget(
-                Paragraph::new(vec![Line::from("│"); usize::from(cols[1].height)])
-                    .style(Style::default().fg(p.panel_border)),
-                cols[1],
-            );
-            cols[2]
         } else {
-            let narrow = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(1)])
-                .split(body);
-            frame.render_widget(
-                Line::styled(
-                    format!(" Category: {} (Tab switch)", self.category_label()),
-                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
-                ),
-                narrow[0],
-            );
-            narrow[1]
+            (inner, Rect::default())
         };
+        let (sidebar, right_area) = settings_render::split_body(frame, body, p);
+        self.sidebar_area = sidebar;
+        if sidebar.is_empty() {
+            self.sidebar_focus = false;
+        } else {
+            self.draw_sidebar(frame, sidebar, p, appearance.icons);
+        }
 
         self.draw_right(frame, right_area, p, appearance);
         self.draw_footer(frame, footer_area, p);
@@ -166,7 +83,7 @@ impl Panel {
             let label_style = if active {
                 Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(p.text)
+                Style::default().fg(p.activity)
             };
             let used = Line::from(format!("  {icon} {name}{count}")).width();
             let gap = usize::from(area.width.saturating_sub(1))
@@ -208,8 +125,8 @@ impl Panel {
             .max(Theme::ALL.len())
             .max(ToolStyle::ALL.len()) as u16)
             .min(MAX_LIST_ROWS);
-        if area.height >= 12 {
-            let list_height = max_list_rows.min(area.height.saturating_sub(6).max(2));
+        let list_area = if area.height >= 12 {
+            let list_height = max_list_rows.min(area.height - 6);
             let spacer = u16::from(area.height > list_height + 8);
             let list_area = Rect::new(area.x, area.y, area.width, list_height);
             let preview_y = area.y + list_height + spacer;
@@ -220,7 +137,6 @@ impl Panel {
                 area.bottom().saturating_sub(preview_y),
             );
             self.preview_area = preview_area;
-            self.draw_list(frame, list_area, p, appearance.icons);
             if self.category == Category::Tools {
                 super::tools_preview::draw(
                     frame,
@@ -241,11 +157,13 @@ impl Panel {
                     &mut self.preview_cache,
                 );
             }
+            list_area
         } else {
             self.preview_scroll.total = 0;
             self.preview_scroll.visible = 0;
-            self.draw_list(frame, area, p, appearance.icons);
-        }
+            area
+        };
+        self.draw_list(frame, list_area, p, appearance.icons);
     }
 
     fn draw_list(&mut self, frame: &mut Frame, area: Rect, p: &Palette, icons: IconMode) {
@@ -495,11 +413,11 @@ impl Panel {
             return;
         }
         let hint = if self.sidebar_focus {
-            "←/→ tabs · ↑↓ category · Tab/Enter focus list · J/K or wheel scroll preview · Esc cancel"
+            "←/→ tabs · ↑↓ setting · Tab/Enter focus list · J/K or wheel scroll preview · Esc cancel"
         } else if self.sidebar_area.width > 0 {
             "←/→ tabs · Tab focus · ↑↓ preview · J/K/Ctrl+U/D or wheel scroll · Enter save · Esc cancel"
         } else {
-            "←/→ tabs · Tab category · ↑↓ preview · J/K/Ctrl+U/D scroll · Enter save · Esc cancel"
+            "←/→ tabs · Tab next setting · ↑↓ preview · J/K/Ctrl+U/D scroll · Enter save · Esc cancel"
         };
         frame.render_widget(Line::styled(hint, Style::default().fg(p.muted)), area);
     }

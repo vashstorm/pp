@@ -60,7 +60,14 @@ fn categories_preview_and_save_independently() {
             ))
         );
         let icons = render_screen(&mut panel, 110, 32);
-        assert!(icons.contains("Themes — Icon Style"), "{icons}");
+        assert!(
+            icons
+                .lines()
+                .nth(3)
+                .and_then(|row| row.split('│').nth(2))
+                .is_some_and(|row| row.contains("Nerd Font")),
+            "{icons}"
+        );
         assert!(
             icons.contains("Nerd Font") && icons.contains("Unicode") && icons.contains("ASCII")
         );
@@ -79,7 +86,14 @@ fn categories_preview_and_save_independently() {
             ))
         );
         let colors = render_screen(&mut panel, 110, 32);
-        assert!(colors.contains("Themes — Color Theme"), "{colors}");
+        assert!(
+            colors
+                .lines()
+                .nth(3)
+                .and_then(|row| row.split('│').nth(2))
+                .is_some_and(|row| row.contains("Default")),
+            "{colors}"
+        );
         assert!(colors.contains("Tokyo Night") && colors.contains("Solarized Light"));
         for code in [KeyCode::Backspace, KeyCode::Char('h'), KeyCode::Char('l')] {
             assert_eq!(key(&mut panel, code), Action::None);
@@ -96,7 +110,14 @@ fn categories_preview_and_save_independently() {
             Action::Preview(app_of(Theme::Default, IconMode::Nerd, ToolStyle::Classic2))
         );
         let tools_screen = render_screen(&mut panel, 110, 32);
-        assert!(tools_screen.contains("Themes — Tools"), "{tools_screen}");
+        assert!(
+            tools_screen
+                .lines()
+                .nth(3)
+                .and_then(|row| row.split('│').nth(2))
+                .is_some_and(|row| row.contains("Classic")),
+            "{tools_screen}"
+        );
         assert!(
             tools_screen.contains("Classic")
                 && tools_screen.contains("Classic2")
@@ -192,7 +213,9 @@ fn preview_renders_aligned_cards_full_width_backgrounds_and_status_across_sizes(
                 .unwrap() as u16;
             let edit_bot_y = screen_rows
                 .iter()
-                .position(|r| r.contains("╰─") && r.contains('╯'))
+                .enumerate()
+                .skip(usize::from(edit_top_y) + 1)
+                .find_map(|(y, r)| (r.contains("╰─") && r.contains('╯')).then_some(y))
                 .unwrap() as u16;
             let status_y = screen_rows
                 .iter()

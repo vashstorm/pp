@@ -55,17 +55,17 @@ impl App {
         }
     }
 
-    fn active_settings_bar(&self) -> Option<(settings::Tab, Rect, Option<&str>)> {
+    fn active_settings_bar(&self) -> Option<(settings::Tab, Rect)> {
         if let Some(panel) = &self.settings_panel {
-            Some((settings::Tab::General, panel.area, None))
+            Some((settings::Tab::General, panel.area))
         } else if let Some(panel) = &self.roles_panel {
-            Some((settings::Tab::Roles, panel.area, None))
+            Some((settings::Tab::Roles, panel.area))
         } else if let Some(panel) = &self.themes_panel {
-            Some((settings::Tab::Themes, panel.area, None))
+            Some((settings::Tab::Themes, panel.area))
         } else {
             self.skill_panel
                 .as_ref()
-                .map(|panel| (settings::Tab::Skills, panel.area, None))
+                .map(|panel| (settings::Tab::Skills, panel.area))
         }
     }
 
@@ -205,8 +205,8 @@ impl App {
         }
         match event {
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                let (active, area, suffix) = self.active_settings_bar()?;
-                settings::render::tab_at_column(active, suffix, area, mouse.column, mouse.row)
+                let (active, area) = self.active_settings_bar()?;
+                settings::render::tab_at_column(active, area, mouse.column, mouse.row)
             }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 let active = self.active_settings_tab()?;

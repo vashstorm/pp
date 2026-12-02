@@ -276,7 +276,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/help`、`/tips` | 查看完整帮助或全部操作提示 | TUI / 行模式 |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 后台启动本地统计服务并打开浏览器，等同于 `pp stats` | TUI / 行模式 |
 | `/model [provider/model]` | 选择模型，保留历史 | TUI / 行模式 |
-| `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，含带图标的 `General · Roles · Themes · Skills`，选中页签高亮且不加方括号，支持 `←/→` 与顶部点击切换，`/config`、`/settings` 别名，命令补全支持 `setting` 与 `config`）；行模式按子页提示或复用 themes/skills 列表 | TUI（部分行模式） |
+| `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换，`/config`、`/settings` 别名，命令补全支持 `setting` 与 `config`）；行模式按子页提示或复用 themes/skills 列表 | TUI（部分行模式） |
 | `/setup` | 打开全屏外观设置向导，逐项预览并统一保存 | 仅 TUI |
 | `/roles` | 打开统一设置面板的 Roles 页配置七个模型 Role 的 model 和 effort，不改变当前模型 | 仅 TUI |
 | `/agents` | 打开 Agent Hub 查看、跟随和控制子 Agent（`⌥ + A / Alt + A`），行模式输出快照 | TUI / 行模式 |

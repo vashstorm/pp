@@ -176,7 +176,7 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 
 | 命令 | 用途 |
 | --- | --- |
-| `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，含带图标的 `General · Roles · Themes · Skills`，选中页签高亮且不加方括号，支持 `←/→` 与顶部点击切换；`/config` 和 `/settings` 为别名）。打开或切换到任一页签时，若左栏可见，焦点会落在第一项。 |
+| `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换；`/config` 和 `/settings` 为别名）。左栏列出分组，`General` 右栏连续展示设置，各组标题带下划线，设置项缩进，名称与值分列对齐。打开或切换到任一页签时，若左栏可见，焦点会落在第一项。 |
 | `/setup` | 打开全屏外观设置向导，依次预览图标风格、配色主题和工具卡片，确认后一次保存三项。 |
 | `/roles`、`/agents` | 打开模型角色设置页，或打开 Agent Hub（也可用 `⌥ + A / Alt + A`） |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 打开本地统计页面，复用 `pp stats` 的服务 |
