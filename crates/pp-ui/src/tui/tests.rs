@@ -311,7 +311,7 @@ fn ready_plan_workflow() -> WorkflowState {
             status: PlanStatus::Ready,
             origin_prompt: "original task".into(),
             file_name: Some("create-canary.md".into()),
-            location: pp_core::plan::PlanLocation::Plans,
+            location: pp_core::plan::PlanLocation::Drafts,
             approved_tasks: None,
         }),
         ..Default::default()
@@ -327,7 +327,7 @@ fn plan_review_fixture(status: PlanStatus) -> PlanReview {
         status,
         origin_prompt: "original task".into(),
         file_name: Some("create-canary.md".into()),
-        location: pp_core::plan::PlanLocation::Plans,
+        location: pp_core::plan::PlanLocation::Drafts,
         approved_tasks: None,
     };
     PlanReview {

@@ -12,7 +12,7 @@ fn plan_missing_archive_continuation_and_restore_detach() {
         let document = agent.workflow.plan.as_mut().unwrap();
         let old_plan_id = document.id.clone();
         let file_name = format!("{old_plan_id}.md");
-        let archive_dir = dir.path().join(".pp/done");
+        let archive_dir = agent.tools.plan_dir().join("done");
         if already_reconciled {
             // An already reconciled legacy session may also lose its whole archive directory
             // between two requests.
@@ -131,13 +131,6 @@ fn plan_resume_adapts_mcp_and_reports_replay() {
         let plan_id = planner.workflow.plan.as_ref().unwrap().id.clone();
         drop(planner);
 
-        // Restore reconciliation resolves the plan file against the current working directory:
-        // the resume target session's directory also gets a file for the same plan (a legacy
-        // Plans binding moves back to Drafts under the migration rules).
-        let current_plan_dir = root.join("current/.pp/plans");
-        std::fs::create_dir_all(&current_plan_dir).unwrap();
-        std::fs::write(current_plan_dir.join(format!("{plan_id}.md")), PLAN_CONTENT).unwrap();
-
         let mut executor = fixture_agent(&root.join("exec"), &sessions, protocol);
         seed_session(&mut executor, "ordinary work");
         let execute_id = executor.session_id().unwrap().to_owned();
@@ -153,6 +146,9 @@ fn plan_resume_adapts_mcp_and_reports_replay() {
         // Resuming a Plan session from Execute only tops up MCP access for
         // the target mode; existing connections stay untouched.
         let mut agent = fixture_agent(&root.join("current"), &sessions, protocol);
+        let current_plan_dir = agent.tools.plan_dir().join("drafts");
+        std::fs::create_dir_all(&current_plan_dir).unwrap();
+        std::fs::write(current_plan_dir.join(format!("{plan_id}.md")), PLAN_CONTENT).unwrap();
         seed_session(&mut agent, "current");
         let preparation = agent
             .resume(&planning_id, &CancellationToken::new())
@@ -225,10 +221,9 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Draft);
         write_plan_file(&agent, PLAN_CONTENT);
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
-        let legacy_path = format!(".pp/plans/{id}.md");
 
-        // First registration of a legacy Draft+Plans binding: keep the old name and move back to
-        // Drafts, preserving bytes exactly; a pure path change does not bump the revision.
+        // First registration of an unregistered Draft binding: keep the name in place under
+        // Drafts, preserving bytes exactly; a pure path/name sync does not bump the revision.
         agent.reconcile_plan_location().unwrap();
         {
             let document = agent.workflow.plan.as_ref().unwrap();
@@ -241,22 +236,27 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
             assert_eq!(document.location, PlanLocation::Drafts);
         }
         assert_eq!(
-            std::fs::read(dir.path().join(".pp/drafts").join(format!("{id}.md"))).unwrap(),
+            std::fs::read(
+                agent
+                    .tools
+                    .plan_dir()
+                    .join("drafts")
+                    .join(format!("{id}.md"))
+            )
+            .unwrap(),
             PLAN_CONTENT.as_bytes()
         );
-        assert!(!dir.path().join(&legacy_path).exists());
         assert_eq!(
             registered_entry(&agent, &id),
             (format!("{id}.md"), PlanLocation::Drafts)
         );
 
-        // The new path resolved from the registry invalidates the old path token (after a
-        // rename/move the old token can no longer authorize).
+        // A stale path token (referencing a different path) cannot authorize.
         agent.workflow.plan.as_mut().unwrap().status = PlanStatus::Ready;
         let stale = ReviewToken {
             session_id: agent.session_id().unwrap().to_owned(),
             plan_id: id.clone(),
-            path: legacy_path,
+            path: "drafts/other-name.md".into(),
             revision: 1,
             content: PLAN_CONTENT.to_owned(),
         };
@@ -277,33 +277,37 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Executed);
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
 
-        // Another session already renamed/moved the plan: the registry wins and the binding
-        // adopts the new identity.
-        let plans = dir.path().join(".pp/plans");
-        std::fs::create_dir_all(&plans).unwrap();
-        std::fs::write(plans.join("moved-name.md"), PLAN_CONTENT).unwrap();
-        register_entry(&agent, &id, "moved-name.md", PlanLocation::Plans);
+        // Another session already renamed the plan: the registry wins and the binding adopts the
+        // new identity.
+        let drafts = agent.tools.plan_dir().join("drafts");
+        std::fs::create_dir_all(&drafts).unwrap();
+        std::fs::write(drafts.join("moved-name.md"), PLAN_CONTENT).unwrap();
+        register_entry(&agent, &id, "moved-name.md", PlanLocation::Drafts);
         // The old binding path <id>.md leaves a same-inode leftover link.
-        std::fs::hard_link(plans.join("moved-name.md"), plans.join(format!("{id}.md"))).unwrap();
+        std::fs::hard_link(
+            drafts.join("moved-name.md"),
+            drafts.join(format!("{id}.md")),
+        )
+        .unwrap();
 
         agent.reconcile_plan_location().unwrap();
         {
             let document = agent.workflow.plan.as_ref().unwrap();
             assert_eq!(document.file_name.as_deref(), Some("moved-name.md"));
-            assert_eq!(document.location, PlanLocation::Plans);
+            assert_eq!(document.location, PlanLocation::Drafts);
             assert_eq!(document.status, PlanStatus::Executed);
             assert_eq!(document.content, PLAN_CONTENT);
             assert_eq!(document.revision, 1);
         }
         // The same-inode leftover is cleaned up; the registry entry stays as-is.
-        assert!(!plans.join(format!("{id}.md")).exists());
+        assert!(!drafts.join(format!("{id}.md")).exists());
         assert_eq!(
-            std::fs::read(plans.join("moved-name.md")).unwrap(),
+            std::fs::read(drafts.join("moved-name.md")).unwrap(),
             PLAN_CONTENT.as_bytes()
         );
         assert_eq!(
             registered_entry(&agent, &id),
-            ("moved-name.md".to_owned(), PlanLocation::Plans)
+            ("moved-name.md".to_owned(), PlanLocation::Drafts)
         );
     }
 
@@ -312,7 +316,7 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         let mut agent = runtime_input_agent(dir.path(), protocol, "127.0.0.1:1", "");
         seed_session(&mut agent, EXPLORATION);
 
-        // A legacy Executed binding is still registered in place under Plans and is neither
+        // An unregistered Executed binding is registered in place under Drafts and is neither
         // moved nor renamed.
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Executed);
         write_plan_file(&agent, PLAN_CONTENT);
@@ -324,23 +328,25 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
                 document.file_name.as_deref(),
                 Some(format!("{executed_id}.md").as_str())
             );
-            assert_eq!(document.location, PlanLocation::Plans);
+            assert_eq!(document.location, PlanLocation::Drafts);
             assert_eq!(document.status, PlanStatus::Executed);
         }
         assert!(
-            dir.path()
-                .join(".pp/plans")
+            agent
+                .tools
+                .plan_dir()
+                .join("drafts")
                 .join(format!("{executed_id}.md"))
                 .exists()
         );
         assert_eq!(
             registered_entry(&agent, &executed_id),
-            (format!("{executed_id}.md"), PlanLocation::Plans)
+            (format!("{executed_id}.md"), PlanLocation::Drafts)
         );
 
         // A historical Executed registered in Done syncs Completed read-only without
         // re-authorizing.
-        let done_dir = dir.path().join(".pp/done");
+        let done_dir = agent.tools.plan_dir().join("done");
         std::fs::create_dir_all(&done_dir).unwrap();
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Executed);
         let done_id = agent.workflow.plan.as_ref().unwrap().id.clone();
@@ -361,19 +367,19 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         agent.workflow.mode = WorkMode::Execute;
         agent.workflow.validate().unwrap();
 
-        // A legacy Abandoned is registered read-only in its original location.
+        // An Abandoned binding is registered read-only in its original location.
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Abandoned);
         write_plan_file(&agent, PLAN_CONTENT);
         let abandoned_id = agent.workflow.plan.as_ref().unwrap().id.clone();
         agent.reconcile_plan_location().unwrap();
         {
             let document = agent.workflow.plan.as_ref().unwrap();
-            assert_eq!(document.location, PlanLocation::Plans);
+            assert_eq!(document.location, PlanLocation::Drafts);
             assert_eq!(document.status, PlanStatus::Abandoned);
         }
         assert_eq!(
             registered_entry(&agent, &abandoned_id),
-            (format!("{abandoned_id}.md"), PlanLocation::Plans)
+            (format!("{abandoned_id}.md"), PlanLocation::Drafts)
         );
     }
 
@@ -385,27 +391,27 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         // A revision-0 binding passes straight through without creating a registry file.
         agent.workflow = plan_workflow("", ORIGIN, PlanStatus::Draft);
         agent.reconcile_plan_location().unwrap();
-        assert!(!dir.path().join(".pp/plan-index.json").exists());
+        assert!(!agent.tools.plan_dir().join("plan-index.json").exists());
 
         // Tombstone: a legacy session accessing a deleted plan gets an explicit error.
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Ready);
         write_plan_file(&agent, PLAN_CONTENT);
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
         {
-            let workspace = agent.tools.plan_workspace();
-            let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = pp_tools::plan_catalog::load_catalog(workspace).unwrap();
+            let workspace = agent.tools.plan_store().open_or_create().unwrap();
+            let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = pp_tools::plan_catalog::load_catalog(&workspace).unwrap();
             let mut catalog = snapshot.catalog;
             catalog
                 .entries
                 .push(pp_tools::plan_catalog::PlanCatalogEntry {
                     id: id.clone(),
                     file_name: format!("{id}.md"),
-                    location: PlanLocation::Plans,
+                    location: PlanLocation::Drafts,
                     deleted: true,
                     deleted_file_identity: None,
                 });
-            pp_tools::plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog)
+            pp_tools::plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog)
                 .unwrap();
         }
         let error = err_message(agent.reconcile_plan_location());
@@ -424,9 +430,10 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         let error = err_message(agent.reconcile_plan_location());
         assert!(!error.is_empty());
         assert_eq!(agent.workflow, previous);
-        let workspace = agent.tools.plan_workspace();
-        let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-        let snapshot = pp_tools::plan_catalog::load_catalog(workspace).unwrap();
-        assert!(snapshot.catalog.active_by_id(&missing_id).is_none());
+        if let Some(workspace) = agent.tools.plan_store().open_existing().unwrap() {
+            let _lock = pp_tools::plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = pp_tools::plan_catalog::load_catalog(&workspace).unwrap();
+            assert!(snapshot.catalog.active_by_id(&missing_id).is_none());
+        }
     }
 }

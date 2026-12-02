@@ -1,6 +1,6 @@
 use super::{
-    PP_DIR_NAME, PlanListEntry, PlanListing, REGISTER_CONFLICT, ScannedFile, is_missing,
-    plan_display_title, plan_file_missing, read_plan_bytes,
+    PlanListEntry, PlanListing, REGISTER_CONFLICT, ScannedFile, is_missing, plan_display_title,
+    plan_file_missing, read_plan_bytes,
 };
 use crate::agent::Agent;
 use anyhow::{Context, Result, anyhow};
@@ -17,20 +17,24 @@ use std::path::Path;
 use std::time::SystemTime;
 
 impl Agent {
-    /// Project plan list: only scans the direct `.md` regular files of the three lifecycle
-    /// directories, a missing directory counts as empty, and it never recurses or crosses
-    /// projects. The body is still the only source of content/progress; the listing also adopts
-    /// unregistered files (taking only the registry lock, not a plan lease). A CAS conflict is
-    /// reported upward and never retried or overwritten automatically.
+    /// Project plan list: only scans the direct `.md` regular files of the two lifecycle
+    /// directories (`drafts` and `done`) under `~/.pp/plans/<hash_id>/`; a missing directory counts
+    /// as empty without creating anything on disk, and it never recurses or crosses projects. The
+    /// body is still the only source of content/progress; the listing also adopts unregistered
+    /// files (taking only the registry lock, not a plan lease). A CAS conflict is reported upward
+    /// and never retried or overwritten automatically.
     pub fn list_plans(&mut self) -> Result<PlanListing> {
-        let workspace = self.tools.plan_workspace();
+        let directory = self.tools.plan_dir().to_owned();
+        let Some(workspace) = self.tools.plan_store().open_existing()? else {
+            return Ok(PlanListing {
+                directory,
+                ..PlanListing::default()
+            });
+        };
+        let workspace = &workspace;
         let mut diagnostics: Vec<String> = Vec::new();
         let mut scanned: Vec<ScannedFile> = Vec::new();
-        for location in [
-            PlanLocation::Drafts,
-            PlanLocation::Plans,
-            PlanLocation::Done,
-        ] {
+        for location in [PlanLocation::Drafts, PlanLocation::Done] {
             match scan_location(workspace, location, &mut diagnostics) {
                 Ok(files) => scanned.extend(files),
                 Err(error) => diagnostics.push(format!(
@@ -204,6 +208,7 @@ impl Agent {
                 .then_with(|| left.file_name.cmp(&right.file_name))
         });
         Ok(PlanListing {
+            directory,
             entries,
             diagnostics,
         })
@@ -219,13 +224,7 @@ fn scan_location(
     location: PlanLocation,
     diagnostics: &mut Vec<String>,
 ) -> Result<Vec<ScannedFile>> {
-    let dir = match workspace.directory(
-        &[
-            OsString::from(PP_DIR_NAME),
-            OsString::from(location.dir_name()),
-        ],
-        false,
-    ) {
+    let dir = match workspace.directory(&[OsString::from(location.dir_name())], false) {
         Ok(dir) => dir,
         Err(error) if is_missing(&error) => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -349,9 +348,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
+        let plan_root = agent.tools.plan_dir().to_owned();
+        // Listing an uninitialized project reports its plan directory without creating it.
+        let empty = agent.list_plans().unwrap();
+        assert!(empty.entries.is_empty());
+        assert_eq!(empty.directory, plan_root);
+        assert!(!plan_root.exists());
+
         write_plan(
-            &root,
+            &agent,
             PlanLocation::Drafts,
             "fix-config-loading.md",
             "# Fix config\n\n- [x] done task\n- [ ] pending task\n",
@@ -359,24 +364,24 @@ mod tests {
         // A native 32hex file name keeps that ID.
         let native_id = "0123456789abcdef0123456789abcdef";
         write_plan(
-            &root,
-            PlanLocation::Plans,
+            &agent,
+            PlanLocation::Drafts,
             &format!("{native_id}.md"),
             "# Native\n\n- [ ] task\n",
         );
         // Legacy Unicode names are preserved and adopted under a new ID.
-        write_plan(&root, PlanLocation::Done, "旧计划.md", "# 旧计划\n");
+        write_plan(&agent, PlanLocation::Done, "旧计划.md", "# 旧计划\n");
         // Invalid names, non-plan files, directories and fenced examples stay out of the list.
         // A name the stored rules reject (containing a backslash) is written to diagnostics and
         // stays out of the list.
-        write_plan(&root, PlanLocation::Drafts, "back\\slash.md", "# bad\n");
-        write_plan(&root, PlanLocation::Drafts, "notes.txt", "hello");
-        std::fs::create_dir_all(root.join(".pp/drafts/nested.md")).unwrap();
-        std::fs::write(root.join(".pp/drafts/nested.md/inner.md"), "# inner\n").unwrap();
+        write_plan(&agent, PlanLocation::Drafts, "back\\slash.md", "# bad\n");
+        write_plan(&agent, PlanLocation::Drafts, "notes.txt", "hello");
+        std::fs::create_dir_all(plan_root.join("drafts/nested.md")).unwrap();
+        std::fs::write(plan_root.join("drafts/nested.md/inner.md"), "# inner\n").unwrap();
         // Symlink: error entry, operations disabled, not followed.
         std::os::unix::fs::symlink(
-            root.join(".pp/drafts/fix-config-loading.md"),
-            root.join(".pp/drafts/link.md"),
+            plan_root.join("drafts/fix-config-loading.md"),
+            plan_root.join("drafts/link.md"),
         )
         .unwrap();
         // Non-UTF-8 name: diagnostics only. The macOS filesystem rejects invalid UTF-8 names
@@ -384,7 +389,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let weird = std::ffi::OsStr::from_bytes(b"bad\xff.md");
         let weird_written =
-            std::fs::write(root.join(".pp/drafts").join(weird), "# weird\n").is_ok();
+            std::fs::write(plan_root.join("drafts").join(weird), "# weird\n").is_ok();
 
         let listing = agent.list_plans().unwrap();
         let named = entry(&listing, "fix-config-loading.md");
@@ -396,7 +401,7 @@ mod tests {
 
         let native = entry(&listing, &format!("{native_id}.md"));
         assert_eq!(native.id, native_id);
-        assert_eq!(native.location, PlanLocation::Plans);
+        assert_eq!(native.location, PlanLocation::Drafts);
 
         let unicode = entry(&listing, "旧计划.md");
         assert!(valid_id(&unicode.id) && unicode.id != native_id);
@@ -447,9 +452,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
+        let plan_root = agent.tools.plan_dir().to_owned();
         write_plan(
-            &root,
+            &agent,
             PlanLocation::Drafts,
             "registered-plan.md",
             "# Registered\n\n- [ ] task\n",
@@ -458,7 +463,7 @@ mod tests {
         let id = entry(&listing, "registered-plan.md").id.clone();
 
         // The registered file disappeared: an error entry, not an empty-list illusion.
-        std::fs::remove_file(root.join(".pp/drafts/registered-plan.md")).unwrap();
+        std::fs::remove_file(plan_root.join("drafts/registered-plan.md")).unwrap();
         let listing = agent.list_plans().unwrap();
         let missing = entry(&listing, "registered-plan.md");
         assert_eq!(missing.id, id);
@@ -473,8 +478,8 @@ mod tests {
         // A same-name file with a different inode appears in another directory for a registered
         // name: conflict entry.
         write_plan(
-            &root,
-            PlanLocation::Plans,
+            &agent,
+            PlanLocation::Done,
             "registered-plan.md",
             "# Stray\n",
         );
@@ -489,17 +494,17 @@ mod tests {
 
         // Same-inode handoff leftover: only the registered location is shown and nothing is
         // double-counted.
-        std::fs::remove_file(root.join(".pp/plans/registered-plan.md")).unwrap();
+        std::fs::remove_file(plan_root.join("done/registered-plan.md")).unwrap();
         write_plan(
-            &root,
+            &agent,
             PlanLocation::Drafts,
             "registered-plan.md",
             "# Registered\n\n- [ ] task\n",
         );
-        std::fs::create_dir_all(root.join(".pp/plans")).unwrap();
+        std::fs::create_dir_all(plan_root.join("done")).unwrap();
         std::fs::hard_link(
-            root.join(".pp/drafts/registered-plan.md"),
-            root.join(".pp/plans/registered-plan.md"),
+            plan_root.join("drafts/registered-plan.md"),
+            plan_root.join("done/registered-plan.md"),
         )
         .unwrap();
         let listing = agent.list_plans().unwrap();
@@ -518,17 +523,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
-        write_plan(&root, PlanLocation::Drafts, "gone-plan.md", "# Gone\n");
+        let plan_root = agent.tools.plan_dir().to_owned();
+        write_plan(&agent, PlanLocation::Drafts, "gone-plan.md", "# Gone\n");
         let listing = agent.list_plans().unwrap();
         let id = entry(&listing, "gone-plan.md").id.clone();
 
         // Commit a tombstone by hand without unlinking: the list keeps the entry with the old ID
         // for an explicit deletion retry.
-        let workspace = agent.tools.plan_workspace();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
         let identity = {
-            let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let mut catalog = snapshot.catalog;
             let entry = catalog
                 .entries
@@ -537,13 +542,13 @@ mod tests {
                 .unwrap();
             entry.deleted = true;
             let identity = plan_catalog::file_identity(
-                workspace,
+                &workspace,
                 Path::new(&path_for("gone-plan.md", PlanLocation::Drafts)),
             )
             .unwrap()
             .unwrap();
             entry.deleted_file_identity = Some(identity);
-            plan_catalog::save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+            plan_catalog::save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
             identity
         };
         let listing = agent.list_plans().unwrap();
@@ -555,16 +560,16 @@ mod tests {
         // inode created later does get a new ID.
         let listing = agent.list_plans().unwrap();
         assert_eq!(entry(&listing, "gone-plan.md").id, id);
-        std::fs::remove_file(root.join(".pp/drafts/gone-plan.md")).unwrap();
-        write_plan(&root, PlanLocation::Drafts, "gone-plan.md", "# Reborn\n");
+        std::fs::remove_file(plan_root.join("drafts/gone-plan.md")).unwrap();
+        write_plan(&agent, PlanLocation::Drafts, "gone-plan.md", "# Reborn\n");
         let listing = agent.list_plans().unwrap();
         let reborn = entry(&listing, "gone-plan.md");
         assert_ne!(reborn.id, id);
         assert!(valid_id(&reborn.id));
-        let workspace = agent.tools.plan_workspace();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
         assert_ne!(
             plan_catalog::file_identity(
-                workspace,
+                &workspace,
                 Path::new(&path_for("gone-plan.md", PlanLocation::Drafts))
             )
             .unwrap()
@@ -578,14 +583,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = dir.path().join(".pp/agent/sessions");
         let mut agent = fixture_agent(&dir.path().join("work"), &sessions);
-        let root = dir.path().join("work");
-        write_plan(&root, PlanLocation::Drafts, "aaa-first.md", "# A\n");
-        write_plan(&root, PlanLocation::Drafts, "zzz-second.md", "# Z\n");
+        let plan_root = agent.tools.plan_dir().to_owned();
+        write_plan(&agent, PlanLocation::Drafts, "aaa-first.md", "# A\n");
+        write_plan(&agent, PlanLocation::Drafts, "zzz-second.md", "# Z\n");
         // The first refresh performs the adoption; modify times are then set separately to verify
         // ordering.
         agent.list_plans().unwrap();
         let set_modified = |name: &str, seconds: u64| {
-            let path = root.join(".pp/drafts").join(name);
+            let path = plan_root.join("drafts").join(name);
             let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
             file.set_times(
                 std::fs::FileTimes::new()

@@ -850,6 +850,12 @@ pub(crate) fn build_policy(state: &SandboxState, mode: EffectiveMode) -> Policy 
         ] {
             push_unique(&mut allow_read, guard::normalize_path(&home.join(rel)));
         }
+        // Allow reading only this project's plan storage (`~/.pp/plans/<hash_id>`), keeping other
+        // projects' plans under `$HOME` protected by `home_deny_root`.
+        push_unique(
+            &mut allow_read,
+            guard::normalize_path(&pp_config::config::project_plans_dir_in(home, &state.cwd)),
+        );
     }
     for raw in &state.settings.allow_read {
         if let Some(path) = guard::expand_tilde(raw, home) {

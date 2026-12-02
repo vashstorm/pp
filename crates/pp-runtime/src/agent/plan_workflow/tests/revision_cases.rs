@@ -38,9 +38,9 @@ fn plan_external_import_registers_revisions_and_respects_readonly_statuses() {
             .plan
             .as_ref()
             .unwrap()
-            .path()
+            .path_in(agent.tools.plan_dir())
             .expect("registered plan has a path");
-        std::fs::remove_file(dir.path().join(bound_path)).unwrap();
+        std::fs::remove_file(bound_path).unwrap();
         assert!(agent.read_plan().is_err());
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().revision,
@@ -159,7 +159,7 @@ fn plan_token_validation_denies_stale_missing_and_pending() {
 
         // A token bound to another path (rename/move) is no longer current.
         let mut stale = review.token.clone();
-        stale.path = ".pp/plans/moved-away.md".into();
+        stale.path = "drafts/moved-away.md".into();
         assert_eq!(
             agent
                 .validate_plan_token(&stale, &queue)
@@ -174,9 +174,9 @@ fn plan_token_validation_denies_stale_missing_and_pending() {
             .plan
             .as_ref()
             .unwrap()
-            .path()
+            .path_in(agent.tools.plan_dir())
             .expect("registered plan has a path");
-        std::fs::remove_file(dir.path().join(bound_path)).unwrap();
+        std::fs::remove_file(bound_path).unwrap();
         assert!(agent.validate_plan_token(&review.token, &queue).is_err());
         assert_eq!(agent.workflow.plan.as_ref().unwrap().revision, 2);
 

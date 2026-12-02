@@ -523,7 +523,8 @@ impl Agent {
         let mut excluded_ranges = agent_md.ranges.clone();
         excluded_ranges.extend(skill_section.ranges.iter().copied());
 
-        let workflow_text = crate::subagent::catalog::workflow_instructions(&self.workflow);
+        let workflow_text =
+            crate::subagent::catalog::workflow_instructions(&self.workflow, self.tools.plan_dir());
         let (base_title, base_subtitle, base_text, runtime_text, append_part) =
             if let Some(source) = &self.prompt_source {
                 let context = crate::system_prompt::RenderContext::new(

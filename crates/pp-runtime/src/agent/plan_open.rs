@@ -90,19 +90,14 @@ impl Agent {
         // Take the lease, re-read the registration by ID and verify the current path and exact bytes;
         // from here on the lock order is fixed as lease -> catalog lock.
         let verified = self.verify_selection(selection)?;
-        // Intent must match the lifecycle location: continuing is limited to Drafts (constraint c) while
-        // execution review allows Drafts/Plans; Done is read-only and cannot be continued or executed from
-        // the list.
+        // Intent must match the lifecycle location: Drafts may be continued or opened for
+        // execution review; Done is read-only and cannot be continued or executed from the list.
         ensure!(
-            match intent {
-                PlanOpenIntent::ContinueDraft => verified.location == PlanLocation::Drafts,
-                PlanOpenIntent::Execute => matches!(
-                    verified.location,
-                    PlanLocation::Drafts | PlanLocation::Plans
-                ),
-            },
+            verified.location == PlanLocation::Drafts,
             "This plan cannot be opened from its current location."
         );
+        let full_path = self.tools.plan_dir().join(&verified.path);
+        let full_path_str = full_path.display().to_string();
         let document = PlanDocument {
             id: verified.id.clone(),
             revision: 1,
@@ -115,7 +110,7 @@ impl Agent {
                 }
                 PlanOpenIntent::Execute => PlanStatus::Draft,
             },
-            origin_prompt: origin_prompt(intent, &verified.path),
+            origin_prompt: origin_prompt(intent, &full_path_str),
             file_name: Some(verified.file_name.clone()),
             location: verified.location,
             approved_tasks: None,
@@ -133,11 +128,14 @@ impl Agent {
         let (selection, role_route, model_source) = self.resolve_plan_model(&catalog)?;
         let config = catalog.resolve(&selection.reference)?;
         let client = pp_llm::OpenAiClient::new(&config)?;
-        let prompt = selection_prompt(intent, &verified.id, &verified.path, &verified.content);
+        let prompt = selection_prompt(intent, &verified.id, &full_path_str, &verified.content);
         let prepared = (|| -> Result<(Session, super::persistence::SessionJournal)> {
             let definitions = self.tools.all_definitions(WorkMode::Plan);
             let system = self.compose_prompt(
-                &crate::subagent::catalog::workflow_instructions(&candidate_workflow),
+                &crate::subagent::catalog::workflow_instructions(
+                    &candidate_workflow,
+                    self.tools.plan_dir(),
+                ),
                 "plan",
                 &config.model,
                 definitions.iter().map(|tool| tool.name.clone()).collect(),
@@ -239,7 +237,10 @@ mod tests {
     }
 
     fn write_plan_bytes(agent: &Agent, location: PlanLocation, file_name: &str, content: &str) {
-        let path = agent.tools.cwd().join(plan::path_for(file_name, location));
+        let path = agent
+            .tools
+            .plan_dir()
+            .join(plan::path_for(file_name, location));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
@@ -249,9 +250,9 @@ mod tests {
     }
 
     fn register_entry(agent: &Agent, id: &str, file_name: &str, location: PlanLocation) {
-        let workspace = agent.tools.plan_workspace();
-        let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-        let snapshot = load_catalog(workspace).unwrap();
+        let workspace = agent.tools.plan_store().open_or_create().unwrap();
+        let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+        let snapshot = load_catalog(&workspace).unwrap();
         let mut catalog = snapshot.catalog;
         catalog.entries.push(PlanCatalogEntry {
             id: id.to_owned(),
@@ -260,7 +261,7 @@ mod tests {
             deleted: false,
             deleted_file_identity: None,
         });
-        save_catalog(workspace, snapshot.raw.as_deref(), &catalog).unwrap();
+        save_catalog(&workspace, snapshot.raw.as_deref(), &catalog).unwrap();
     }
 
     fn register_listed_entry(agent: &Agent) {
@@ -338,12 +339,15 @@ mod tests {
             assert_eq!(document.content, LISTED_CONTENT);
             assert_eq!(document.approved_tasks, None);
             assert_eq!(document.title, "Listed plan");
+            let full_listed_path = agent
+                .tools
+                .plan_dir()
+                .join(listed_path())
+                .display()
+                .to_string();
             assert_eq!(
                 document.origin_prompt,
-                format!(
-                    "Continue planning the selected Markdown plan at {}.",
-                    listed_path()
-                )
+                format!("Continue planning the selected Markdown plan at {full_listed_path}.")
             );
             // Published product: empty replay, session_id pointing at the candidate session.
             assert!(matches!(&preparation.replay, Some(replay) if replay.is_empty()));
@@ -357,7 +361,7 @@ mod tests {
             assert_eq!(texts.len(), 1);
             assert!(texts[0].contains("Continue planning the selected Markdown plan below."));
             assert!(texts[0].contains(LISTED_ID));
-            assert!(texts[0].contains(&format!("Path: {}", listed_path())));
+            assert!(texts[0].contains(&format!("Path: {full_listed_path}")));
             assert!(texts[0].contains(LISTED_CONTENT));
             assert!(!texts[0].contains(EXPLORATION));
             assert_eq!(
@@ -396,11 +400,16 @@ mod tests {
             assert_eq!(document.location, PlanLocation::Drafts);
             assert_eq!(document.approved_tasks, None);
             assert!(agent.workflow.review.is_none());
+            let full_listed_path = agent
+                .tools
+                .plan_dir()
+                .join(listed_path())
+                .display()
+                .to_string();
             assert_eq!(
                 document.origin_prompt,
                 format!(
-                    "Execute the selected Markdown plan at {} after local approval.",
-                    listed_path()
+                    "Execute the selected Markdown plan at {full_listed_path} after local approval."
                 )
             );
             assert!(matches!(&preparation.replay, Some(replay) if replay.is_empty()));
@@ -456,7 +465,7 @@ mod tests {
             );
             assert_eq!(agent.workflow, previous_workflow);
             assert_eq!(
-                std::fs::read_to_string(dir.path().join(listed_path())).unwrap(),
+                std::fs::read_to_string(agent.tools.plan_dir().join(listed_path())).unwrap(),
                 LISTED_CONTENT
             );
         }
@@ -494,7 +503,7 @@ mod tests {
             }
             std::fs::set_permissions(&sessions, original).unwrap();
             assert_eq!(
-                std::fs::read_to_string(dir.path().join(listed_path())).unwrap(),
+                std::fs::read_to_string(agent.tools.plan_dir().join(listed_path())).unwrap(),
                 LISTED_CONTENT
             );
         }
@@ -532,7 +541,7 @@ mod tests {
             // rejected by the approval gate.
             write_listed_file(&agent);
             std::fs::write(
-                dir.path().join(listed_path()),
+                agent.tools.plan_dir().join(listed_path()),
                 "# No tasks\n\nJust prose.\n",
             )
             .unwrap();

@@ -16,7 +16,7 @@ use pp_core::plan::PlanLocation;
 use pp_tools::plan_catalog::{PlanFileIdentity, PlanLease};
 use pp_workspace::save::Workspace;
 use rustix::io::Errno;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// One plan entry in the list; only a confirmed missing file can be deleted from an error row.
@@ -37,6 +37,7 @@ pub struct PlanListEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PlanListing {
+    pub directory: PathBuf,
     pub entries: Vec<PlanListEntry>,
     pub diagnostics: Vec<String>,
 }
@@ -61,7 +62,6 @@ const NOT_FOUND: &str = "Plan was not found; refresh the list.";
 const NAME_EXISTS: &str = "Plan file name already exists; choose another file_name.";
 const REGISTER_CONFLICT: &str =
     "Plan file conflicts with the registered plan of the same name; resolve it in /plan-list.";
-const PP_DIR_NAME: &str = ".pp";
 
 /// Result of `verify_selection`: the stable identity resolved from the registry, the canonical
 /// path and the verified body bytes, plus the plan lease the caller must hold until the
@@ -153,13 +153,8 @@ mod fixtures {
         .unwrap()
     }
 
-    pub(super) fn write_plan(
-        dir: &std::path::Path,
-        location: PlanLocation,
-        name: &str,
-        content: &str,
-    ) {
-        let path = dir.join(".pp").join(location.dir_name()).join(name);
+    pub(super) fn write_plan(agent: &Agent, location: PlanLocation, name: &str, content: &str) {
+        let path = agent.tools.plan_dir().join(location.dir_name()).join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
@@ -176,9 +171,9 @@ mod fixtures {
         agent: &Agent,
         file_name: &str,
     ) -> pp_tools::plan_catalog::PlanCatalogEntry {
-        let workspace = agent.tools.plan_workspace();
-        let _lock = PlanCatalogLock::acquire(workspace).unwrap();
-        let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+        let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
+        let _lock = PlanCatalogLock::acquire(&workspace).unwrap();
+        let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
         snapshot
             .catalog
             .entries

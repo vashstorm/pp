@@ -2,22 +2,18 @@
 // plus conflict-safe rename and delete.
 // Reuses the real binary + PTY + loopback fixture from plan_tui.rs (same include module shares helpers).
 
-fn plan_list_seed(project: &Path) {
-    for dir in ["drafts", "plans", "done"] {
-        std::fs::create_dir_all(project.join(".pp").join(dir)).unwrap();
+fn plan_list_seed(home: &Path, project: &Path) {
+    let root = plan_dir(home, project);
+    for dir in ["drafts", "done"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     std::fs::write(
-        project.join(".pp/drafts/fix-config.md"),
+        root.join("drafts/fix-config.md"),
         "# Fix config\n\n- [ ] Update config loading\n- [ ] Read back to verify\n",
     )
     .unwrap();
     std::fs::write(
-        project.join(".pp/plans/approved.md"),
-        "# Approved plan\n\n- [ ] approved step\n",
-    )
-    .unwrap();
-    std::fs::write(
-        project.join(".pp/done/completed.md"),
+        root.join("done/completed.md"),
         "# Completed plan\n\nAll steps verified.\n",
     )
     .unwrap();
@@ -41,7 +37,7 @@ fn plan_list_deletes_missing_registered_plan() {
     let fixture = server();
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
-    let drafts = project.path().join(".pp/drafts");
+    let drafts = plan_dir(home.path(), project.path()).join("drafts");
     std::fs::create_dir_all(&drafts).unwrap();
     let path = drafts.join("missing-plan.md");
     std::fs::write(&path, "# Registered draft\n").unwrap();
@@ -61,7 +57,7 @@ fn plan_list_deletes_missing_registered_plan() {
 
     pty.input("d");
     pty.wait_for("delete confirmation identifies the missing path", |screen| {
-        cancel_normalize(screen).contains("Path:.pp/drafts/missing-plan.md")
+        cancel_normalize(screen).contains("Path:drafts/missing-plan.md")
     });
     pty.input("\r");
     pty.wait_for("default confirmation cancels", |screen| {
@@ -92,22 +88,31 @@ fn plan_list_filters_previews_and_preserves_input() {
     let fixture = server();
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
-    plan_list_seed(project.path());
+    let root = plan_dir(home.path(), project.path());
+    let draft_path = format!("Path:{}", root.join("drafts/fix-config.md").display());
+    let done_path = format!("Path:{}", root.join("done/completed.md").display());
     let mut pty = plan_start(&fixture, home.path(), project.path(), "response");
     pty.ready();
     plan_wait_execute(&mut pty);
 
-    // Open the list: titles from all three directories, compact time and the All category marker.
     plan_list_open(&mut pty);
-    pty.wait_for("entries from all three directories are present", |screen| {
+    let root_path = format!("Path:{}", root.display());
+    pty.wait_for("empty list shows the project plan directory", |screen| {
+        let text = cancel_normalize(screen);
+        text.contains("Nosavedplans.") && text.contains(&root_path)
+    });
+    assert!(!root.exists());
+
+    // Refresh after plans are added: both directories, compact time and the All category marker.
+    plan_list_seed(home.path(), project.path());
+    pty.input("\x1b[15~");
+    pty.wait_for("entries from both directories are present", |screen| {
         let text = cancel_normalize(screen);
         text.contains("Fixconfig")
             && !text.contains("0/2")
-            && text.contains("Approvedplan")
             && text.contains("Completedplan")
             && text.contains("justnow")
             && text.contains("[Draft]")
-            && text.contains("[Plan]")
             && text.contains("[Done]")
             && text.contains("Search:Press/tosearch")
             && !text.contains("Current")
@@ -118,38 +123,36 @@ fn plan_list_filters_previews_and_preserves_input() {
     pty.wait_for("Drafts category shows only drafts", |screen| {
         let text = cancel_normalize(screen);
         text.contains("Fixconfig")
-            && !text.contains("Approvedplan")
             && !text.contains("Completedplan")
             && !text.contains("[Draft]")
+            && text.contains(&draft_path)
     });
     pty.input("\x1b[D");
     pty.wait_for("back on All, everything is shown", |screen| {
         let text = cancel_normalize(screen);
-        text.contains("Fixconfig")
-            && text.contains("Approvedplan")
-            && text.contains("Completedplan")
+        text.contains("Fixconfig") && text.contains("Completedplan")
     });
 
     // Search: multi-word AND, case-insensitive; after Enter returns to the list the query keeps filtering.
     pty.input("/Completed");
     pty.wait_for("search matches a single entry", |screen| {
         let text = cancel_normalize(screen);
-        text.contains("Completedplan")
-            && !text.contains("Fixconfig")
-            && !text.contains("Approvedplan")
+        text.contains("Completedplan") && !text.contains("Fixconfig")
     });
     pty.input("\r");
     pty.wait_for("search exits but the filter persists", |screen| {
         let text = cancel_normalize(screen);
         text.contains("Completedplan") && !text.contains("Fixconfig")
             && text.contains("Search:Completed")
+            && text.contains(&done_path)
     });
+    pty.input("y");
+    pty.wait_for_raw(b"\x1b]52;c;");
     // Only Ctrl+U after re-entering search clears the query.
     pty.input("/\x15");
     pty.wait_for("Ctrl+U clears the query and restores all entries", |screen| {
         let text = cancel_normalize(screen);
         text.contains("Fixconfig")
-            && text.contains("Approvedplan")
             && text.contains("Completedplan")
             && !text.contains("Search:Completed")
     });
@@ -158,14 +161,14 @@ fn plan_list_filters_previews_and_preserves_input() {
     pty.input("Fix");
     pty.wait_for("fix-config is selected", |screen| {
         let text = cancel_normalize(screen);
-        text.contains("Fixconfig") && !text.contains("Approvedplan")
+        text.contains("Fixconfig") && !text.contains("Completedplan")
     });
     pty.input("\r");
     pty.input("\r");
     pty.wait_for("action menu opens and shows the body", |screen| {
         let text = cancel_normalize(screen);
         text.contains("Executeinanewsession") && text.contains("SavedraftandleavePlanmode")
-            && text.contains(".pp/drafts/fix-config.md")
+            && text.contains("drafts/fix-config.md")
             && text.contains("Updateconfigloading")
     });
     pty.input("\x1b");
@@ -269,16 +272,18 @@ fn plan_list_execution_requires_new_local_approval() {
         pty.ready();
         plan_wait_execute(&mut pty);
 
+        let root = plan_dir(home.path(), project.path());
         // done is written first (older modification time), so listed-exec.md in drafts sorts first.
-        std::fs::create_dir_all(project.path().join(".pp/done")).unwrap();
+        std::fs::create_dir_all(root.join("done")).unwrap();
         std::fs::write(
-            project.path().join(".pp/done/finished.md"),
+            root.join("done/finished.md"),
             "# Finished\n\n- [x] All done.\n",
         )
         .unwrap();
-        std::fs::create_dir_all(project.path().join(".pp/drafts")).unwrap();
+        std::fs::create_dir_all(root.join("drafts")).unwrap();
         let body = "# Listed exec\n\n- [x] Already verified step.\n- [ ] Remaining canary step.\n";
-        std::fs::write(project.path().join(".pp/drafts/listed-exec.md"), body).unwrap();
+        let draft_path = root.join("drafts/listed-exec.md");
+        std::fs::write(&draft_path, body).unwrap();
 
         plan_list_open(&mut pty);
         pty.wait_for("unregistered file is picked up and displayed", |screen| {
@@ -312,7 +317,7 @@ fn plan_list_execution_requires_new_local_approval() {
                 && text.contains("ReviewPlan")
                 && text.contains("Alreadyverifiedstep.")
                 && text.contains("Remainingcanarystep.")
-                && text.contains(".pp/drafts/listed-exec.md")
+                && text.contains("drafts/listed-exec.md")
         });
         no_more(&fixture);
 
@@ -322,7 +327,7 @@ fn plan_list_execution_requires_new_local_approval() {
             cancel_normalize(screen).contains("Planlist")
         });
         no_more(&fixture);
-        assert!(project.path().join(".pp/drafts/listed-exec.md").exists());
+        assert!(draft_path.exists());
         pty.input("e");
         pty.wait_for("execution review opens again", |screen| {
             cancel_normalize(screen).contains("Executeinanewsession")
@@ -336,7 +341,7 @@ fn plan_list_execution_requires_new_local_approval() {
         assert_eq!(users.len(), 1, "{exec_body}");
         assert!(users[0].contains("APPROVED PLAN EXECUTION"), "{}", users[0]);
         assert!(
-            users[0].contains("Path: .pp/plans/listed-exec.md"),
+            users[0].contains(&format!("Path: {}", draft_path.display())),
             "{}",
             users[0]
         );
@@ -357,13 +362,9 @@ fn plan_list_execution_requires_new_local_approval() {
         );
         pty.text("Executed.");
 
-        // Local approval moves drafts to plans; an unfinished plan is not archived to done.
-        assert!(!project.path().join(".pp/drafts/listed-exec.md").exists());
-        assert_eq!(
-            std::fs::read_to_string(project.path().join(".pp/plans/listed-exec.md")).unwrap(),
-            body
-        );
-        assert!(!project.path().join(".pp/done/listed-exec.md").exists());
+        // Unfinished execution stays in drafts and is not archived to done.
+        assert_eq!(std::fs::read_to_string(&draft_path).unwrap(), body);
+        assert!(!root.join("done/listed-exec.md").exists());
         no_more(&fixture);
         pty.input("\x03");
         pty.finish();

@@ -19,12 +19,14 @@ fn plan_tui_approval_case(fresh: bool) {
     plan_drive_ready(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Finalize the plan",
         PLAN_TUI_BODY,
     );
     let origin_id = saved_session_id(home.path());
-    let path = plan_path(project.path());
+    let path = plan_path(home.path(), project.path());
     let approved = PLAN_TUI_BODY.replace("approved bytes", "reviewed bytes");
     std::fs::write(&path, &approved).unwrap();
     // The original review token cannot approve external bytes.
@@ -114,9 +116,9 @@ fn plan_tui_approval_case(fresh: bool) {
         cancel_tool_outputs(&body, protocol).last().unwrap().1["content"],
         "reviewed bytes"
     );
-    // After approval the body has moved from drafts to plans; take the path again from its current location.
-    let path = plan_path(project.path());
-    let relative = path.strip_prefix(project.path()).unwrap().to_str().unwrap();
+    // Unfinished execution stays in drafts; edit the plan file at its current path.
+    let path = plan_path(home.path(), project.path());
+    let plan_edit_path = path.to_str().unwrap();
     plan_calls(
         request,
         protocol,
@@ -124,7 +126,7 @@ fn plan_tui_approval_case(fresh: bool) {
             protocol,
             "execute-progress",
             "edit",
-            json!({"path":relative,"edits":[{"oldText":"- [ ] Create canary.txt","newText":"- [x] Create canary.txt"}]})
+            json!({"path":plan_edit_path,"edits":[{"oldText":"- [ ] Create canary.txt","newText":"- [x] Create canary.txt"}]})
         )]),
     );
     let (request, _) = pty.request_at(&fixture, api_path(protocol));

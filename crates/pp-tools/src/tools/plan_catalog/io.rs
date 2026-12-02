@@ -6,7 +6,7 @@ use std::path::Path;
 use super::{CATALOG_MAX_BYTES, CatalogSnapshot, PlanCatalog, validate_catalog};
 use pp_workspace::save::Workspace;
 
-const INDEX_PATH: &str = ".pp/plan-index.json";
+const INDEX_PATH: &str = "plan-index.json";
 
 /// Read the registry; the caller must already hold `PlanCatalogLock`.
 /// A missing `.pp` or registry file means nothing is registered yet, returning an empty catalog with `raw = None`;
@@ -161,7 +161,7 @@ mod tests {
         changed.entries.push(entry(
             &sample_id(2),
             "second-plan.md",
-            PlanLocation::Plans,
+            PlanLocation::Done,
             false,
         ));
         // Another writer commits first, making snapshot.raw a stale baseline.
@@ -191,7 +191,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
         assert!(load_catalog(&ws).unwrap().raw.is_none());
-        fs::create_dir_all(dir.path().join(".pp")).unwrap();
 
         let broken_samples = [
             "",
@@ -216,7 +215,6 @@ mod tests {
         // A bounded read refuses an index past the size limit instead of scanning it.
         let dir = tempfile::tempdir().unwrap();
         let ws = workspace(&dir);
-        fs::create_dir_all(dir.path().join(".pp")).unwrap();
         fs::write(index_path(&dir), vec![b'a'; CATALOG_MAX_BYTES + 1]).unwrap();
         let error = load_catalog(&ws).unwrap_err();
         assert!(error.to_string().contains("16 MiB"), "{error}");

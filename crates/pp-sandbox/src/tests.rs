@@ -567,6 +567,18 @@ fn command_grants_cwd_inheritance_and_scoped_protections() {
             ReadAccessCheck::NeedsOutsideApproval(outside_home_notes.clone())
         );
 
+        // Only this project's `~/.pp/plans/<hash_id>` is readable without approval; another
+        // project's plans still require outside-workspace approval.
+        let own_plan = pp_config::config::project_plans_dir_in(&home, &cwd).join("drafts/own.md");
+        let other_plan =
+            pp_config::config::project_plans_dir_in(&home, &home.join("other-project"))
+                .join("drafts/other.md");
+        assert_eq!(ws_policy.classify_read(&own_plan), ReadAccessCheck::Allowed);
+        assert_eq!(
+            ws_policy.classify_read(&other_plan),
+            ReadAccessCheck::NeedsOutsideApproval(other_plan.clone())
+        );
+
         // Approving $HOME/docs (home_allow_read) opens only that subtree: deny_read stays intact and .ssh/.pp/agent are still refused outright.
         let approved = ws_policy
             .with_approved_reads(&[], std::slice::from_ref(&outside_home_docs_dir))

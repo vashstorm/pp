@@ -1,7 +1,7 @@
 //! Project-level /plan-list management panel: renders only worker-published snapshots, with all disk/registry I/O on the worker.
 //! Key handling and drawing do no I/O; the worker rechecks registered paths and verifies file contents or absence.
 use super::transcript::wrap_block;
-use super::transcript_style::{accent, added, code, dim, link, muted, removed};
+use super::transcript_style::{accent, added, code, dim, muted, removed};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use pp_core::plan::PlanLocation;
 use pp_core::plan::path_for;
@@ -16,7 +16,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph},
 };
-use std::time::SystemTime;
+use std::{path::PathBuf, time::SystemTime};
 use unicode_segmentation::UnicodeSegmentation;
 
 mod input;
@@ -24,7 +24,7 @@ mod render;
 
 use self::render::{category_color, relative_path};
 
-pub(super) const HINT: &str = "↑/↓ select · ←/→ or Tab category · Enter open · / search · F5 refresh · n new · c continue · e actions · r rename · d delete · Esc close";
+pub(super) const HINT: &str = "↑/↓ select · y copy path · Enter open · ←/→ or Tab category · / search · F5 refresh · n new · c continue · e actions · r rename · d delete · Esc close";
 /// Read-only Done detail shows a hint for returning to the list.
 pub(super) const DETAIL_HINT: &str = "Read-only completed plan · ↑/↓ scroll · Esc back to list";
 const SEARCH_HINT: &str = "search: Enter apply · Esc exit · Ctrl+U clear";
@@ -92,7 +92,8 @@ pub(super) enum Action {
     None,
     Close,
     Refresh,
-    /// Enter: read the selection; Drafts/Plans open the action menu, Done is read-only.
+    CopyPath(PathBuf),
+    /// Enter: read the selection; Drafts open the action menu, Done is read-only.
     Preview(String),
     /// c/e: read the selection first, then open a new session carrying only the plan, per intent.
     Open(String, PlanOpenIntent),
@@ -123,7 +124,6 @@ pub(super) enum PendingOp {
 enum Tab {
     All,
     Drafts,
-    Plans,
     Done,
 }
 
@@ -132,7 +132,6 @@ impl Tab {
         match self {
             Tab::All => muted(),
             Tab::Drafts => category_color(PlanLocation::Drafts),
-            Tab::Plans => category_color(PlanLocation::Plans),
             Tab::Done => category_color(PlanLocation::Done),
         }
     }
@@ -141,7 +140,6 @@ impl Tab {
         match self {
             Tab::All => "All",
             Tab::Drafts => "Drafts",
-            Tab::Plans => "Plans",
             Tab::Done => "Done",
         }
     }
@@ -149,8 +147,7 @@ impl Tab {
     fn next(self) -> Self {
         match self {
             Tab::All => Tab::Drafts,
-            Tab::Drafts => Tab::Plans,
-            Tab::Plans => Tab::Done,
+            Tab::Drafts => Tab::Done,
             Tab::Done => Tab::All,
         }
     }
@@ -159,8 +156,7 @@ impl Tab {
         match self {
             Tab::All => Tab::Done,
             Tab::Drafts => Tab::All,
-            Tab::Plans => Tab::Drafts,
-            Tab::Done => Tab::Plans,
+            Tab::Done => Tab::Drafts,
         }
     }
 
@@ -168,7 +164,6 @@ impl Tab {
         match self {
             Tab::All => true,
             Tab::Drafts => location == PlanLocation::Drafts,
-            Tab::Plans => location == PlanLocation::Plans,
             Tab::Done => location == PlanLocation::Done,
         }
     }
@@ -309,6 +304,21 @@ impl Panel {
             .map(|&index| &self.listing.entries[index])
     }
 
+    fn displayed_path(&self) -> Option<PathBuf> {
+        let directory = &self.listing.directory;
+        if !directory.is_absolute() {
+            return None;
+        }
+        if let Some(entry) = self.selected_entry() {
+            return Some(directory.join(relative_path(entry)));
+        }
+        Some(match self.tab {
+            Tab::All => directory.clone(),
+            Tab::Drafts => directory.join(PlanLocation::Drafts.dir_name()),
+            Tab::Done => directory.join(PlanLocation::Done.dir_name()),
+        })
+    }
+
     fn move_selection(&mut self, up: bool, count: usize) {
         self.selected = if up {
             self.selected.saturating_sub(count)
@@ -358,6 +368,7 @@ mod tests {
 
     fn listing(entries: Vec<PlanListEntry>) -> PlanListing {
         PlanListing {
+            directory: PathBuf::from("/home/fixture/.pp/plans/project"),
             entries,
             diagnostics: Vec::new(),
         }
@@ -391,16 +402,11 @@ mod tests {
     fn category_colors_compact_rows_and_long_unicode_badge() {
         let mut p1 = ready_panel(vec![
             entry("a", "d.md", PlanLocation::Drafts, "Draft", 0, 1),
-            entry("b", "p.md", PlanLocation::Plans, "Ready", 0, 2),
             entry("c", "f.md", PlanLocation::Done, "Done", 2, 2),
         ]);
         let t1 = draw(&mut p1, 100);
         let b1 = t1.backend().buffer();
-        for (row, label, color) in [
-            (3, "[Draft]", accent()),
-            (4, "[Plan]", link()),
-            (5, "[Done]", added()),
-        ] {
+        for (row, label, color) in [(3, "[Draft]", accent()), (4, "[Done]", added())] {
             assert!(row_text(b1, row).contains(label));
             let cell = (0..100)
                 .map(|x| &b1[(x, row)])
@@ -408,10 +414,10 @@ mod tests {
                 .unwrap();
             assert_eq!(cell.fg, if row == 3 { selected_fg() } else { color });
         }
-        for selected in 0..4 {
+        for selected in 0..3 {
             let t = draw(&mut p1, 100);
             let b = t.backend().buffer();
-            for (index, (x, color)) in [(1, muted()), (7, accent()), (16, link()), (24, added())]
+            for (index, (x, color)) in [(1, muted()), (7, accent()), (16, added())]
                 .into_iter()
                 .enumerate()
             {
@@ -435,7 +441,7 @@ mod tests {
         let now = SystemTime::now();
         let mut entries = vec![
             entry("a", "draft-file.md", PlanLocation::Drafts, "修复配置", 0, 2),
-            entry("b", "plan-file.md", PlanLocation::Plans, "Ready", 1, 2),
+            entry("b", "ready-file.md", PlanLocation::Drafts, "Ready", 1, 2),
             entry("c", "done-file.md", PlanLocation::Done, "Finished", 2, 2),
         ];
         for (entry, age) in entries.iter_mut().zip([1380, 3600, 86400]) {
@@ -466,7 +472,13 @@ mod tests {
         let t2b = draw(&mut p2, 70);
         assert_eq!(t2b.backend().buffer()[(69, 3)].bg, row_bg());
         assert_eq!(t2b.backend().buffer()[(69, 4)].bg, selected_bg());
-        for title in ["修复配置", "Ready", "Finished"] {
+        assert!(matches!(
+            p2.key(key(KeyCode::Char('y'))),
+            Action::CopyPath(path) if path == std::path::Path::new(
+                "/home/fixture/.pp/plans/project/drafts/ready-file.md"
+            )
+        ));
+        for title in ["修复配置", "Finished"] {
             p2.key(key(KeyCode::Right));
             let t = draw(&mut p2, 70);
             let text = row_text(t.backend().buffer(), 3);
@@ -526,6 +538,22 @@ mod tests {
         );
 
         let mut p2 = ready_panel(Vec::new());
+        for path in [
+            "/home/fixture/.pp/plans/project",
+            "/home/fixture/.pp/plans/project/drafts",
+            "/home/fixture/.pp/plans/project/done",
+        ] {
+            let terminal = draw(&mut p2, 70);
+            assert_eq!(
+                row_text(terminal.backend().buffer(), 10).trim_end(),
+                format!("Path: {path}")
+            );
+            assert!(matches!(
+                p2.key(key(KeyCode::Char('y'))),
+                Action::CopyPath(copied) if copied == std::path::Path::new(path)
+            ));
+            p2.key(key(KeyCode::Right));
+        }
         p2.key(key(KeyCode::Char('/')));
         for query in [
             "abcdefghijk",
@@ -554,7 +582,7 @@ mod tests {
 
         let mut p3 = ready_panel(vec![
             entry("a", "draft.md", PlanLocation::Drafts, "修复配置", 0, 1),
-            entry("b", "ready.md", PlanLocation::Plans, "修复配置", 0, 1),
+            entry("b", "done.md", PlanLocation::Done, "修复配置", 1, 1),
         ]);
         p3.key(key(KeyCode::Right));
         p3.key(key(KeyCode::Char('/')));
@@ -562,8 +590,9 @@ mod tests {
         assert_eq!(selected_file(&p3), "draft.md");
         p3.key(key(KeyCode::Enter));
         p3.key(key(KeyCode::Right));
-        assert_eq!(selected_file(&p3), "ready.md");
-        p3.key(key(KeyCode::Right));
+        assert_eq!(selected_file(&p3), "done.md");
+        p3.key(key(KeyCode::Char('/')));
+        p3.paste("不存在");
         assert!(
             row_text(draw(&mut p3, 70).backend().buffer(), 3).starts_with("No matching plans.")
         );
@@ -573,7 +602,7 @@ mod tests {
     fn search_multi_word_mode_guards_and_tab_cycling() {
         let mut panel = ready_panel(vec![
             entry("a", "fix-config.md", PlanLocation::Drafts, "修复配置", 0, 2),
-            entry("b", "other.md", PlanLocation::Plans, "Login flow", 1, 3),
+            entry("b", "other.md", PlanLocation::Drafts, "Login flow", 1, 3),
             entry("c", "done-plan.md", PlanLocation::Done, "Archive", 2, 2),
         ]);
         panel.key(key(KeyCode::Char('/')));
@@ -631,20 +660,16 @@ mod tests {
 
         let mut p3 = ready_panel(vec![
             entry("a", "d.md", PlanLocation::Drafts, "Draft", 0, 1),
-            entry("b", "p.md", PlanLocation::Plans, "Ready", 0, 2),
             entry("c", "f.md", PlanLocation::Done, "Done", 2, 2),
         ]);
         p3.key(key(KeyCode::Right));
         assert_eq!(selected_file(&p3), "d.md");
         p3.key(key(KeyCode::Tab));
-        assert_eq!(selected_file(&p3), "p.md");
-        p3.key(key(KeyCode::Tab));
         assert_eq!(selected_file(&p3), "f.md");
         p3.key(key(KeyCode::Left));
-        assert_eq!(selected_file(&p3), "p.md");
+        assert_eq!(selected_file(&p3), "d.md");
         p3.key(key(KeyCode::BackTab));
-        p3.key(key(KeyCode::BackTab));
-        assert_eq!(p3.filtered.len(), 3);
+        assert_eq!(p3.filtered.len(), 2);
     }
 
     #[test]
@@ -690,7 +715,7 @@ mod tests {
         let mut p_del = ready_panel(vec![entry(
             "a",
             "plan.md",
-            PlanLocation::Plans,
+            PlanLocation::Drafts,
             "Title",
             0,
             1,
@@ -816,7 +841,7 @@ mod tests {
                 .collect::<String>()
                 .contains('Z')
         );
-        assert!(row_text(buffer, 3).contains("Path: .pp/drafts/plan-0.md"));
+        assert!(row_text(buffer, 3).contains("Path: drafts/plan-0.md"));
         let buttons = row_text(buffer, 7);
         assert!(
             buttons.contains(" Cancel ") && buttons.contains(" Delete "),

@@ -94,6 +94,7 @@ pub struct Tools {
     cwd: PathBuf,
     edit_mode: EditMode,
     workspace: save::Workspace,
+    plan_store: save::PlanStore,
     pub write_lock: std::sync::Arc<std::sync::Mutex<()>>,
     web_cache: RefCell<read::WebCache>,
     read_dedup: RefCell<read::ReadDedupCache>,
@@ -311,18 +312,20 @@ enum EvalLanguage {
 
 const PLAN_WRITE_DESC: &str = concat!(
     "Save the complete Markdown plan using path and content. On the first save choose ",
-    ".pp/drafts/<descriptive-kebab-case-name>.md. For later saves, reuse the path returned by ",
-    "write. Only this plan may be written in Plan mode. The display title derives from the file ",
-    "name (use H2/H3 headings; omit H1). The runtime registers the plan, advances its revision, ",
-    "refuses name collisions and external changes, and returns path and revision. Renaming is ",
-    "only possible through /plan-list.",
+    "<plan-drafts-dir>/<descriptive-kebab-case-name>.md inside the Plan drafts directory from the ",
+    "system instructions (`~/.pp/plans/<hash_id>/drafts/`). For later saves, reuse the exact path ",
+    "returned by write. Only this plan may be written in Plan mode. The display title derives from ",
+    "the file name (use H2/H3 headings; omit H1). The runtime registers the plan, advances its ",
+    "revision, refuses name collisions and external changes, and returns path and revision. ",
+    "Renaming is only possible through /plan-list.",
 );
 const PLAN_SUBMIT_DESC: &str = concat!(
     "Submit the current plan for user review and approval. The submitted draft stays in ",
-    ".pp/drafts/; only the local review actions move it forward. expected_revision must equal ",
-    "the current plan revision. After a successful submission no further tools run in this batch; ",
-    "the user reviews the plan before any execution starts. Never ask the user to approve in ",
-    "chat; only plan_submit requests review.",
+    "`~/.pp/plans/<hash_id>/drafts/`; only the local review actions authorize execution, and ",
+    "completed plans are archived to `done/`. expected_revision must equal the current plan ",
+    "revision. After a successful submission no further tools run in this batch; the user reviews ",
+    "the plan before any execution starts. Never ask the user to approve in chat; only plan_submit ",
+    "requests review.",
 );
 // Reject stale handles from old tool results before they can be interpreted as local paths.
 const LEGACY_PIPE_URI: &str = "pipe://";

@@ -326,7 +326,7 @@ impl Agent {
         };
         let definitions = self.tools.all_definitions(self.workflow.mode);
         let system = self.compose_prompt(
-            &crate::subagent::catalog::workflow_instructions(&self.workflow),
+            &crate::subagent::catalog::workflow_instructions(&self.workflow, self.tools.plan_dir()),
             self.workflow.mode_name(),
             &choice.model,
             definitions.iter().map(|tool| tool.name.clone()).collect(),

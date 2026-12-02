@@ -578,8 +578,12 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
         assert_eq!(document.status, PlanStatus::Ready);
         assert_eq!(agent.workflow.mode, WorkMode::Plan);
         assert_eq!(
-            std::fs::read_to_string(dir.path().join(document.path().expect("plan has a path")))
-                .unwrap(),
+            std::fs::read_to_string(
+                document
+                    .path_in(agent.tools.plan_dir())
+                    .expect("plan has a path")
+            )
+            .unwrap(),
             PLAN_CONTENT
         );
         let id = agent.session_id().unwrap().to_owned();

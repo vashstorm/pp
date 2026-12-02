@@ -154,8 +154,7 @@ pub(super) fn plan_workflow(
     }
     document.origin_prompt = origin.into();
     document.status = status;
-    // Legacy session semantics: no AI file name, located under Plans, falling back to the <id>.md path.
-    document.location = pp_core::plan::PlanLocation::Plans;
+    document.location = pp_core::plan::PlanLocation::Drafts;
     pp_core::plan::WorkflowState {
         mode: pp_core::plan::WorkMode::Plan,
         plan: Some(document),
@@ -166,10 +165,9 @@ pub(super) fn plan_workflow(
 
 pub(super) fn write_plan_file(agent: &Agent, content: &str) {
     let document = agent.workflow.plan.as_ref().unwrap();
-    let path = agent
-        .tools
-        .cwd()
-        .join(document.path().expect("fixture plan has a saved path"));
+    let path = document
+        .path_in(agent.tools.plan_dir())
+        .expect("fixture plan has a saved path");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
 }

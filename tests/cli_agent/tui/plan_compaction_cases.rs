@@ -15,12 +15,14 @@ fn plan_tui_compact_then_execute_case(outcome: &str) {
     plan_drive_ready(
         &mut pty,
         &fixture,
+        home.path(),
+        project.path(),
         protocol,
         "Finalize the plan",
         PLAN_TUI_BODY,
     );
     let id = saved_session_id(home.path());
-    let path = plan_path(project.path());
+    let path = plan_path(home.path(), project.path());
     plan_choose(&mut pty, 2);
     let (request, summary) = pty.request_at(&fixture, api_path(protocol));
     assert!(

@@ -37,6 +37,7 @@ impl Tools {
     /// so Python is not probed here (avoiding one extra subprocess at construction time).
     pub fn new(cwd: PathBuf, edit_mode: EditMode) -> Result<Self> {
         let workspace = save::Workspace::open(&cwd)?;
+        let plan_store = save::PlanStore::for_project(&workspace.path)?;
         Ok(Self {
             artifacts: Default::default(),
             ask_handler: None,
@@ -57,6 +58,7 @@ impl Tools {
             cwd: workspace.path.clone(),
             edit_mode,
             workspace,
+            plan_store,
             write_lock: Default::default(),
             web_cache: RefCell::default(),
             read_dedup: RefCell::default(),
@@ -238,23 +240,35 @@ impl Tools {
         self.edit_mode
     }
 
-    /// Safe read of the current plan document through the NOFOLLOW workspace
+    /// Safe read of the current plan document through the NOFOLLOW plan store
     /// handle. Oversize, non-UTF-8, symlink, missing and special-type targets
     /// are errors; a logged snapshot is never substituted for the file. A
     /// document without a saved lifecycle path reports `No saved plan.`
     pub fn read_plan(&self, document: &PlanDocument) -> Result<String> {
-        plan::read_plan(&self.workspace, document)
+        plan::read_plan(&self.plan_store, document)
     }
 
-    /// True only when both workspace-normalized paths are exactly equal; the
-    /// expected path comes from the caller's bound plan document.
+    /// True only when `path` resolves to the exact plan file `expected_path` inside the project's
+    /// plan storage directory (`~/.pp/plans/<hash_id>/...`).
     pub fn is_plan_path(&self, path: &str, expected_path: &str) -> bool {
-        plan::is_plan_path(&self.workspace, path, expected_path)
+        self.plan_store
+            .matches_path(&self.cwd, Path::new(path), expected_path)
     }
 
-    /// Safe workspace handle reused by the registry and registry transactions; it grants no extra file permissions.
-    pub fn plan_workspace(&self) -> &save::Workspace {
-        &self.workspace
+    /// Lazy, symlink-safe plan storage handle for this project (`~/.pp/plans/<hash_id>/`).
+    pub fn plan_store(&self) -> &save::PlanStore {
+        &self.plan_store
+    }
+
+    /// Canonical path to this project's plan storage directory (`~/.pp/plans/<hash_id>`).
+    pub fn plan_dir(&self) -> &Path {
+        self.plan_store.path()
+    }
+
+    /// Override the home directory backing plan storage (for isolated unit tests and mocks).
+    pub fn set_plan_home(&mut self, home: &Path) -> Result<()> {
+        self.plan_store = save::PlanStore::for_home_and_project(home, &self.cwd)?;
+        Ok(())
     }
 
     pub(super) fn invalidate_read_dedup_path(&self, path: &Path) {

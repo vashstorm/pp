@@ -19,15 +19,13 @@ fn plan_progress_refresh_and_archive_completion() {
             matches!(published.as_slice(), [pp_core::events::AgentEvent::PlanProgressUpdated { revision: 2, content, .. }] if content == &progress)
         );
         let previous = agent.workflow.clone();
-        let path = agent.tools.cwd().join(
-            agent
-                .workflow
-                .plan
-                .as_ref()
-                .unwrap()
-                .path()
-                .expect("legacy plan has a resolved path"),
-        );
+        let path = agent
+            .workflow
+            .plan
+            .as_ref()
+            .unwrap()
+            .path_in(agent.tools.plan_dir())
+            .expect("legacy plan has a resolved path");
         std::fs::remove_file(&path).unwrap();
         published.clear();
         let error = agent
@@ -50,8 +48,8 @@ fn plan_progress_refresh_and_archive_completion() {
             .archive_completed_plan(&mut |event| published.push(event))
             .unwrap();
         assert!(archived);
-        let (plans, done) = archive_paths(dir.path());
-        assert!(!plans.exists());
+        let (drafts, done) = archive_paths(&agent);
+        assert!(!drafts.exists());
         assert_eq!(std::fs::read(&done).unwrap(), progress.as_bytes());
         let document = agent.workflow.plan.as_ref().unwrap();
         assert_eq!(document.status, PlanStatus::Completed);
@@ -71,7 +69,7 @@ fn plan_progress_refresh_and_archive_completion() {
                 pp_core::events::AgentEvent::PlanProgressUpdated {
                     revision: 2,
                     status: Some(PlanStatus::Executed),
-                    location: Some(PlanLocation::Plans),
+                    location: Some(PlanLocation::Drafts),
                     ..
                 },
                 pp_core::events::AgentEvent::PlanProgressUpdated {
@@ -85,9 +83,9 @@ fn plan_progress_refresh_and_archive_completion() {
         ));
         // The registry points at Done; a repeated archival is harmless.
         {
-            let workspace = agent.tools.plan_workspace();
-            let _lock = plan_catalog::PlanCatalogLock::acquire(workspace).unwrap();
-            let snapshot = plan_catalog::load_catalog(workspace).unwrap();
+            let workspace = agent.tools.plan_store().open_existing().unwrap().unwrap();
+            let _lock = plan_catalog::PlanCatalogLock::acquire(&workspace).unwrap();
+            let snapshot = plan_catalog::load_catalog(&workspace).unwrap();
             let entry = snapshot.catalog.active_by_id(&document.id).unwrap();
             assert_eq!(entry.location, PlanLocation::Done);
         }
@@ -116,8 +114,8 @@ fn plan_progress_refresh_and_archive_completion() {
             .archive_completed_plan(&mut |event| published.push(event))
             .unwrap();
         assert!(archived);
-        let (plans, done) = archive_paths(dir.path());
-        assert!(!plans.exists());
+        let (drafts, done) = archive_paths(&agent);
+        assert!(!drafts.exists());
         assert!(done.exists());
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().revision,
@@ -145,29 +143,29 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
     let approved = || vec![FIRST.to_owned(), SECOND.to_owned()];
 
     for protocol in ["completion", "response"] {
-        // Not everything is checked: keep Executed/Plans and do not move.
+        // Not everything is checked: keep Executed/Drafts and do not move.
         let dir = tempfile::tempdir().unwrap();
         let mut agent = archive_fixture(dir.path(), protocol, &two_tasks, Some(approved()));
-        let (plans, done) = archive_paths(dir.path());
+        let (drafts, done) = archive_paths(&agent);
         let partial = two_tasks.replacen("- [ ]", "- [x]", 1);
         assert!(archive_skipped(&mut agent, &partial));
-        assert!(plans.exists() && !done.exists());
+        assert!(drafts.exists() && !done.exists());
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().status,
             PlanStatus::Executed
         );
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().location,
-            PlanLocation::Plans
+            PlanLocation::Drafts
         );
 
         // Zero tasks: a task count differing from the approval vector is drift, so the sync
         // refuses to install it and fails per contract (not a silent skip); the file and
-        // Executed/Plans stay unchanged.
+        // Executed/Drafts stay unchanged.
         assert!(
             archive_error(&mut agent, "# Create hello\n\nNo tasks here.\n").contains(TASKS_CHANGED)
         );
-        assert!(plans.exists() && !done.exists());
+        assert!(drafts.exists() && !done.exists());
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().status,
             PlanStatus::Executed
@@ -197,11 +195,11 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
         // count as complete.
         let dir = tempfile::tempdir().unwrap();
         let mut agent = archive_fixture(dir.path(), protocol, &two_tasks, Some(approved()));
-        let (plans, done) = archive_paths(dir.path());
+        let (drafts, done) = archive_paths(&agent);
         let reordered = format!("- [x] {SECOND}\n- [x] {FIRST}\n");
         let error = archive_error(&mut agent, &reordered);
         assert!(error.contains(TASKS_CHANGED), "{error}");
-        assert!(plans.exists() && !done.exists());
+        assert!(drafts.exists() && !done.exists());
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().status,
             PlanStatus::Executed
@@ -257,8 +255,8 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
             .archive_completed_plan(&mut |event| published.push(event))
             .unwrap();
         assert!(archived);
-        let (plans, done) = archive_paths(dir.path());
-        assert!(!plans.exists());
+        let (drafts, done) = archive_paths(&agent);
+        assert!(!drafts.exists());
         assert!(done.exists());
         assert_eq!(
             agent.workflow.plan.as_ref().unwrap().status,
@@ -278,7 +276,9 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
         seed_session(&mut agent, EXPLORATION);
         let legacy_path = {
             let document = agent.workflow.plan.as_ref().unwrap();
-            dir.path().join(document.path().expect("legacy path"))
+            document
+                .path_in(agent.tools.plan_dir())
+                .expect("legacy path")
         };
         std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
         let progress = PLAN_CONTENT.replace("- [ ]", "- [x]");
@@ -297,7 +297,7 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
             );
             let file_name = document.file_name.clone().expect("registered name");
             assert_eq!(file_name, format!("{}.md", document.id));
-            assert_eq!(document.location, PlanLocation::Plans);
+            assert_eq!(document.location, PlanLocation::Drafts);
         }
         assert!(matches!(
             published.as_slice(),
@@ -309,9 +309,10 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
             .unwrap();
         assert!(archived);
         let document = agent.workflow.plan.as_ref().unwrap();
-        let done_path = dir
-            .path()
-            .join(".pp/done")
+        let done_path = agent
+            .tools
+            .plan_dir()
+            .join("done")
             .join(document.file_name.clone().expect("name"));
         assert!(!legacy_path.exists());
         assert_eq!(std::fs::read(&done_path).unwrap(), progress.as_bytes());

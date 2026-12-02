@@ -9,7 +9,6 @@ use std::{ffi::OsString, fs::File};
 use pp_core::plan::valid_id;
 use pp_workspace::save::Workspace;
 
-pub(super) const PP_DIR_NAME: &str = ".pp";
 pub(super) const INDEX_LOCK_NAME: &str = "plan-index.lock";
 pub(super) const LOCKS_DIR_NAME: &str = "plan-locks";
 
@@ -31,9 +30,9 @@ fn release_flock(file: &File) {
 
 /// Plan-level auxiliary lock: model tasks and management actions for the same plan ID are mutually exclusive. fd-safe
 /// creation (NOFOLLOW, 0600), non-blocking exclusive `flock`; holds a plain `File`, so Drop closes it and
-/// unlocks. Lock files stay in `.pp/plan-locks/` and are never renamed or deleted with the plan body. When busy it
-/// returns an error instead of blocking; note that distinct fds in one process conflict too, so a caller that already
-/// holds a lease should reuse it rather than acquire again.
+/// unlocks. Lock files stay in `plan-locks/` under the project plan directory and are never renamed or deleted with
+/// the plan body. When busy it returns an error instead of blocking; note that distinct fds in one process conflict
+/// too, so a caller that already holds a lease should reuse it rather than acquire again.
 #[derive(Debug)]
 pub struct PlanLease {
     id: String,
@@ -44,10 +43,7 @@ impl PlanLease {
     pub fn acquire(workspace: &Workspace, id: &str) -> Result<Self> {
         ensure!(valid_id(id), "plan id must be 32 hexadecimal characters");
         let locks = workspace
-            .directory(
-                &[OsString::from(PP_DIR_NAME), OsString::from(LOCKS_DIR_NAME)],
-                true,
-            )
+            .directory(&[OsString::from(LOCKS_DIR_NAME)], true)
             .context("opening plan lock directory (symlink paths are forbidden)")?;
         let name = format!("{id}.lock");
         let file = File::from(
@@ -86,19 +82,19 @@ impl Drop for PlanLease {
     }
 }
 
-/// Registry short-transaction lock `.pp/plan-index.lock`: protects only registry read-modify-write transactions,
+/// Registry short-transaction lock `plan-index.lock`: protects only registry read-modify-write transactions,
 /// and listing intake takes only this lock. Order is fixed: acquire the target plan's `PlanLease` first, then this lock.
 #[derive(Debug)]
 pub struct PlanCatalogLock(File);
 
 impl PlanCatalogLock {
     pub fn acquire(workspace: &Workspace) -> Result<Self> {
-        let pp = workspace
-            .directory(&[OsString::from(PP_DIR_NAME)], true)
-            .context("opening .pp directory (symlink paths are forbidden)")?;
+        let root = workspace
+            .directory(&[], true)
+            .context("opening plan directory (symlink paths are forbidden)")?;
         let file = File::from(
             rustix::fs::openat(
-                &pp,
+                &root,
                 INDEX_LOCK_NAME,
                 OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::from_raw_mode(0o600),
@@ -154,7 +150,7 @@ mod tests {
         // The lock file stays put and is not deleted with the body; it can be reacquired after release.
         assert!(
             dir.path()
-                .join(".pp/plan-locks")
+                .join("plan-locks")
                 .join(format!("{id}.lock"))
                 .exists()
         );
@@ -168,16 +164,15 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let id = sample_id(1);
 
-        fs::create_dir_all(dir.path().join(".pp")).unwrap();
-        symlink(outside.path(), dir.path().join(".pp/plan-locks")).unwrap();
+        symlink(outside.path(), dir.path().join("plan-locks")).unwrap();
         let error = PlanLease::acquire(&ws, &id).unwrap_err();
         assert!(error.to_string().contains("symlink"), "{error}");
 
-        fs::remove_file(dir.path().join(".pp/plan-locks")).unwrap();
-        fs::create_dir_all(dir.path().join(".pp/plan-locks")).unwrap();
+        fs::remove_file(dir.path().join("plan-locks")).unwrap();
+        fs::create_dir_all(dir.path().join("plan-locks")).unwrap();
         symlink(
             outside.path().join("elsewhere.lock"),
-            dir.path().join(".pp/plan-locks").join(format!("{id}.lock")),
+            dir.path().join("plan-locks").join(format!("{id}.lock")),
         )
         .unwrap();
         let error = PlanLease::acquire(&ws, &id).unwrap_err();

@@ -146,7 +146,7 @@ mod tests {
             .push(entry(&sample_id(1), "same.md", PlanLocation::Drafts, false));
         duplicate_name
             .entries
-            .push(entry(&sample_id(2), "same.md", PlanLocation::Plans, false));
+            .push(entry(&sample_id(2), "same.md", PlanLocation::Done, false));
         assert!(
             validate_catalog(&duplicate_name)
                 .unwrap_err()

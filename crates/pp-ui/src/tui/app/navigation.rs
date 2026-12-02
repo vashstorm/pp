@@ -174,6 +174,7 @@ impl App {
         match action {
             plan_list::Action::None => {}
             plan_list::Action::Close => self.close_plan_list(),
+            plan_list::Action::CopyPath(path) => self.pending_clipboard_path = Some(path),
             plan_list::Action::Refresh => {
                 if matches!(self.state, State::Ready)
                     && let Some(panel) = &mut self.plan_list_panel
@@ -319,7 +320,6 @@ impl App {
             .to_owned();
         let status = match location {
             PlanLocation::Drafts => PlanStatus::Draft,
-            PlanLocation::Plans => PlanStatus::Ready,
             PlanLocation::Done => PlanStatus::Completed,
         };
         let document = pp_core::plan::PlanDocument {

@@ -1,7 +1,7 @@
 use super::super::Agent;
 use super::super::ExecutionPreparation;
 use super::super::{context, turn};
-use super::{NO_PLAN, NO_TASKS, NOT_CURRENT, NOT_PLAN};
+use super::{NO_TASKS, NOT_CURRENT, NOT_PLAN};
 use crate::agent::input::InputQueue;
 use anyhow::{Result, anyhow, ensure};
 use pp_core::cancellation;
@@ -13,70 +13,8 @@ use pp_core::plan::PlanStatus;
 use pp_core::plan::ReviewToken;
 use pp_core::plan::WorkMode;
 use pp_core::plan::WorkflowState;
-use pp_tools::plan_catalog;
-
-/// Endpoints awaiting cleanup for a lifecycle move: the (file name, location) of the source
-/// and the target.
-pub(super) type PlanMoveEndpoints = ((String, PlanLocation), (String, PlanLocation));
 
 impl Agent {
-    /// Drafts→Plans handoff after approval: publish the target link → CAS-update the
-    /// registration → commit the binding (a pure path change, no revision bump) → after the
-    /// journal handoff succeeds the caller removes the source link. A plan already in Plans
-    /// is only verified/updated in the registry and not moved again. Returns the source/target
-    /// identities awaiting cleanup.
-    fn promote_approved_plan(&mut self, token: &ReviewToken) -> Result<Option<PlanMoveEndpoints>> {
-        let document = self.workflow.plan.as_ref().expect("ready plan bound");
-        if document.location == PlanLocation::Plans {
-            return Ok(None);
-        }
-        let file_name = document
-            .file_name
-            .clone()
-            .ok_or_else(|| anyhow!("{NO_PLAN}"))?;
-        let source = (file_name.clone(), document.location);
-        let target = (file_name, PlanLocation::Plans);
-        {
-            let workspace = self.tools.plan_workspace();
-            plan_catalog::publish_plan_move(
-                workspace,
-                &document.id,
-                (source.0.as_str(), source.1),
-                (target.0.as_str(), target.1),
-                token.content.as_bytes(),
-            )?;
-        }
-        let previous = self.workflow.clone();
-        self.workflow
-            .plan
-            .as_mut()
-            .expect("ready plan bound")
-            .location = PlanLocation::Plans;
-        if let Err(error) = self.journal.write_workflow(&self.workflow) {
-            self.workflow = previous;
-            return Err(error);
-        }
-        Ok(Some((source, target)))
-    }
-
-    /// Source link cleanup after the journal handoff commits; a failure does not revoke the
-    /// committed state, and the leftover source link is handed to ID reconciliation for a
-    /// same-inode confirmed cleanup, never reported as a rollback.
-    fn finish_approved_move(&self, pending_move: Option<PlanMoveEndpoints>, token: &ReviewToken) {
-        let Some((source, target)) = pending_move else {
-            return;
-        };
-        let workspace = self.tools.plan_workspace();
-        if let Err(error) = plan_catalog::commit_plan_move(
-            workspace,
-            (source.0.as_str(), source.1),
-            (target.0.as_str(), target.1),
-            token.content.as_bytes(),
-        ) {
-            tracing::warn!(event = "plan_move_cleanup_failed", error = %error);
-        }
-    }
-
     /// Exit direction of the `/plan` toggle: return to Execute and release the current
     /// plan/review binding.
     /// The saved draft file and registration are kept as-is (no longer marked Abandoned) and
@@ -195,7 +133,7 @@ impl Agent {
             }
             let document = workflow.plan.as_mut().expect("ready plan bound");
             document.status = PlanStatus::Executed;
-            document.location = PlanLocation::Plans;
+            document.location = PlanLocation::Drafts;
             // Freeze the task text and order from the reviewed body; later progress imports keep
             // that baseline.
             document.approved_tasks = Some(
@@ -209,7 +147,7 @@ impl Agent {
             } else {
                 ExecutionContext::Keep
             };
-            let prompt = plan::execution_prompt(document, prompt_context);
+            let prompt = plan::execution_prompt(document, prompt_context, self.tools.plan_dir());
             let mut todos = pp_tools::todo::project_plan_todos(document, &[], false)?;
             pp_tools::todo::normalize_in_progress(&mut todos);
             workflow.todos = todos;
@@ -217,7 +155,7 @@ impl Agent {
             let mut session = self.execution_session(&model, &workflow, !fresh)?;
             turn::append_user_to(&mut session, &prompt);
             // Verify the input queue and plan body after preparing the native request, and only
-            // then publish the plan move.
+            // then commit the execution handoff.
             cancellation::check(cancellation)?;
             self.check_plan_token_for_approval(&token, input)?;
             Ok((workflow, session, prompt))
@@ -226,7 +164,6 @@ impl Agent {
         let committed = (|| -> Result<_> {
             // Held in PlanLease → registry lock order until the execution task finishes.
             self.ensure_task_plan_lease()?;
-            let pending_move = self.promote_approved_plan(&token)?;
             let metadata =
                 model.metadata(&self.tools, &self.base_system, self.prompt_source.as_ref());
             let mut fork = fresh.then(|| self.journal.fork_empty());
@@ -239,10 +176,10 @@ impl Agent {
                 source.plan.clone_from(&workflow.plan);
                 self.journal.write_workflow(&source)?;
             }
-            Ok((pending_move, fork))
+            Ok(fork)
         })();
-        let (pending_move, fork) = match committed {
-            Ok(committed) => committed,
+        let fork = match committed {
+            Ok(fork) => fork,
             Err(error) => {
                 self.plan_lease = None;
                 return Err(error);
@@ -278,7 +215,6 @@ impl Agent {
             );
             self.tools.reset_project_instructions([]);
         }
-        self.finish_approved_move(pending_move, &token);
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),
             session_id: self.journal.id().map(str::to_owned),

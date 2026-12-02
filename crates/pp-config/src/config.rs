@@ -370,6 +370,11 @@ pub fn global_dir() -> Result<PathBuf> {
     Ok(home.join(".pp/agent"))
 }
 
+/// Project-scoped plan directory under a given home directory (`<home>/.pp/plans/<hash_id>`).
+pub fn project_plans_dir_in(home: &Path, project_path: &Path) -> PathBuf {
+    pp_core::plan::project_plans_dir_in(home, project_path)
+}
+
 impl Default for Settings {
     fn default() -> Self {
         default_settings()

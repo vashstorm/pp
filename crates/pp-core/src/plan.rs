@@ -1,4 +1,5 @@
 mod document;
+mod hash;
 mod tasks;
 
 pub use document::{
@@ -7,4 +8,5 @@ pub use document::{
     plan_display_title, valid_id, validate_content, validate_file_name, validate_stored_file_name,
     validate_title,
 };
+pub use hash::{plans_root_in, project_hash_id, project_plans_dir, project_plans_dir_in};
 pub use tasks::{PlanTask, patch_task_checks, plan_tasks, task_progress};

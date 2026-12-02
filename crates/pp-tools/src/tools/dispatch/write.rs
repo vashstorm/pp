@@ -20,7 +20,7 @@ impl Tools {
             document, input, ..
         } = policy
         {
-            return plan::run(&self.workspace, document, input, name, arguments)
+            return plan::run(&self.plan_store, document, input, name, arguments)
                 .map(|(value, change)| (value, change, None));
         }
         let args: WriteArgs = serde_json::from_str(arguments).context("invalid write arguments")?;

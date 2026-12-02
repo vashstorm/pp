@@ -101,6 +101,8 @@ fn plan_todo_approval_case(context: usize) {
             plan_drive_ready(
                 &mut pty,
                 &fixture,
+                home.path(),
+                project.path(),
                 protocol,
                 "exercise todo plan",
                 TODO_TUI_BODY,
@@ -114,9 +116,9 @@ fn plan_todo_approval_case(context: usize) {
                 .find(|record| record["customType"] == "pp.workflow").unwrap();
             assert!(workflow["data"]["workflow"]["todos"].is_null());
             assert!(workflow["data"]["workflow"]["todo_plan_id"].is_null());
+            let plan_root = plan_dir(home.path(), project.path());
             assert_eq!(
-                std::fs::read_to_string(project.path().join(".pp/drafts/create-canary.md"))
-                    .unwrap(),
+                std::fs::read_to_string(plan_root.join("drafts/create-canary.md")).unwrap(),
                 TODO_TUI_BODY
             );
             plan_choose(&mut pty, context);
@@ -209,7 +211,7 @@ fn plan_todo_approval_case(context: usize) {
                     .contains("smoke bytes")
             );
             assert_eq!(
-                std::fs::read_to_string(project.path().join(".pp/plans/create-canary.md")).unwrap(),
+                std::fs::read_to_string(plan_root.join("drafts/create-canary.md")).unwrap(),
                 TODO_TUI_BODY.replacen("[]", "[x]", 1)
             );
             plan_final(request, protocol, "Work stopped early.");
@@ -243,9 +245,9 @@ fn plan_todo_approval_case(context: usize) {
             let (request, _) = pty.request_at(&fixture, api_path(protocol));
             plan_final(request, protocol, "All tasks complete.");
             pty.completed();
-            assert!(!project.path().join(".pp/plans/create-canary.md").exists());
+            assert!(!plan_root.join("drafts/create-canary.md").exists());
             assert_eq!(
-                std::fs::read_to_string(project.path().join(".pp/done/create-canary.md")).unwrap(),
+                std::fs::read_to_string(plan_root.join("done/create-canary.md")).unwrap(),
                 TODO_TUI_BODY.replace("[]", "[x]")
             );
         pty.input("/plan view\r");
@@ -253,7 +255,7 @@ fn plan_todo_approval_case(context: usize) {
             let text = screen.contents();
             text.contains("Completed")
                 && text.contains("2/2")
-                && text.contains(".pp/done/create-canary.md")
+                && text.contains("done/create-canary.md")
         });
         pty.input("\x1b");
         no_more(&fixture);

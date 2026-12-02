@@ -54,8 +54,9 @@ impl Agent {
             return Ok(());
         }
         self.plan_lease = None;
+        let plan_workspace = self.tools.plan_store().open_or_create()?;
         self.plan_lease = Some(pp_tools::plan_catalog::PlanLease::acquire(
-            self.tools.plan_workspace(),
+            &plan_workspace,
             &document.id,
         )?);
         // After the lease is taken, coordinate by ID (lock order lease → registry lock): registry renames,

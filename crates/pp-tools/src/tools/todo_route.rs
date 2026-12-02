@@ -37,11 +37,11 @@ impl Tools {
                     unreachable!("executing plans only occur under Execute policy");
                 };
                 tracing::debug!(event = "tool_todo", classification = "plan");
-                todo::plan_adapter::run_plan(&self.workspace, document, &workflow.todos, arguments)
+                todo::plan_adapter::run_plan(&self.plan_store, document, &workflow.todos, arguments)
             }
             TodoRoute::Readonly(document, message) => {
                 tracing::debug!(event = "tool_todo", classification = "readonly");
-                todo::plan_adapter::run_readonly(document, arguments, message)
+                todo::plan_adapter::run_readonly(&self.plan_store, document, arguments, message)
             }
             TodoRoute::Standalone => {
                 let ToolPolicy::Execute { workflow } = policy else {
