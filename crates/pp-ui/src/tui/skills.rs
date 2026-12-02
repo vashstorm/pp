@@ -185,6 +185,10 @@ impl Panel {
         self.set_tab(true);
     }
 
+    pub(super) fn focus_sidebar(&mut self) {
+        self.sidebar_focus = true;
+    }
+
     fn set_tab(&mut self, sources_tab: bool) {
         self.sources_tab = sources_tab;
         self.detail_scroll = 0;

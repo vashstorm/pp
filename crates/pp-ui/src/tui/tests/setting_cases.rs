@@ -74,6 +74,19 @@ fn wait_for_skills(app: &mut App) {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    assert!(
+        !app.skills_pending,
+        "timed out waiting for skills worker reply"
+    );
+}
+
+fn assert_first_sidebar_item(screen: &str, label: &str) {
+    let row = screen.lines().nth(3).unwrap();
+    let sidebar = row.trim_start_matches('│').split('│').next().unwrap();
+    assert!(
+        sidebar.starts_with("❯ ") && sidebar.contains(label),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -127,7 +140,7 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
         assert!(!top_labels.contains(&"/config"));
 
         // Command completion accepts `setting` and `config` (prefix and fuzzy matching) and completes to `/setting`.
-        for query in ["/set", "/setting", "/settings", "/conf", "/config", "/cfg"] {
+        for query in ["/sett", "/setting", "/settings", "/conf", "/config", "/cfg"] {
             app.clear_input();
             app.insert_input(query.into());
             app.refresh_candidates(true);
@@ -141,20 +154,21 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
             assert_eq!(app.input_text(), "/setting", "{query}");
         }
 
-        // `/con` matches `/setting (config)` and `/context`, while `/co` also matches `/compact`.
+        // Shared prefixes keep each matching command visible.
         for (query, expected) in [
+            ("/set", vec!["/setting (config)", "/setup"]),
             ("/con", vec!["/setting (config)", "/context"]),
             ("/co", vec!["/setting (config)", "/compact", "/context"]),
         ] {
             app.clear_input();
             app.insert_input(query.into());
             app.refresh_candidates(true);
-            let co_labels: Vec<_> = active_menu(&app)
+            let labels: Vec<_> = active_menu(&app)
                 .items()
                 .iter()
                 .map(|item| item.label.as_str())
                 .collect();
-            assert_eq!(co_labels, expected, "{query}");
+            assert_eq!(labels, expected, "{query}");
         }
 
         // Tab completion accepts `/settings <tab>`, `/setting <tab>` and `/config <tab>`.
@@ -324,6 +338,7 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
         assert_eq!(app.active_settings_tab(), Some(settings::Tab::Themes));
         let bar = draw(&mut app, 110, 30);
         assert!(bar.contains("\u{f1fc} Themes"), "{bar}");
+        app.handle(key(KeyCode::Enter), &mut false);
         app.handle(key(KeyCode::Down), &mut false);
         assert_eq!(
             crate::tui::themes::current(),
@@ -350,6 +365,7 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
             &mut false,
         );
         assert_eq!(app.active_settings_tab(), Some(settings::Tab::General));
+        assert_first_sidebar_item(&draw(&mut app, 110, 30), "Editing & Tools");
         assert_eq!(
             crate::tui::themes::current(),
             (Theme::Default, IconMode::Nerd)
@@ -379,11 +395,11 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
 
         let mut screens = Vec::new();
         let mut buffers = Vec::new();
-        for expected in [
-            settings::Tab::General,
-            settings::Tab::Roles,
-            settings::Tab::Themes,
-            settings::Tab::Skills,
+        for (expected, first_item) in [
+            (settings::Tab::General, "Editing & Tools"),
+            (settings::Tab::Roles, "Roles"),
+            (settings::Tab::Themes, "Icon Style"),
+            (settings::Tab::Skills, "Sources"),
         ] {
             if expected != settings::Tab::General {
                 app.handle(key(KeyCode::Right), &mut false);
@@ -396,11 +412,14 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
             );
             let buf = draw_buffer(&mut app, 110, 30);
             let screen = draw(&mut app, 110, 30);
+            assert_first_sidebar_item(&screen, first_item);
             buffers.push((expected, buf));
             screens.push((expected, screen));
         }
         wait_for_skills(&mut app);
         let skills_loaded_screen = draw(&mut app, 110, 30);
+        assert!(!skills_loaded_screen.contains("Loading skills..."));
+        assert_first_sidebar_item(&skills_loaded_screen, "Sources");
         let skills_loaded_buf = draw_buffer(&mut app, 110, 30);
 
         // Switching back to General must render the full settings list from the cached snapshot immediately, with no blank loading frame.
@@ -618,6 +637,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
             ] {
                 if tab == settings::Tab::Themes {
                     app.open_settings(tab);
+                    app.handle(key(KeyCode::Enter), &mut false);
                 } else {
                     app.clear_other_settings_tabs(Some(tab));
                     app.skill_panel =
@@ -738,14 +758,12 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     assert_eq!(pane_arrows(&general_right), (0, 1), "{general_right}");
     assert_no_selected_bg(&draw_buffer(&mut app, 110, 30));
 
-    // 2. Themes: Tab focuses the sidebar, the arrow keys switch category and Shift+Tab returns to the list.
-    app.open_settings(settings::Tab::Themes);
+    // 2. Themes: the arrow keys switch categories and Shift+Tab focuses the list.
+    app.handle(key(KeyCode::Right), &mut false);
+    app.handle(key(KeyCode::Right), &mut false);
     let themes_icons = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&themes_icons), (0, 1), "{themes_icons}");
-    app.handle(key(KeyCode::Tab), &mut false);
-    let themes_left = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&themes_left), (1, 0), "{themes_left}");
-    assert!(themes_left.contains("Themes — Icon Style"));
+    assert_eq!(pane_arrows(&themes_icons), (1, 0), "{themes_icons}");
+    assert!(themes_icons.contains("Themes — Icon Style"));
     app.handle(key(KeyCode::Down), &mut false);
     let themes_colors = draw(&mut app, 110, 30);
     assert_eq!(pane_arrows(&themes_colors), (1, 0), "{themes_colors}");
@@ -764,7 +782,6 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
         crate::tui::themes::current(),
         (Theme::TokyoNight, IconMode::Nerd)
     );
-    app.handle(key(KeyCode::Esc), &mut false);
 
     // 3. Skills: the sidebar only navigates categories; skills toggle only after Enter focuses the list.
     let mut snapshot = pp_config::skills::Skills::default();
@@ -774,14 +791,15 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
         path: "/skills/rust/SKILL.md".into(),
         enabled: true,
     });
-    app.clear_other_settings_tabs(Some(settings::Tab::Skills));
-    app.skill_panel = Some(skills::Panel::new(snapshot));
+    app.handle(key(KeyCode::Right), &mut false);
+    wait_for_skills(&mut app);
+    app.skill_panel
+        .as_mut()
+        .unwrap()
+        .apply_snapshot(snapshot, false);
     let skills_sources = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&skills_sources), (0, 1), "{skills_sources}");
-    app.handle(key(KeyCode::Tab), &mut false);
-    let skills_left = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&skills_left), (1, 0), "{skills_left}");
-    assert!(skills_left.contains("Skills — Sources"));
+    assert_eq!(pane_arrows(&skills_sources), (1, 0), "{skills_sources}");
+    assert!(skills_sources.contains("Skills — Sources"));
     app.handle(key(KeyCode::Down), &mut false);
     app.handle(key(KeyCode::Char(' ')), &mut false);
     let skills_global = draw(&mut app, 110, 30);
@@ -792,4 +810,27 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     assert_eq!(pane_arrows(&draw(&mut app, 110, 30)), (0, 1));
     app.handle(key(KeyCode::Char(' ')), &mut false);
     assert!(!app.skill_panel.as_ref().unwrap().entries[0].enabled);
+
+    // Revisiting a tab returns to its first category after the list had focus.
+    for (direction, first_item) in [
+        (KeyCode::Right, "Editing & Tools"),
+        (KeyCode::Left, "Sources"),
+    ] {
+        app.handle(key(direction), &mut false);
+        assert_first_sidebar_item(&draw(&mut app, 110, 30), first_item);
+    }
+    let skills_buffer = draw_buffer(&mut app, 110, 30);
+    let themes_column = (0..skills_buffer.area.width)
+        .find(|&x| skills_buffer[(x, 0)].symbol() == "T")
+        .unwrap();
+    app.handle(
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: themes_column,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut false,
+    );
+    assert_first_sidebar_item(&draw(&mut app, 110, 30), "Icon Style");
 }
