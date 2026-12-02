@@ -23,15 +23,20 @@ use ratatui::{
     text::Span,
 };
 use std::{
+    fs::File,
     io::{self, Write},
+    os::fd::AsRawFd,
     path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 static ALTERNATE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ORIGINAL_TERMIOS: Mutex<Option<libc::termios>> = Mutex::new(None);
+static RAW_TERMIOS: Mutex<Option<libc::termios>> = Mutex::new(None);
 static GRAPHICS: Mutex<GraphicsCleanup> = Mutex::new(GraphicsCleanup {
     areas: Vec::new(),
     kitty: Vec::new(),
@@ -101,13 +106,31 @@ impl GraphicsCleanup {
     }
 }
 
+fn read_termios(fd: libc::c_int) -> Option<libc::termios> {
+    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+    (unsafe { libc::tcgetattr(fd, &mut termios) } == 0).then_some(termios)
+}
+
+fn write_termios(fd: libc::c_int, termios: &libc::termios) -> io::Result<()> {
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, termios) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub(super) fn initialize() -> io::Result<()> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
         previous(info);
     }));
+    *ORIGINAL_TERMIOS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = read_termios(libc::STDIN_FILENO);
     terminal::enable_raw_mode()?;
+    *RAW_TERMIOS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = read_termios(libc::STDIN_FILENO);
     // Request both extended key protocols: tmux only honors xterm's modifyOtherKeys (`CSI > 4;2m`),
     // and terminals that only support the Kitty protocol ignore it; the Kitty push comes last as the preferred decodable CSI-u.
     // Terminals supporting neither ignore these sequences and can still use Ctrl + J for newlines.
@@ -124,12 +147,9 @@ pub(super) fn enable_focus_reporting() -> io::Result<()> {
     execute!(io::stdout(), EnableFocusChange)
 }
 
-pub(super) fn restore() {
-    // Hand the real terminal back to fd 0 first so disabling raw mode and restoring the terminal apply to the original terminal.
-    super::input_shim::restore();
-    let mut stdout = io::stdout();
+fn emit_leave_terminal_modes(stdout: &mut io::Stdout) {
     if let Ok(mut graphics) = GRAPHICS.lock() {
-        let _ = graphics.clear(&mut stdout);
+        let _ = graphics.clear(stdout);
         *graphics = GraphicsCleanup::default();
     }
     if ALTERNATE_ACTIVE.swap(false, Ordering::SeqCst) {
@@ -147,6 +167,91 @@ pub(super) fn restore() {
         SetAttribute(Attribute::Reset),
         Show
     );
+    let _ = stdout.flush();
+}
+
+/// RAII guard for temporarily yielding the terminal to a foreground external editor.
+pub(super) struct SuspendGuard {
+    real_stdin: Option<File>,
+    resumed: bool,
+}
+
+impl SuspendGuard {
+    pub(super) fn real_stdin(&self) -> Option<&File> {
+        self.real_stdin.as_ref()
+    }
+
+    pub(super) fn resume(mut self) -> io::Result<()> {
+        self.resume_inner()
+    }
+
+    fn resume_inner(&mut self) -> io::Result<()> {
+        if self.resumed {
+            return Ok(());
+        }
+        self.resumed = true;
+        if let Some(real) = &self.real_stdin {
+            if let Some(raw) = *RAW_TERMIOS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+            {
+                write_termios(real.as_raw_fd(), &raw)?;
+            }
+        } else {
+            terminal::enable_raw_mode()?;
+        }
+        execute!(
+            io::stdout(),
+            EnableBracketedPaste,
+            EnableMouseCapture,
+            Print("\x1b[>4;2m"),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES),
+            EnableFocusChange
+        )?;
+        // Drain any stale events queued on the pty before unpausing the real-terminal forwarder.
+        while crossterm::event::poll(Duration::ZERO).unwrap_or(false) {
+            let _ = crossterm::event::read();
+        }
+        super::input_shim::resume();
+        Ok(())
+    }
+}
+
+impl Drop for SuspendGuard {
+    fn drop(&mut self) {
+        if !self.resumed {
+            let _ = self.resume_inner();
+        }
+    }
+}
+
+/// Temporarily restore cooked terminal mode and pause `input_shim` so a foreground child process
+/// (such as an external editor) can own the real terminal cleanly.
+pub(super) fn suspend() -> io::Result<SuspendGuard> {
+    let real_stdin = super::input_shim::suspend()?;
+    let mut stdout = io::stdout();
+    emit_leave_terminal_modes(&mut stdout);
+    if let Some(real) = &real_stdin {
+        if let Some(original) = *ORIGINAL_TERMIOS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+        {
+            let _ = write_termios(real.as_raw_fd(), &original);
+        }
+    } else {
+        let _ = terminal::disable_raw_mode();
+    }
+    Ok(SuspendGuard {
+        real_stdin,
+        resumed: false,
+    })
+}
+
+pub(super) fn restore() {
+    // Hand the real terminal back to fd 0 first so disabling raw mode and restoring the terminal apply to the original terminal.
+    super::input_shim::restore();
+    let mut stdout = io::stdout();
+    emit_leave_terminal_modes(&mut stdout);
     let _ = terminal::disable_raw_mode();
 }
 
@@ -201,6 +306,18 @@ impl<W: Write> Surface<W> {
 
     pub(super) fn reset_history(&mut self) {
         self.reset_pending = true;
+    }
+
+    /// Discards cached frame baselines after returning from an external foreground process so the
+    /// next paint re-enters the alternate screen (if needed) and redraws every cell cleanly without
+    /// emitting extra startup scrollback newlines.
+    pub(super) fn invalidate_after_suspend(&mut self) {
+        self.previous = None;
+        self.main = None;
+        self.alternate = false;
+        self.cursor = None;
+        self.graphics.clear();
+        self.graphics_cleanup = GraphicsCleanup::default();
     }
 
     pub(super) fn copy_path(&mut self, path: &Path) -> io::Result<()> {

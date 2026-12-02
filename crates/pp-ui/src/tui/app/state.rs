@@ -284,6 +284,55 @@ impl App {
         self.send(WorkerCommand::ReadPlan, State::ReadingPlan);
     }
 
+    pub(in crate::tui) fn request_external_plan_edit(&mut self) {
+        if !matches!(self.state, State::Ready) {
+            if let Some(panel) = &mut self.plan_panel {
+                panel.set_error("Wait for the current plan operation to finish.".into());
+            }
+            return;
+        }
+        let Some(panel) = &mut self.plan_panel else {
+            return;
+        };
+        let Some(relative) = panel.edit_relative_path() else {
+            panel.set_error("Plan is not saved to disk yet.".into());
+            return;
+        };
+        let Some(plan_dir) = &self.plan_dir else {
+            panel.set_error("Plan directory is unavailable.".into());
+            return;
+        };
+        panel.clear_error();
+        self.pending_external_edit = Some(plan_dir.join(relative));
+    }
+
+    pub(in crate::tui) fn finish_external_plan_edit(
+        &mut self,
+        result: crate::tui::Result<crate::tui::external_editor::EditOutcome>,
+    ) {
+        match result {
+            Ok(crate::tui::external_editor::EditOutcome::Completed) => {
+                self.plan_edit_error = None;
+                self.request_plan_read();
+            }
+            Ok(crate::tui::external_editor::EditOutcome::ExitedNonZero(message)) => {
+                // Reload from disk in case the user saved before exiting non-zero, and keep the
+                // exit notice visible on the refreshed panel.
+                self.plan_edit_error = Some(message);
+                self.request_plan_read();
+            }
+            Err(error) => {
+                self.plan_edit_error = None;
+                let message = format!("{error:#}");
+                if let Some(panel) = &mut self.plan_panel {
+                    panel.set_error(message);
+                } else {
+                    self.notify(Level::Error, message);
+                }
+            }
+        }
+    }
+
     pub(in crate::tui) fn append_execution_echo(&mut self) {
         let text = match &self.workflow.plan {
             Some(plan) => {

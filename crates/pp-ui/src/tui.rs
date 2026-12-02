@@ -8,6 +8,7 @@ mod context_panel;
 mod desktop_notifications;
 mod dialog;
 mod edit_diff;
+mod external_editor;
 mod files;
 mod frame_clock;
 mod help;
@@ -162,6 +163,7 @@ pub fn run(
     app.theme = options.theme;
     app.icons = options.icons;
     app.tool_style = options.tool_style;
+    app.external_editor = options.editor.clone();
     app.settings_path = settings_path;
     app.image_view.configure(picker);
     app.cost_display = cost_display;
@@ -238,6 +240,12 @@ pub fn run(
             surface
                 .copy_path(&path)
                 .context("writing clipboard request")?;
+        }
+        if let Some(path) = app.pending_external_edit.take() {
+            let result =
+                external_editor::edit_file(&mut surface, app.external_editor.as_deref(), &path);
+            app.finish_external_plan_edit(result);
+            dirty = true;
         }
         dirty |= app.receive();
         // Use the focus updated by this terminal input batch and drop conversations
@@ -648,6 +656,7 @@ struct App {
     theme: pp_config::config::Theme,
     icons: pp_config::config::IconMode,
     tool_style: pp_config::config::ToolStyle,
+    external_editor: Option<String>,
     settings_path: Option<std::path::PathBuf>,
     settings_worker: settings::Worker,
     settings_panel: Option<settings::Panel>,
@@ -682,6 +691,9 @@ struct App {
     // The follow-up step a list action runs after reading the selection.
     plan_list_pending: Option<plan_list::PendingOp>,
     pending_clipboard_path: Option<PathBuf>,
+    pending_external_edit: Option<PathBuf>,
+    plan_dir: Option<PathBuf>,
+    plan_edit_error: Option<String>,
     // `n` unbinds first in Plan mode (LeavePlan), then re-enters Plan standby on
     // success.
     plan_reenter_standby: bool,

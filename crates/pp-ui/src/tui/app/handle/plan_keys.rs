@@ -26,6 +26,7 @@ impl App {
             plan::Action::Approve(context) => self.approve_plan(context),
             plan::Action::Review => self.review_plan(),
             plan::Action::SaveAndLeave => self.save_plan_and_leave(),
+            plan::Action::EditExternal => self.request_external_plan_edit(),
             plan::Action::EditInput(key) => {
                 if key.code == KeyCode::Char('j') && key.modifiers == KeyModifiers::CONTROL {
                     self.input.insert_newline();

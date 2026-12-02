@@ -288,8 +288,17 @@ impl Panel {
                 }
                 SettingRow::Item(item) => {
                     let selected = i == current && !self.sidebar_focus;
+                    let value_width = usize::from(item_width - value_offset);
                     let value = if selected && let Some(edit) = &self.editing {
-                        format!("[{}|]", edit.buffer)
+                        let inner_budget = value_width.saturating_sub(3);
+                        let char_count = edit.buffer.chars().count();
+                        let shown = if inner_budget > 1 && char_count > inner_budget {
+                            let skip = char_count - (inner_budget - 1);
+                            format!("…{}", edit.buffer.chars().skip(skip).collect::<String>())
+                        } else {
+                            edit.buffer.clone()
+                        };
+                        format!("[{shown}|]")
                     } else {
                         item.display_value(settings)
                     };
@@ -345,11 +354,16 @@ impl Panel {
             Line::styled(error.as_str(), Style::default().fg(p.removed))
         } else if let Some(status) = &self.status {
             Line::styled(status.as_str(), Style::default().fg(p.added))
-        } else if self.editing.is_some() {
-            Line::styled(
-                "Type value · Enter save · Esc cancel edit",
-                Style::default().fg(p.muted),
-            )
+        } else if let Some(edit) = &self.editing {
+            let hint = match edit.kind {
+                EditInputKind::Text => {
+                    "Type editor command (empty = auto) · Ctrl+U clear · Enter save · Esc cancel"
+                }
+                EditInputKind::Int | EditInputKind::Float => {
+                    "Type value · Enter save · Esc cancel edit"
+                }
+            };
+            Line::styled(hint, Style::default().fg(p.muted))
         } else {
             Line::styled(
                 "←/→ tabs · Tab focus · ↑↓ move · -/+/Space adjust · Enter edit · r reload · Esc close",

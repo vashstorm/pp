@@ -497,3 +497,128 @@ fn plan_completion_requires_success_and_approved_tasks() {
     pty.input("\x03");
     pty.finish();
 }
+
+#[test]
+fn plan_ctrl_g_opens_configured_external_editor_and_reloads_plan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let protocol = "response";
+    let fixture = server();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+
+    // Create an interactive fake editor that verifies it receives the extra CLI flag, reads a line
+    // from the real terminal stdin (proving raw mode and input_shim were suspended), rewrites the
+    // plan file with an updated task, and exits cleanly.
+    let editor_script = project.path().join("fake-plan-editor.sh");
+    std::fs::write(
+        &editor_script,
+        concat!(
+            "#!/bin/sh\n",
+            "set -eu\n",
+            "if [ \"$1\" != \"--from-setting\" ]; then exit 2; fi\n",
+            "target=\"$2\"\n",
+            "printf 'FAKE_EDITOR_PROMPT> '\n",
+            "IFS= read -r marker\n",
+            "cat > \"$target\" <<EOF\n",
+            "# Externally Edited Plan\n\n",
+            "- [ ] Apply external edit marker: ${marker}\n",
+            "EOF\n",
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&editor_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let settings = json!({
+        "default_model": "fixture/primary",
+        "notification_timeout_seconds": 1,
+        "rate_limit_retry_budget_seconds": 0,
+        "tui": {
+            "editor": format!("\"{}\" --from-setting", editor_script.display()),
+        },
+    });
+    std::fs::write(
+        config_path(home.path(), "settings.yml"),
+        settings.to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        config_path(home.path(), "models.yml"),
+        response_models(&fixture, Some(protocol)),
+    )
+    .unwrap();
+
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
+    plan_enter(&mut pty, &fixture);
+    plan_drive_ready(
+        &mut pty,
+        &fixture,
+        home.path(),
+        project.path(),
+        protocol,
+        "Plan external editor roundtrip",
+        PLAN_TUI_BODY,
+    );
+
+    // Press Ctrl+G inside the Plan panel to yield the terminal to the configured editor.
+    pty.input("\x07");
+    pty.wait_for("external editor prompt on real terminal", |screen| {
+        screen.contents().contains("FAKE_EDITOR_PROMPT>")
+    });
+    pty.input("edited-by-ctrl-g\r");
+
+    // After the editor exits, the TUI resumes and reloads the updated plan content.
+    pty.wait_for(
+        "reloaded plan panel shows externally edited body",
+        |screen| {
+            let text = screen.contents();
+            screen.alternate_screen()
+                && text.contains("Externally Edited Plan")
+                && text.contains("edited-by-ctrl-g")
+                && text.contains("Execute in a new session")
+        },
+    );
+
+    // Pressing Ctrl+G a second time confirms suspend/resume and input_shim work repeatedly.
+    pty.input("\x07");
+    pty.wait_for("second external editor launch", |screen| {
+        screen.contents().contains("FAKE_EDITOR_PROMPT>")
+    });
+    pty.input("second-pass-ok\r");
+    pty.wait_for("second edit reloaded into plan panel", |screen| {
+        let text = screen.contents();
+        screen.alternate_screen()
+            && text.contains("second-pass-ok")
+            && text.contains("Execute in a new session")
+    });
+
+    // Approving execution right after Ctrl+G uses the fresh token and sends the edited plan.
+    pty.input("\r");
+    let (request, body) = pty.request_at(&fixture, api_path(protocol));
+    let body_text = body.to_string();
+    assert!(body_text.contains("Externally Edited Plan"), "{body_text}");
+    assert!(body_text.contains("second-pass-ok"), "{body_text}");
+    let drafts_path = plan_dir(home.path(), project.path()).join("drafts/create-canary.md");
+    plan_calls(
+        request,
+        protocol,
+        json!([plan_call(
+            protocol,
+            "tick-edited",
+            "edit",
+            json!({
+                "path": drafts_path.to_str().unwrap(),
+                "edits": [{
+                    "oldText": "- [ ] Apply external edit marker: second-pass-ok",
+                    "newText": "- [x] Apply external edit marker: second-pass-ok"
+                }]
+            })
+        )]),
+    );
+    let (request, _) = pty.request_at(&fixture, api_path(protocol));
+    plan_final(request, protocol, "Executed externally edited plan.");
+    pty.completed_after("Executed externally edited plan.");
+    pty.ready();
+    pty.input("\x03");
+    pty.finish();
+}

@@ -20,7 +20,7 @@ use std::{
     io::{self, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
     sync::{
-        Mutex,
+        Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -42,6 +42,62 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// Real terminal fd: `restore` swaps it back into fd 0 so disabling raw mode applies to the original terminal.
 static SAVED: Mutex<Option<File>> = Mutex::new(None);
+/// Write end of a non-blocking pipe used to wake `pump` out of `poll` immediately on suspend/restore.
+static WAKE_WRITE: Mutex<Option<File>> = Mutex::new(None);
+
+struct PauseState {
+    requested: bool,
+    paused: bool,
+    exited: bool,
+}
+
+static PAUSE: Mutex<PauseState> = Mutex::new(PauseState {
+    requested: false,
+    paused: false,
+    exited: false,
+});
+static PAUSE_COND: Condvar = Condvar::new();
+
+fn set_cloexec(fd: libc::c_int) {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags >= 0 {
+        let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    }
+}
+
+fn set_nonblock(fd: libc::c_int) {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags >= 0 {
+        let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    }
+}
+
+fn wake_pump() {
+    if let Some(file) = WAKE_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+    {
+        let byte: [u8; 1] = [1];
+        let _ = unsafe { libc::write(file.as_raw_fd(), byte.as_ptr().cast(), byte.len()) };
+    }
+}
+
+fn drain_wake(wake_read: &File) {
+    let mut scratch = [0u8; 64];
+    loop {
+        let read = unsafe {
+            libc::read(
+                wake_read.as_raw_fd(),
+                scratch.as_mut_ptr().cast(),
+                scratch.len(),
+            )
+        };
+        if read <= 0 {
+            break;
+        }
+    }
+}
 
 /// Replace fd 0 with a pty and forward the raw terminal bytes into it through [`Translator`].
 ///
@@ -68,25 +124,79 @@ pub(super) fn install(pending_reply: Vec<u8>) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
+    set_cloexec(master);
     // The master side is held by the input thread; the slave becomes fd 0 and must be raw, otherwise line buffering eats key presses.
     let master = unsafe { File::from_raw_fd(master) };
     let real = unsafe { libc::dup(libc::STDIN_FILENO) };
     if real < 0 {
+        unsafe { libc::close(slave) };
         return Err(io::Error::last_os_error());
     }
+    set_cloexec(real);
     let real = unsafe { File::from_raw_fd(real) };
     let forwarded = real.try_clone()?;
+    set_cloexec(forwarded.as_raw_fd());
+    let mut wake_fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(wake_fds.as_mut_ptr()) } != 0 {
+        unsafe { libc::close(slave) };
+        return Err(io::Error::last_os_error());
+    }
+    for fd in wake_fds {
+        set_cloexec(fd);
+        set_nonblock(fd);
+    }
+    let wake_read = unsafe { File::from_raw_fd(wake_fds[0]) };
+    let wake_write = unsafe { File::from_raw_fd(wake_fds[1]) };
     // Register the rollback point first: any later failure can hand the real terminal back to fd 0.
     *SAVED.lock().unwrap_or_else(|error| error.into_inner()) = Some(real);
+    *WAKE_WRITE.lock().unwrap_or_else(|error| error.into_inner()) = Some(wake_write);
+    {
+        let mut pause = PAUSE.lock().unwrap_or_else(|error| error.into_inner());
+        pause.requested = false;
+        pause.paused = false;
+        pause.exited = false;
+    }
     if unsafe { libc::dup2(slave, libc::STDIN_FILENO) } < 0 {
+        unsafe { libc::close(slave) };
         return Err(io::Error::last_os_error());
     }
     unsafe { libc::close(slave) };
     make_raw(libc::STDIN_FILENO)?;
     thread::Builder::new()
         .name("pp-input".into())
-        .spawn(move || pump(forwarded, master, pending_reply))?;
+        .spawn(move || pump(forwarded, master, wake_read, pending_reply))?;
     Ok(())
+}
+
+/// Pause forwarding from the real terminal and return a cloned handle to it so an external
+/// foreground process (such as an editor) can use the real terminal without competing with `pp-input`
+/// and without disturbing fd 0 (which crossterm's mio poll keeps registered).
+pub(super) fn suspend() -> io::Result<Option<File>> {
+    let real = {
+        let saved = SAVED.lock().unwrap_or_else(|error| error.into_inner());
+        match saved.as_ref() {
+            Some(file) => file.try_clone()?,
+            None => return Ok(None),
+        }
+    };
+    let mut pause = PAUSE.lock().unwrap_or_else(|error| error.into_inner());
+    if !pause.exited {
+        pause.requested = true;
+        wake_pump();
+        while !pause.paused && !pause.exited && !STOP.load(Ordering::SeqCst) {
+            pause = PAUSE_COND
+                .wait(pause)
+                .unwrap_or_else(|error| error.into_inner());
+        }
+    }
+    Ok(Some(real))
+}
+
+/// Resume forwarding from the real terminal after a foreground child process exits.
+pub(super) fn resume() {
+    let mut pause = PAUSE.lock().unwrap_or_else(|error| error.into_inner());
+    pause.requested = false;
+    PAUSE_COND.notify_all();
 }
 
 /// Disable echo, line buffering and signal-character handling so the writer's bytes reach the reader verbatim.
@@ -105,6 +215,16 @@ fn make_raw(fd: libc::c_int) -> io::Result<()> {
 /// Hand the real terminal back to fd 0; the subsequent `disable_raw_mode` therefore applies to the original terminal.
 pub(super) fn restore() {
     STOP.store(true, Ordering::SeqCst);
+    {
+        let mut pause = PAUSE.lock().unwrap_or_else(|error| error.into_inner());
+        pause.requested = false;
+        PAUSE_COND.notify_all();
+    }
+    wake_pump();
+    let _ = WAKE_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
     let saved = SAVED
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -114,26 +234,72 @@ pub(super) fn restore() {
     }
 }
 
-fn pump(mut input: File, mut output: File, pending_reply: Vec<u8>) {
+struct PumpExitGuard;
+
+impl Drop for PumpExitGuard {
+    fn drop(&mut self) {
+        let mut pause = PAUSE.lock().unwrap_or_else(|error| error.into_inner());
+        pause.exited = true;
+        PAUSE_COND.notify_all();
+    }
+}
+
+fn pump(mut input: File, mut output: File, wake_read: File, pending_reply: Vec<u8>) {
+    let _exit_guard = PumpExitGuard;
     let mut translator = Translator {
         pending: pending_reply,
         ..Translator::default()
     };
     let mut buffer = [0; CHUNK];
     while !STOP.load(Ordering::SeqCst) {
-        let mut fd = libc::pollfd {
-            fd: input.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
+        {
+            let mut pause = PAUSE.lock().unwrap_or_else(|error| error.into_inner());
+            if pause.requested {
+                pause.paused = true;
+                PAUSE_COND.notify_all();
+                while pause.requested && !STOP.load(Ordering::SeqCst) {
+                    pause = PAUSE_COND
+                        .wait(pause)
+                        .unwrap_or_else(|error| error.into_inner());
+                }
+                pause.paused = false;
+                translator = Translator::default();
+                drain_wake(&wake_read);
+                if STOP.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+        }
+        let mut fds = [
+            libc::pollfd {
+                fd: input.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake_read.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let ready = unsafe {
+            libc::poll(
+                fds.as_mut_ptr(),
+                fds.len() as libc::nfds_t,
+                POLL_INTERVAL_MS,
+            )
         };
-        let ready = unsafe { libc::poll(&mut fd, 1, POLL_INTERVAL_MS) };
         if ready < 0 {
             if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                 continue;
             }
             break;
         }
-        if ready == 0 {
+        if fds[1].revents & libc::POLLIN != 0 {
+            drain_wake(&wake_read);
+            continue;
+        }
+        if ready == 0 || fds[0].revents == 0 {
             // Only a lone Esc is released here; an incomplete reply stays buffered for the next read so a fragment gap cannot leak body text.
             if !write_all(&mut output, &translator.take_pending()) {
                 break;

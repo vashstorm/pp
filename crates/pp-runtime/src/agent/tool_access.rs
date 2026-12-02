@@ -27,6 +27,10 @@ impl Agent {
         self.tools.cwd()
     }
 
+    pub fn plan_dir(&self) -> &std::path::Path {
+        self.tools.plan_dir()
+    }
+
     pub fn set_subagents_enabled(&mut self, enabled: bool) {
         self.subagents_enabled = enabled;
     }

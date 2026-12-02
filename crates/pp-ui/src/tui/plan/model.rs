@@ -58,10 +58,27 @@ impl Panel {
         self.error = Some(pp_core::text::display_text(&message).into_owned());
     }
 
+    pub(in crate::tui) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
     /// Executed/Abandoned plans are read-only; the token presence is checked
     /// separately by `action_enabled`.
     pub(super) fn readonly(&self) -> bool {
         !matches!(self.document.status, PlanStatus::Draft | PlanStatus::Ready)
+    }
+
+    /// Relative path inside the project plan directory (`drafts/...`) when the plan is saved.
+    pub(in crate::tui) fn edit_relative_path(&self) -> Option<String> {
+        self.token
+            .as_ref()
+            .map(|token| token.path.clone())
+            .or_else(|| self.document.path())
+    }
+
+    /// Writable Draft/Ready plans backed by a saved file can be opened in an external editor.
+    pub(in crate::tui) fn can_edit_externally(&self) -> bool {
+        !self.readonly() && self.edit_relative_path().is_some()
     }
 
     /// Degraded view when the review succeeded but the safe read failed: shows the final report, with no token and no action area,
@@ -135,6 +152,7 @@ impl Panel {
         });
         self.document = review.document;
         self.report = review.report;
+        self.error = None;
         self.token = Some(review.token);
         self.layouts[Tab::Review.index()] = None;
         if !same_revision {

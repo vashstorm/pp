@@ -14,7 +14,7 @@ use crate::tui::markdown;
 use crate::tui::statusline::abbreviate_tokens;
 use crate::tui::transcript_style::{accent, dim, error_border, muted};
 
-use super::{ACTIONS, BodyLayout, Focus, HINT, Panel, READONLY_HINT, Tab};
+use super::{ACTIONS, BodyLayout, DEGRADED_EDIT_HINT, Focus, HINT, Panel, READONLY_HINT, Tab};
 
 /// Truncate display-only text by character count, ending with an ellipsis when over-wide.
 /// Highlighted choice/tab chip shared by the plan panel tabs.
@@ -248,7 +248,12 @@ impl Panel {
         }
 
         if footer_height > 0 {
-            frame.render_widget(self.hint(READONLY_HINT), footer);
+            let fallback = if self.can_edit_externally() {
+                DEGRADED_EDIT_HINT
+            } else {
+                READONLY_HINT
+            };
+            frame.render_widget(self.hint(fallback), footer);
         }
         if actions_height > 0 {
             self.draw_actions(frame, actions_area, usage);

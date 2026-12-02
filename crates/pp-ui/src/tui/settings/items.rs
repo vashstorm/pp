@@ -53,6 +53,7 @@ pub(super) enum ValueKind {
     Float {
         step: f64,
     },
+    OptionalText,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +91,7 @@ pub(super) enum SettingId {
     CostCurrency,
     CostExchangeRate,
     StatsStyle,
+    TuiEditor,
     Debug,
 }
 
@@ -148,11 +150,16 @@ impl SettingItem {
             SettingId::CostCurrency => settings.cost.currency.clone(),
             SettingId::CostExchangeRate => format!("{}", settings.cost.exchange_rate),
             SettingId::StatsStyle => settings.stats.style.as_str().to_owned(),
+            SettingId::TuiEditor => settings
+                .tui
+                .editor
+                .clone()
+                .unwrap_or_else(|| "auto".to_owned()),
             SettingId::Debug => bool_label(settings.debug),
         }
     }
 
-    pub(super) fn raw_numeric(&self, settings: &Settings) -> String {
+    pub(super) fn raw_edit_value(&self, settings: &Settings) -> String {
         match self.id {
             SettingId::ReadMaxLines => settings.read_max_lines.to_string(),
             SettingId::ReadMaxBytes => settings.read_max_bytes.to_string(),
@@ -177,6 +184,7 @@ impl SettingItem {
             SettingId::TaskIdleTtlMs => settings.task.idle_ttl_ms.to_string(),
             SettingId::TaskRequestBudget => settings.task.request_budget.to_string(),
             SettingId::TuiMaxFps => settings.tui.max_fps.to_string(),
+            SettingId::TuiEditor => settings.tui.editor.clone().unwrap_or_default(),
             SettingId::CostExchangeRate => format!("{}", settings.cost.exchange_rate),
             _ => String::new(),
         }
@@ -371,11 +379,26 @@ impl SettingItem {
                 };
                 Ok(SettingPatch::CostExchangeRate(next))
             }
+            ValueKind::OptionalText => {
+                unreachable!("optional text settings are edited inline via Enter")
+            }
         }
     }
 
     pub(super) fn parse_input(&self, raw: &str) -> Result<SettingPatch> {
         let trimmed = raw.trim();
+        if matches!(self.kind, ValueKind::OptionalText) {
+            if trimmed.is_empty() {
+                return Ok(SettingPatch::TuiEditor(None));
+            }
+            ensure!(
+                !trimmed.chars().any(char::is_control),
+                "{} must not contain control characters",
+                self.key
+            );
+            crate::tui::external_editor::split_command(trimmed)?;
+            return Ok(SettingPatch::TuiEditor(Some(trimmed.to_owned())));
+        }
         ensure!(!trimmed.is_empty(), "{} value cannot be empty", self.key);
         match self.kind {
             ValueKind::Int { .. } => {
@@ -741,6 +764,14 @@ pub(super) const ITEMS: &[SettingItem] = &[
         label: "Stats page style",
         description: "Visual style for /stats local web page: default or modern",
         kind: ValueKind::StatsStyle,
+    },
+    SettingItem {
+        id: SettingId::TuiEditor,
+        category: Category::DisplaySystem,
+        key: "tui.editor",
+        label: "External editor",
+        description: "External editor command for plan editing (e.g. nvim, code --wait; empty = $VISUAL/$EDITOR/vi); applies immediately",
+        kind: ValueKind::OptionalText,
     },
     SettingItem {
         id: SettingId::Debug,

@@ -259,6 +259,7 @@ impl App {
 
             WorkerEvent::PlanRead(result) => {
                 self.state = State::Ready;
+                let edit_error = self.plan_edit_error.take();
                 match result {
                     Ok(review) => {
                         let reviewed = self.plan_review_pending.take().is_some();
@@ -268,6 +269,9 @@ impl App {
                         // Execution is never started automatically.
                         if reviewed && let Some(panel) = &mut self.plan_panel {
                             panel.focus_review_body();
+                        }
+                        if let (Some(message), Some(panel)) = (edit_error, &mut self.plan_panel) {
+                            panel.set_error(message);
                         }
                     }
                     Err(error) => {
