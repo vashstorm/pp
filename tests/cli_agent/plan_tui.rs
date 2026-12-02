@@ -105,10 +105,10 @@ fn plan_enter(pty: &mut Pty, server: &TestServer) {
 
 
 
-fn plan_wait_review(pty: &mut Pty, revision: u64) {
+fn plan_wait_review(pty: &mut Pty) {
     pty.wait_for("saved plan review panel", |screen| {
         let text = cancel_normalize(screen);
-        text.contains(&format!("Plan·r{revision}")) && text.contains("Executewithcontext(")
+        !text.contains("Plan·r") && text.contains("Executewithcontext(")
     });
 }
 
@@ -227,7 +227,7 @@ fn plan_drive_ready_with_mcp(
             )
         ]),
     );
-    plan_wait_review(pty, 1);
+    plan_wait_review(pty);
     no_more(server);
 }
 

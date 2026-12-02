@@ -1,11 +1,11 @@
 const PLAN_REVIEW_REPORT: &str = "## Major — verify failure boundary\n\nPlan item 2 lacks the exact failure input. Evidence: `evidence.rs::planned` currently returns 1. Impact: the acceptance check is ambiguous. Recommendation: specify a failing input and expected result. REVIEW_REPORT_ONLY_MARKER\n\nStatic reading only; no builds or tests were run.\n";
 
-fn plan_wait_report(pty: &mut Pty, marker: &str, outdated: bool) {
-    pty.wait_for("complete revision-bound review report", |screen| {
+fn plan_wait_report(pty: &mut Pty, marker: &str) {
+    pty.wait_for("complete review report", |screen| {
         let text = screen.contents();
         text.contains(marker)
             && text.contains("fixture/primary")
-            && text.contains("outdated") == outdated
+            && !text.contains("outdated")
             && text.contains("Execute with context")
     });
 }
@@ -68,7 +68,7 @@ fn plan_review_case(action: usize) {
                 pty.ready();
                 plan_wait_mode(&mut pty, "Plan");
                 pty.input("/plan view\r");
-                plan_wait_review(&mut pty, 1);
+                plan_wait_review(&mut pty);
             }
             let path = plan_path(home.path(), project.path());
             let path_str = path.to_str().unwrap();
@@ -185,7 +185,7 @@ fn plan_review_case(action: usize) {
             assert!(!project.path().join("canary.txt").exists());
             assert!(!project.path().join("review-forbidden").exists());
             plan_final(request, protocol, PLAN_REVIEW_REPORT);
-            plan_wait_report(&mut pty, "Major", false);
+            plan_wait_report(&mut pty, "Major");
             plan_wait_mode(&mut pty, "Plan");
             no_more(&fixture);
             assert_eq!(std::fs::read(&path).unwrap(), original);
@@ -293,7 +293,7 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
             protocol,
             "Review ONE: no substantiated issue. Static reading only.",
         );
-        plan_wait_report(&mut pty, "Review ONE", false);
+        plan_wait_report(&mut pty, "Review ONE");
         plan_choose(&mut pty, 3);
         let (request, _) = pty.request_at(&fixture, api_path(protocol));
         std::fs::write(&path, format!("{PLAN_TUI_BODY}\nExternal clarification\n")).unwrap();
@@ -302,7 +302,7 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
             protocol,
             "Review TWO: static opinion for the old revision.",
         );
-        plan_wait_report(&mut pty, "Review TWO", true);
+        plan_wait_report(&mut pty, "Review TWO");
         assert_eq!(
             std::fs::read_to_string(&path)
                 .unwrap()
@@ -321,9 +321,9 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
         });
         pty.draft("preserved reviewer draft");
         pty.input("\x1b");
-        plan_wait_review(&mut pty, 2);
+        plan_wait_review(&mut pty);
         pty.input("\x1b[C");
-        plan_wait_report(&mut pty, "Review TWO", true);
+        plan_wait_report(&mut pty, "Review TWO");
         drop(request);
         no_more(&fixture);
         let id = saved_session_id(home.path());
@@ -335,9 +335,9 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
         plan_wait_mode(&mut resumed, "Plan");
         no_more(&fixture);
         resumed.input("/plan view\r");
-        plan_wait_review(&mut resumed, 2);
+        plan_wait_review(&mut resumed);
         resumed.input("\x1b[C");
-        plan_wait_report(&mut resumed, "Review TWO", true);
+        plan_wait_report(&mut resumed, "Review TWO");
         assert_eq!(std::fs::read(&path).unwrap(), before);
         no_more(&fixture);
         resumed.input("\x03");

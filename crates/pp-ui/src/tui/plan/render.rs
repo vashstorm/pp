@@ -140,7 +140,7 @@ impl Panel {
         let title = if self.token.is_none() || self.readonly() {
             format!(" Plan · {}/{} ", progress.0, progress.1)
         } else {
-            format!(" Plan · r{} ", self.document.revision)
+            " Plan ".to_owned()
         };
         let block = Block::default()
             .borders(Borders::ALL)
@@ -155,30 +155,21 @@ impl Panel {
         let mut body = block.inner(preview);
         frame.render_widget(block, preview);
 
-        // Header: the Plan tab shows the relative path + status; the Review tab shows the report revision and
-        // model source, and a stale revision report is marked outdated explicitly (the model reference is truncated when narrow).
+        // Header: the Plan tab shows the relative path + status; the Review tab shows the model source
+        // (truncated when narrow). Revision binding remains an internal safety concern, not a display distinction.
         if body.height > 0 {
             let (label, color) = self.status_label();
             let mut spans = Vec::new();
             match (&self.tab, &self.report) {
                 (Tab::Review, Some(report)) => {
-                    let prefix = format!(" Review r{}", report.revision);
-                    let outdated = report.revision < self.document.revision;
-                    let suffix_len = usize::from(outdated) * " · outdated".len();
-                    let budget = (body.width as usize)
-                        .saturating_sub(prefix.chars().count() + 3 + suffix_len);
+                    let prefix = " Review";
+                    let budget = (body.width as usize).saturating_sub(prefix.chars().count() + 3);
                     spans.push(Span::styled(prefix, Style::default().fg(muted())));
                     spans.push(Span::raw(" · "));
                     spans.push(Span::styled(
                         fit_chars(&report.model_reference, budget),
                         Style::default().fg(muted()),
                     ));
-                    if outdated {
-                        spans.push(Span::styled(
-                            " · outdated",
-                            Style::default().fg(dim()).add_modifier(Modifier::BOLD),
-                        ));
-                    }
                 }
                 _ => {
                     // A new unsaved binding shows no fake path.
