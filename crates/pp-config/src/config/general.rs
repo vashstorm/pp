@@ -22,6 +22,10 @@ pub enum SettingPatch {
     AutoCompactThresholdPercent(u8),
     RequestTimeoutSeconds(u64),
     RateLimitRetryBudgetSeconds(u64),
+    CacheKeepaliveEnabled(bool),
+    CacheKeepaliveIntervalSeconds(u64),
+    CacheKeepaliveMinTokens(u64),
+    CacheKeepaliveMaxPings(u32),
     LspEnabled(bool),
     LspLazy(bool),
     LspDiagnosticsOnWrite(bool),
@@ -89,6 +93,22 @@ impl SettingPatch {
                 "rate_limit_retry_budget_seconds",
                 Value::Number(value.into()),
             ),
+            Self::CacheKeepaliveEnabled(value) => {
+                settings.cache_keepalive.enabled = value;
+                serialize_cache_keepalive(settings.cache_keepalive)?
+            }
+            Self::CacheKeepaliveIntervalSeconds(value) => {
+                settings.cache_keepalive.interval_seconds = value;
+                serialize_cache_keepalive(settings.cache_keepalive)?
+            }
+            Self::CacheKeepaliveMinTokens(value) => {
+                settings.cache_keepalive.min_tokens = value;
+                serialize_cache_keepalive(settings.cache_keepalive)?
+            }
+            Self::CacheKeepaliveMaxPings(value) => {
+                settings.cache_keepalive.max_pings = value;
+                serialize_cache_keepalive(settings.cache_keepalive)?
+            }
             Self::LspEnabled(value) => {
                 settings.lsp.enabled = value;
                 serialize_lsp(settings.lsp)?
@@ -173,6 +193,15 @@ impl SettingPatch {
         };
         Ok(pair)
     }
+}
+
+fn serialize_cache_keepalive(
+    settings: super::CacheKeepaliveSettings,
+) -> Result<(&'static str, Value)> {
+    Ok((
+        "cache_keepalive",
+        serde_yaml::to_value(settings).context("Failed to serialize cache_keepalive settings")?,
+    ))
 }
 
 fn serialize_lsp(lsp: super::LspSettings) -> Result<(&'static str, Value)> {
@@ -266,6 +295,11 @@ mod tests {
             SettingPatch::AutoCompactThresholdPercent(0),
             SettingPatch::AutoCompactThresholdPercent(100),
             SettingPatch::RequestTimeoutSeconds(0),
+            SettingPatch::CacheKeepaliveIntervalSeconds(0),
+            SettingPatch::CacheKeepaliveIntervalSeconds(3601),
+            SettingPatch::CacheKeepaliveMinTokens(0),
+            SettingPatch::CacheKeepaliveMaxPings(0),
+            SettingPatch::CacheKeepaliveMaxPings(61),
             SettingPatch::ReadMaxLines(0),
             SettingPatch::ReadMaxBytes(0),
             SettingPatch::BashTimeoutSeconds(0),
