@@ -27,6 +27,20 @@ impl Panel {
             // Esc only closes the panel: no degradation, no execution, mode and body are kept.
             return Action::Close;
         }
+        if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
+            if key.kind != KeyEventKind::Press {
+                return Action::None;
+            }
+            if self.can_edit_externally() {
+                return Action::EditExternal;
+            }
+            self.set_error(if self.readonly() {
+                "Read-only plan cannot be edited.".into()
+            } else {
+                "Plan is not saved to disk yet.".into()
+            });
+            return Action::None;
+        }
         if self.focus != Focus::Input
             && self.report.is_some()
             && key.modifiers.is_empty()
@@ -363,5 +377,49 @@ mod tests {
         panel.key(key_event(KeyCode::Left));
         assert_eq!(panel.tab, Tab::Plan);
         assert_eq!(panel.scroll[0], 3);
+    }
+
+    #[test]
+    fn ctrl_g_requests_external_edit_only_for_writable_saved_plans() {
+        let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+
+        for status in [PlanStatus::Draft, PlanStatus::Ready] {
+            let mut panel = review_panel(status);
+            // Works from Actions, Input, Body, and Review tab.
+            assert_eq!(panel.key(ctrl_g), Action::EditExternal);
+            panel.key(key_event(KeyCode::Tab));
+            assert!(panel.input_focused());
+            assert_eq!(panel.key(ctrl_g), Action::EditExternal);
+            panel.key(key_event(KeyCode::Tab));
+            assert_eq!(panel.focus, Focus::Body);
+            assert_eq!(panel.key(ctrl_g), Action::EditExternal);
+        }
+
+        for status in [
+            PlanStatus::Executed,
+            PlanStatus::Completed,
+            PlanStatus::Abandoned,
+        ] {
+            let mut panel = Panel::progress(document(status, "- [x] done"));
+            assert_eq!(panel.key(ctrl_g), Action::None);
+            let rows = render_panel(&mut panel, 14);
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains("Read-only plan cannot be edited.")),
+                "{rows:?}"
+            );
+        }
+
+        let mut unsaved = document(PlanStatus::Draft, "");
+        unsaved.revision = 0;
+        unsaved.file_name = None;
+        let mut panel = Panel::progress(unsaved);
+        assert_eq!(panel.key(ctrl_g), Action::None);
+        let rows = render_panel(&mut panel, 14);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("Plan is not saved to disk yet.")),
+            "{rows:?}"
+        );
     }
 }

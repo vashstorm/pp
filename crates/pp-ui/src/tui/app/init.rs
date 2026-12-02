@@ -127,6 +127,7 @@ impl App {
             theme: super::super::themes::current_theme(),
             icons: super::super::themes::current_icons(),
             tool_style: super::super::themes::current_tool_style(),
+            external_editor: None,
             settings_path: None,
             settings_worker: super::super::settings::Worker::new()?,
             settings_panel: None,
@@ -143,6 +144,9 @@ impl App {
             plan_list_panel: None,
             plan_list_pending: None,
             pending_clipboard_path: None,
+            pending_external_edit: None,
+            plan_dir: None,
+            plan_edit_error: None,
             plan_reenter_standby: false,
             plan_leave_confirmation: None,
             escape_tap: EscapeTap::default(),
@@ -224,6 +228,7 @@ impl App {
         self.pending_think = None;
         self.conversation
             .set_bash_timeout(agent.bash_timeout_seconds());
+        self.plan_dir = Some(agent.plan_dir().to_path_buf());
         // The replay, model fields and MCP view must be read before the agent moves into the
         // worker.
         let session_id = agent.session_id().map(str::to_owned);

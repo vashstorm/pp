@@ -271,6 +271,7 @@ impl App {
                 settings::Reply::Loaded(result) => {
                     if let Ok(settings) = &result {
                         self.cached_settings = Some(settings.clone());
+                        self.external_editor = settings.tui.editor.clone();
                     }
                     if let Some(panel) = &mut self.settings_panel {
                         panel.apply_loaded(result);
@@ -279,6 +280,7 @@ impl App {
                 settings::Reply::Saved(result) => match result {
                     Ok(saved) => {
                         self.cached_settings = Some(saved.clone());
+                        self.external_editor = saved.tui.editor.clone();
                         self.cost_display = saved.cost.clone();
                         self.conversation
                             .set_bash_timeout(saved.bash_timeout_seconds);

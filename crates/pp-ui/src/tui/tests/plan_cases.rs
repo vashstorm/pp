@@ -807,3 +807,65 @@ fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
         assert!(!wheel.conversation.following());
     }
 }
+
+#[test]
+fn plan_ctrl_g_schedules_external_edit_and_reloads_plan() {
+    let (mut app, requests, _events) = plan_app();
+    app.plan_dir = Some(PathBuf::from("/tmp/fixture-plans"));
+    app.workflow = ready_plan_workflow();
+    app.receive_event_for_test(WorkerEvent::PlanRead(Ok(plan_review_fixture(
+        PlanStatus::Ready,
+    ))));
+    let ctrl_g = Event::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+
+    // Ctrl+G schedules the exact on-disk plan file path without immediately touching the worker.
+    app.handle(ctrl_g.clone(), &mut false);
+    assert_eq!(
+        app.pending_external_edit.take(),
+        Some(PathBuf::from("/tmp/fixture-plans/drafts/create-canary.md"))
+    );
+    assert!(requests.try_recv().is_err());
+
+    // Normal editor exit triggers ReadPlan to import external revisions and refresh the token.
+    app.finish_external_plan_edit(Ok(crate::tui::external_editor::EditOutcome::Completed));
+    assert!(matches!(requests.try_recv(), Ok(WorkerCommand::ReadPlan)));
+    assert!(matches!(app.state, State::ReadingPlan));
+
+    // Fresh review updates content and clears any previous panel error.
+    let make_updated = || {
+        let mut updated = plan_review_fixture(PlanStatus::Ready);
+        updated.document.revision = 2;
+        updated.document.content = "# Edited\n\n- [ ] edited step".into();
+        updated.token.revision = 2;
+        updated.token.content = updated.document.content.clone();
+        updated
+    };
+    app.receive_event_for_test(WorkerEvent::PlanRead(Ok(make_updated())));
+    assert!(matches!(app.state, State::Ready));
+    let screen = draw(&mut app, 100, 30);
+    assert!(screen.contains("edited step"), "{screen}");
+    assert!(screen.contains("Ctrl+G edit"), "{screen}");
+
+    // Non-zero exit still reloads from disk and keeps the exit notice visible after refresh.
+    app.finish_external_plan_edit(Ok(crate::tui::external_editor::EditOutcome::ExitedNonZero(
+        "Editor 'vim' exited with status 1.".into(),
+    )));
+    assert!(matches!(requests.try_recv(), Ok(WorkerCommand::ReadPlan)));
+    app.receive_event_for_test(WorkerEvent::PlanRead(Ok(make_updated())));
+    let screen = draw(&mut app, 100, 30);
+    assert!(
+        screen.contains("Editor 'vim' exited with status 1."),
+        "{screen}"
+    );
+
+    // Launch failure surfaces directly in the plan panel without triggering ReadPlan.
+    app.finish_external_plan_edit(Err(anyhow::anyhow!(
+        "Failed to launch editor 'missing-ed' (No such file or directory)"
+    )));
+    assert!(requests.try_recv().is_err());
+    let screen = draw(&mut app, 100, 30);
+    assert!(
+        screen.contains("Failed to launch editor 'missing-ed'"),
+        "{screen}"
+    );
+}

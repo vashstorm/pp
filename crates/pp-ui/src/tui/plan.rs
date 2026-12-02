@@ -23,7 +23,9 @@ const ACTIONS: [&str; 5] = [
 ];
 /// Opening the full review panel focuses the action area directly, with the first available action selected.
 const DEFAULT_ACTION: usize = 0;
-const HINT: &str = "Tab focus · ↑↓ choose/scroll · Enter run/jump/send · ←→ tabs · Esc close";
+const HINT: &str =
+    "Tab focus · ↑↓ choose/scroll · Enter run/jump/send · Ctrl+G edit · ←→ tabs · Esc close";
+const DEGRADED_EDIT_HINT: &str = "Tab focus · ↑↓ scroll · Enter jump · Ctrl+G edit · Esc close";
 const READONLY_HINT: &str = "Read-only view · Tab focus · ↑↓ scroll · Enter jump · Esc close";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub(super) enum Action {
     Approve(ExecutionContext),
     Review,
     SaveAndLeave,
+    EditExternal,
     EditInput(KeyEvent),
     DiscussInput,
 }

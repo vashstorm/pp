@@ -41,6 +41,7 @@ pub enum SettingPatch {
     TaskIdleTtlMs(u64),
     TaskRequestBudget(usize),
     TuiMaxFps(u16),
+    TuiEditor(Option<String>),
     CostCurrency(String),
     CostExchangeRate(f64),
     StatsStyle(StatsStyle),
@@ -173,6 +174,14 @@ impl SettingPatch {
                         .context("Failed to serialize tui settings")?,
                 )
             }
+            Self::TuiEditor(value) => {
+                settings.tui.editor = value;
+                (
+                    "tui",
+                    serde_yaml::to_value(settings.tui)
+                        .context("Failed to serialize tui settings")?,
+                )
+            }
             Self::CostCurrency(value) => {
                 settings.cost.currency = value;
                 serialize_cost(&settings.cost)?
@@ -280,6 +289,16 @@ mod tests {
         assert_eq!(saved.tui.max_fps, 120);
         assert_eq!(saved.tui.theme, crate::config::Theme::TokyoNight);
 
+        let saved =
+            update_general_setting(&path, SettingPatch::TuiEditor(Some("nvim -u NONE".into())))
+                .unwrap();
+        assert_eq!(saved.tui.editor.as_deref(), Some("nvim -u NONE"));
+        assert_eq!(saved.tui.theme, crate::config::Theme::TokyoNight);
+
+        let saved = update_general_setting(&path, SettingPatch::TuiEditor(None)).unwrap();
+        assert_eq!(saved.tui.editor, None);
+        assert_eq!(saved.tui.max_fps, 120);
+
         let saved = update_general_setting(&path, SettingPatch::Debug(true)).unwrap();
         assert!(saved.debug);
 
@@ -292,6 +311,8 @@ mod tests {
         for patch in [
             SettingPatch::TuiMaxFps(0),
             SettingPatch::TuiMaxFps(121),
+            SettingPatch::TuiEditor(Some("   ".into())),
+            SettingPatch::TuiEditor(Some("vim\0".into())),
             SettingPatch::AutoCompactThresholdPercent(0),
             SettingPatch::AutoCompactThresholdPercent(100),
             SettingPatch::RequestTimeoutSeconds(0),

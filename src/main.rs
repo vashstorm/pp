@@ -679,7 +679,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
     };
     let (tui_settings, cost_display) = settings
         .as_ref()
-        .map(|(_, settings)| (settings.tui, settings.cost.clone()))
+        .map(|(_, settings)| (settings.tui.clone(), settings.cost.clone()))
         .unwrap_or_default();
     logging::perf::mark("settings_ready");
     let file_commands = if !print_mode {

@@ -159,10 +159,39 @@ fn setting_rows() -> impl Iterator<Item = SettingRow> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditInputKind {
+    Int,
+    Float,
+    Text,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct InlineEdit {
     pub(super) buffer: String,
-    pub(super) allow_decimal: bool,
+    pub(super) kind: EditInputKind,
+}
+
+impl InlineEdit {
+    fn push_char(&mut self, ch: char) {
+        match self.kind {
+            EditInputKind::Int => {
+                if ch.is_ascii_digit() {
+                    self.buffer.push(ch);
+                }
+            }
+            EditInputKind::Float => {
+                if ch.is_ascii_digit() || (ch == '.' && !self.buffer.contains('.')) {
+                    self.buffer.push(ch);
+                }
+            }
+            EditInputKind::Text => {
+                if !ch.is_control() {
+                    self.buffer.push(ch);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,6 +317,14 @@ impl Panel {
             Event::Mouse(mouse) => self.handle_mouse(mouse),
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 self.handle_key(key)
+            }
+            Event::Paste(text) => {
+                if let Some(edit) = self.editing.as_mut() {
+                    for ch in text.chars() {
+                        edit.push_char(ch);
+                    }
+                }
+                Action::None
             }
             _ => Action::None,
         }
@@ -421,12 +458,17 @@ impl Panel {
                     return Action::None;
                 };
                 match item.kind {
-                    ValueKind::Int { .. } | ValueKind::Float { .. } => {
+                    ValueKind::Int { .. } | ValueKind::Float { .. } | ValueKind::OptionalText => {
                         self.error = None;
                         self.status = None;
                         self.editing = Some(InlineEdit {
-                            buffer: item.raw_numeric(settings),
-                            allow_decimal: matches!(item.kind, ValueKind::Float { .. }),
+                            buffer: item.raw_edit_value(settings),
+                            kind: match item.kind {
+                                ValueKind::Int { .. } => EditInputKind::Int,
+                                ValueKind::Float { .. } => EditInputKind::Float,
+                                ValueKind::OptionalText => EditInputKind::Text,
+                                _ => unreachable!(),
+                            },
                         });
                         Action::None
                     }
@@ -462,14 +504,17 @@ impl Panel {
                 }
                 Action::None
             }
+            KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                if let Some(edit) = self.editing.as_mut() {
+                    edit.buffer.clear();
+                }
+                Action::None
+            }
             KeyCode::Char(ch)
                 if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
             {
-                if let Some(edit) = self.editing.as_mut()
-                    && (ch.is_ascii_digit()
-                        || (edit.allow_decimal && ch == '.' && !edit.buffer.contains('.')))
-                {
-                    edit.buffer.push(ch);
+                if let Some(edit) = self.editing.as_mut() {
+                    edit.push_char(ch);
                 }
                 Action::None
             }
@@ -481,6 +526,9 @@ impl Panel {
         let (Some(settings), Some(item)) = (&self.settings, self.selected_item()) else {
             return Action::None;
         };
+        if matches!(item.kind, ValueKind::OptionalText) {
+            return Action::None;
+        }
         match item.step_or_cycle(settings, forward) {
             Ok(patch) => self.begin_save(patch),
             Err(error) => {

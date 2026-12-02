@@ -233,6 +233,71 @@ fn setting_general_edits_and_persists_cache_keepalive() {
     );
 }
 
+#[test]
+fn setting_general_edits_validates_and_clears_external_editor() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.yml");
+    let (mut app, _requests, _events) = plan_app();
+    app.settings_path = Some(path.clone());
+    app.insert_input("/setting general".into());
+    app.submit(PendingKind::Steering);
+    flush_settings(&mut app);
+
+    // Move sidebar to `Display & System`, draw so sidebar geometry is populated, then focus list.
+    for _ in 0..4 {
+        app.handle(key(KeyCode::Down), &mut false);
+    }
+    let _ = draw(&mut app, 110, 30);
+    app.handle(key(KeyCode::Tab), &mut false);
+    // TUI max FPS -> Cost currency -> Exchange rate -> Stats page style -> External editor.
+    for _ in 0..4 {
+        app.handle(key(KeyCode::Down), &mut false);
+    }
+    let screen = draw(&mut app, 110, 30);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("❯ External editor") && line.contains("auto")),
+        "{screen}"
+    );
+
+    // Non-Enter adjust keys do not error on text items.
+    app.handle(key(KeyCode::Char('+')), &mut false);
+    assert!(!app.settings_panel.as_ref().unwrap().busy);
+
+    // Enter text inline edit, reject malformed quoting, then save a valid editor command.
+    app.handle(key(KeyCode::Enter), &mut false);
+    app.handle(Event::Paste("code 'unterminated".into()), &mut false);
+    app.handle(key(KeyCode::Enter), &mut false);
+    let screen = draw(&mut app, 110, 30);
+    assert!(screen.contains("Unclosed single quote"), "{screen}");
+    assert!(!path.exists());
+
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    app.handle(Event::Paste("code --wait\n".into()), &mut false);
+    app.handle(key(KeyCode::Enter), &mut false);
+    flush_settings(&mut app);
+    assert_eq!(app.external_editor.as_deref(), Some("code --wait"));
+    assert_eq!(
+        read_settings(&path).unwrap().tui.editor.as_deref(),
+        Some("code --wait")
+    );
+
+    // Clearing via Ctrl+U and Enter resets tui.editor back to None (`auto`).
+    app.handle(key(KeyCode::Enter), &mut false);
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    app.handle(key(KeyCode::Enter), &mut false);
+    flush_settings(&mut app);
+    assert_eq!(app.external_editor, None);
+    assert_eq!(read_settings(&path).unwrap().tui.editor, None);
+}
+
 fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
     {
         let _guard = ThemeGuard::reset_default();

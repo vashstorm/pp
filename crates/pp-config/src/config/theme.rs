@@ -252,7 +252,7 @@ pub enum DesktopNotifications {
     Off,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TuiSettings {
     pub max_fps: u16,
@@ -262,6 +262,8 @@ pub struct TuiSettings {
     #[serde(alias = "toolStyle", alias = "tools")]
     pub tool_style: ToolStyle,
     pub desktop_notifications: DesktopNotifications,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub first_setting_pending: bool,
 }
@@ -274,6 +276,7 @@ impl Default for TuiSettings {
             icons: IconMode::Nerd,
             tool_style: ToolStyle::Classic,
             desktop_notifications: DesktopNotifications::Background,
+            editor: None,
             first_setting_pending: false,
         }
     }
@@ -410,6 +413,23 @@ mod tests {
         }
         std::fs::write(&path, "tui: {desktop_notifications: 'sometimes'}\n").unwrap();
         assert!(read_settings(&path).is_err());
+
+        // tui.editor defaults to None, survives appearance saves, and rejects blank or control characters.
+        std::fs::write(&path, "tui:\n  max_fps: 60\n  editor: 'code --wait'\n").unwrap();
+        assert_eq!(
+            read_settings(&path).unwrap().tui.editor.as_deref(),
+            Some("code --wait")
+        );
+        TuiSettings::save_appearance(&path, Theme::Dracula, IconMode::Nerd, ToolStyle::Slab)
+            .unwrap();
+        assert_eq!(
+            read_settings(&path).unwrap().tui.editor.as_deref(),
+            Some("code --wait")
+        );
+        for bad in ["", "   ", "vim\n"] {
+            std::fs::write(&path, format!("tui:\n  editor: {bad:?}\n")).unwrap();
+            assert!(read_settings(&path).is_err(), "expected {bad:?} to fail");
+        }
     }
 
     #[test]

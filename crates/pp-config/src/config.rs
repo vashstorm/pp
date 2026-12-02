@@ -275,6 +275,13 @@ impl Settings {
             (1..=120).contains(&self.tui.max_fps),
             "tui.max_fps must be between 1 and 120"
         );
+        if let Some(editor) = &self.tui.editor {
+            ensure!(!editor.trim().is_empty(), "tui.editor must not be blank");
+            ensure!(
+                !editor.chars().any(char::is_control),
+                "tui.editor must not contain control characters"
+            );
+        }
         ensure!(
             self.notification_timeout_seconds > 0,
             "notification_timeout_seconds must be greater than zero"
