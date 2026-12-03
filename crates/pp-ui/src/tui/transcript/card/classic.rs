@@ -96,6 +96,8 @@ pub(super) fn text_target(
     ) {
         return None;
     }
+    // Wait rows already include their frame. Shift it together with the contents.
+    let wait_shift = u16::from(entry.is_wait_card());
     if style == ToolStyle::Classic2 && super::is_tool_card(entry) {
         let (left, width) = classic2_text_columns(entry, area_width);
         if area_width < 3 && !entry.is_file_read() {
@@ -106,7 +108,7 @@ pub(super) fn text_target(
         } else {
             left
         };
-        return Some((left, width));
+        return Some((left.saturating_sub(wait_shift), width));
     }
 
     let bash = entry.kind == EntryKind::Bash;
@@ -131,7 +133,7 @@ pub(super) fn text_target(
     } else if edit && !matches!(line.source(), Some(Source::Title)) {
         1
     } else {
-        inset
+        inset.saturating_sub(wait_shift)
     };
     Some((x_offset, area_width - padding))
 }
