@@ -95,6 +95,7 @@ pub struct Tools {
     edit_mode: EditMode,
     workspace: save::Workspace,
     plan_store: save::PlanStore,
+    cache_home: Option<PathBuf>,
     pub write_lock: std::sync::Arc<std::sync::Mutex<()>>,
     web_cache: RefCell<read::WebCache>,
     read_dedup: RefCell<read::ReadDedupCache>,

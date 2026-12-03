@@ -706,7 +706,12 @@ pub(crate) fn build_policy(state: &SandboxState, mode: EffectiveMode) -> Policy 
         push_unique(&mut writable, guard::normalize_path(Path::new("/tmp")));
         push_unique(&mut writable, guard::normalize_path(Path::new("/var/tmp")));
     }
-    push_unique(&mut writable, state.cwd.join(".pp-cache"));
+    if let Some(home) = home {
+        push_unique(
+            &mut writable,
+            guard::normalize_path(&home.join(".pp/cache")),
+        );
+    }
 
     if mode == EffectiveMode::WorkspaceWrite {
         push_unique(&mut writable, state.cwd.clone());

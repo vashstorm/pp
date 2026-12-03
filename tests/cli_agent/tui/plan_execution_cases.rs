@@ -323,6 +323,7 @@ fn plan_tui_rejects_real_side_effects_but_reads_searches_and_asks() {
     assert!(!project.path().join("forbidden-process").exists());
     assert!(!project.path().join("forbidden-native-search").exists());
     assert!(!project.path().join(".pp-cache").exists());
+    assert!(!home.path().join(".pp/cache").exists());
     plan_calls(
         request,
         protocol,

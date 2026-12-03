@@ -422,16 +422,22 @@ mod integration {
             assert_eq!(result["cancelled"], false);
             assert!(!dir.path().join("late").exists());
             assert!(start.elapsed() < Duration::from_secs(5));
+            let cache_home = tempfile::tempdir().unwrap();
+            tools.set_cache_home(cache_home.path());
             let result = execute(
                 &tools,
                 "bash",
                 json!({"command":"printf '%s\n%s\n' \"$TMPDIR\" \"$XDG_CACHE_HOME\"; printf cache > \"$XDG_CACHE_HOME/kept\"; printf scratch > \"$TMPDIR/removed\""}),
             );
             assert_eq!(result["ok"], true, "{result}");
-            for path in result["output"].as_str().unwrap().lines() {
-                assert!(Path::new(path).starts_with(tools.cwd()));
-            }
-            assert!(dir.path().join(".pp-cache/kept").exists());
+            let mut lines = result["output"].as_str().unwrap().lines();
+            let tmpdir = Path::new(lines.next().unwrap());
+            let xdg_cache = Path::new(lines.next().unwrap());
+            assert!(tmpdir.starts_with(tools.cwd()));
+            let expected_cache = cache_home.path().canonicalize().unwrap().join(".pp/cache");
+            assert_eq!(xdg_cache, expected_cache);
+            assert!(expected_cache.join("kept").exists());
+            assert!(!dir.path().join(".pp-cache").exists());
             assert!(!fs::read_dir(dir.path()).unwrap().any(|entry| {
                 entry
                     .unwrap()

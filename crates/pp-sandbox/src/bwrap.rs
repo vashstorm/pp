@@ -482,7 +482,7 @@ mod tests {
             let root = std::fs::canonicalize(dir.path()).unwrap();
             let cwd = root.join("ws \"odd\"\nname");
             let pp = cwd.join(".pp");
-            let cache = cwd.join(".pp-cache");
+            let scratch = cwd.join(".pp-tmp-123");
             let missing_prot = cwd.join(".git/hooks");
             let deny_dir = root.join("home/.ssh");
             let allow_file = deny_dir.join("known_hosts");
@@ -490,14 +490,14 @@ mod tests {
             let deny_file = root.join("home/.netrc");
             let docker_sock = root.join("docker.sock");
             std::fs::create_dir_all(&pp).unwrap();
-            std::fs::create_dir_all(&cache).unwrap();
+            std::fs::create_dir_all(&scratch).unwrap();
             std::fs::create_dir_all(&deny_dir).unwrap();
             std::fs::create_dir_all(&deny_plain_dir).unwrap();
             std::fs::write(&allow_file, b"ok").unwrap();
             std::fs::write(&deny_file, b"secret").unwrap();
             std::fs::write(&docker_sock, b"").unwrap();
 
-            let writable = vec![cache.clone(), cwd.clone(), root.clone()];
+            let writable = vec![scratch.clone(), cwd.clone(), root.clone()];
             let protect = vec![pp.clone(), missing_prot];
             let deny_read = vec![deny_dir.clone(), deny_plain_dir.clone(), deny_file.clone()];
             let allow_read = vec![allow_file.clone(), root.join("home/.ssh/missing")];
@@ -573,8 +573,8 @@ mod tests {
                 && w[1] == "/dev/null"
                 && w[2] == docker_sock.to_string_lossy()));
 
-            // In ReadOnly mode, a cwd under a writable root is masked by --ro-bind, and the .pp-cache sub-root is restored with --bind-try.
-            let ro_writable = vec![root.clone(), cache.clone()];
+            // In ReadOnly mode, a cwd under a writable root is masked by --ro-bind, and an explicit scratch sub-root is restored with --bind-try.
+            let ro_writable = vec![root.clone(), scratch.clone()];
             let ro_spec = BwrapSpec {
                 mode: EffectiveMode::ReadOnly,
                 cwd: &cwd,
@@ -596,11 +596,11 @@ mod tests {
                 .windows(3)
                 .position(|w| w[0] == "--ro-bind" && w[1] == cwd.to_string_lossy())
                 .unwrap();
-            let ro_cache_pos = ro_strs
+            let ro_scratch_pos = ro_strs
                 .windows(3)
-                .position(|w| w[0] == "--bind-try" && w[1] == cache.to_string_lossy())
+                .position(|w| w[0] == "--bind-try" && w[1] == scratch.to_string_lossy())
                 .unwrap();
-            assert!(ro_cwd_pos < ro_cache_pos, "{ro_strs:?}");
+            assert!(ro_cwd_pos < ro_scratch_pos, "{ro_strs:?}");
         }
         {
             let dir = tempfile::tempdir().unwrap();
@@ -650,7 +650,7 @@ mod tests {
         let sub = workspace.join("sub");
         let outside = root.join("outside");
         let protected = workspace.join(".pp");
-        let cache = workspace.join(".pp-cache");
+        let cache = root.join("home/.pp/cache");
         let secret_dir = root.join("home/.ssh");
         let secret_file = root.join("home/.netrc");
         let allow_file = secret_dir.join("known_hosts");
@@ -727,7 +727,7 @@ mod tests {
         assert!(!outside.join("blocked.txt").exists());
         assert!(!protected.join("hooks.yml").exists());
 
-        // ReadOnly mode: workspace is not writable (even though it sits under /tmp); .pp-cache is writable; network=true can reach the host port.
+        // ReadOnly mode: workspace is not writable (even though it sits under /tmp); ~/.pp/cache is writable; network=true can reach the host port.
         let ro_spec = BwrapSpec {
             mode: EffectiveMode::ReadOnly,
             cwd: &workspace,

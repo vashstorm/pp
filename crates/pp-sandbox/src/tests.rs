@@ -193,12 +193,16 @@ fn policy_defaults_lexical_fast_path_and_resolved_denials() {
                 .check_read(&home.join(".pp/agent/skills/x/SKILL.md"))
                 .is_ok()
         );
+        assert!(policy.check_write(&home.join(".pp/cache/x")).is_ok());
+        assert!(policy.check_read(&home.join(".pp/cache/x")).is_ok());
 
         sbx.set_mode_override(Some(SandboxMode::ReadOnly));
         let ro = sbx.policy().unwrap().unwrap();
         assert_eq!(ro.mode(), EffectiveMode::ReadOnly);
         assert!(ro.check_write(&cwd.join("src/a.rs")).is_err());
-        assert!(ro.check_write(&cwd.join(".pp-cache/x")).is_ok());
+        assert!(ro.check_write(&cwd.join(".pp-cache/x")).is_err());
+        assert!(ro.check_write(&home.join(".pp/cache/x")).is_ok());
+        assert!(ro.check_read(&home.join(".pp/cache/x")).is_ok());
         let ro_scratch = ro.with_extra_writable(&cwd.join(".pp-tmp-123"));
         assert!(ro_scratch.check_write(&cwd.join(".pp-tmp-123/out")).is_ok());
     }

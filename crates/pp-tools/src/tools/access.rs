@@ -59,6 +59,7 @@ impl Tools {
             edit_mode,
             workspace,
             plan_store,
+            cache_home: None,
             write_lock: Default::default(),
             web_cache: RefCell::default(),
             read_dedup: RefCell::default(),
@@ -269,6 +270,18 @@ impl Tools {
     pub fn set_plan_home(&mut self, home: &Path) -> Result<()> {
         self.plan_store = save::PlanStore::for_home_and_project(home, &self.cwd)?;
         Ok(())
+    }
+
+    /// Override the home directory backing `~/.pp/cache` (for isolated unit tests and mocks).
+    pub fn set_cache_home(&mut self, home: &Path) {
+        self.cache_home = Some(home.to_path_buf());
+    }
+
+    pub(in crate::tools) fn cache_dir(&self) -> Result<PathBuf> {
+        match self.cache_home.as_deref() {
+            Some(home) => save::cache_dir_in(home),
+            None => save::cache_dir(),
+        }
     }
 
     pub(super) fn invalidate_read_dedup_path(&self, path: &Path) {

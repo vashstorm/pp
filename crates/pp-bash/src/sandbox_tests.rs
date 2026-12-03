@@ -32,11 +32,16 @@ mod integration {
         sbx.policy().unwrap().expect("active policy")
     }
 
-    fn run_cmd(cwd: &Path, command: &str, policy: Arc<pp_sandbox::Policy>) -> Result<Value> {
+    fn run_cmd(
+        cwd: &Path,
+        home: &Path,
+        command: &str,
+        policy: Arc<pp_sandbox::Policy>,
+    ) -> Result<Value> {
         let mut events = Vec::new();
         run(
             cwd,
-            &cwd.join(".pp-cache"),
+            &home.join(".pp/cache"),
             command,
             15,
             "test-sandbox",
@@ -62,15 +67,17 @@ mod integration {
             std::fs::create_dir_all(repo.join(".git/hooks")).unwrap();
             std::fs::create_dir_all(repo.join(".pp")).unwrap();
             std::fs::create_dir_all(home.join(".ssh")).unwrap();
+            std::fs::create_dir_all(home.join(".pp/cache")).unwrap();
             std::fs::write(home.join(".ssh/id_ed25519"), b"PRIVATE-KEY").unwrap();
 
             let policy = test_sandbox(&repo, &home, SandboxMode::WorkspaceWrite, true);
             let backend = policy.backend();
 
-            // 1. Writable inside cwd, and PP_SANDBOX is injected into the interpreter and external child processes
+            // 1. Writable inside cwd and ~/.pp/cache, and PP_SANDBOX is injected into the interpreter and external child processes
             let ok = run_cmd(
         &repo,
-        "printf \"%s|\" \"$PP_SANDBOX\" && /bin/sh -c 'echo ok > inside.txt && printf \"%s\" \"$PP_SANDBOX\"'",
+        &home,
+        "printf \"%s|\" \"$PP_SANDBOX\" && /bin/sh -c 'echo ok > inside.txt && echo cached > \"$XDG_CACHE_HOME/item\" && test \"$(cat \"$XDG_CACHE_HOME/item\")\" = cached && printf \"%s\" \"$PP_SANDBOX\"'",
         policy.clone(),
     )
     .unwrap();
@@ -80,14 +87,25 @@ mod integration {
                 std::fs::read_to_string(repo.join("inside.txt")).unwrap(),
                 "ok\n"
             );
+            assert_eq!(
+                std::fs::read_to_string(home.join(".pp/cache/item")).unwrap(),
+                "cached\n"
+            );
 
             // 2. .pp and .git/hooks are protected and not writable; sandbox metadata is returned
-            let prot = run_cmd(&repo, "/bin/sh -c 'touch .pp/hooks.yml'", policy.clone()).unwrap();
+            let prot = run_cmd(
+                &repo,
+                &home,
+                "/bin/sh -c 'touch .pp/hooks.yml'",
+                policy.clone(),
+            )
+            .unwrap();
             assert_eq!(prot["ok"], false, "{prot}");
             assert_eq!(prot["sandbox"]["blocked"], true, "{prot}");
 
             let git_hook = run_cmd(
                 &repo,
+                &home,
                 "/bin/sh -c 'touch .git/hooks/pre-commit'",
                 policy.clone(),
             )
@@ -98,6 +116,7 @@ mod integration {
             // 3. Credential paths under denyRead are not readable
             let secret = run_cmd(
                 &repo,
+                &home,
                 &format!("/bin/cat {}", home.join(".ssh/id_ed25519").display()),
                 policy.clone(),
             )
@@ -115,6 +134,7 @@ mod integration {
             assert!(init_status.success());
             let blocked_git = run_cmd(
                 &repo,
+                &home,
                 "git -c user.name=t -c user.email=t@t add inside.txt",
                 policy.clone(),
             )
@@ -127,6 +147,7 @@ mod integration {
                 .unwrap();
             let git_res = run_cmd(
         &repo,
+        &home,
         "git -c user.name=t -c user.email=t@t add inside.txt && git -c user.name=t -c user.email=t@t commit -q -m init",
         approved_git_policy,
     )
@@ -140,13 +161,26 @@ mod integration {
             let home = cwd.join("home");
             std::fs::create_dir_all(&repo).unwrap();
             std::fs::create_dir_all(home.join(".ssh")).unwrap();
+            std::fs::create_dir_all(home.join(".pp/cache")).unwrap();
             let key = home.join(".ssh/id_ed25519");
             std::fs::write(&key, b"SECRET_ENV=1\n").unwrap();
 
             let policy = test_sandbox(&repo, &home, SandboxMode::ReadOnly, true);
 
+            // Writing and reading ~/.pp/cache stays allowed in ReadOnly mode
+            let cache_ro = run_cmd(
+                &repo,
+                &home,
+                "echo ok > \"$XDG_CACHE_HOME/ro\" && read v < \"$XDG_CACHE_HOME/ro\" && printf '%s' \"$v\"",
+                policy.clone(),
+            )
+            .unwrap();
+            assert_eq!(cache_ro["ok"], true, "{cache_ro}");
+            assert_eq!(cache_ro["output"], "ok");
+
             // Redirected write into a read-only workspace (no external command involved)
-            let write_redir = run_cmd(&repo, "echo bad > blocked.txt", policy.clone()).unwrap();
+            let write_redir =
+                run_cmd(&repo, &home, "echo bad > blocked.txt", policy.clone()).unwrap();
             assert_eq!(write_redir["ok"], false, "{write_redir}");
             assert_eq!(write_redir["sandbox"]["blocked"], true, "{write_redir}");
             assert!(
@@ -158,13 +192,15 @@ mod integration {
             );
             assert!(!repo.join("blocked.txt").exists());
 
-            let err_redir = run_cmd(&repo, "echo bad &> blocked2.txt", policy.clone()).unwrap();
+            let err_redir =
+                run_cmd(&repo, &home, "echo bad &> blocked2.txt", policy.clone()).unwrap();
             assert_eq!(err_redir["ok"], false, "{err_redir}");
             assert_eq!(err_redir["sandbox"]["blocked"], true, "{err_redir}");
 
             // Redirected read of a credential path
             let read_redir = run_cmd(
                 &repo,
+                &home,
                 &format!("read line < {}", key.display()),
                 policy.clone(),
             )
@@ -173,7 +209,8 @@ mod integration {
             assert_eq!(read_redir["sandbox"]["blocked"], true, "{read_redir}");
 
             // source of a credential path
-            let src_res = run_cmd(&repo, &format!("source {}", key.display()), policy).unwrap();
+            let src_res =
+                run_cmd(&repo, &home, &format!("source {}", key.display()), policy).unwrap();
             assert_eq!(src_res["ok"], false, "{src_res}");
             assert_eq!(src_res["sandbox"]["blocked"], true, "{src_res}");
         }
@@ -198,6 +235,7 @@ mod integration {
             // Pipelines and exec are both sandbox-constrained
             let pipe_res = run_cmd(
                 &repo,
+                &home,
                 "printf hi | /bin/sh -c 'cat >/dev/null && touch .pp/x'",
                 policy.clone(),
             )
@@ -205,7 +243,13 @@ mod integration {
             assert_eq!(pipe_res["ok"], false, "{pipe_res}");
             assert_eq!(pipe_res["sandbox"]["blocked"], true, "{pipe_res}");
 
-            let exec_res = run_cmd(&repo, "exec /bin/sh -c 'touch .pp/x'", policy.clone()).unwrap();
+            let exec_res = run_cmd(
+                &repo,
+                &home,
+                "exec /bin/sh -c 'touch .pp/x'",
+                policy.clone(),
+            )
+            .unwrap();
             assert_eq!(exec_res["ok"], false, "{exec_res}");
             assert_eq!(exec_res["sandbox"]["blocked"], true, "{exec_res}");
 
@@ -214,7 +258,7 @@ mod integration {
             let bg = manager
                 .start_with_output(
                     &repo,
-                    &repo.join(".pp-cache"),
+                    &home.join(".pp/cache"),
                     "/bin/sh -c 'touch .pp/bg_blocked'",
                     "test-bg-sbx",
                     &CancellationToken::new(),
@@ -238,7 +282,7 @@ mod integration {
             });
             let cancelled = run(
                 &repo,
-                &repo.join(".pp-cache"),
+                &home.join(".pp/cache"),
                 "sleep 30",
                 15,
                 "test-cancel-sbx",
@@ -280,7 +324,7 @@ print('loopback=%d external=%d' % (loop, ext)); \
 loop_ok = (loop == 0) if {expected_loopback_ok} else (loop != 0); \
 sys.exit(0 if loop_ok and ext != 0 else 3)\""
             );
-            let res = run_cmd(&repo, &script, policy).unwrap();
+            let res = run_cmd(&repo, &home, &script, policy).unwrap();
             assert_eq!(res["ok"], true, "{res}");
         }
     }

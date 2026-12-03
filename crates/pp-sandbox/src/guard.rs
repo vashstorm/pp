@@ -348,7 +348,7 @@ pub(crate) fn check_write_path(
         ));
     }
     // In ReadOnly mode, even when cwd itself sits under /tmp or /var/folders/.../T,
-    // only the explicitly listed sub-roots (e.g. .pp-cache, this run's scratch) are writable; the rest of cwd is read-only.
+    // only the explicitly listed sub-roots (e.g. this run's scratch) are writable; the rest of cwd is read-only.
     if mode == crate::EffectiveMode::ReadOnly && path_starts_with(target, cwd) {
         if writable.iter().any(|root| {
             path_starts_with(root, cwd)
@@ -410,7 +410,11 @@ mod tests {
             }
         }
         {
-            let writable = vec![PathBuf::from("/work/repo"), PathBuf::from("/private/tmp")];
+            let writable = vec![
+                PathBuf::from("/work/repo"),
+                PathBuf::from("/private/tmp"),
+                PathBuf::from("/Users/u/.pp/cache"),
+            ];
             let protect = vec![
                 PathBuf::from("/work/repo/.git/hooks"),
                 PathBuf::from("/work/repo/.pp"),
@@ -418,7 +422,7 @@ mod tests {
 
             let cases = [
                 ("/work/repo/src/lib.rs", true),
-                ("/work/repo/.pp-cache/x", true),
+                ("/Users/u/.pp/cache/x", true),
                 ("/work/repo/.pp/hooks.yml", false),
                 ("/work/repo/.git/hooks/pre-commit", false),
                 ("/private/tmp/out.log", true),

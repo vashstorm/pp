@@ -104,17 +104,13 @@ fn resolve_lazy_anchor(path: &Path) -> Result<(PathBuf, Vec<OsString>)> {
     loop {
         match std::fs::symlink_metadata(&current) {
             Ok(_) => {
-                let anchor = current
-                    .canonicalize()
-                    .context("resolving home directory for plans")?;
+                let anchor = current.canonicalize().context("resolving home directory")?;
                 tail.reverse();
                 return Ok((anchor, tail));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let Some(name) = current.file_name().map(OsStr::to_os_string) else {
-                    anyhow::bail!(
-                        "resolving home directory for plans: path has no existing ancestor"
-                    );
+                    anyhow::bail!("resolving home directory: path has no existing ancestor");
                 };
                 ensure!(
                     name != "." && name != "..",
@@ -124,10 +120,37 @@ fn resolve_lazy_anchor(path: &Path) -> Result<(PathBuf, Vec<OsString>)> {
                 current.pop();
             }
             Err(error) => {
-                return Err(error).context("resolving home directory for plans");
+                return Err(error).context("resolving home directory");
             }
         }
     }
+}
+
+/// Ensure and return `<home>/.pp/cache`, opening/creating each segment with `O_NOFOLLOW`.
+pub fn cache_dir_in(home: &Path) -> Result<PathBuf> {
+    ensure!(home.is_absolute(), "HOME must be an absolute path");
+    let (anchor, mut parts) = resolve_lazy_anchor(home)?;
+    let mut resolved_home = anchor.clone();
+    for part in &parts {
+        resolved_home.push(part);
+    }
+    parts.push(OsString::from(".pp"));
+    parts.push(OsString::from("cache"));
+    let root = File::open(&anchor).context("opening cache storage home")?;
+    ensure!(
+        root.metadata()?.is_dir(),
+        "cache storage home must be a directory"
+    );
+    open_contained_directory(&root, &parts, true)?;
+    Ok(resolved_home.join(".pp").join("cache"))
+}
+
+/// Ensure and return `$HOME/.pp/cache` with symlink-safe directory creation.
+pub fn cache_dir() -> Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .context("HOME is required to locate ~/.pp/cache")?;
+    cache_dir_in(Path::new(&home))
 }
 
 impl PlanStore {
@@ -480,11 +503,6 @@ impl Workspace {
         Ok(source.parent.sync_all().err().map(|error| {
             format!("plan source removed, but syncing parent directory failed: {error}")
         }))
-    }
-
-    pub fn cache_dir(&self) -> Result<PathBuf> {
-        self.directory(&[OsString::from(".pp-cache")], true)?;
-        Ok(self.path.join(".pp-cache"))
     }
 
     pub fn target(&self, path: &Path, create_parents: bool) -> Result<Target> {
