@@ -12,6 +12,7 @@ mod integration {
         probe: ProbeResult,
     ) -> Tools {
         let mut tools = Tools::new(dir.path().to_path_buf(), EditMode::Replace).unwrap();
+        tools.set_cache_home(home);
         tools.set_sandbox(Arc::new(Sandbox::with_probe_for_test(
             SandboxSettings {
                 mode,

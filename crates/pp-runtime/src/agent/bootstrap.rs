@@ -54,7 +54,12 @@ impl Agent {
         // catalog points at, and must not fall back to real user config or Claude/Codex sources under HOME.
         let cwd = tools.cwd().to_owned();
         let plan_home = sessions_dir.join(".plan-home");
+        let cache_home = sessions_dir
+            .parent()
+            .map(|parent| parent.join(".cache-home"))
+            .unwrap_or_else(|| plan_home.clone());
         tools.set_plan_home(&plan_home)?;
+        tools.set_cache_home(&cache_home);
         tools.set_mcp(std::sync::Arc::new(pp_mcp::McpManager::new_isolated(
             catalog.mcp_path(),
             cwd,

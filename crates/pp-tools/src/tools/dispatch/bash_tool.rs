@@ -89,7 +89,7 @@ impl Tools {
                 Some(base.with_approved_reads(&approved.session_reads, &approved.outside_reads)?);
         }
         pp_core::cancellation::check(cancellation)?;
-        let cache = self.workspace.cache_dir()?;
+        let cache = self.cache_dir()?;
         match args.mode {
             BashMode::Foreground => pp_bash::run(
                 &self.cwd,

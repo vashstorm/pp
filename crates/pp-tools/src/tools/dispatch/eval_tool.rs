@@ -56,7 +56,7 @@ impl Tools {
             self.limits.eval_max_timeout_seconds,
             self.limits.eval_timeout_seconds
         );
-        let cache_dir = self.workspace.cache_dir()?;
+        let cache_dir = self.cache_dir()?;
         let sandbox_policy = if permissions == pp_config::config::PermissionMode::FullAccess {
             None
         } else {

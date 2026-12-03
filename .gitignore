@@ -8,8 +8,7 @@
 /docs/research/
 /Makefile.toml
 
-# Project-local caches and scratch files created by tools at runtime
-/.pp-cache/
+# Project-local scratch files created by tools at runtime
 /.pp-tmp-*/
 
 # Agent guideline files, maintained locally

@@ -1038,3 +1038,27 @@ fn plan_store_is_lazy_rejects_symlinks_and_matches_paths_strictly() {
     assert!(sym_store.open_existing().is_err());
     assert!(sym_store.open_or_create().is_err());
 }
+
+#[test]
+fn cache_dir_in_creates_under_home_and_rejects_symlinks() {
+    let home = tempfile::tempdir().unwrap();
+    let home_canon = home.path().canonicalize().unwrap();
+
+    let created = cache_dir_in(home.path()).unwrap();
+    assert_eq!(created, home_canon.join(".pp/cache"));
+    assert!(created.is_dir());
+
+    // Relative home path is rejected.
+    assert!(cache_dir_in(Path::new("relative-home")).is_err());
+
+    // Symlink at ~/.pp/cache or ~/.pp is rejected.
+    let outside = tempfile::tempdir().unwrap();
+    for (setup_parent, link_rel) in [(true, ".pp/cache"), (false, ".pp")] {
+        let sym_home = tempfile::tempdir().unwrap();
+        if setup_parent {
+            std::fs::create_dir_all(sym_home.path().join(".pp")).unwrap();
+        }
+        symlink(outside.path(), sym_home.path().join(link_rel)).unwrap();
+        assert!(cache_dir_in(sym_home.path()).is_err(), "{link_rel}");
+    }
+}
