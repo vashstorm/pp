@@ -666,8 +666,9 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
             );
         }
 
-        // All four tabs share a frame, and only General underlines headings above its list rows.
+        // The active tab is highlighted in the shared frame, and only General underlines its headings.
         let expected_border_fg = buffers[0].1[(0, 5)].fg;
+        let palette = crate::tui::themes::palette();
         for (tab, buf) in buffers
             .iter()
             .map(|(t, b)| (*t, b))
@@ -678,6 +679,23 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
                 expected_border_fg,
                 "border color mismatch on {tab:?}"
             );
+            let mut accented_tab = String::new();
+            for col in 1..buf.area.width - 1 {
+                let label = &buf[(col, 1)];
+                let selected = label.fg == palette.accent;
+                assert_eq!(label.bg, palette.panel_bg);
+                assert_eq!(buf[(col, 2)].fg, palette.panel_border);
+                assert_eq!(
+                    label.modifier.contains(ratatui::style::Modifier::BOLD),
+                    selected,
+                );
+                if selected {
+                    accented_tab.push_str(label.symbol());
+                }
+            }
+            let (icon, label) = accented_tab.split_once(' ').unwrap();
+            assert_eq!(icon.chars().count(), 1);
+            assert_eq!(label, tab.label());
             let has_underlined_heading = (0..buf.area.width).any(|col| {
                 buf[(col, 3)]
                     .modifier
