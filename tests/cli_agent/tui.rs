@@ -60,55 +60,6 @@ fn test_task_tui_child(protocol: &str, body: &Value) -> bool {
     system.contains("You are subagent")
 }
 
-// Only the TUI fixture answers the side-channel title requests automatically; the CLI still strictly
-// rejects any extra request.
-fn receive(server: &TestServer) -> (CapturedRequest, Value) {
-    receive_at(server, "/v1/chat/completions")
-}
-/// The parallel profile starts several real PTYs at once; the overall budget covers answering title
-/// requests and then waiting for the main request.
-fn receive_at(server: &TestServer, path: &str) -> (CapturedRequest, Value) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let (request, body) = receive_raw_within(server, remaining);
-        if !is_task_title(&body) {
-            assert_eq!(request.target(), path);
-            return (request, body);
-        }
-        // A side-channel title request may already have been aborted by the client on a /tree rewind,
-        // a cancellation or process exit, so only swallow the BrokenPipe of a closed transport and keep
-        // waiting for the main request.
-        let outcome = if request.target().ends_with("responses") {
-            try_response_reply(
-                request,
-                json!([response_message(
-                    "msg-final",
-                    json!([response_text("Task")])
-                )]),
-            )
-        } else {
-            try_reply(request, json!({"role":"assistant","content":"Task"}))
-        };
-        if let Err(error) = outcome
-            && error.kind() != std::io::ErrorKind::BrokenPipe
-        {
-            panic!("task title reply failed: {error}");
-        }
-    }
-}
-
-fn no_more(server: &TestServer) {
-    while let Some(request) = server.recv_timeout(Duration::from_millis(100)).unwrap() {
-        let body = request.json().unwrap();
-        assert!(
-            is_task_title(&body),
-            "unexpected extra model request: {body}"
-        );
-        let _ = request.respond(Response::builder().status(204).body(Body::empty()).unwrap());
-    }
-}
-
 const DEADLINE: Duration = Duration::from_secs(10);
 const WAIT_CLOCKS: [char; 12] = [
     '\u{f1456}',

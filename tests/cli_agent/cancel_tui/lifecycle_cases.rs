@@ -99,7 +99,7 @@ fn tui_cancel_idle_headers_and_sse_close_connection_before_next_request_and_reco
             raw.assert_silent();
             let database = super::stats::database(home.path());
             let statuses: Vec<String> = database
-                .prepare("SELECT status FROM requests WHERE purpose!='task_title' ORDER BY id")
+                .prepare("SELECT status FROM requests ORDER BY id")
                 .unwrap()
                 .query_map([], |r| r.get(0))
                 .unwrap()
@@ -112,11 +112,9 @@ fn tui_cancel_idle_headers_and_sse_close_connection_before_next_request_and_reco
                 .filter_map(|context| context.get("request"))
                 .collect();
             assert_eq!(captured, [&first_body]);
-            let invalid_titles: i64 = database.query_row("SELECT COUNT(*) FROM requests WHERE purpose='task_title' AND status!='aborted'", [], |r| r.get(0)).unwrap();
-            assert_eq!(invalid_titles, 0);
             let ttft: Option<f64> = database
                 .query_row(
-                    "SELECT ttft_ms FROM requests WHERE status='aborted' AND purpose!='task_title'",
+                    "SELECT ttft_ms FROM requests WHERE status='aborted'",
                     [],
                     |r| r.get(0),
                 )

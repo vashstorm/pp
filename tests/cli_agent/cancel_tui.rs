@@ -131,20 +131,13 @@ fn cancel_called_ids(body: &Value, protocol: &str) -> Vec<String> {
 }
 
 fn cancel_assert_no_request(fixture: &TestServer) {
-    let deadline = Instant::now() + Duration::from_millis(300);
-    while let Some(request) = fixture
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .unwrap()
-    {
-        let body = request.json().unwrap();
-        assert!(
-            is_task_title(&body),
-            "unexpected extra model request after cancelling: {body}"
-        );
-        // The title side channel may arrive after the main task's terminal state; close the response so
-        // the client does not wait until the timeout.
-        let _ = request.respond(Response::builder().status(204).body(Body::empty()).unwrap());
-    }
+    assert!(
+        fixture
+            .recv_timeout(Duration::from_millis(300))
+            .unwrap()
+            .is_none(),
+        "unexpected extra model request after cancelling"
+    );
 }
 
 // Drive a write→bash→write batch and wait until bash enters its waiting phase.

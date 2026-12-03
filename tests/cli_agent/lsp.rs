@@ -427,17 +427,6 @@ fn lsp_dev_message(protocol: &str, body: &Value) -> String {
     }
 }
 
-fn lsp_no_more_tui(server: &TestServer) {
-    while let Some(request) = server.recv_timeout(Duration::from_millis(100)).unwrap() {
-        let body = request.json().unwrap();
-        assert!(
-            is_task_title(&body),
-            "unexpected extra model request: {body}"
-        );
-        let _ = request.respond(Response::builder().status(204).body(Body::empty()).unwrap());
-    }
-}
-
 /// One full `-p` session: query → modify → diagnostics → final, all through real disk and the real stdio protocol;
 /// tool results are checked in native call/result pairs.
 #[test]
@@ -834,7 +823,7 @@ fn lsp_roundtrip_plan_readonly_denies_mutations_and_server_apply_edit() {
             "workspace/executeCommand",
         ],
     );
-    lsp_no_more_tui(&provider);
+    no_more(&provider);
 }
 
 include!("lsp/lifecycle_cases.rs");
