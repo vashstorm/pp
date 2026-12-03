@@ -1,4 +1,6 @@
 use super::*;
+use crate::tui::themes;
+use pp_config::config::{IconMode, Theme, ToolStyle};
 
 fn wait_snapshot(count: usize, milliseconds: u64) -> Value {
     json!({"ok":true,"jobs":(0..count).map(|i|json!({"id":format!("bg-{i}"),"type":"bash","label":format!("work-{i}"),"status":"running","duration_ms":milliseconds,"delivered":false})).collect::<Vec<_>>(),"results":[],"background_results":[],"pending":true,"timed_out":false,"interrupted":false})
@@ -15,23 +17,20 @@ fn scenario_wait_card_updates_caps_expands_and_freezes_only_final_summary() {
     let mut transcript = Transcript::new();
     transcript.begin_run();
     tool(&mut transcript, "wait", "wait", json!({}));
-    let text = screen(&render(&mut transcript, 100, 30));
-    assert!(
-        text.lines().any(|line| {
-            line.starts_with("  │ ") && line.contains("Preparing wait") && line.ends_with('│')
-        }),
-        "{text}"
-    );
-    assert!(
-        text.lines()
-            .any(|line| line.starts_with("  ╭") && line.ends_with('╮')),
-        "{text}"
-    );
-    assert!(
-        text.lines()
-            .any(|line| line.starts_with("  ╰") && line.ends_with('╯')),
-        "{text}"
-    );
+    for (style, left, right) in [(ToolStyle::Classic2, 2, 4), (ToolStyle::Classic, 1, 1)] {
+        themes::set_active_appearance(Theme::Default, IconMode::Nerd, style);
+        transcript.invalidate_theme();
+        let text = screen(&render(&mut transcript, 100, 30));
+        for (row, start, end) in [(0, '╭', '╮'), (2, '│', '│'), (3, '╰', '╯')] {
+            let line = text.lines().nth(row).unwrap();
+            assert!(
+                line.starts_with(&format!("{}{start}", " ".repeat(left)))
+                    && line.ends_with(&format!("{end}{}", " ".repeat(right))),
+                "{style:?} row {row}: {line:?}"
+            );
+        }
+        assert!(text.contains("Preparing wait"), "{text}");
+    }
     for (ms, clock) in [
         (0, "\u{f1456}"),
         (120, "\u{f144b}"),
@@ -233,6 +232,10 @@ fn scenario_wait_card_native_history_never_freezes_partial_running_state() {
     );
     assert!(!narrow.contains("truncated"), "{narrow}");
     let history = retire_native(&mut transcript, 100, 1, false);
+    assert!(
+        history.lines().any(|line| line.starts_with(" ╭")),
+        "{history}"
+    );
     assert_eq!(history.matches("Wait ·").count(), 1, "{history}");
     assert!(
         history.contains("0 running") && history.contains("3/3 settled"),
