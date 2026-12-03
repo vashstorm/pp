@@ -109,7 +109,7 @@ pub(in crate::tui) fn draw_frame(frame: &mut Frame, area: Rect, active: Tab, p: 
     }
     for slot in tab_slots(active, inner) {
         let style = if slot.tab == active {
-            Style::default().fg(p.text).bg(p.panel_alt_bg)
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(p.activity)
         };
