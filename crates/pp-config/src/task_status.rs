@@ -125,9 +125,10 @@ impl Ledger {
         state.snapshot.generation
     }
 
+    /// Publish the first title for this task.
     pub fn title(&self, title: String) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.snapshot.generation == self.title_generation {
+        if state.snapshot.generation == self.title_generation && state.snapshot.title.is_none() {
             state.snapshot.title = Some(title);
         }
     }

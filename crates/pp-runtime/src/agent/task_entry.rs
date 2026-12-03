@@ -187,7 +187,7 @@ impl Agent {
             self.prepare_plan_task(prompt)?;
             self.ensure_task_plan_lease()?;
             self.refresh_instructions()?;
-            self.begin_task_status(prompt, cancellation);
+            self.begin_task_status();
             if let Some(state) = &self.auto_review {
                 state.set_user_intent(prompt);
             }
@@ -252,7 +252,7 @@ impl Agent {
         input: Option<&InputQueue>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<RunOutcome> {
-        self.finish_task_title();
+        self.journal.link_unassigned_stats();
         if self.task_status.view.is_none() {
             self.set_task_accounting(None);
         }

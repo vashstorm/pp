@@ -28,6 +28,7 @@ pub(in crate::agent) fn completion_turn(
         reminder,
         hooks,
         cache_keepalive,
+        ..
     } = resources;
     tracing::info!(
         event = "model_request_started",

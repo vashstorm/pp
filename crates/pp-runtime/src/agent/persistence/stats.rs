@@ -55,8 +55,7 @@ impl SessionJournal {
     pub(in crate::agent) fn stats_database(&self) -> &Path {
         self.stats.path()
     }
-    /// Stats database handle reused within the process; requests, tools, hooks and titles
-    /// share one connection.
+    /// Stats database handle shared by requests, tools and hooks.
     pub(in crate::agent) fn stats_handle(&self) -> &pp_stats::Database {
         &self.stats
     }

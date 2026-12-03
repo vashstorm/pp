@@ -20,6 +20,7 @@ pub(in crate::agent) fn response_turn(
         last_request,
         session_output_tokens,
         thinking_history,
+        task_title,
         tools,
         journal,
         workflow,
@@ -101,6 +102,9 @@ pub(in crate::agent) fn response_turn(
         outcome?
     };
     cancellation::check(cancellation)?;
+    if let Some(ledger) = task_title {
+        task_status::record_summary_title(ledger, &turn.output);
+    }
     let last_model_activity = std::time::Instant::now();
     let awaiting_user_answer = todo::is_awaiting_user_answer(&turn.text);
     let text = turn.text;

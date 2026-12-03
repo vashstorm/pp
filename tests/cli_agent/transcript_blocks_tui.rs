@@ -290,7 +290,15 @@ fn transcript_blocks_markdown_thinking_streams_styles_and_replays() {
         // The terminal's native scrollback after exiting must also keep the highlighting, without duplicating
         // the thinking body.
         let screen = pty.parser.screen();
-        assert_eq!(screen.contents().matches("plain thinking").count(), 1);
+        assert_eq!(
+            screen
+                .contents()
+                .lines()
+                .filter(|line| !line.contains('\u{f09a9}'))
+                .flat_map(|line| line.matches("plain thinking"))
+                .count(),
+            1
+        );
         assert!(markdown_blocks_bold(screen, "bold word"));
         assert!(markdown_blocks_bold(screen, "cell bold"));
         pty.finish();

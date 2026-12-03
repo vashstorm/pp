@@ -239,25 +239,13 @@ fn receive(server: &TestServer) -> (CapturedRequest, Value) {
     receive_at(server, "/v1/chat/completions")
 }
 fn receive_raw(server: &TestServer) -> (CapturedRequest, Value) {
-    receive_raw_within(server, Duration::from_secs(10))
-}
-fn receive_raw_within(server: &TestServer, timeout: Duration) -> (CapturedRequest, Value) {
-    // The default parallel profile runs several real binaries and PTYs at once; cold start can exceed
-    // 5s while the request still has to arrive deterministically.
+    // The parallel profile runs several real binaries and PTYs at once.
     let request = server
-        .recv_timeout(timeout)
+        .recv_timeout(Duration::from_secs(10))
         .unwrap()
         .expect("missing CLI request");
     let body = request.json().unwrap();
     (request, body)
-}
-fn is_task_title(body: &Value) -> bool {
-    body["instructions"]
-        .as_str()
-        .or_else(|| body["messages"][0]["content"].as_str())
-        .is_some_and(|text| {
-            text.starts_with("Generate a short task title for a terminal statusline.")
-        })
 }
 fn receive_at(server: &TestServer, path: &str) -> (CapturedRequest, Value) {
     let (request, body) = receive_raw(server);
