@@ -34,6 +34,7 @@ pub(super) struct Request<'a> {
     pub(super) command: &'a str,
     /// `Some` execs directly without a shell; `None` uses `bash -c`.
     pub(super) args: Option<&'a [String]>,
+    pub(super) env: &'a [(String, String)],
     pub(super) timeout: Duration,
     pub(super) cwd: &'a Path,
     pub(super) input: &'a [u8],
@@ -118,6 +119,7 @@ pub(super) fn run(request: Request<'_>, cancellation: &CancellationToken) -> Res
         // The child runs only in the event cwd; host cwd/env are never touched.
         .current_dir(request.cwd)
         .env_remove("BASH_ENV")
+        .envs(request.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

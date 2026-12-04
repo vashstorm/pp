@@ -74,16 +74,23 @@ impl Binding {
             let (model, thinking) = if let Some(assignment) = assignment {
                 (assignment.model.clone(), assignment.effort)
             } else {
-                let model = self
-                    .inner
-                    .settings
-                    .agent_models
-                    .get(&def.name)
-                    .or(def.model.as_ref())
-                    .or_else(|| custom_default.map(|default| &default.model))
-                    .context("subagent model is required")?;
+                let explicit = self.inner.settings.agent_models.get(&def.name);
+                let inherit = explicit.is_none()
+                    && def
+                        .model
+                        .as_deref()
+                        .is_some_and(|m| m.eq_ignore_ascii_case("inherit"));
+                let model = if inherit {
+                    &self.model
+                } else {
+                    explicit
+                        .or(def.model.as_ref())
+                        .or_else(|| custom_default.map(|default| &default.model))
+                        .context("subagent model is required")?
+                };
                 let thinking = def
                     .thinking
+                    .or_else(|| inherit.then_some(self.thinking))
                     .or_else(|| custom_default.map(|default| default.effort))
                     .unwrap_or(ThinkLevel::None);
                 (model.clone(), thinking)
@@ -107,17 +114,34 @@ impl Binding {
                 validate_schema(schema)?;
             }
             let mcp_tools = lock(&self.inner.mcp_tools);
-            let readonly = plan
-                || item.readonly
-                || def.readonly
-                || def.tools.as_ref().is_some_and(|tools| {
-                    tools.iter().all(|name| {
-                        is_read_only_child_tool(name, |name| {
-                            mcp_tools.read_only.iter().any(|tool| tool == name)
-                        })
+            let normalized_tools = def.tools.as_ref().map(|list| {
+                list.iter()
+                    .filter_map(|raw| {
+                        let normalized = catalog::normalize_tool_name(raw);
+                        if normalized.is_none() {
+                            tracing::debug!(role = %def.name, tool = %raw, "ignoring unsupported subagent allowlist tool");
+                        }
+                        normalized
                     })
-                });
-            let configured_tools = def.tools.as_ref();
+                    .collect::<Vec<_>>()
+            });
+            let disallowed_set: BTreeSet<String> = def
+                .disallowed_tools
+                .as_ref()
+                .map(|list| {
+                    let mut set = BTreeSet::new();
+                    for raw in list {
+                        if let Some(mapped) = catalog::normalize_tool_name(raw) {
+                            if mapped == "bash" {
+                                set.insert("bash_task".to_owned());
+                            }
+                            set.insert(mapped);
+                        }
+                    }
+                    set
+                })
+                .unwrap_or_default();
+            let configured_tools = normalized_tools.as_ref();
             let mut tools = configured_tools.cloned().unwrap_or_else(|| {
                 [
                     "read",
@@ -138,13 +162,34 @@ impl Binding {
                 .collect::<Vec<_>>()
             });
             if configured_tools.is_none() {
-                let mcp_names = if readonly {
+                let mcp_names = if def.readonly {
                     &mcp_tools.read_only
                 } else {
                     &mcp_tools.all
                 };
                 tools.extend(mcp_names.iter().cloned());
             }
+            if !disallowed_set.is_empty() {
+                tools.retain(|name| !disallowed_set.contains(name));
+            }
+            let all_remaining_readonly = !tools.is_empty()
+                && tools.iter().all(|name| {
+                    is_read_only_child_tool(name, |name| {
+                        mcp_tools.read_only.iter().any(|tool| tool == name)
+                    })
+                });
+            let empty_allowlist_readonly = configured_tools.is_some_and(|list| list.is_empty())
+                && def.disallowed_tools.is_none();
+            let disallows_all_mutations = disallowed_set.contains("write")
+                && disallowed_set.contains("edit")
+                && (disallowed_set.contains("bash") || !tools.iter().any(|t| t == "bash"))
+                && (disallowed_set.contains("eval") || !tools.iter().any(|t| t == "eval"));
+            let readonly = plan
+                || item.readonly
+                || def.readonly
+                || all_remaining_readonly
+                || empty_allowlist_readonly
+                || disallows_all_mutations;
             if readonly {
                 tools.retain(|name| {
                     is_read_only_child_tool(name, |name| {
@@ -183,6 +228,7 @@ impl Binding {
                 depth: self.depth + 1,
                 readonly,
                 isolated: item.isolated,
+                max_turns: def.max_turns,
                 cost: None,
             };
             (self.inner.validate)(&mut spec)?;

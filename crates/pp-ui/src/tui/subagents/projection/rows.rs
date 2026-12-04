@@ -420,6 +420,7 @@ impl Projection {
             | AgentEvent::ProjectInstructionsLoaded { .. }
             // Transient hook diagnostics and input rejections never enter the subagent event stream; no row is kept here.
             | AgentEvent::HookDiagnostic { .. }
+            | AgentEvent::HookStatus { .. }
             | AgentEvent::UserInputRejected { .. }
             | AgentEvent::FileChanged { .. } => {}
         }

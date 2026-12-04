@@ -52,6 +52,10 @@ impl Transcript {
                 AgentEvent::UserInputAccepted { .. } | AgentEvent::UserInputRejected { .. } => {}
                 // Hook diagnostics and auto_review only hint the stage; they do not change the conversation record structure.
                 AgentEvent::HookDiagnostic { .. } => {}
+                AgentEvent::HookStatus {
+                    message: Some(msg), ..
+                } => activity.phase(msg),
+                AgentEvent::HookStatus { message: None, .. } => {}
                 AgentEvent::AutoReviewStarted { tool } => {
                     activity.phase(&format!("Reviewing {}", palette::tool_label(tool)));
                 }
@@ -105,6 +109,7 @@ impl Transcript {
             AgentEvent::HookDiagnostic { event, message } => {
                 self.append("Note", &format!("{event} hook: {message}"));
             }
+            AgentEvent::HookStatus { .. } => {}
             AgentEvent::CompactionStarted { .. } => {}
             // The full task is only shown in the fixed area; snapshots from old logs likewise produce no history card.
             AgentEvent::TodoSnapshot { .. } | AgentEvent::TodoStateUpdated { .. } => {}

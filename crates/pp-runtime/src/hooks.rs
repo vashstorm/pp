@@ -5,6 +5,7 @@
 //! through stdout JSON and the exit code. Any process whose reaping cannot be confirmed is escalated to
 //! `CleanupError`, and the caller must stop the task.
 
+mod claude_compat;
 mod exec;
 pub(crate) mod protocol;
 
@@ -14,10 +15,13 @@ mod integration;
 
 use anyhow::{Context as _, Result, bail};
 use pp_config::config::{HookEvent, HookFailurePolicy, HooksSettings};
+use pp_config::plugins::{
+    PluginHookSource, PluginRegistry, parse_plugin_hooks_value, read_plugin_hooks_json,
+};
 use pp_core::cancellation::{CancellationToken, Cancelled, CleanupError};
 use pp_core::events::AgentEvent;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use protocol::Output;
@@ -36,11 +40,18 @@ pub(crate) struct HookEffect {
     pub(crate) stop_reason: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+enum HookProtocol {
+    Native,
+    ClaudePlugin { plugin_root: PathBuf },
+}
+
 struct Handler {
     command: String,
     args: Option<Vec<String>>,
     timeout: Duration,
     on_failure: Option<HookFailurePolicy>,
+    status_message: Option<String>,
 }
 
 #[derive(Debug)]
@@ -56,7 +67,7 @@ impl Matcher {
         if matcher.is_empty() || matcher == "*" {
             return Ok(Self::All);
         }
-        if !event.is_tool_event() {
+        if !event.supports_matcher() {
             bail!(
                 "hooks.{}[{group}].matcher must be empty or \"*\" for this event",
                 event.as_str()
@@ -85,37 +96,87 @@ impl Matcher {
         Ok(Self::Pattern(pattern))
     }
 
-    fn matches(&self, tool: Option<&str>) -> bool {
+    fn matches_one(&self, candidate: Option<&str>) -> bool {
         match self {
             Self::All => true,
-            Self::Names(names) => tool.is_some_and(|tool| names.iter().any(|name| name == tool)),
-            Self::Pattern(pattern) => pattern.is_match(tool.unwrap_or_default()),
+            Self::Names(names) => {
+                candidate.is_some_and(|value| names.iter().any(|name| name == value))
+            }
+            Self::Pattern(pattern) => pattern.is_match(candidate.unwrap_or_default()),
         }
+    }
+
+    fn matches(&self, native_value: Option<&str>, claude_alias: Option<&str>) -> bool {
+        self.matches_one(native_value)
+            || claude_alias.is_some_and(|alias| self.matches_one(Some(alias)))
     }
 }
 
 struct Group {
+    protocol: HookProtocol,
     matcher: Matcher,
     handlers: Vec<Handler>,
 }
 
 pub(crate) struct Runner {
     events: [Vec<Group>; HookEvent::ALL.len()],
+    startup_diagnostics: Vec<String>,
 }
 
 impl Runner {
     pub(crate) fn empty() -> Self {
         Self {
             events: std::array::from_fn(|_| Vec::new()),
+            startup_diagnostics: Vec::new(),
         }
     }
 
-    /// Compiles after reading the user-level and project-level hooks files; project-level groups are appended after user-level ones.
-    pub(crate) fn load(user: &Path, project: &Path) -> Result<Self> {
-        Self::compile(&pp_config::config::load_hooks(user, project)?)
+    /// Compiles native `hooks.yml` files strictly and appends enabled Claude plugin `hooks.json` handlers.
+    pub(crate) fn load_with_plugins(
+        user: &Path,
+        project: &Path,
+        plugins: &PluginRegistry,
+    ) -> Result<Self> {
+        let mut runner = Self::compile(&pp_config::config::load_hooks(user, project)?)?;
+        for (plugin_name, plugin_root, source) in plugins.hook_sources() {
+            let parsed = match &source {
+                PluginHookSource::File(path) => read_plugin_hooks_json(path),
+                PluginHookSource::Inline(value) => parse_plugin_hooks_value(value),
+            };
+            match parsed.and_then(|settings| {
+                Self::compile_groups(
+                    &settings,
+                    HookProtocol::ClaudePlugin {
+                        plugin_root: plugin_root.clone(),
+                    },
+                )
+            }) {
+                Ok(groups_by_event) => {
+                    for (slot, groups) in runner.events.iter_mut().zip(groups_by_event) {
+                        slot.extend(groups);
+                    }
+                }
+                Err(error) => {
+                    let message = format!("plugin `{plugin_name}` hooks ignored: {error:#}");
+                    tracing::warn!(plugin = %plugin_name, error = %error, "skipping invalid plugin hooks");
+                    runner.startup_diagnostics.push(message);
+                }
+            }
+        }
+        Ok(runner)
     }
 
     pub(crate) fn compile(settings: &HooksSettings) -> Result<Self> {
+        Ok(Self {
+            events: Self::compile_groups(settings, HookProtocol::Native)?,
+            startup_diagnostics: Vec::new(),
+        })
+    }
+
+    fn compile_groups(
+        settings: &HooksSettings,
+        protocol: HookProtocol,
+    ) -> Result<[Vec<Group>; HookEvent::ALL.len()]> {
         let mut events: [Vec<Group>; HookEvent::ALL.len()] = std::array::from_fn(|_| Vec::new());
         for (index, event) in HookEvent::ALL.iter().enumerate() {
             for (group_index, group) in settings.groups(*event).iter().enumerate() {
@@ -131,12 +192,21 @@ impl Runner {
                         args: hook.args.clone(),
                         timeout: Duration::from_secs(hook.timeout),
                         on_failure: hook.on_failure,
+                        status_message: hook.status_message.clone(),
                     })
                     .collect();
-                events[index].push(Group { matcher, handlers });
+                events[index].push(Group {
+                    protocol: protocol.clone(),
+                    matcher,
+                    handlers,
+                });
             }
         }
-        Ok(Self { events })
+        Ok(events)
+    }
+
+    pub(crate) fn startup_diagnostics(&self) -> &[String] {
+        &self.startup_diagnostics
     }
 
     pub(crate) fn has_handlers(&self, event: HookEvent) -> bool {
@@ -169,6 +239,19 @@ impl Runner {
     ) -> Result<HookEffect> {
         let mut effect = HookEffect::default();
         let tool = input.get("tool_name").and_then(Value::as_str);
+        let session_source = input.get("source").and_then(Value::as_str);
+        let match_primary = if event.is_tool_event() {
+            tool
+        } else if event == HookEvent::SessionStart {
+            session_source
+        } else {
+            None
+        };
+        let claude_tool = if event.is_tool_event() {
+            tool.map(claude_compat::pp_tool_to_claude)
+        } else {
+            None
+        };
         let session_file = input
             .get("transcript_path")
             .and_then(Value::as_str)
@@ -180,41 +263,106 @@ impl Runner {
             .unwrap_or_else(|| Path::new("."));
         // Each handler sees the envelope as rewritten by its predecessors: `updatedToolOutput` is passed on to later handlers.
         let mut envelope = input.clone();
-        let mut encoded: Option<Vec<u8>> = None;
+        let mut encoded_native: Option<Vec<u8>> = None;
+        let mut encoded_claude: Option<Vec<u8>> = None;
         for group in &self.events[event_index(event)] {
-            if !group.matcher.matches(tool) {
+            let match_alias = match &group.protocol {
+                HookProtocol::Native => None,
+                HookProtocol::ClaudePlugin { .. } => claude_tool.as_deref(),
+            };
+            if !group.matcher.matches(match_primary, match_alias) {
                 continue;
             }
             for (index, handler) in group.handlers.iter().enumerate() {
                 pp_core::cancellation::check(cancellation)?;
-                let bytes = match &encoded {
-                    Some(bytes) => bytes,
-                    None => {
-                        let bytes = serde_json::to_vec(&envelope)
-                            .context("serializing hook input as JSON")?;
-                        encoded = Some(bytes);
-                        encoded.as_ref().expect("just inserted")
+                let (bytes, strict, command, expanded_args, env) = match &group.protocol {
+                    HookProtocol::Native => {
+                        let bytes = match &encoded_native {
+                            Some(bytes) => bytes,
+                            None => {
+                                let bytes = serde_json::to_vec(&envelope)
+                                    .context("serializing hook input as JSON")?;
+                                encoded_native = Some(bytes);
+                                encoded_native.as_ref().expect("just inserted")
+                            }
+                        };
+                        (
+                            bytes.as_slice(),
+                            true,
+                            std::borrow::Cow::Borrowed(handler.command.as_str()),
+                            handler.args.clone(),
+                            Vec::new(),
+                        )
+                    }
+                    HookProtocol::ClaudePlugin { plugin_root } => {
+                        let bytes = match &encoded_claude {
+                            Some(bytes) => bytes,
+                            None => {
+                                let adapted = claude_compat::adapt_input(event, &envelope);
+                                let bytes = serde_json::to_vec(&adapted)
+                                    .context("serializing plugin hook input as JSON")?;
+                                encoded_claude = Some(bytes);
+                                encoded_claude.as_ref().expect("just inserted")
+                            }
+                        };
+                        let root_str = plugin_root.to_string_lossy().into_owned();
+                        let command = std::borrow::Cow::Owned(claude_compat::expand_vars(
+                            &handler.command,
+                            plugin_root,
+                        ));
+                        let args = handler.args.as_ref().map(|items| {
+                            items
+                                .iter()
+                                .map(|item| claude_compat::expand_vars(item, plugin_root))
+                                .collect::<Vec<_>>()
+                        });
+                        let env = vec![
+                            ("CLAUDE_PLUGIN_ROOT".to_owned(), root_str.clone()),
+                            ("PP_PLUGIN_ROOT".to_owned(), root_str),
+                        ];
+                        (bytes.as_slice(), false, command, args, env)
                     }
                 };
+                if let Some(status_msg) = &handler.status_message {
+                    emit(AgentEvent::HookStatus {
+                        event: event.as_str().to_owned(),
+                        message: Some(status_msg.clone()),
+                    });
+                }
                 let started = Instant::now();
-                let outcome = exec::run(
+                let exec_result = exec::run(
                     exec::Request {
-                        command: &handler.command,
-                        args: handler.args.as_deref(),
+                        command: &command,
+                        args: expanded_args.as_deref(),
+                        env: &env,
                         timeout: handler.timeout,
                         cwd,
                         input: bytes,
                     },
                     cancellation,
-                )
-                .and_then(|outcome| {
-                    protocol::parse(
+                );
+                if handler.status_message.is_some() {
+                    emit(AgentEvent::HookStatus {
+                        event: event.as_str().to_owned(),
+                        message: None,
+                    });
+                }
+                let outcome = exec_result.and_then(|outcome| {
+                    let mut parsed = protocol::parse_with_strict(
                         event,
                         outcome.code,
                         &outcome.stdout,
                         &outcome.stderr,
                         envelope.get("tool_response"),
-                    )
+                        strict,
+                    )?;
+                    if !strict
+                        && event == HookEvent::PreToolUse
+                        && let Some(updated) = parsed.updated_input.as_mut()
+                    {
+                        claude_compat::adapt_updated_input(tool, updated);
+                    }
+                    Ok(parsed)
                 });
                 let duration = started.elapsed();
                 let elapsed_ms = duration.as_millis() as u64;
@@ -305,7 +453,8 @@ impl Runner {
                     && let Value::Object(object) = &mut envelope
                 {
                     object.insert("tool_response".to_owned(), updated);
-                    encoded = None;
+                    encoded_native = None;
+                    encoded_claude = None;
                 }
                 merge(event, &mut effect, output);
                 if effect.stop_reason.is_some() {
@@ -382,10 +531,11 @@ fn record_stat(
 
 fn event_index(event: HookEvent) -> usize {
     match event {
-        HookEvent::UserPromptSubmit => 0,
-        HookEvent::PreToolUse => 1,
-        HookEvent::PostToolUse => 2,
-        HookEvent::PostToolUseFailure => 3,
-        HookEvent::Stop => 4,
+        HookEvent::SessionStart => 0,
+        HookEvent::UserPromptSubmit => 1,
+        HookEvent::PreToolUse => 2,
+        HookEvent::PostToolUse => 3,
+        HookEvent::PostToolUseFailure => 4,
+        HookEvent::Stop => 5,
     }
 }

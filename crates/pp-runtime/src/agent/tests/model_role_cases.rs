@@ -130,7 +130,12 @@ mod integration {
         )
         .unwrap();
             let catalog = ModelCatalog::from_files(&settings, &models).unwrap();
-            let hooks = Agent::compile_hooks(&catalog, dir.path()).unwrap();
+            let hooks = Agent::compile_hooks(
+                &catalog,
+                dir.path(),
+                &pp_config::plugins::PluginRegistry::empty().shared(),
+            )
+            .unwrap();
             let mut agent = Agent::new(
                 catalog,
                 Tools::new(dir.path().to_owned(), EditMode::Replace).unwrap(),

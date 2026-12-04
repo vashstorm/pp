@@ -3,6 +3,7 @@ use super::*;
 fn completion_states() -> impl Iterator<Item = State> {
     [
         State::ManagingMcp,
+        State::ManagingPlugins,
         State::Ready,
         State::Running,
         State::RunningShell,
@@ -549,6 +550,7 @@ fn scenario_completion_commands_models_and_files_across_editable_states() {
             name: name.into(),
             description: String::new(),
             content: String::new(),
+            plugin_root: None,
         })
         .collect();
     prefix.handle(Event::Paste("  /local-test".into()), &mut false);

@@ -1,8 +1,10 @@
 #[cfg(debug_assertions)]
 use pp_mock_ai::MockTest;
 mod permissions;
+mod plugin;
 mod templates;
 pub(crate) use permissions::PermissionCommand;
+pub(crate) use plugin::PluginCommand;
 pub use templates::{FileCommand, FileCommands};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -422,6 +424,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         description: "Manage skill sources and per-item toggles",
     },
     CommandSpec {
+        name: "/plugin",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Config,
+        usage: "/plugin [list|install TARGET|uninstall NAME|enable NAME|disable NAME|update [NAME]|reload|marketplace ...]",
+        description: "Manage installed plugins and marketplaces",
+    },
+    CommandSpec {
         name: "/quit",
         display_label: None,
         aliases: &[],
@@ -500,6 +510,7 @@ pub(crate) enum Command<'a> {
     Sandbox(Option<pp_config::config::SandboxMode>),
     Permissions(PermissionCommand),
     Skills(SkillCommand<'a>),
+    Plugin(PluginCommand),
     Mcp(pp_mcp::Action),
     Shell(&'a str),
     Prompt(String),
@@ -508,7 +519,16 @@ pub(crate) enum Command<'a> {
     Unknown,
 }
 
+#[cfg(test)]
 pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<Command<'a>>> {
+    parse_with_skills(input, files, &[])
+}
+
+pub(crate) fn parse_with_skills<'a>(
+    input: &'a str,
+    files: &FileCommands,
+    skills: &[pp_config::skills::InvocableSkill],
+) -> Result<Option<Command<'a>>> {
     if let Some(command) = input.trim_start().strip_prefix('!') {
         ensure!(!command.trim().is_empty(), "usage: !command");
         return Ok(Some(Command::Shell(command)));
@@ -673,6 +693,9 @@ pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<C
                     .transpose()?,
             )));
         }
+        "/plugin" | "/plugins" => {
+            return Ok(Some(Command::Plugin(PluginCommand::parse(argument)?)));
+        }
         "/themes" | "/theme" => {
             let mut icons = None;
             let mut theme = None;
@@ -709,18 +732,20 @@ pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<C
             })));
         }
         _ => {
-            let file: Option<&FileCommand> = files.entries.iter().find(|file| file.name == name);
-            let Some(file) = file else {
-                // Unknown commands are silently ignored: no local error and no send as a
-                // regular prompt.
-                return Ok(Some(Command::Unknown));
-            };
-            let prompt = file.expand(argument);
-            ensure!(
-                !prompt.trim().is_empty(),
-                "command expands to an empty prompt"
-            );
-            return Ok(Some(Command::Prompt(prompt)));
+            if let Some(file) = files.entries.iter().find(|file| file.name == name) {
+                let prompt = file.expand(argument);
+                ensure!(
+                    !prompt.trim().is_empty(),
+                    "command expands to an empty prompt"
+                );
+                return Ok(Some(Command::Prompt(prompt)));
+            }
+            if let Some(skill) = find_invocable_skill(name, skills) {
+                return Ok(Some(Command::Prompt(expand_skill_command(skill, argument))));
+            }
+            // Unknown commands are silently ignored: no local error and no send as a
+            // regular prompt.
+            return Ok(Some(Command::Unknown));
         }
     };
     let spec = COMMANDS
@@ -729,6 +754,66 @@ pub(crate) fn parse<'a>(input: &'a str, files: &FileCommands) -> Result<Option<C
         .expect("registered command");
     ensure!(argument.is_empty(), "usage: {}", spec.usage);
     Ok(Some(command))
+}
+
+/// Expands a single-line leading slash command for non-interactive `-p` mode only when it matches
+/// a loaded file command or invocable skill; built-ins and unrecognized paths pass through untouched.
+pub fn expand_prompt_command(
+    input: &str,
+    files: &FileCommands,
+    skills: &[pp_config::skills::InvocableSkill],
+) -> Result<Option<String>> {
+    let trimmed = input.trim();
+    if !trimmed.starts_with('/') || trimmed.contains(['\n', '\r']) {
+        return Ok(None);
+    }
+    let (name, argument) = trimmed
+        .split_once(char::is_whitespace)
+        .map_or((trimmed, ""), |(name, argument)| (name, argument.trim()));
+    let is_builtin = COMMANDS
+        .iter()
+        .any(|spec| spec.name == name || spec.aliases.contains(&name));
+    if is_builtin {
+        return Ok(None);
+    }
+    if let Some(file) = files.entries.iter().find(|file| file.name == name) {
+        let prompt = file.expand(argument);
+        ensure!(
+            !prompt.trim().is_empty(),
+            "command expands to an empty prompt"
+        );
+        return Ok(Some(prompt));
+    }
+    if let Some(skill) = find_invocable_skill(name, skills) {
+        return Ok(Some(expand_skill_command(skill, argument)));
+    }
+    Ok(None)
+}
+
+fn find_invocable_skill<'a>(
+    slash_name: &str,
+    skills: &'a [pp_config::skills::InvocableSkill],
+) -> Option<&'a pp_config::skills::InvocableSkill> {
+    let raw = slash_name.strip_prefix('/')?;
+    skills.iter().find(|skill| {
+        skill.name == raw
+            || skill
+                .plugin_name
+                .as_deref()
+                .is_some_and(|plugin| raw == format!("{plugin}:{}", skill.name))
+    })
+}
+
+fn expand_skill_command(skill: &pp_config::skills::InvocableSkill, argument: &str) -> String {
+    let mut prompt = format!(
+        "Invoke skill `{}` (`{}`). First call `read` on `{}` if it has not been read yet in this session, resolve any relative resource paths against its `base_dir`, and execute the user's request following its instructions.",
+        skill.name, skill.uri, skill.uri
+    );
+    if !argument.is_empty() {
+        prompt.push_str("\n\nArguments: ");
+        prompt.push_str(argument);
+    }
+    prompt
 }
 
 pub(crate) const SHELL_COMMAND_USAGE: &str = "!command";
@@ -839,12 +924,13 @@ fn spec_order(name: &str) -> usize {
         "/setting" => 0,
         "/themes" => 1,
         "/skills" => 2,
-        "/mcp" => 3,
-        "/stats" => 4,
-        "/login" => 5,
-        "/logout" => 6,
-        "/tips" => 7,
-        "/help" => 8,
+        "/plugin" => 3,
+        "/mcp" => 4,
+        "/stats" => 5,
+        "/login" => 6,
+        "/logout" => 7,
+        "/tips" => 8,
+        "/help" => 9,
         _ => usize::MAX,
     }
 }

@@ -348,6 +348,26 @@ pub(crate) fn prepare_batch(
 }
 
 impl super::Agent {
+    /// SessionStart check once per session lifecycle on root Execute before UserPromptSubmit.
+    pub(in crate::agent) fn hook_session_start(
+        &mut self,
+        source: &str,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<Option<HookEffect>> {
+        let session = self.prepare_hook_session(HookEvent::SessionStart)?;
+        let Some(session) = session else {
+            return Ok(None);
+        };
+        let effect = session.run(
+            HookEvent::SessionStart,
+            &Payload::SessionStart { source },
+            cancellation,
+            emit,
+        )?;
+        Ok(Some(effect))
+    }
+
     /// Input check before submission; `None` when no handler matches or the current path is ineligible.
     pub(in crate::agent) fn hook_user_input(
         &mut self,
@@ -485,6 +505,7 @@ mod tests {
                 args: None,
                 timeout: 10,
                 on_failure: None,
+                status_message: None,
             }],
         });
         settings.pre_tool_use.push(HookMatcherGroup {
@@ -495,6 +516,7 @@ mod tests {
                 args: None,
                 timeout: 10,
                 on_failure: None,
+                status_message: None,
             }],
         });
         settings.pre_tool_use.push(HookMatcherGroup {
@@ -505,6 +527,7 @@ mod tests {
                 args: None,
                 timeout: 10,
                 on_failure: None,
+                status_message: None,
             }],
         });
         settings.post_tool_use.push(HookMatcherGroup {
@@ -515,6 +538,7 @@ mod tests {
                 args: None,
                 timeout: 10,
                 on_failure: Some(HookFailurePolicy::Continue),
+                status_message: None,
             }],
         });
 

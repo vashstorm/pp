@@ -41,7 +41,10 @@ pub(super) struct Worker {
     pub(super) replies: Receiver<Reply>,
 }
 impl Worker {
-    pub(super) fn new(shared: SharedSkills) -> Result<Self> {
+    pub(super) fn new_with_plugins(
+        shared: SharedSkills,
+        plugins: Option<pp_config::plugins::SharedPlugins>,
+    ) -> Result<Self> {
         let (requests, receiver) = mpsc::channel();
         let (sender, replies) = mpsc::channel();
         thread::Builder::new()
@@ -55,18 +58,31 @@ impl Worker {
                     let preview = matches!(request, Request::Preview(_));
                     let open_sources = matches!(request, Request::Sources);
                     let result = (|| -> Result<Skills> {
+                        let plugin_guard = plugins.as_ref().and_then(|p| p.lock().ok());
+                        let plugin_ref = plugin_guard.as_deref();
                         let mut skills = shared
                             .lock()
                             .map_err(|_| anyhow!("skill registry unavailable"))?;
                         match request {
                             Request::Open | Request::Sources => {}
-                            Request::Reload => skills.reload()?,
-                            Request::Save(selection) => skills.save_management(&selection)?,
+                            Request::Reload => skills.reload_with_plugins(plugin_ref)?,
+                            Request::Save(selection) => {
+                                skills.save_management(&selection)?;
+                                if plugin_ref.is_some() {
+                                    skills.reload_with_plugins(plugin_ref)?;
+                                }
+                            }
                             Request::Toggle(name, enabled) => {
-                                skills.save_selection(&[(name, enabled)])?
+                                skills.save_selection(&[(name, enabled)])?;
+                                if plugin_ref.is_some() {
+                                    skills.reload_with_plugins(plugin_ref)?;
+                                }
                             }
                             Request::Source(source, enabled) => {
-                                skills.save_source(source, enabled)?
+                                skills.save_source(source, enabled)?;
+                                if plugin_ref.is_some() {
+                                    skills.reload_with_plugins(plugin_ref)?;
+                                }
                             }
                             Request::Preview(selection) => return skills.preview(&selection),
                         }
@@ -752,6 +768,10 @@ mod tests {
             description: "test".into(),
             path: "SKILL.md".into(),
             enabled: true,
+            user_invocable: true,
+            argument_hint: None,
+            plugin_name: None,
+            plugin_root: None,
         });
         let mut panel = Panel::new(snapshot);
         let press = |code| KeyEvent::new(code, KeyModifiers::NONE);

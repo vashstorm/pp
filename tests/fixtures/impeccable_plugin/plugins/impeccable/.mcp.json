@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "impeccable-tools": {
+      "command": "bash",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/mcp_fixture.sh"]
+    }
+  }
+}

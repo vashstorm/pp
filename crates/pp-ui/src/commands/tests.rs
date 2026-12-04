@@ -442,3 +442,125 @@ fn slash_help_and_think_sandbox_dump_args() {
         );
     }
 }
+
+#[test]
+fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
+    use crate::commands::{PluginCommand, expand_prompt_command, parse_with_skills};
+    use pp_config::plugins::PluginRegistry;
+    use pp_config::skills::{InvocableSkill, Skills};
+
+    let empty = FileCommands::default();
+    assert_eq!(
+        parse("/plugin", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::List))
+    );
+    assert_eq!(
+        parse("/plugins install pbakaus/impeccable --yes", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::Install {
+            target: "pbakaus/impeccable".into(),
+            yes: true,
+        }))
+    );
+    assert_eq!(
+        parse("/plugin marketplace add /tmp/mkt", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::MarketplaceAdd(
+            "/tmp/mkt".into()
+        )))
+    );
+    assert!(parse("/plugin install", &empty).is_err());
+
+    let temp = tempfile::tempdir().unwrap();
+    let global_dir = temp.path().join("agent");
+    let cwd = temp.path().join("work");
+    let plugin_src = temp.path().join("src-plugin");
+    std::fs::create_dir_all(plugin_src.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(plugin_src.join("commands")).unwrap();
+    std::fs::create_dir_all(plugin_src.join("skills/polish")).unwrap();
+    std::fs::write(
+        plugin_src.join(".claude-plugin/plugin.json"),
+        r#"{"name":"impeccable","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_src.join("commands/audit.md"),
+        "---\ndescription: Run audit\n---\nRun ${CLAUDE_PLUGIN_ROOT}/bin/audit on $ARGUMENTS",
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_src.join("skills/polish/SKILL.md"),
+        "---\nname: polish\ndescription: Polish UI\nargument-hint: \"<target>\"\n---\nPolish body\n",
+    )
+    .unwrap();
+
+    let mut reg = PluginRegistry::from_dir(&global_dir);
+    let token = pp_core::cancellation::CancellationToken::new();
+    let staged = reg
+        .prepare_install(plugin_src.to_str().unwrap(), &token)
+        .unwrap();
+    reg.commit_install(staged, &token).unwrap();
+
+    let files = FileCommands::from_sources(&global_dir, Some(&cwd), Some(&reg));
+    let cmd = files
+        .entries
+        .iter()
+        .find(|entry| entry.name == "/audit")
+        .expect("plugin command loaded");
+    let expanded = cmd.expand("button.tsx");
+    assert!(
+        !expanded.contains("${CLAUDE_PLUGIN_ROOT}")
+            && expanded.contains("/bin/audit on button.tsx"),
+        "{expanded}"
+    );
+    assert!(
+        files
+            .entries
+            .iter()
+            .any(|entry| entry.name == "/impeccable:audit")
+    );
+
+    let settings = pp_config::config::Settings::default();
+    let loaded_skills =
+        Skills::from_settings_with_context(&settings, &global_dir, Some(&cwd), Some(&reg));
+    let invocable = loaded_skills.invocable_skills();
+    assert_eq!(invocable.len(), 1);
+
+    let parsed = parse_with_skills("/polish header", &files, &invocable).unwrap();
+    match parsed {
+        Some(Command::Prompt(prompt)) => {
+            assert!(prompt.contains("skill://polish") && prompt.contains("Arguments: header"));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+    let namespaced = parse_with_skills("/impeccable:polish footer", &files, &invocable).unwrap();
+    assert!(matches!(namespaced, Some(Command::Prompt(p)) if p.contains("Arguments: footer")));
+
+    // FileCommand takes precedence over InvocableSkill with the same name.
+    let shadowed_skills = vec![InvocableSkill {
+        name: "audit".into(),
+        description: "Skill audit".into(),
+        uri: "skill://audit".into(),
+        base_dir: temp.path().to_path_buf(),
+        argument_hint: None,
+        plugin_name: Some("impeccable".into()),
+        plugin_root: None,
+    }];
+    match parse_with_skills("/audit target", &files, &shadowed_skills).unwrap() {
+        Some(Command::Prompt(prompt)) => assert!(prompt.contains("/bin/audit on target")),
+        other => panic!("expected file command precedence, got {other:?}"),
+    }
+
+    // `expand_prompt_command` expands known commands/skills and ignores built-ins/arbitrary paths.
+    assert!(
+        expand_prompt_command("/impeccable:polish nav", &files, &invocable)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        expand_prompt_command("/help", &files, &invocable).unwrap(),
+        None
+    );
+    assert_eq!(
+        expand_prompt_command("/tmp/some/file.rs", &files, &invocable).unwrap(),
+        None
+    );
+}

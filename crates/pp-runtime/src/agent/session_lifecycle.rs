@@ -26,9 +26,25 @@ impl Agent {
 
     pub fn restore_with_options(
         models: std::sync::Arc<ModelState>,
+        tools: Tools,
+        restored: persistence::RestoredSession,
+        hooks_enabled: bool,
+    ) -> Result<Self> {
+        Self::restore_with_plugins(
+            models,
+            tools,
+            restored,
+            hooks_enabled,
+            pp_config::plugins::PluginRegistry::empty().shared(),
+        )
+    }
+
+    pub fn restore_with_plugins(
+        models: std::sync::Arc<ModelState>,
         mut tools: Tools,
         restored: persistence::RestoredSession,
         hooks_enabled: bool,
+        plugins: pp_config::plugins::SharedPlugins,
     ) -> Result<Self> {
         let persistence::RestoredSession {
             mut checkpoint,
@@ -84,9 +100,9 @@ impl Agent {
             );
         }
         let ephemeral = journal.is_ephemeral();
-        // Hook config is not restored from the checkpoint: user-level and project-level hooks files are always re-read; `--no-hooks` skips them.
+        // Hook config is not restored from the checkpoint: user-level, project-level and plugin hooks files are always re-read; `--no-hooks` skips them.
         let hooks = if hooks_enabled {
-            Self::compile_hooks(&catalog, tools.cwd())?
+            Self::compile_hooks(&catalog, tools.cwd(), &plugins)?
         } else {
             std::sync::Arc::new(crate::hooks::Runner::empty())
         };
@@ -183,6 +199,10 @@ impl Agent {
             plan_lease: None,
             lsp_injected: Default::default(),
             hooks,
+            hooks_enabled,
+            plugins,
+            session_start_fired: false,
+            session_start_source: "resume",
             hook_agent_type: None,
             ephemeral,
             max_turns: None,
@@ -443,6 +463,8 @@ impl Agent {
         self.delivered_project_docs.clear();
         self.invalidate_instruction_refresh();
         self.session_date = super::current_session_date();
+        self.session_start_fired = false;
+        self.session_start_source = "clear";
         self.tools.reset_project_instructions([]);
         self.session.clear_prompt_cache_key();
         self.session.apply_cache_policy(

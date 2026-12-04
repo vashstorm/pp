@@ -1,0 +1,17 @@
+{
+  "name": "impeccable",
+  "owner": {
+    "name": "Fixture Maintainer"
+  },
+  "metadata": {
+    "description": "Offline impeccable plugin marketplace fixture"
+  },
+  "plugins": [
+    {
+      "name": "impeccable",
+      "source": "./plugins/impeccable",
+      "description": "Design review and polish plugin",
+      "version": "1.2.3"
+    }
+  ]
+}

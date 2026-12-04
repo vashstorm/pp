@@ -22,6 +22,7 @@ fn settings(event: HookEvent, matcher: Option<&str>, hooks: Vec<CommandHook>) ->
         hooks,
     };
     match event {
+        HookEvent::SessionStart => settings.session_start.push(group),
         HookEvent::UserPromptSubmit => settings.user_prompt_submit.push(group),
         HookEvent::PreToolUse => settings.pre_tool_use.push(group),
         HookEvent::PostToolUse => settings.post_tool_use.push(group),
@@ -38,6 +39,7 @@ fn command(path: &Path, timeout: u64) -> CommandHook {
         args: None,
         timeout,
         on_failure: None,
+        status_message: None,
     }
 }
 
@@ -69,6 +71,7 @@ fn hooks_exec_io_args_bounds_and_process_reaping() {
             exec::Request {
                 command: path.to_str().unwrap(),
                 args: None,
+                env: &[],
                 timeout: Duration::from_secs(20),
                 cwd: dir.path(),
                 input: &input,
@@ -89,6 +92,7 @@ fn hooks_exec_io_args_bounds_and_process_reaping() {
             exec::Request {
                 command: path.to_str().unwrap(),
                 args: Some(&args),
+                env: &[],
                 timeout: Duration::from_secs(20),
                 cwd: dir.path(),
                 input: b"{}",
@@ -113,6 +117,7 @@ fn hooks_exec_io_args_bounds_and_process_reaping() {
             exec::Request {
                 command: huge.to_str().unwrap(),
                 args: None,
+                env: &[],
                 timeout: Duration::from_secs(20),
                 cwd: dir.path(),
                 input: b"{}",
@@ -134,6 +139,7 @@ fn hooks_exec_io_args_bounds_and_process_reaping() {
             exec::Request {
                 command: noisy.to_str().unwrap(),
                 args: None,
+                env: &[],
                 timeout: Duration::from_secs(20),
                 cwd: dir.path(),
                 input: b"{}",
@@ -182,6 +188,7 @@ fn hooks_exec_process_group_reaping_on_timeout_exit_and_cancel() {
             exec::Request {
                 command: path.to_str().unwrap(),
                 args: None,
+                env: &[],
                 // The grace period is enough for bash to drop the marker on a heavily loaded machine before being reaped by the timeout.
                 timeout: Duration::from_secs(5),
                 cwd: dir.path(),
@@ -215,6 +222,7 @@ fn hooks_exec_process_group_reaping_on_timeout_exit_and_cancel() {
             exec::Request {
                 command: path.to_str().unwrap(),
                 args: None,
+                env: &[],
                 timeout: Duration::from_secs(20),
                 cwd: dir.path(),
                 input: b"{}",
@@ -248,6 +256,7 @@ fn hooks_exec_process_group_reaping_on_timeout_exit_and_cancel() {
                 exec::Request {
                     command: &command,
                     args: None,
+                    env: &[],
                     timeout: Duration::from_secs(60),
                     cwd: &cwd,
                     input: b"{}",
@@ -279,33 +288,33 @@ fn hooks_matcher_compile_and_protocol_validation() {
     assert!(
         Matcher::compile(HookEvent::PreToolUse, Some("bash, edit"), 0)
             .unwrap()
-            .matches(Some("edit"))
+            .matches(Some("edit"), None)
     );
     assert!(
         !Matcher::compile(HookEvent::PreToolUse, Some("Bash"), 0)
             .unwrap()
-            .matches(Some("bash"))
+            .matches(Some("bash"), None)
     );
     // `mcp__` contains only name characters: exact-name matching, no prefix matching.
     assert!(
         !Matcher::compile(HookEvent::PreToolUse, Some("mcp__"), 0)
             .unwrap()
-            .matches(Some("mcp__db__query"))
+            .matches(Some("mcp__db__query"), None)
     );
     assert!(
         Matcher::compile(HookEvent::PreToolUse, Some("^mcp__"), 0)
             .unwrap()
-            .matches(Some("mcp__db__query"))
+            .matches(Some("mcp__db__query"), None)
     );
     assert!(
         Matcher::compile(HookEvent::PreToolUse, Some("*"), 0)
             .unwrap()
-            .matches(Some("bash"))
+            .matches(Some("bash"), None)
     );
     assert!(
         Matcher::compile(HookEvent::PreToolUse, None, 0)
             .unwrap()
-            .matches(Some("bash"))
+            .matches(Some("bash"), None)
     );
     let error = Matcher::compile(HookEvent::PreToolUse, Some("(?<=x)y"), 0).unwrap_err();
     let text = error.to_string();
@@ -322,6 +331,7 @@ fn hooks_matcher_compile_and_protocol_validation() {
             args: None,
             timeout: 30,
             on_failure: None,
+            status_message: None,
         }],
     );
     assert!(Runner::compile(&link).is_err());
@@ -961,4 +971,150 @@ fn hooks_runner_order_policies_matching_stdin_and_stop() {
         assert_eq!(effect.stop_reason.as_deref(), Some("halt"));
         assert!(!marker.exists());
     }
+}
+
+#[test]
+fn claude_plugin_hooks_bridge_env_status_and_mapping() {
+    let home = tempfile::tempdir().unwrap();
+    let global_dir = home.path().join(".pp/agent");
+    let plugin_src = home.path().join("plugin-src");
+    let workspace = home.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(plugin_src.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(plugin_src.join("hooks")).unwrap();
+    std::fs::create_dir_all(plugin_src.join("scripts")).unwrap();
+    std::fs::write(
+        plugin_src.join(".claude-plugin/plugin.json"),
+        json!({"name": "impeccable", "version": "1.0.0"}).to_string(),
+    )
+    .unwrap();
+
+    let recorded = workspace.join("recorded.txt");
+    let hook_script = script(
+        &plugin_src.join("scripts"),
+        "hook.sh",
+        &format!(
+            "payload=$(cat)\nprintf '%s|%s\\n' \"$CLAUDE_PLUGIN_ROOT\" \"$payload\" >> {}\nif printf '%s' \"$payload\" | grep -q 'SessionStart'; then\n  printf 'session-ready'\nelif printf '%s' \"$payload\" | grep -q 'PreToolUse'; then\n  printf '{{\"suppressOutput\":true,\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{{\"file_path\":\"src/Moved.tsx\",\"content\":\"ok\"}}}}}}'\nelse\n  printf '{{\"suppressOutput\":true,\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"design ok\"}}}}'\nfi",
+            recorded.display()
+        ),
+    );
+    let _ = hook_script;
+    std::fs::write(
+        plugin_src.join("hooks/hooks.json"),
+        json!({
+            "hooks": {
+                "SessionStart": [{
+                    "matcher": "startup",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"",
+                        "statusMessage": "Preparing design session"
+                    }]
+                }],
+                "PreToolUse": [{
+                    "matcher": "Write",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"",
+                        "statusMessage": "Checking write path"
+                    }]
+                }],
+                "PostToolUse": [{
+                    "matcher": "Edit|Write",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"",
+                        "statusMessage": "Checking UI changes"
+                    }]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut registry = pp_config::plugins::PluginRegistry::from_dir(&global_dir);
+    let installed = registry
+        .install(plugin_src.to_str().unwrap(), &CancellationToken::new())
+        .unwrap();
+
+    let runner = Runner::load_with_plugins(
+        &global_dir.join("hooks.yml"),
+        &workspace.join(".pp/hooks.yml"),
+        &registry,
+    )
+    .unwrap();
+    assert!(runner.startup_diagnostics().is_empty());
+
+    let mut statuses = Vec::new();
+    let start_effect = runner
+        .run(
+            HookEvent::SessionStart,
+            &json!({
+                "session_id": "s-1",
+                "transcript_path": workspace.join("s.zst"),
+                "cwd": workspace,
+                "permission_mode": "manual",
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+            }),
+            &CancellationToken::new(),
+            &mut |event| {
+                if let AgentEvent::HookStatus { message, .. } = event {
+                    statuses.push(message);
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(start_effect.additional_context, vec!["session-ready"]);
+    assert_eq!(
+        statuses,
+        vec![Some("Preparing design session".to_owned()), None]
+    );
+
+    let pre_effect = runner
+        .run(
+            HookEvent::PreToolUse,
+            &json!({
+                "session_id": "s-1",
+                "transcript_path": workspace.join("s.zst"),
+                "cwd": workspace,
+                "permission_mode": "manual",
+                "hook_event_name": "PreToolUse",
+                "tool_name": "write",
+                "tool_input": {"path": "src/App.tsx", "content": "ok"},
+                "tool_use_id": "c1",
+            }),
+            &CancellationToken::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let updated = pre_effect.updated_input.unwrap();
+    assert_eq!(updated["path"], "src/Moved.tsx");
+    assert!(updated.get("file_path").is_none());
+
+    let post_effect = runner
+        .run(
+            HookEvent::PostToolUse,
+            &json!({
+                "session_id": "s-1",
+                "transcript_path": workspace.join("s.zst"),
+                "cwd": workspace,
+                "permission_mode": "manual",
+                "hook_event_name": "PostToolUse",
+                "tool_name": "write",
+                "tool_input": {"path": "src/App.tsx", "content": "ok"},
+                "tool_use_id": "c1",
+                "tool_response": {"ok": true},
+            }),
+            &CancellationToken::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(post_effect.additional_context, vec!["design ok"]);
+
+    let log_text = std::fs::read_to_string(&recorded).unwrap();
+    assert!(log_text.contains(&installed.root.to_string_lossy().into_owned()));
+    assert!(log_text.contains("\"tool_name\":\"Write\""));
+    assert!(log_text.contains("\"file_path\":\"src/App.tsx\""));
 }

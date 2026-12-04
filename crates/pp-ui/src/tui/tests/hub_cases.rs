@@ -278,6 +278,7 @@ fn scenario_hub_shows_stable_placeholders_while_loading_and_switches_on_batch() 
                     tools: vec![],
                     spawns: vec![],
                     output_schema: None,
+                    max_turns: None,
                     cwd: PathBuf::from("."),
                     depth: 1,
                     readonly: false,

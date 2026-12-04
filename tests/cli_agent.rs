@@ -752,3 +752,5 @@ mod sqlite;
 
 #[path = "cli_agent/fallback_cases.rs"]
 mod fallback_cases;
+#[path = "cli_agent/plugins.rs"]
+mod plugins;

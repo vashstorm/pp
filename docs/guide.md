@@ -124,9 +124,10 @@ stats:
 tui:
   max_fps: 60
   desktop_notifications: background # background、always 或 off，重启后生效
-# 相对路径以 ~/.pp/agent 为基准；空列表关闭自定义目录扫描
+# 显式列表覆盖默认目录；相对路径以 ~/.pp/agent 为基准
 skill_dirs:
   - ~/.pp/agent/skills
+  - ~/.pp/skills
 # 可选 claude、codex；默认不继承其他工具的技能
 skill_sources: []
 disabled_skills: []
@@ -688,7 +689,7 @@ Review $1. Focus: $@[2:].
 
 ## 技能支持
 
-配置中的多个 `skill_dirs` 按顺序递归扫描，每个 skill 是包含 `SKILL.md` 的目录；发现该文件后不再扫描其附属目录。支持符号链接，并按规范路径去重、防止循环；同名定义按目录顺序及路径排序取首个，其他定义显示冲突提示。缺失目录静默跳过；不可读目录、无效文件和元数据错误会显示诊断并跳过，不影响其他 skill。
+默认依次递归扫描 `~/.pp/agent/skills/` 和 `~/.pp/skills/`，例如 `~/.pp/skills/rust/SKILL.md`。在 `settings.yml` 中显式设置 `skill_dirs` 会覆盖默认列表，`skill_dirs: []` 会停用这部分目录扫描。每个技能由一个包含 `SKILL.md` 的目录定义，找到该文件后即跳过该目录的子目录。支持符号链接，并按规范路径去重、防止循环；同名定义按目录顺序及路径排序取首个，其他定义显示冲突提示。缺失目录静默跳过；不可读目录、无效文件和元数据错误会显示诊断并跳过，不影响其他技能。
 
 `skill_sources` 控制继承哪些工具的用户级技能，默认 `[]`，通过 `/skills` 即可调整：
 
@@ -707,7 +708,7 @@ description: Rust 开发与审查指导
 在修改前阅读相关实现，并运行与修改范围匹配的检查。
 ```
 
-`name` 和 `description` 必须为非空字符串，支持 YAML 多行说明和其他元数据。名称作为全局启停标识，需要唯一。默认根目录为 `~/.pp/agent/skills`；`~/` 展开为用户目录，普通相对路径以 `~/.pp/agent` 为基准。
+`name` 和 `description` 必须为非空字符串，支持 YAML 多行说明和其他元数据。名称作为全局启停标识，需要唯一。`~/` 展开为用户目录，普通相对路径以 `~/.pp/agent` 为基准。
 
 TUI 输入 `/skills` 打开统一设置面板的 Skills 页，左侧依次显示 `Sources`（来源继承）与 `Global management`（逐项启停）两个分类，默认选择 `Sources`。Skills 与 Themes 页都支持 Tab／Shift+Tab 在左侧分类栏与右侧列表之间切换焦点，箭头只显示在当前焦点栏；左侧用 ↑/↓、Home/End 选择分类，Enter 聚焦右侧列表。鼠标点击同样切换焦点。窄窗口隐藏侧边栏，Tab／Shift+Tab 改为切换分类。←/→ 切换顶部设置页签。在 Skills 右侧列表中，↑/↓ 选择、Space 逐项启停技能或切换来源、Enter 统一保存、Esc 放弃本次选择。来源切换会在后台预览新列表，预览期间不改变模型可用技能；切换分类或暂时关闭再开启来源都会保留尚未保存的逐项选择。r 重读配置并扫描（重置未保存选择），PgUp/PgDn 滚动详情及诊断。面板显示名称、说明、来源路径和启用状态；其他自定义目录仍通过 `skill_dirs` 配置。保存将 `skill_sources` 和 `disabled_skills` 一次性原子提交，保留其他字段及未安装技能的禁用记录；常规块映射尽量保留原有注释，流式映射等特殊格式会重新排版为 YAML 块映射。失败保留原运行状态与面板选择。运行任务时拒绝管理并保留草稿；缺少或无效模型配置时仍可管理 skill。
 

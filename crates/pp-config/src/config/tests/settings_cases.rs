@@ -444,7 +444,7 @@ fn settings_timeouts_hooks_skills_and_validation_bounds() {
 
     {
         let defaults = load(None, Some(VALID_MODELS)).unwrap().settings;
-        assert_eq!(defaults.skill_dirs, ["~/.pp/agent/skills"]);
+        assert_eq!(defaults.skill_dirs, ["~/.pp/agent/skills", "~/.pp/skills"]);
         assert!(defaults.disabled_skills.is_empty());
         assert!(defaults.skill_sources.is_empty());
         let settings = load(

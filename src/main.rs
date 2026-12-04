@@ -9,6 +9,7 @@ use pp_workspace::host_defaults;
 use pp_core::logging;
 use pp_core::plan;
 
+use pp_config::plugins;
 use pp_config::skills;
 use pp_runtime::system_prompt;
 use pp_stats as stats;
@@ -101,6 +102,10 @@ struct Args {
     /// Disable loading and executing lifecycle hooks for this run
     #[arg(long)]
     no_hooks: bool,
+
+    /// Disable loading and executing installed plugins for this run
+    #[arg(long)]
+    no_plugins: bool,
 
     /// Replace the base system prompt with inline text or a file path
     #[arg(long, value_name = "TEXT_OR_FILE", conflicts_with_all = ["system_prompt_template", "resume", "continue_session"])]
@@ -212,6 +217,19 @@ enum Command {
     },
     /// Create missing settings and model configuration files
     InitConfig,
+    /// Manage installed plugins and marketplaces
+    #[command(
+        after_help = "Examples:\n  pp plugin list\n  pp plugin marketplace add owner/repo\n  pp plugin install plugin@marketplace --yes\n  pp plugin enable <name>\n  pp plugin disable <name>\n  pp plugin uninstall <name>"
+    )]
+    Plugin {
+        /// Plugin action arguments (list, install, uninstall, enable, disable, update, reload, marketplace ...)
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "ARG"
+        )]
+        args: Vec<String>,
+    },
 }
 
 #[derive(Default)]
@@ -475,6 +493,13 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 port,
                 no_open,
             } => stats::server::run(host, port, !no_open, session_titles()),
+            Command::Plugin { args } => {
+                let message = pp_ui::plugin_cli::run_subcommand(&config::global_dir()?, &args)?;
+                if !message.is_empty() {
+                    writeln!(io::stdout().lock(), "{message}")?;
+                }
+                Ok(())
+            }
         };
     }
     let output_mode: cli::OutputMode = args.mode.into();
@@ -692,17 +717,15 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         .map(|(_, settings)| (settings.tui.clone(), settings.cost.clone()))
         .unwrap_or_default();
     logging::perf::mark("settings_ready");
-    let file_commands = if !print_mode {
-        match &global_dir {
-            Ok(dir) => commands::FileCommands::from_dir(dir),
-            Err(error) => commands::FileCommands {
-                diagnostics: vec![format!("{error:#}")],
-                ..commands::FileCommands::default()
-            },
-        }
+    let plugins = if args.no_plugins {
+        plugins::PluginRegistry::empty()
     } else {
-        commands::FileCommands::default()
-    };
+        match &global_dir {
+            Ok(dir) => plugins::PluginRegistry::from_dir(dir),
+            Err(_) => plugins::PluginRegistry::empty(),
+        }
+    }
+    .shared();
     let restored = if resume_id.is_some() || continue_requested {
         let dir = global_dir
             .as_ref()
@@ -753,7 +776,9 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
     // Process-wide MCP singleton: the root agent, subagents and resumed sessions share one instance,
     // shut down once after every mode returns.
     let mcp = std::sync::Arc::new(match global_dir.as_ref() {
-        Ok(dir) => pp_mcp::McpManager::new(dir.join("mcp.json"), cwd.clone()),
+        Ok(dir) => {
+            pp_mcp::McpManager::new_with_plugins(dir.join("mcp.json"), cwd.clone(), plugins.clone())
+        }
         Err(_) => pp_mcp::McpManager::empty(),
     });
     // Prompt errors must return before the interactive fallback; never silently disable or replace what
@@ -794,15 +819,32 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         } else {
             None
         };
-        let skills = match &settings {
-            Ok((dir, settings)) => skills::Skills::from_settings(settings, dir),
-            Err(error) => {
-                let mut skills = skills::Skills::default();
-                skills.diagnostics.push(format!("{error:#}"));
-                skills
+        let (file_commands, skills) = {
+            let plugins_guard = plugins.lock().ok();
+            let plugins_ref = plugins_guard.as_deref();
+            let file_commands = match &global_dir {
+                Ok(dir) => commands::FileCommands::from_sources(dir, Some(&cwd), plugins_ref),
+                Err(error) => commands::FileCommands {
+                    diagnostics: vec![format!("{error:#}")],
+                    ..commands::FileCommands::default()
+                },
+            };
+            let skills = match &settings {
+                Ok((dir, settings)) => skills::Skills::from_settings_with_context(
+                    settings,
+                    dir,
+                    Some(&cwd),
+                    plugins_ref,
+                ),
+                Err(error) => {
+                    let mut skills = skills::Skills::default();
+                    skills.diagnostics.push(format!("{error:#}"));
+                    skills
+                }
             }
-        }
-        .shared();
+            .shared();
+            (file_commands, skills)
+        };
         logging::perf::mark("skills_ready");
         let sandbox = pp_sandbox::SharedSandbox::default();
         let sandbox_override = args.sandbox.map(Into::into);
@@ -825,6 +867,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 dir: dir.clone(),
                 cwd: cwd.clone(),
                 skills: skills.clone(),
+                plugins: plugins.clone(),
                 prompt: prompt_source
                     .clone()
                     .unwrap_or_else(system_prompt::Snapshot::bundled),
@@ -870,8 +913,13 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                         sandbox_override,
                     );
                     tools.set_sandbox(sbx);
-                    let mut restored_agent =
-                        agent::Agent::restore_with_options(models, tools, session, !args.no_hooks)?;
+                    let mut restored_agent = agent::Agent::restore_with_plugins(
+                        models,
+                        tools,
+                        session,
+                        !args.no_hooks,
+                        plugins.clone(),
+                    )?;
                     restored_agent.set_subagents_enabled(subagents_enabled);
                     restored_agent.set_max_turns(args.max_turns);
                     restored_agent.set_output_schema(output_schema.clone())?;
@@ -986,8 +1034,25 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         let mut stderr = io::stderr();
         if !output_mode.is_structured() {
             cli::prelude(&skills, &file_commands, resumed_id, &mut stderr)?;
+            if let Ok(guard) = plugins.lock() {
+                for diagnostic in guard.diagnostics() {
+                    writeln!(stderr, "plugin: {diagnostic}")?;
+                }
+            }
         }
         if let Some(prompt) = non_interactive_prompt {
+            let invocable_skills = skills
+                .lock()
+                .map(|guard| guard.invocable_skills())
+                .unwrap_or_default();
+            let prompt = match commands::expand_prompt_command(
+                &prompt,
+                &file_commands,
+                &invocable_skills,
+            )? {
+                Some(expanded) => expanded,
+                None => prompt,
+            };
             let mut stdout = io::stdout().lock();
             let mut agent = agent?;
             let guard = cli::RunGuard::install(timeout_duration)?;
@@ -1032,7 +1097,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 return cli::stop_cli_lsp(Some(&*active), Err(error));
             }
         }
-        cli::run_line_mode(agent, skills, file_commands, initial_command)
+        cli::run_line_mode(agent, skills, plugins, &cwd, file_commands, initial_command)
     })();
     stop_mcp(&mcp, result)
 }

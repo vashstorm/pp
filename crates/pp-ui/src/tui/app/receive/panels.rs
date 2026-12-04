@@ -213,6 +213,55 @@ impl App {
                 }
                 changed = true;
             }
+            WorkerEvent::PluginManaged {
+                result,
+                registry,
+                invocable_skills,
+                file_commands,
+                mcp_view,
+                show_panel,
+            } => {
+                self.active_cancellation = None;
+                self.secondary_status = None;
+                self.state = State::Ready;
+                if let Some(skills) = invocable_skills {
+                    self.invocable_skills = skills;
+                    self.cached_skills = None;
+                }
+                if let Some(cmds) = file_commands {
+                    self.file_commands = cmds;
+                }
+                if let Some(view) = mcp_view {
+                    self.mcp_view = view;
+                }
+                match result {
+                    Ok(message) => {
+                        if show_panel {
+                            self.plugin_panel = Some(crate::tui::plugins::Panel::list(&registry));
+                            self.menu = None;
+                        } else if message.lines().count() > 1 {
+                            self.append("Plugin", &message);
+                            self.notify(
+                                Level::Normal,
+                                message
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("Plugin updated")
+                                    .to_owned(),
+                            );
+                        } else {
+                            self.notify(Level::Normal, message);
+                        }
+                    }
+                    Err(error) => {
+                        if error.is::<pp_core::cancellation::CleanupError>() {
+                            self.state = State::Unavailable;
+                        }
+                        self.notify(Level::Error, format!("{error:#}"));
+                    }
+                }
+                changed = true;
+            }
 
             WorkerEvent::LspWarmupFailed { server, error } => {
                 self.notify(

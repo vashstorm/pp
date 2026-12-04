@@ -226,6 +226,7 @@ fn auth_first_login_bootstraps_agent_without_restarting_ui_or_losing_draft() {
         dir: global,
         cwd: dir.path().into(),
         skills: pp_config::skills::Skills::default().shared(),
+        plugins: pp_config::plugins::PluginRegistry::empty().shared(),
         prompt: pp_runtime::system_prompt::Snapshot::bundled(),
         permission: std::sync::Arc::new(pp_permission::Gate::new()),
         sandbox_override: None,

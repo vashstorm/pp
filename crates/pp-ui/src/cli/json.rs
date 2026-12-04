@@ -359,6 +359,11 @@ fn process_event(
             "event": event,
             "message": message,
         })),
+        AgentEvent::HookStatus { event, message } => Some(json!({
+            "type": "hook_status",
+            "event": event,
+            "message": message,
+        })),
         AgentEvent::TodoReminder {
             todos,
             attempt,

@@ -150,6 +150,7 @@ impl SessionJournal {
                 | AgentEvent::UserInputAccepted { .. }
                 | AgentEvent::UserInputRejected { .. }
                 | AgentEvent::HookDiagnostic { .. }
+                | AgentEvent::HookStatus { .. }
                 | AgentEvent::AutoReviewStarted { .. }
                 | AgentEvent::AutoReviewFinished { .. }
                 | AgentEvent::ModelRequestStarted

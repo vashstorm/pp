@@ -110,6 +110,7 @@ pub struct Bootstrap {
     pub dir: PathBuf,
     pub cwd: PathBuf,
     pub skills: pp_config::skills::SharedSkills,
+    pub plugins: pp_config::plugins::SharedPlugins,
     pub prompt: crate::system_prompt::Snapshot,
     pub permission: std::sync::Arc<pp_permission::Gate>,
     pub sandbox_override: Option<pp_config::config::SandboxMode>,
@@ -182,6 +183,7 @@ impl Bootstrap {
             stats,
             self.hooks_enabled,
             self.ephemeral,
+            self.plugins.clone(),
         )?;
         agent.set_subagents_enabled(self.subagents_enabled);
         agent.set_max_turns(self.max_turns);
@@ -247,8 +249,12 @@ pub struct Agent {
     plan_lease: Option<pp_tools::plan_catalog::PlanLease>,
     /// Late reports already appended in this run but not yet committed natively, so an error retry does not duplicate the body.
     lsp_injected: std::collections::HashSet<u64>,
-    /// User-level hook configuration frozen in-process; subagents clone the same instance.
+    /// User-level, project-level and plugin hook configuration frozen in-process; subagents clone the same instance.
     hooks: std::sync::Arc<crate::hooks::Runner>,
+    hooks_enabled: bool,
+    plugins: pp_config::plugins::SharedPlugins,
+    session_start_fired: bool,
+    session_start_source: &'static str,
     /// Role definition name of the subagent (`agent_type`); `None` for the root agent.
     hook_agent_type: Option<String>,
     ephemeral: bool,

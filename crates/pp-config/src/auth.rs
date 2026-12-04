@@ -299,6 +299,11 @@ impl LockDomain {
         label: "settings",
         directory_error: "invalid settings file directory",
     };
+    const PLUGINS: Self = Self {
+        file_name: "plugins.lock",
+        label: "plugins",
+        directory_error: "invalid plugins directory",
+    };
 }
 
 impl StoreLock {
@@ -311,6 +316,11 @@ impl StoreLock {
     /// settings saves have no external cancellation token, so callers pass an uncancelled token and lock waiting keeps the 30 second bound.
     pub(super) fn acquire_settings(path: &Path, cancellation: &CancellationToken) -> Result<Self> {
         Self::acquire_domain(path, cancellation, LockDomain::SETTINGS)
+    }
+
+    /// Acquires the sibling `plugins.lock`, serializing cross-process plugin registry writes.
+    pub(crate) fn acquire_plugins(path: &Path, cancellation: &CancellationToken) -> Result<Self> {
+        Self::acquire_domain(path, cancellation, LockDomain::PLUGINS)
     }
 
     fn acquire_domain(

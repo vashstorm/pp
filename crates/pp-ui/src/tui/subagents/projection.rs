@@ -382,6 +382,7 @@ mod fixtures {
             tools: vec![],
             spawns: vec![],
             output_schema: None,
+            max_turns: None,
             cwd: PathBuf::from("."),
             depth,
             readonly: false,

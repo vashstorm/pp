@@ -281,6 +281,7 @@ fn review_files() -> commands::FileCommands {
             name: "/review".into(),
             description: "Review source".into(),
             content: "Review $1 now.".into(),
+            plugin_root: None,
         }],
         diagnostics: Vec::new(),
     }
@@ -380,6 +381,7 @@ mod todo_cases;
 
 mod mcp_cases;
 mod mcp_tip_cases;
+mod plugin_cases;
 
 mod resource_cases;
 mod theme_cases;
