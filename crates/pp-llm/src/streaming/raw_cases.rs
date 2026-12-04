@@ -1,12 +1,14 @@
-//! Behavior pins for Chat BYOT raw chunk retention and error classification.
+//! Tests for BYOT wire preservation, decoding errors, and usage compatibility.
 //!
 //! The failure context relies on `ChatEvent` keeping the raw wire text at the deserialization boundary; three things are pinned here:
 //! a valid frame's `raw` matches the input bytes byte for byte (whitespace included), invalid JSON fails at the BYOT boundary and
 //! keeps the serde_json Syntax/Eof category, and extreme numbers that RawValue accepts but Value rejects
 //! still land in the existing `invalid JSON structure` bucket through `redacted_error`.
 
-use super::ChatEvent;
-use serde_json::error::Category;
+use super::{ChatEvent, ResponseEvent};
+use async_openai::types::responses::ResponseStreamEvent;
+use pp_core::context::TokenUsage;
+use serde_json::{error::Category, json};
 
 // Same deserialization boundary as BYOT: the SDK calls from_str directly on the SSE data payload.
 fn decode(raw: &str) -> Result<ChatEvent, serde_json::Error> {
@@ -45,4 +47,41 @@ fn chat_event_preserves_wire_bytes_and_syntax_category() {
     .to_string();
     assert!(redacted.contains("invalid JSON structure"), "{redacted}");
     assert!(redacted.contains("line 1"), "{redacted}");
+}
+
+#[test]
+fn responses_preserve_reported_usage_with_optional_output_details() {
+    for (details, reasoning_tokens) in [
+        (None, None),
+        (Some(json!({"reasoning_tokens": 3})), Some(3)),
+    ] {
+        let mut usage = json!({
+            "input_tokens":14, "output_tokens":5, "total_tokens":19,
+            "input_tokens_details":{"cached_tokens":4, "cache_write_tokens":2}
+        });
+        if let Some(details) = details {
+            usage["output_tokens_details"] = details;
+        }
+        let raw = json!({"type":"response.completed", "sequence_number":7, "response":{
+            "id":"fixture", "object":"response", "created_at":0, "model":"fixture",
+            "status":"completed", "usage":usage, "output":[{
+                "id":"fc", "type":"function_call", "status":"completed", "call_id":"call",
+                "name":"read", "arguments":"{}"
+            }]
+        }})
+        .to_string();
+        let ResponseEvent(event, usage, original) = serde_json::from_str(&raw).unwrap();
+        assert!(matches!(event, ResponseStreamEvent::ResponseCompleted(_)));
+        assert_eq!(original, raw);
+        assert_eq!(
+            usage,
+            Some(TokenUsage {
+                input_tokens: 14,
+                output_tokens: 5,
+                cached_tokens: Some(4),
+                cache_write_tokens: Some(2),
+                reasoning_tokens,
+            })
+        );
+    }
 }

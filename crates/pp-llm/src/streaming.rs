@@ -1,4 +1,7 @@
-use super::{ResponseTurn, parse::into_response_turn};
+use super::{
+    ResponseTurn,
+    parse::{into_response_turn, response_token_usage},
+};
 use anyhow::{Result, bail, ensure};
 use async_openai::types::{
     chat::{
@@ -11,14 +14,15 @@ use async_openai::types::{
         ResponseErrorCode, ResponseStreamEvent, SummaryPart,
     },
 };
-use pp_core::events::AgentEvent;
+use pp_core::{context::TokenUsage, events::AgentEvent};
 use serde::{Deserialize, Deserializer, de::Error};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 // Normal chunks go straight to the SDK; only a missing compatible field forces the JSON tree needed to patch it in.
 pub(super) struct ResponseEvent(
     pub(super) ResponseStreamEvent,
-    pub(super) Option<u64>,
+    pub(super) Option<TokenUsage>,
     pub(super) String,
 );
 
@@ -44,70 +48,90 @@ struct RawUsage<'a> {
 impl<'de> Deserialize<'de> for ResponseEvent {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let raw = <&serde_json::value::RawValue>::deserialize(deserializer)?;
-        // usage only appears with response.* lifecycle events; short-circuit with a substring probe first,
-        // so the overwhelmingly common delta chunks skip a full-text JSON scan.
-        // The probe matches a quoted field name regardless of whitespace; a false positive costs one extra parse and changes no result.
-        let written = raw
-            .get()
-            .contains("\"response\"")
-            .then(|| {
-                serde_json::from_str::<ResponseUsage<'_>>(raw.get())
-                    .ok()
-                    .and_then(|event| event.response?.usage)
-                    .and_then(|usage| serde_json::from_str::<serde_json::Value>(usage.get()).ok())
-                    .and_then(|usage| cache_write_tokens(&usage, "input_tokens_details"))
-            })
-            .flatten();
-        match serde_json::from_str(raw.get()) {
-            Ok(event) => return Ok(Self(event, written, raw.get().to_owned())),
-            Err(error)
-                if error.is_data()
-                    && (error.to_string().starts_with("missing field `annotations`")
-                        || error
-                            .to_string()
-                            .starts_with("missing field `content_index`")
-                        || error.to_string().starts_with("missing field `arguments`")
-                        || error
-                            .to_string()
-                            .starts_with("invalid type: null, expected a string")) => {}
-            Err(error) => return Err(D::Error::custom(error)),
-        }
-        let mut value: serde_json::Value =
-            serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
-        normalize_content_index(&mut value);
-        if value.get("type").and_then(serde_json::Value::as_str)
-            == Some("response.output_item.added")
-            && let Some(item) = value.get_mut("item")
-            && item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
-            && let Some(object) = item.as_object_mut()
-        {
-            // Missing or null starting arguments both mean nothing was transmitted yet; normalize only the starting placeholder,
-            // never patch the argument body: done/completed must still carry the complete string arguments.
-            let arguments = object
-                .entry("arguments")
-                .or_insert_with(|| serde_json::Value::String(String::new()));
-            if arguments.is_null() {
-                *arguments = serde_json::Value::String(String::new());
+        let event = decode_response_event(raw.get()).map_err(D::Error::custom)?;
+        let response = match &event {
+            ResponseStreamEvent::ResponseCompleted(event) => Some(&event.response),
+            ResponseStreamEvent::ResponseFailed(event) => Some(&event.response),
+            ResponseStreamEvent::ResponseIncomplete(event) => Some(&event.response),
+            _ => None,
+        };
+        let usage = response.and_then(|response| {
+            let mut usage = response_token_usage(response)?;
+            // Read wire-only usage fields once, and only for a terminal event that reported usage.
+            let raw_usage = serde_json::from_str::<ResponseUsage<'_>>(raw.get())
+                .ok()
+                .and_then(|event| event.response?.usage)
+                .and_then(|usage| serde_json::from_str::<Value>(usage.get()).ok());
+            if let Some(raw_usage) = raw_usage {
+                usage.cache_write_tokens = cache_write_tokens(&raw_usage, "input_tokens_details");
+                if raw_usage.get("output_tokens_details").is_none() {
+                    usage.reasoning_tokens = None;
+                }
             }
+            Some(usage)
+        });
+        Ok(Self(event, usage, raw.get().to_owned()))
+    }
+}
+
+fn decode_response_event(raw: &str) -> serde_json::Result<ResponseStreamEvent> {
+    match serde_json::from_str(raw) {
+        Ok(event) => return Ok(event),
+        Err(error)
+            if error.is_data()
+                && (error.to_string().starts_with("missing field `annotations`")
+                    || error
+                        .to_string()
+                        .starts_with("missing field `content_index`")
+                    || error.to_string().starts_with("missing field `arguments`")
+                    || error
+                        .to_string()
+                        .starts_with("missing field `output_tokens_details`")
+                    || error
+                        .to_string()
+                        .starts_with("invalid type: null, expected a string")) => {}
+        Err(error) => return Err(error),
+    }
+    let mut value: Value = serde_json::from_str(raw)?;
+    normalize_content_index(&mut value);
+    if let Some(usage) = value
+        .pointer_mut("/response/usage")
+        .and_then(Value::as_object_mut)
+    {
+        // Some providers omit the breakdown. Satisfy the SDK while retaining the raw absence for accounting.
+        usage
+            .entry("output_tokens_details")
+            .or_insert_with(|| serde_json::json!({"reasoning_tokens": 0}));
+    }
+    if value.get("type").and_then(serde_json::Value::as_str) == Some("response.output_item.added")
+        && let Some(item) = value.get_mut("item")
+        && item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+        && let Some(object) = item.as_object_mut()
+    {
+        // Missing or null starting arguments both mean nothing was transmitted yet; normalize only the starting placeholder,
+        // never patch the argument body: done/completed must still carry the complete string arguments.
+        let arguments = object
+            .entry("arguments")
+            .or_insert_with(|| serde_json::Value::String(String::new()));
+        if arguments.is_null() {
+            *arguments = serde_json::Value::String(String::new());
         }
-        if let Some(part) = value.get_mut("part") {
-            default_output_text_annotations(part);
-        }
-        if let Some(item) = value.get_mut("item") {
+    }
+    if let Some(part) = value.get_mut("part") {
+        default_output_text_annotations(part);
+    }
+    if let Some(item) = value.get_mut("item") {
+        default_message_annotations(item);
+    }
+    if let Some(output) = value
+        .pointer_mut("/response/output")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for item in output {
             default_message_annotations(item);
         }
-        if let Some(output) = value
-            .pointer_mut("/response/output")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for item in output {
-                default_message_annotations(item);
-            }
-        }
-        serde_json::from_value(value)
-            .map(|event| Self(event, written, raw.get().to_owned()))
-            .map_err(D::Error::custom)
     }
+    serde_json::from_value(value)
 }
 
 // Chat Completions BYOT events: the deserialization boundary keeps both the raw wire text and the parsed value,

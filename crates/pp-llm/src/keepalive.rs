@@ -16,7 +16,7 @@ use pp_config::auth::{Provider, http as auth};
 use pp_core::cancellation::{CancellationToken, Cancelled};
 use pp_core::context::TokenUsage;
 
-use super::parse::{completion_token_usage, response_token_usage};
+use super::parse::completion_token_usage;
 use super::retry::redacted_error;
 use super::streaming::{
     ChatChunk, ChatEvent, ChatTermination, ResponseEvent, response_error_description,
@@ -420,10 +420,10 @@ impl OpenAiClient {
                                 ttft_ms,
                             };
                         }
-                        Guarded::Ready(Some(Ok(ResponseEvent(event, written, _)))) => {
+                        Guarded::Ready(Some(Ok(ResponseEvent(event, usage, _)))) => {
                             match parse_response_keepalive_event(
                                 &event,
-                                written,
+                                usage,
                                 codex_early_stop,
                                 started_at,
                                 &mut ttft_ms,
@@ -583,22 +583,18 @@ struct ResponseKeepaliveDone {
 
 fn parse_response_keepalive_event(
     event: &ResponseStreamEvent,
-    written: Option<u64>,
+    usage: Option<TokenUsage>,
     codex_early_stop: bool,
     started_at: Instant,
     ttft_ms: &mut Option<u64>,
 ) -> Result<Option<ResponseKeepaliveDone>> {
     match event {
-        ResponseStreamEvent::ResponseCompleted(done) => {
-            let usage = response_token_usage(&done.response, written);
-            Ok(Some(ResponseKeepaliveDone {
-                usage,
-                stop_reason: Some("completed".into()),
-                early_stopped: false,
-            }))
-        }
+        ResponseStreamEvent::ResponseCompleted(_) => Ok(Some(ResponseKeepaliveDone {
+            usage,
+            stop_reason: Some("completed".into()),
+            early_stopped: false,
+        })),
         ResponseStreamEvent::ResponseIncomplete(incomplete) => {
-            let usage = response_token_usage(&incomplete.response, written);
             let reason = incomplete
                 .response
                 .incomplete_details

@@ -7,7 +7,6 @@ use std::time::Instant;
 
 use pp_core::cancellation::CancellationToken;
 use pp_core::cancellation::Cancelled;
-use pp_core::context::TokenUsage;
 use pp_core::events::AgentEvent;
 
 use super::retry::{ModelFailure, RequestAttempts, model_request_failed, provider_failure};
@@ -302,7 +301,7 @@ impl OpenAiClient {
                         bail!("Responses protocol: stream ended before response.completed")
                     }
                     Some(Some(event)) => {
-                        let ResponseEvent(event, written, raw) =
+                        let ResponseEvent(event, usage, raw) =
                             event.map_err(|error| provider_failure(error, "Responses"))?;
                         // Wire text ownership goes straight to the failure context with no extra clone.
                         failure_context.push(raw);
@@ -321,17 +320,7 @@ impl OpenAiClient {
                                 _ => None,
                             };
                             if let Some(response) = response {
-                                reported_usage = response.usage.as_ref().map(|usage| TokenUsage {
-                                    input_tokens: u64::from(usage.input_tokens),
-                                    output_tokens: u64::from(usage.output_tokens),
-                                    cache_write_tokens: written,
-                                    cached_tokens: Some(u64::from(
-                                        usage.input_tokens_details.cached_tokens,
-                                    )),
-                                    reasoning_tokens: Some(u64::from(
-                                        usage.output_tokens_details.reasoning_tokens,
-                                    )),
-                                });
+                                reported_usage = usage;
                                 if record {
                                     snapshot =
                                         serde_json::to_value(&response.output).unwrap_or_default();
@@ -355,9 +344,7 @@ impl OpenAiClient {
                             }
                         }
                         if let Some(mut turn) = output.push(event, &mut progress)? {
-                            if let Some(usage) = &mut turn.usage {
-                                usage.cache_write_tokens = written;
-                            }
+                            turn.usage = usage;
                             // response.completed is authoritative; do not wait for HTTP EOF.
                             return Ok(turn);
                         }
