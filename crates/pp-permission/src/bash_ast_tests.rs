@@ -129,7 +129,7 @@ fn ast_quoting_wrappers_and_read_only_safety() {
             "ls -la > listing.txt",
             "sed -i 's/a/b/' file.txt",
             "find . -name '*.tmp' -delete",
-            "git status && cargo test -p pp-permission",
+            "git status && cargo nextest run --locked -p pp-permission",
             "rm -f ./tmp.txt",
         ] {
             let err = sandboxed_bash(&gate, PermissionMode::Manual, mutating).unwrap_err();
@@ -363,7 +363,9 @@ fn rules_precedence_protected_agents_and_config_overrides() {
         gate.save_bash_rule(BashRule::exact(
             vec![
                 "cargo".into(),
-                "test".into(),
+                "nextest".into(),
+                "run".into(),
+                "--locked".into(),
                 "-p".into(),
                 "pp-permission".into(),
             ],
@@ -372,8 +374,18 @@ fn rules_precedence_protected_agents_and_config_overrides() {
         .unwrap();
 
         // The exact rule allows the matching arguments and no others
-        sandboxed_bash(&gate, PermissionMode::Manual, "cargo test -p pp-permission").unwrap();
-        sandboxed_bash(&gate, PermissionMode::Manual, "cargo test -p pp-ui").unwrap_err();
+        sandboxed_bash(
+            &gate,
+            PermissionMode::Manual,
+            "cargo nextest run --locked -p pp-permission",
+        )
+        .unwrap();
+        sandboxed_bash(
+            &gate,
+            PermissionMode::Manual,
+            "cargo nextest run --locked -p pp-ui",
+        )
+        .unwrap_err();
 
         let denied = sandboxed_bash_in(
             &gate,
@@ -391,7 +403,7 @@ fn rules_precedence_protected_agents_and_config_overrides() {
 
         let listing = gate.list_rules().unwrap();
         assert!(
-            listing.contains("Rule (exact, allow): cargo test -p pp-permission"),
+            listing.contains("Rule (exact, allow): cargo nextest run --locked -p pp-permission"),
             "{listing}"
         );
         assert!(

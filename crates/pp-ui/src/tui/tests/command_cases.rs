@@ -917,11 +917,13 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
         }
         assert_eq!(gate.list_rules().unwrap(), "No saved permission rules.");
 
-        // 3. Add a command-level prefix rule through `/permissions allow cargo test` and revoke it as `bash:cargo test`.
-        app.insert_input("/permissions allow cargo test".into());
+        // 3. Add an exact Bash rule and revoke it by command.
+        app.insert_input("/permissions allow cargo nextest run --locked".into());
         app.submit(PendingKind::Steering);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !draw(&mut app, 100, 30).contains("Saved bash permission rule: cargo test") {
+        while !draw(&mut app, 100, 30)
+            .contains("Saved bash permission rule: cargo nextest run --locked")
+        {
             assert!(Instant::now() < deadline, "save bash rule timed out");
             app.receive();
             std::thread::sleep(Duration::from_millis(10));
@@ -929,9 +931,9 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
         assert!(
             gate.list_rules()
                 .unwrap()
-                .contains("Rule (exact, allow): cargo test")
+                .contains("Rule (exact, allow): cargo nextest run --locked")
         );
-        app.insert_input("/permissions revoke bash:cargo test".into());
+        app.insert_input("/permissions revoke bash:cargo nextest run --locked".into());
         app.submit(PendingKind::Steering);
         let deadline = Instant::now() + Duration::from_secs(5);
         while draw(&mut app, 100, 30)

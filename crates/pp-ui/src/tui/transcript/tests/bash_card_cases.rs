@@ -145,7 +145,7 @@ fn scenario_bash_footer_timeout_and_elapsed_border() {
             &mut transcript,
             "b",
             "bash",
-            json!({"command":"cargo test"}),
+            json!({"command":"cargo nextest run --locked"}),
         );
         let live = screen(&render(&mut transcript, 100, 20));
         assert!(live.contains("╰─ Elapsed: 0s · Timeout: 300s"), "{live}");
