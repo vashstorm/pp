@@ -35,14 +35,11 @@ pub(super) fn completion_token_usage(
     }
 }
 
-pub(super) fn response_token_usage(
-    response: &Response,
-    cache_write_tokens: Option<u64>,
-) -> Option<TokenUsage> {
+pub(super) fn response_token_usage(response: &Response) -> Option<TokenUsage> {
     response.usage.as_ref().map(|usage| TokenUsage {
         input_tokens: u64::from(usage.input_tokens),
         output_tokens: u64::from(usage.output_tokens),
-        cache_write_tokens,
+        cache_write_tokens: None,
         cached_tokens: Some(u64::from(usage.input_tokens_details.cached_tokens)),
         reasoning_tokens: Some(u64::from(usage.output_tokens_details.reasoning_tokens)),
     })
@@ -172,7 +169,7 @@ pub(super) fn into_response_turn(response: Response) -> Result<ResponseTurn> {
     let has_calls = !ids.is_empty();
     // Preserve server totals and the cached input breakdown; cached and
     // reasoning tokens are already included in their respective totals.
-    let usage = response_token_usage(&response, None);
+    let usage = response_token_usage(&response);
     let has_text = |output: &[OutputItem]| {
         output.iter().any(|item| match item {
             OutputItem::Message(message) => message.content.iter().any(|part| {
