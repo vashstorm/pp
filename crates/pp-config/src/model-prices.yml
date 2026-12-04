@@ -82,6 +82,7 @@ qwen3-coder-flash: { input: 0.3, cacheRead: 0.06, cacheWrite: 0.3, output: 1.5 }
 # MiniMax: https://platform.minimax.io/subscribe/token-plan?tab=api-enterprise
 # M3 uses the official long-term discount price; short context is 512K or less.
 # https://www.minimax.io/blog/minimax-m31f
+minimax-m4: { input: 0.8, cacheRead: 0.05, output: 3.1 }
 minimax-m3.1-flash: { input: 0.15, cacheRead: 0.015, output: 0.6 }
 minimax-m3: { input: 0.3, cacheRead: 0.06, output: 1.2 }
 minimax-m2.7: { input: 0.3, cacheRead: 0.06, cacheWrite: 0.375, output: 1.2 }
