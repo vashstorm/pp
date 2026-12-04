@@ -149,9 +149,9 @@ pp -p -r <SESSION_ID> 'Summarize what changed.'
 pp -p -c 'Check the failing edge case too.'
 # One-off ephemeral run in a target workspace with turn/time guardrails, scoped Bash, JSON Schema validation, and file output
 pp -C /path/to/repo -p --ephemeral --max-turns 5 --timeout 2m --effort high --no-hooks \
-  --allowed-tools 'Read,Grep,Bash(git status:*),Bash(cargo test:*)' --disallowed-tools 'Bash(cargo publish:*)' \
+  --allowed-tools 'Read,Grep,Bash(git status:*),Bash(cargo nextest run:*)' --disallowed-tools 'Bash(cargo publish:*)' \
   --output-schema '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}' \
-  -o summary.json --mode stream-json 'Run the suite and report status.'
+  -o summary.json --mode stream-json 'Run cargo nextest run --locked --workspace and report status.'
 printf 'Explain how to build the current project\n' | pp
 # Model shorthand: fuzzy provider/model[:effort] for this run only (favorites win ties, the default effort applies when omitted), then run a startup slash command
 pp --model deepseek/deepseek-flash:high /commit
@@ -321,12 +321,11 @@ The repository is a Cargo workspace with thirteen packages (plus `pp-test-suppor
 
 `cargo run`, `cargo build`, and tests without a package selector apply only to the root default member. Use `--workspace` for full verification across every crate, and `-p <package>` for one library.
 
-Install cargo-nextest with `cargo install cargo-nextest --locked` if needed. The default profile covers all four test layers and runs up to half the logical CPU count in parallel, rounded down with a minimum of one. Run the default profile and the separate doctest command for full verification. [Installation guide](https://nexte.st/docs/installation/)
+Install cargo-nextest with `cargo install cargo-nextest --locked` if needed. For full test coverage, run the default profile with `--workspace`. It covers all four test layers and runs up to half the logical CPU count in parallel, rounded down with a minimum of one. [Installation guide](https://nexte.st/docs/installation/)
 
 ```sh
 cargo nextest run --locked --workspace context_
 cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check

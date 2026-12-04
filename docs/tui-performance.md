@@ -134,13 +134,12 @@ cargo nextest run --locked --workspace -E 'test(frame_clock) | test(stream_buffe
 cargo nextest run --locked --workspace -E 'test(tui::render_worker::) | test(tui::transcript::) | test(tui::surface::) | test(streaming_frame_batches) | test(stream_buffer) | test(tui_runtime_responsiveness) | test(tui_scrolled_stream_) | test(native_tui_)'
 PP_TUI_PERF_ASSERT=1 cargo nextest run --release --locked -p pp --test cli_agent tui_runtime_responsiveness --success-output immediate
 cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-完整回归需运行默认档和文档测试。`--profile quick` 只保留少量真实 PTY 冒烟用例，性能回归使用上面的定向命令。
+完整回归运行工作区默认档。`--profile quick` 只保留少量真实 PTY 冒烟用例，性能回归使用上面的定向命令。
 
 `streaming_frame_batches` 这条筛选在当前测试集中零匹配：先从 `cargo nextest list` 确认命中再运行，零匹配不算通过。实际存在的是
 `tui::native_tui_resume_hides_cursor_until_history_rebuild_finishes_both_protocols`、

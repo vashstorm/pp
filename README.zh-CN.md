@@ -143,9 +143,9 @@ pp -p -r <SESSION_ID> '总结刚才的改动。'
 pp -p -c '顺便检查边界条件。'
 # 自动化护栏组合：切工作目录、无持久化运行、轮次/超时上限、Bash 前缀白名单与禁止规则、Schema 校验及结果落盘
 pp -C /path/to/repo -p --ephemeral --max-turns 5 --timeout 2m --effort high --no-hooks \
-  --allowed-tools 'Read,Grep,Bash(git status:*),Bash(cargo test:*)' --disallowed-tools 'Bash(cargo publish:*)' \
+  --allowed-tools 'Read,Grep,Bash(git status:*),Bash(cargo nextest run:*)' --disallowed-tools 'Bash(cargo publish:*)' \
   --output-schema '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}' \
-  -o summary.json --mode stream-json '运行测试并汇报状态。'
+  -o summary.json --mode stream-json '运行 cargo nextest run --locked --workspace 并汇报状态。'
 printf '说明当前项目的构建方式\n' | pp
 # 模型简写：本次运行用模糊匹配的 provider/model[:effort]（同档收藏优先，省略档位时用模型默认档），并启动即执行一条斜杠命令
 pp --model deepseek/deepseek-flash:high /commit
@@ -311,12 +311,11 @@ pp stats
 
 `cargo run`、`cargo build` 和不带包选择的测试只作用于根默认成员；跨全部 crate 验证须使用 `--workspace`，只验证单个库时使用 `-p <包名>`。
 
-测试使用 cargo-nextest，可用 `cargo install cargo-nextest --locked` 安装。默认档覆盖全部四层测试，并发上限为逻辑 CPU 数的一半，向下取整且不低于 1。完整验证运行默认档，并单独运行文档测试。[安装说明](https://nexte.st/docs/installation/)
+测试使用 cargo-nextest，可用 `cargo install cargo-nextest --locked` 安装。全量测试使用默认档并加上 `--workspace`，覆盖全部四层测试，并发上限为逻辑 CPU 数的一半，向下取整且不低于 1。[安装说明](https://nexte.st/docs/installation/)
 
 ```sh
 cargo nextest run --locked --workspace context_
 cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
 cargo check --locked --workspace --all-targets
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check

@@ -564,7 +564,7 @@ tools = ["write"]
 future = true
 
 [[bash]]
-prefix = ["cargo", "test"]
+prefix = ["cargo", "nextest", "run"]
 
 [permissions.default.network]
 enabled = true

@@ -148,7 +148,7 @@ fn build_all_tools_transcript() -> Transcript {
     tool(&mut t, "wt1", "wait", json!({}));
     t.progress(AgentEvent::ToolFinished {
         id: "wt1".into(),
-        result: json!({"ok": true, "jobs": [{"id": "j1", "type": "bash", "status": "completed", "duration_ms": 1200, "label": "cargo test"}]}),
+        result: json!({"ok": true, "jobs": [{"id": "j1", "type": "bash", "status": "completed", "duration_ms": 1200, "label": "cargo nextest run --locked"}]}),
     });
     // Failed Bash
     tool(&mut t, "b2", "bash", json!({"command": "false"}));

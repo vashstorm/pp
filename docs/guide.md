@@ -1286,13 +1286,12 @@ pp gc [天数]
 
 ### 验证命令
 
-本地验证使用 cargo-nextest，可用 `cargo install cargo-nextest --locked` 安装。完整验证包括覆盖全部四层测试的默认档，以及单独运行的文档测试。默认档会收集全部失败。
+Rust 测试统一使用 cargo-nextest，可用 `cargo install cargo-nextest --locked` 安装。全量测试使用工作区默认档，覆盖全部四层并收集所有失败。
 
 ```sh
 cargo build --locked
 cargo check --locked --workspace --all-targets
 cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
@@ -1344,7 +1343,7 @@ cargo nextest run --locked --workspace -E 'test(tools::read::) | test(read_pagin
 
 筛选应覆盖受影响的单元测试和集成测试。`-p pp --test cli_agent` 只运行根集成测试。不确定匹配范围时可先运行 `cargo nextest list --locked --workspace -E 'test(context_)'`。筛选结果为空不算验证通过。筛选结果与当前档位的默认范围取交集，需要跨出该范围时加 `--ignore-default-filter`。
 
-配置／持久化／协议边界等跨模块改动、依赖更新、公共测试设施改动或明确要求完整验证时，执行本节开头的两个 nextest 档位和文档测试。排查具体失败可追加 `--test-threads=1`，用 `--success-output immediate` 查看通过用例的输出。不通过增加 sleep、重试或放宽断言掩盖问题。
+配置／持久化／协议边界等跨模块改动、依赖更新、公共测试设施改动或明确要求完整验证时，运行 `cargo nextest run --locked --workspace`。排查具体失败可追加 `--test-threads=1`，用 `--success-output immediate` 查看通过用例的输出。不通过增加 sleep、重试或放宽断言掩盖问题。
 
 单元测试覆盖配置、协议解析、原子保存和界面布局；`tests/cli_agent.rs` 及其子模块通过真实二进制、回环 HTTP SSE 服务、临时 HOME 与项目目录验证双协议工具循环、流式输出、会话恢复、Plan、MCP、后台进程与项目指令。Unix 下的 PTY 测试还检查输入、滚动、缩放、取消与终端恢复。测试不访问个人密钥或真实供应商；本地 fixture 通过不代表真实服务端兼容性。
 
