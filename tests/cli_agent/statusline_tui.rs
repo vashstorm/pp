@@ -34,6 +34,18 @@ fn statusline_reply_usage(request: CapturedRequest, protocol: &str, text: &str) 
     stream.finish();
 }
 
+fn statusline_requests(fixture: &TestServer) -> ((CapturedRequest, Value), (CapturedRequest, Value)) {
+    let first = receive_raw(fixture);
+    let second = receive_raw(fixture);
+    if is_task_title(&first.1) {
+        assert!(!is_task_title(&second.1));
+        (second, first)
+    } else {
+        assert!(is_task_title(&second.1));
+        (first, second)
+    }
+}
+
 #[test]
 fn statusline_out_accumulates_session_usage_across_requests_both_protocols() {
     for protocol in ["completion", "response"] {
@@ -107,59 +119,72 @@ fn statusline_response(request: CapturedRequest, output: Value) {
 }
 
 #[test]
-fn task_status_title_uses_first_main_response_summary_and_preserves_cost() {
-    let fixture = server();
-    let (home, mut pty) = statusline_start(&fixture, "response", true);
-    pty.input("fix session history sqlite\r");
-    let (main, body) = receive_at(&fixture, "/v1/responses");
-    assert_eq!(body["model"], "main-model");
+fn task_status_title_uses_fast_role_in_both_protocols_and_preserves_cost() {
+    for (protocol, title_protocol) in [("response", "completion"), ("completion", "response")] {
+        scenario_task_status_title_uses_fast_role(protocol, title_protocol);
+    }
+}
 
-    statusline_response(
-        main,
-        json!([
-            statusline_reasoning(
-                "rs-first",
-                &["", "Review session history", "Check sqlite indexes"]
-            ),
-            response_call("statusline-glob", "glob", json!({"pattern":"*.rs"}))
-        ]),
-    );
-    let (continuation, body) = receive_at(&fixture, "/v1/responses");
+fn scenario_task_status_title_uses_fast_role(protocol: &str, title_protocol: &str) {
+    let fixture = server();
+    let (home, mut pty) = statusline_start(&fixture, protocol, true);
+    pty.input("fix session history sqlite\r");
+    // Both requests arrive before the fixture replies, regardless of their arrival order.
+    let ((main, body), (title, title_body)) = statusline_requests(&fixture);
     assert_eq!(body["model"], "main-model");
+    assert_eq!(main.target(), api_path(protocol));
+    assert_eq!(title_body["model"], "title-model");
+    assert_eq!(title.target(), api_path(title_protocol));
+    assert!(title_body.get("max_output_tokens").is_none());
+    assert!(title_body.get("max_completion_tokens").is_none());
+    assert!(title_body.get("max_tokens").is_none());
+    assert!(title_body["tools"].is_null());
+    assert!(title_body["tool_choice"].is_null());
+    assert!(task_title_instructions(&title_body).unwrap().contains("128 tokens"));
+
+    statusline_reply_usage(title, title_protocol, "Fix session history");
     pty.wait_for(
-        "first summary becomes the title before the continuation responds",
-        |screen| {
-            screen
-                .contents()
-                .contains("\u{f09a9} Review session history")
-        },
-    );
-    statusline_response(
-        continuation,
-        json!([
-            statusline_reasoning("rs-second", &["Verify updates"]),
-            response_message(
-                "msg-final",
-                json!([response_text("statusline-main-answer")])
-            )
-        ]),
-    );
-    pty.completed_after("statusline-main-answer");
-    pty.wait_for(
-        "the first summary and main request costs persist",
+        "the fast title and its cost appear before the main reply",
         |screen| {
             let text = screen.contents();
-            text.contains("\u{f09a9} Review session history") && text.contains("0.025")
+            text.contains("\u{f09a9} Fix session history")
+                && text.contains("0.025")
+                && text.contains("\u{f04e2} —/—")
+        },
+    );
+    assert!(context_tui_speed(pty.parser.screen()).is_none());
+    if protocol == "response" {
+        statusline_response(
+            main,
+            json!([
+                statusline_reasoning("rs-main", &["Verify updates"]),
+                response_message(
+                    "msg-final",
+                    json!([response_text("statusline-main-answer")])
+                )
+            ]),
+        );
+    } else {
+        statusline_reply_usage(main, protocol, "statusline-main-answer");
+    }
+    pty.completed_after("statusline-main-answer");
+    pty.wait_for(
+        "the fast title persists and its cost is added once",
+        |screen| {
+            let text = screen.contents();
+            text.contains("\u{f09a9} Fix session history")
+                && text.contains("0.037")
+                && text.contains("\u{f04e2} 12K/300")
         },
     );
     let screen = pty.parser.screen();
-    let (row, col) = context_tui_locate(screen, "0.025").unwrap();
+    let (row, col) = context_tui_locate(screen, "0.037").unwrap();
     assert_eq!(
         screen.cell(row, col).unwrap().fgcolor(),
         vt100::Color::Idx(1)
     );
     let (title_row, title_col) =
-        context_tui_locate(screen, "\u{f09a9} Review session history").unwrap();
+        context_tui_locate(screen, "\u{f09a9} Fix session history").unwrap();
     assert_eq!(title_row, row);
     assert_eq!(
         screen.cell(row, title_col).unwrap().fgcolor(),
@@ -167,14 +192,28 @@ fn task_status_title_uses_first_main_response_summary_and_preserves_cost() {
     );
 
     let db = rusqlite::Connection::open(home.path().join(".pp/stats/stats.db")).unwrap();
-    let requests: Vec<(String, String)> = db
-        .prepare("SELECT purpose,model_reference FROM requests ORDER BY id")
+    let requests: Vec<(String, String, String)> = db
+        .prepare("SELECT purpose,model_reference,session_file FROM requests ORDER BY purpose")
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(requests, vec![("task".into(), "main/primary".into()); 2]);
+    let [(main_purpose, main_model, main_file), (title_purpose, title_model, title_file)] =
+        requests.as_slice()
+    else {
+        panic!("expected one main request and one fast title request: {requests:?}");
+    };
+    assert_eq!(
+        (main_purpose.as_str(), main_model.as_str()),
+        ("task", "main/primary")
+    );
+    assert_eq!(
+        (title_purpose.as_str(), title_model.as_str()),
+        ("task_title", "title/fast")
+    );
+    assert_eq!(title_file, main_file);
+    assert!(!session_text(Path::new(main_file)).contains("Fix session history"));
     assert_eq!(
         db.query_row("SELECT COUNT(*) FROM request_contexts", [], |r| r
             .get::<_, i64>(0))
@@ -183,8 +222,9 @@ fn task_status_title_uses_first_main_response_summary_and_preserves_cost() {
     );
 
     pty.input("start a separate task\r");
-    let (main, _) = receive_at(&fixture, "/v1/responses");
-    response_final(main, "statusline-answer-without-summary");
+    let ((main, body), (_pending_title, _)) = statusline_requests(&fixture);
+    assert!(!body.to_string().contains("Fix session history"));
+    statusline_reply_usage(main, protocol, "statusline-answer-without-summary");
     pty.completed_after("statusline-answer-without-summary");
     assert!(!pty.parser.screen().contents().contains('\u{f09a9}'));
 

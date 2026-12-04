@@ -222,11 +222,6 @@ impl Agent {
                 skills: &self.request_skills,
                 last_request: &mut self.last_request,
                 session_output_tokens: &mut self.session_output_tokens,
-                task_title: self
-                    .task_status
-                    .view
-                    .as_ref()
-                    .and(self.task_status.accounting.as_ref()),
                 thinking_history: &mut self.thinking_history,
                 tools: &self.tools,
                 journal: &mut self.journal,

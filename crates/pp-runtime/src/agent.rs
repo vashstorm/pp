@@ -77,9 +77,9 @@ use pp_llm::OpenAiClient;
 use pp_tools::Tools;
 use std::cell::RefCell;
 use std::path::PathBuf;
-use turn::append_developer_to;
 #[cfg(test)]
-use turn::{append_user_to, response_input};
+use turn::response_input;
+use turn::{append_developer_to, append_user_to};
 
 // Keep each API's native history, including reasoning items required by Responses.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

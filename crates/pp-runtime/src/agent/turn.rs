@@ -46,7 +46,6 @@ pub(super) struct TurnResources<'a> {
     pub(super) last_request: &'a mut Option<TokenUsage>,
     /// Cumulative session output tokens, updated in lockstep with `last_request`.
     pub(super) session_output_tokens: &'a mut u64,
-    pub(super) task_title: Option<&'a pp_config::task_status::Ledger>,
     /// Thinking/reasoning records of the already committed turns of this session.
     pub(super) thinking_history: &'a mut Vec<super::context_diagnosis::ThinkingEntry>,
     pub(super) tools: &'a Tools,
