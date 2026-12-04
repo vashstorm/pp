@@ -74,6 +74,8 @@ pub struct Spec {
     pub depth: usize,
     pub readonly: bool,
     pub isolated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<usize>,
     #[serde(default, deserialize_with = "persisted_cost")]
     pub cost: Option<pp_config::models::ModelCost>,
 }
@@ -209,6 +211,7 @@ struct Inner {
     semaphore: Arc<Semaphore>,
     dir: Mutex<PathBuf>,
     user: PathBuf,
+    plugin_agent_dirs: Mutex<Vec<PathBuf>>,
     factory: Mutex<Option<Arc<Factory>>>,
     validate: Arc<Validator>,
     write_lock: Mutex<Option<Arc<Mutex<()>>>>,

@@ -201,7 +201,8 @@ impl App {
         let command = if self.shell_mode {
             Some(Command::Shell(prompt.as_str()))
         } else if prompt.trim_start().starts_with('/') {
-            match commands::parse(&prompt, &self.file_commands) {
+            match commands::parse_with_skills(&prompt, &self.file_commands, &self.invocable_skills)
+            {
                 Ok(command) => command,
                 Err(error) => {
                     self.notify(Level::Error, format!("{error:#}"));
@@ -219,6 +220,7 @@ impl App {
         // Submitting restores the conversation area so command results and later output are
         // visible.
         self.mcp_panel = None;
+        self.plugin_panel = None;
         self.help_panel = None;
         #[cfg(debug_assertions)]
         if matches!(command, Some(Command::TestPermission)) {
@@ -431,6 +433,37 @@ impl App {
             }
             return false;
         }
+        if let Some(Command::Plugin(plugin_cmd)) = &command {
+            if matches!(plugin_cmd, crate::commands::PluginCommand::List) {
+                self.remember_input();
+                self.clear_input();
+                let guard = self
+                    .plugins
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.plugin_panel = Some(crate::tui::plugins::Panel::list(&guard));
+                self.menu = None;
+            } else if !matches!(self.state, State::Ready) || self.has_pending() {
+                self.notify(
+                    Level::Error,
+                    "Finish or cancel the current task before managing plugins".into(),
+                );
+            } else {
+                let cancellation = pp_core::cancellation::CancellationToken::new();
+                if self.send_submission(
+                    WorkerCommand::Plugin {
+                        command: plugin_cmd.clone(),
+                        cancellation: cancellation.clone(),
+                    },
+                    State::ManagingPlugins,
+                ) {
+                    self.active_cancellation = Some(cancellation);
+                    self.clear_input();
+                    self.secondary_status = Some("Managing plugins…".into());
+                }
+            }
+            return false;
+        }
         match command {
             Some(Command::Quit) => return true,
             Some(Command::Plan(sub)) => {
@@ -562,6 +595,7 @@ impl App {
         }
         match self.state {
             State::ManagingMcp
+            | State::ManagingPlugins
             | State::Running
             | State::RunningShell
             | State::RunningTools
@@ -686,6 +720,7 @@ impl App {
                     | Command::Themes(_)
                     | Command::Skills(_)
                     | Command::Mcp(_)
+                    | Command::Plugin(_)
                     | Command::Sandbox(_)
                     | Command::Dump(_)
                     | Command::Permissions(_)
@@ -715,7 +750,7 @@ impl App {
         // like typed input, while slash commands are kept as-is.
         self.insert_input(command.to_owned());
         self.refresh_candidates(true);
-        match commands::parse(command, &self.file_commands) {
+        match commands::parse_with_skills(command, &self.file_commands, &self.invocable_skills) {
             Ok(Some(Command::Unknown)) => {
                 self.notify(
                     Level::Error,
@@ -852,6 +887,14 @@ impl App {
                 self.input = editor();
                 self.input
                     .insert_str(self.file_commands.entries[index].name.as_str());
+                self.refresh_candidates(true);
+                return confirm && self.submit(PendingKind::Steering);
+            }
+            MenuAction::SkillCommand(index) => {
+                self.input = editor();
+                self.input.insert_str("/");
+                self.input
+                    .insert_str(self.invocable_skills[index].name.as_str());
                 self.refresh_candidates(true);
                 return confirm && self.submit(PendingKind::Steering);
             }

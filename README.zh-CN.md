@@ -282,9 +282,10 @@ pp stats
 | 扩展 | 入口 | 说明 |
 | --- | --- | --- |
 | [项目指令](docs/guide.md#项目级-agentsmd) | 祖先链与按需加载的目录 `AGENTS.md` | 刷新范围规则；本地修改前检查生成请求是否已携带规则 |
-| [技能](docs/guide.md#技能支持) | `~/.pp/agent/skills/` | 按需加载 `SKILL.md`，通过 `/skills` 管理 |
+| [技能](docs/guide.md#技能支持) | `~/.pp/agent/skills/`、`~/.pp/skills/`、`<cwd>/.pp/skills/` | 按需加载 `SKILL.md`，支持通过 `/技能名` 直接调用（`user-invocable: false` 可隐藏），并通过 `/skills` 管理 |
+| [插件](docs/guide.md#插件与-claude-code-插件兼容) | `~/.pp/agent/plugins/`、`pp plugin`、`/plugin`、`--no-plugins` | 显式确认后从市场、Git 仓库或本地目录安装 Claude Code 兼容插件（打包技能、斜杠命令、子 Agent、Hooks 与 MCP 服务） |
 | [系统提示词](docs/guide.md#系统提示词) | `cwd/.pp/` 或 `~/.pp/agent/` | `SYSTEM.md`／`SYSTEM_TEMPLATE.md` 替换基础指令，`APPEND_SYSTEM.md` 追加正文 |
-| [提示词命令](docs/guide.md#markdown-提示词命令) | `~/.pp/agent/commands/*.md` | 将 Markdown 模板展开为 `/命令 参数` |
+| [提示词命令](docs/guide.md#markdown-提示词命令) | `~/.pp/agent/commands/*.md`、`<cwd>/.pp/commands/*.md` | 将 Markdown 模板展开为 `/命令 参数` |
 | [MCP 工具](docs/guide.md#mcp-工具) | `~/.pp/agent/mcp.json`、`/mcp` | 连接 stdio 与远程 HTTP／SSE 服务，支持 Context7 和 [Exa 搜索与网页读取](docs/guide.md#接入-exa)，Plan 和 Execute 可使用已连接的工具，Review 和只读子 Agent 可按工具授权 |
 | [语言服务器](docs/guide.md#lsp-语义导航与修改建议) | `~/.pp/agent/lsp.json`、`settings.yml` 的 `lsp:` | 语义导航、诊断和修改建议；AI 重新读取文件后通过 edit/write/bash 执行 |
 

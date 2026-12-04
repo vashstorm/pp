@@ -543,6 +543,7 @@ fn run_cli_execution(
             | AgentEvent::ToolArgumentsDelta { .. }
             | AgentEvent::ModelOutputProgress { .. }
             | AgentEvent::ModelRequestFinished { .. }
+            | AgentEvent::HookStatus { .. }
             | AgentEvent::UserInputAccepted { .. }
             | AgentEvent::UserInputRejected { .. }
             | AgentEvent::ProjectInstructionsLoaded { .. }

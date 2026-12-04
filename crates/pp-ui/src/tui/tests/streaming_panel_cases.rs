@@ -71,6 +71,7 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
         name: "/re".into(),
         description: "Exact match".into(),
         content: "Review now.".into(),
+        plugin_root: None,
     });
     let (mut rank_app, rank_req) = file_commands_app(files);
     rank_app.handle(Event::Paste("/RE".into()), &mut dirty);
@@ -620,6 +621,10 @@ fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
         description: "Rust guidance".into(),
         path: "/skills/rust/SKILL.md".into(),
         enabled: true,
+        user_invocable: true,
+        argument_hint: None,
+        plugin_name: None,
+        plugin_root: None,
     });
     app.skill_panel = Some(skills::Panel::new(snapshot));
     app.input.insert_str("保留草稿");

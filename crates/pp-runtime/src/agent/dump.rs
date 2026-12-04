@@ -441,6 +441,7 @@ mod tests {
                 depth: 1,
                 readonly: true,
                 isolated: false,
+                max_turns: None,
                 cost: None,
             };
             atomic_json(

@@ -823,6 +823,7 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
             dir: root.clone(),
             cwd: root.clone(),
             skills: pp_config::skills::Skills::default().shared(),
+            plugins: pp_config::plugins::PluginRegistry::empty().shared(),
             prompt: pp_runtime::system_prompt::Snapshot::bundled(),
             permission: std::sync::Arc::new(pp_permission::Gate::for_process(&root, None, false)),
             sandbox_override: None,

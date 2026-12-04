@@ -681,6 +681,7 @@ impl App {
     /// conversation.
     pub(in crate::tui) fn needs_alternate(&self) -> bool {
         self.mcp_panel.is_some()
+            || self.plugin_panel.is_some()
             || self.auth_panel.is_some()
             || self.settings_panel.is_some()
             || self.roles_panel.is_some()

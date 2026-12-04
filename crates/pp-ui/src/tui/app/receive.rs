@@ -101,6 +101,7 @@ impl App {
             match reply.result {
                 Ok(snapshot) if !reply.saved => {
                     if !reply.preview {
+                        self.invocable_skills = snapshot.invocable_skills();
                         self.cached_skills = Some(snapshot.clone());
                     }
                     if reply.preview
@@ -124,6 +125,7 @@ impl App {
                     }
                 }
                 Ok(snapshot) => {
+                    self.invocable_skills = snapshot.invocable_skills();
                     self.cached_skills = Some(snapshot);
                     self.skill_panel = None;
                     self.menu = None;
@@ -287,6 +289,7 @@ impl App {
             | WorkerEvent::SubagentsEnsured(_)
             | WorkerEvent::McpSnapshot(_)
             | WorkerEvent::McpManaged { .. }
+            | WorkerEvent::PluginManaged { .. }
             | WorkerEvent::SandboxStatus(_)
             | WorkerEvent::Dumped(_)
             | WorkerEvent::LspWarmupFailed { .. }

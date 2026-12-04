@@ -1,0 +1,259 @@
+use super::*;
+use crate::config::{self, HookEvent};
+use serde_json::json;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+fn create_impeccable_fixture(root: &Path) -> PathBuf {
+    let mkt = root.join("impeccable-repo");
+    fs::create_dir_all(mkt.join(".claude-plugin")).unwrap();
+    fs::write(
+        mkt.join(".claude-plugin/marketplace.json"),
+        json!({
+            "name": "impeccable-mkt",
+            "description": "Design skills marketplace",
+            "plugins": [
+                {
+                    "name": "impeccable",
+                    "description": "Frontend design workflow",
+                    "version": "1.2.0",
+                    "source": "./plugin"
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let plugin = mkt.join("plugin");
+    fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        json!({
+            "name": "impeccable",
+            "version": "1.2.0",
+            "description": "Frontend design workflow"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    fs::create_dir_all(plugin.join("skills/impeccable/scripts")).unwrap();
+    fs::write(
+        plugin.join("skills/impeccable/SKILL.md"),
+        "---\nname: impeccable\ndescription: Design craft\nuser-invocable: true\nargument-hint: \"[polish|audit] [target]\"\n---\n# Impeccable\n",
+    )
+    .unwrap();
+    let script = plugin.join("skills/impeccable/scripts/impeccable");
+    fs::write(&script, "#!/bin/sh\necho ok\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    fs::create_dir_all(plugin.join("agents")).unwrap();
+    fs::write(
+        plugin.join("agents/impeccable-finish-reviewer.md"),
+        "---\nname: impeccable-finish-reviewer\ndescription: Read-only reviewer\ndisallowedTools: Write, Edit\nmodel: inherit\n---\nReview.\n",
+    )
+    .unwrap();
+
+    fs::create_dir_all(plugin.join("hooks")).unwrap();
+    fs::write(
+        plugin.join("hooks/hooks.json"),
+        json!({
+            "hooks": {
+                "SessionStart": [{
+                    "hooks": [{
+                        "type": "command",
+                        "command": "\"${CLAUDE_PLUGIN_ROOT}/skills/impeccable/scripts/impeccable\" hook",
+                        "timeout": 5,
+                        "statusMessage": "Preparing design session"
+                    }]
+                }],
+                "PostToolUse": [{
+                    "matcher": "Edit|Write",
+                    "hooks": [{
+                        "type": "command",
+                        "command": "\"${CLAUDE_PLUGIN_ROOT}/skills/impeccable/scripts/impeccable\" hook",
+                        "statusMessage": "Checking UI changes"
+                    }]
+                }],
+                "PreCompact": [{
+                    "hooks": [{
+                        "type": "command",
+                        "command": "/bin/true"
+                    }]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    fs::write(
+        plugin.join(".mcp.json"),
+        json!({
+            "mcpServers": {
+                "preview": {
+                    "command": "${CLAUDE_PLUGIN_ROOT}/skills/impeccable/scripts/impeccable",
+                    "args": ["mcp"]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    mkt
+}
+
+#[test]
+fn plugin_manifest_hooks_and_path_containment() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = create_impeccable_fixture(dir.path());
+    let plugin_dir = fixture.join("plugin");
+
+    let loaded = manifest::inspect_plugin_dir(&plugin_dir, None, true).unwrap();
+    assert_eq!(loaded.name, "impeccable");
+    assert_eq!(loaded.skill_dirs.len(), 1);
+    assert_eq!(loaded.agent_paths.len(), 1);
+    assert_eq!(loaded.hook_sources.len(), 1);
+    assert_eq!(loaded.mcp_sources.len(), 1);
+
+    let hooks = match &loaded.hook_sources[0] {
+        PluginHookSource::File(path) => read_plugin_hooks_json(path).unwrap(),
+        PluginHookSource::Inline(_) => panic!("expected file hook source"),
+    };
+    assert_eq!(hooks.groups(HookEvent::SessionStart).len(), 1);
+    assert_eq!(
+        hooks.groups(HookEvent::SessionStart)[0].hooks[0]
+            .status_message
+            .as_deref(),
+        Some("Preparing design session")
+    );
+    assert_eq!(hooks.groups(HookEvent::PostToolUse).len(), 1);
+
+    // Path traversal in manifest must be rejected via diagnostics and not loaded.
+    fs::write(
+        plugin_dir.join(".claude-plugin/plugin.json"),
+        json!({
+            "name": "impeccable",
+            "skills": ["../outside"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let traversed = manifest::inspect_plugin_dir(&plugin_dir, None, true).unwrap();
+    assert!(
+        traversed
+            .diagnostics
+            .iter()
+            .any(|msg| msg.contains("must stay within"))
+    );
+
+    // Duplicate keys in hooks.json are rejected.
+    let dup = dir.path().join("dup.json");
+    fs::write(&dup, r#"{"hooks":{},"hooks":{}}"#).unwrap();
+    assert!(read_plugin_hooks_json(&dup).is_err());
+}
+
+#[test]
+fn plugin_lifecycle_and_skills_integration() {
+    let home = tempfile::tempdir().unwrap();
+    let global_dir = home.path().join(".pp/agent");
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = create_impeccable_fixture(home.path());
+    let token = CancellationToken::new();
+
+    let mut registry = PluginRegistry::from_dir(&global_dir);
+    let mkt_name = registry
+        .marketplace_add(fixture.to_str().unwrap(), &token)
+        .unwrap();
+    assert_eq!(mkt_name, "impeccable-mkt");
+    assert_eq!(
+        registry
+            .list_marketplace_plugins(&mkt_name)
+            .unwrap()
+            .plugins
+            .len(),
+        1
+    );
+
+    let staged = registry
+        .prepare_install("impeccable@impeccable-mkt", &token)
+        .unwrap();
+    assert_eq!(staged.summary.name, "impeccable");
+    assert_eq!(staged.summary.skills_count, 1);
+    assert_eq!(staged.summary.agents_count, 1);
+    assert_eq!(staged.summary.hook_commands.len(), 2);
+    assert_eq!(staged.summary.mcp_servers, vec!["preview"]);
+
+    let installed = registry.commit_install(staged, &token).unwrap();
+    assert!(installed.enabled);
+    assert_eq!(
+        fs::metadata(global_dir.join("plugins/plugins.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let script_mode = fs::metadata(installed.root.join("skills/impeccable/scripts/impeccable"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_ne!(script_mode & 0o111, 0, "executable bit must be preserved");
+
+    // Project skill + plugin skill + user-invocable flag.
+    let project_skill = workspace.path().join(".pp/skills/proj-only/SKILL.md");
+    fs::create_dir_all(project_skill.parent().unwrap()).unwrap();
+    fs::write(
+        &project_skill,
+        "---\nname: proj-only\ndescription: Background rule\nuser-invocable: false\n---\nBody\n",
+    )
+    .unwrap();
+
+    let settings = config::Settings::default();
+    let skills = crate::skills::Skills::from_settings_with_context(
+        &settings,
+        &global_dir,
+        Some(workspace.path()),
+        Some(&registry),
+    );
+    assert_eq!(skills.entries.len(), 2);
+    let invocable = skills.invocable_skills();
+    assert_eq!(invocable.len(), 1);
+    assert_eq!(invocable[0].name, "impeccable");
+    assert_eq!(invocable[0].plugin_name.as_deref(), Some("impeccable"));
+    assert_eq!(
+        invocable[0].argument_hint.as_deref(),
+        Some("[polish|audit] [target]")
+    );
+    assert!(skills.resolve_uri("skill://impeccable:impeccable").is_ok());
+
+    // Disable hides skill/hook/mcp sources without deleting files.
+    registry.set_enabled("impeccable", false, &token).unwrap();
+    assert!(registry.skill_roots().is_empty());
+    assert!(registry.hook_sources().is_empty());
+    assert!(registry.mcp_sources().is_empty());
+
+    // Re-enable & update from marketplace.
+    registry.set_enabled("impeccable", true, &token).unwrap();
+    fs::write(
+        fixture.join("plugin/.claude-plugin/plugin.json"),
+        json!({
+            "name": "impeccable",
+            "version": "1.3.0",
+            "description": "Updated workflow"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let updated = registry.update(Some("impeccable"), &token).unwrap();
+    assert_eq!(updated, vec!["impeccable"]);
+    assert_eq!(registry.entries()[0].version.as_deref(), Some("1.3.0"));
+
+    // Uninstall removes registry entry and directory.
+    let root = registry.entries()[0].root.clone();
+    registry.uninstall("impeccable", &token).unwrap();
+    assert!(registry.entries().is_empty());
+    assert!(!root.exists());
+}

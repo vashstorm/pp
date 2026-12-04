@@ -234,6 +234,13 @@ pub(super) fn run_with_snapshots(
     if let Some(skill) = skill {
         result.value["path"] = serde_json::to_value(skill.path)?;
         result.value["base_dir"] = serde_json::to_value(skill.base_dir)?;
+        if let Some(plugin_root) = &skill.plugin_root
+            && let Some(content) = result.value.get("content").and_then(|v| v.as_str())
+        {
+            result.value["content"] = serde_json::Value::String(
+                pp_config::plugins::expand_plugin_vars(content, plugin_root),
+            );
+        }
     }
     Ok(result)
 }

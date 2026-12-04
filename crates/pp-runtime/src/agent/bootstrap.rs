@@ -12,19 +12,41 @@ use pp_tools::Tools;
 use std::path::PathBuf;
 
 impl Agent {
-    /// Merge and compile user-level `~/.pp/agent/hooks.yml` with the startup directory's `.pp/hooks.yml`.
-    ///
-    /// The config is frozen when the Agent is constructed: a missing file means no hooks, while format, structure
-    /// or regex errors are not silently ignored. The scripts themselves start only on a match.
+    /// Merge and compile user-level `~/.pp/agent/hooks.yml`, startup `.pp/hooks.yml`, and enabled plugin `hooks.json`.
     pub(in crate::agent) fn compile_hooks(
         catalog: &ModelCatalog,
         cwd: &std::path::Path,
+        plugins: &pp_config::plugins::SharedPlugins,
     ) -> Result<std::sync::Arc<crate::hooks::Runner>> {
         let user = catalog.hooks_path();
         let project = cwd.join(".pp/hooks.yml");
-        Ok(std::sync::Arc::new(crate::hooks::Runner::load(
-            &user, &project,
-        )?))
+        let guard = plugins
+            .lock()
+            .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
+        Ok(std::sync::Arc::new(
+            crate::hooks::Runner::load_with_plugins(&user, &project, &guard)?,
+        ))
+    }
+
+    /// Recompiles plugin hooks and refreshes subagent plugin discovery after `/plugin` changes.
+    pub fn reload_plugins(&mut self) -> Result<()> {
+        if self.hooks_enabled {
+            self.hooks = Self::compile_hooks(&self.catalog, self.tools.cwd(), &self.plugins)?;
+        }
+        if let Some(binding) = &self.subagent {
+            let dirs = self
+                .plugins
+                .lock()
+                .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?
+                .agent_roots();
+            binding.set_plugin_agent_dirs(dirs);
+        }
+        self.invalidate_instruction_refresh();
+        Ok(())
+    }
+
+    pub fn hook_diagnostics(&self) -> &[String] {
+        self.hooks.startup_diagnostics()
     }
 
     /// Install one shared Registry from the current settings; an invalid config only disables LSP and does not
@@ -111,6 +133,7 @@ impl Agent {
             stats,
             true,
             false,
+            pp_config::plugins::PluginRegistry::empty().shared(),
         )
     }
 
@@ -124,6 +147,7 @@ impl Agent {
         stats: impl Into<pp_stats::Database>,
         hooks_enabled: bool,
         ephemeral: bool,
+        plugins: pp_config::plugins::SharedPlugins,
     ) -> Result<Self> {
         tools.reset_project_instructions([]);
         let catalog = models.catalog_snapshot();
@@ -181,7 +205,7 @@ impl Agent {
             .context(crate::system_prompt::PromptFailure)?;
         // An invalid regex or structural error blocks Agent construction; the scripts themselves start only on a match.
         let hooks = if hooks_enabled {
-            Self::compile_hooks(&catalog, tools.cwd())?
+            Self::compile_hooks(&catalog, tools.cwd(), &plugins)?
         } else {
             std::sync::Arc::new(crate::hooks::Runner::empty())
         };
@@ -247,6 +271,10 @@ impl Agent {
             plan_lease: None,
             lsp_injected: Default::default(),
             hooks,
+            hooks_enabled,
+            plugins,
+            session_start_fired: false,
+            session_start_source: "startup",
             hook_agent_type: None,
             ephemeral,
             max_turns: None,

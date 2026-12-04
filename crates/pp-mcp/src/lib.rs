@@ -138,6 +138,8 @@ pub struct McpManager {
     config: Option<PathBuf>,
     // Whether to discover user-level Claude/Codex sources under HOME; isolated instances read only the given pp config.
     discover_user_sources: bool,
+    // Optional process-wide plugin registry; `None` for isolated/empty test managers.
+    plugins: Option<pp_config::plugins::SharedPlugins>,
     cwd: PathBuf,
     // Serializes config loading, connection set changes and shutdown; a single tool call does not take it.
     control: Mutex<()>,
@@ -215,7 +217,16 @@ pub(crate) struct ServerState {
 impl McpManager {
     /// The only production constructor: stores just the config path and working directory and loads the config on first use.
     pub fn new(config: PathBuf, cwd: PathBuf) -> Self {
-        Self::with_optional_config(Some(config), cwd, true)
+        Self::with_optional_config(Some(config), cwd, true, None)
+    }
+
+    /// Production constructor with plugin MCP server discovery enabled.
+    pub fn new_with_plugins(
+        config: PathBuf,
+        cwd: PathBuf,
+        plugins: pp_config::plugins::SharedPlugins,
+    ) -> Self {
+        Self::with_optional_config(Some(config), cwd, true, Some(plugins))
     }
 
     /// Isolated instance: reads only the given pp config and does not discover Claude/Codex sources under HOME.
@@ -223,24 +234,26 @@ impl McpManager {
     /// For unit tests and embedded scenarios only: `cfg(test)` is not set when the crate under test is compiled as a dependency,
     /// so the test state cannot be detected in the config layer anymore and the caller must disable external source discovery explicitly.
     pub fn new_isolated(config: PathBuf, cwd: PathBuf) -> Self {
-        Self::with_optional_config(Some(config), cwd, false)
+        Self::with_optional_config(Some(config), cwd, false, None)
     }
 
     /// In-memory instance without a config file: for tests and mocks only; does not read Claude/Codex sources under HOME.
     pub fn empty() -> Self {
-        Self::with_optional_config(None, PathBuf::from("."), false)
+        Self::with_optional_config(None, PathBuf::from("."), false, None)
     }
 
     fn with_optional_config(
         config: Option<PathBuf>,
         cwd: PathBuf,
         discover_user_sources: bool,
+        plugins: Option<pp_config::plugins::SharedPlugins>,
     ) -> Self {
         // An instance without a config file is ready immediately; an instance with a path loads on first use and can retry after a failure.
         let loaded = config.is_none();
         Self {
             config,
             discover_user_sources,
+            plugins,
             cwd,
             control: Mutex::new(()),
             state: Mutex::new(State {

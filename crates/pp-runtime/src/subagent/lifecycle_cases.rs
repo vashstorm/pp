@@ -29,6 +29,7 @@ fn killed_subagent_stale_settle_keeps_aborted_status_and_blocks_idle_event() {
             depth: 1,
             readonly: true,
             isolated: false,
+            max_turns: None,
             cost: None,
         },
         session_file: None,

@@ -13,9 +13,10 @@ pub const MAX_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 /// Default `timeout`: 30 seconds.
 pub const DEFAULT_HOOK_TIMEOUT_SECONDS: u64 = 30;
 
-/// The five supported lifecycle events; the wire name is the enum name.
+/// The six supported lifecycle events; the wire name is the enum name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum HookEvent {
+    SessionStart,
     UserPromptSubmit,
     PreToolUse,
     PostToolUse,
@@ -25,7 +26,8 @@ pub enum HookEvent {
 
 impl HookEvent {
     /// Fixed order of all events; runtime uses it to build its index table.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::SessionStart,
         Self::UserPromptSubmit,
         Self::PreToolUse,
         Self::PostToolUse,
@@ -35,6 +37,7 @@ impl HookEvent {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit => "UserPromptSubmit",
             Self::PreToolUse => "PreToolUse",
             Self::PostToolUse => "PostToolUse",
@@ -51,9 +54,14 @@ impl HookEvent {
         )
     }
 
-    /// Control points: internal failures are fail-closed by default; post events allow by default and warn.
+    /// Events that accept a matcher filter (tool names for tool events, session source for SessionStart).
+    pub fn supports_matcher(self) -> bool {
+        self.is_tool_event() || self == Self::SessionStart
+    }
+
+    /// Control points: internal failures are fail-closed by default; session-start and post events allow by default and warn.
     pub fn is_control_point(self) -> bool {
-        !matches!(self, Self::PostToolUse | Self::PostToolUseFailure)
+        matches!(self, Self::UserPromptSubmit | Self::PreToolUse | Self::Stop)
     }
 }
 
@@ -83,6 +91,8 @@ pub struct CommandHook {
     pub timeout: u64,
     #[serde(rename = "onFailure", default)]
     pub on_failure: Option<HookFailurePolicy>,
+    #[serde(rename = "statusMessage", default)]
+    pub status_message: Option<String>,
 }
 
 fn default_timeout() -> u64 {
@@ -96,10 +106,12 @@ pub struct HookMatcherGroup {
     pub hooks: Vec<CommandHook>,
 }
 
-/// The five event arrays of `hooks:`; all are empty by default.
+/// The six event arrays of `hooks:`; all are empty by default.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HooksSettings {
+    #[serde(rename = "SessionStart")]
+    pub session_start: Vec<HookMatcherGroup>,
     #[serde(rename = "UserPromptSubmit")]
     pub user_prompt_submit: Vec<HookMatcherGroup>,
     #[serde(rename = "PreToolUse")]
@@ -115,6 +127,7 @@ pub struct HooksSettings {
 impl HooksSettings {
     pub fn groups(&self, event: HookEvent) -> &[HookMatcherGroup] {
         match event {
+            HookEvent::SessionStart => &self.session_start,
             HookEvent::UserPromptSubmit => &self.user_prompt_submit,
             HookEvent::PreToolUse => &self.pre_tool_use,
             HookEvent::PostToolUse => &self.post_tool_use,
@@ -125,6 +138,7 @@ impl HooksSettings {
 
     fn groups_mut(&mut self, event: HookEvent) -> &mut Vec<HookMatcherGroup> {
         match event {
+            HookEvent::SessionStart => &mut self.session_start,
             HookEvent::UserPromptSubmit => &mut self.user_prompt_submit,
             HookEvent::PreToolUse => &mut self.pre_tool_use,
             HookEvent::PostToolUse => &mut self.post_tool_use,
@@ -153,7 +167,7 @@ impl HooksSettings {
         for event in HookEvent::ALL {
             for (group_index, group) in self.groups(event).iter().enumerate() {
                 let where_ = format!("hooks.{}[{}]", event.as_str(), group_index);
-                if !event.is_tool_event()
+                if !event.supports_matcher()
                     && let Some(matcher) = &group.matcher
                 {
                     ensure!(
@@ -189,10 +203,14 @@ mod tests {
     #[test]
     fn hooks_parse_full_shape_with_defaults() {
         let settings = parse(
-            "SessionStart: {future: true}\nPreToolUse:\n  - matcher: 'bash,edit'\n    extra: true\n    hooks:\n      - type: command\n        command: /bin/true\n        extra: true\nStop:\n  - hooks:\n      - type: command\n        command: /bin/true\n        args: ['--flag', 'a b']\n        timeout: 5\n        onFailure: block\n",
+            "PreCompact: {future: true}\nSessionStart:\n  - hooks:\n      - type: command\n        command: /bin/true\n        statusMessage: Preparing session\nPreToolUse:\n  - matcher: 'bash,edit'\n    extra: true\n    hooks:\n      - type: command\n        command: /bin/true\n        extra: true\nStop:\n  - hooks:\n      - type: command\n        command: /bin/true\n        args: ['--flag', 'a b']\n        timeout: 5\n        onFailure: block\n",
         )
         .unwrap();
         settings.validate().unwrap();
+        assert_eq!(
+            settings.session_start[0].hooks[0].status_message.as_deref(),
+            Some("Preparing session")
+        );
         let group = &settings.pre_tool_use[0];
         assert_eq!(group.matcher.as_deref(), Some("bash,edit"));
         assert_eq!(group.hooks[0].timeout, DEFAULT_HOOK_TIMEOUT_SECONDS);

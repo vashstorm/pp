@@ -365,7 +365,7 @@ const PERMISSION_TOOL_NAMES: &[&str] = &[
 ];
 
 fn default_skill_dirs() -> Vec<String> {
-    vec!["~/.pp/agent/skills".into()]
+    vec!["~/.pp/agent/skills".into(), "~/.pp/skills".into()]
 }
 
 pub fn global_dir() -> Result<PathBuf> {

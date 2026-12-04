@@ -385,6 +385,7 @@ impl App {
         let conversation = if self.show_welcome
             && self.plan_panel.is_none()
             && self.mcp_panel.is_none()
+            && self.plugin_panel.is_none()
             && (self.native_render || self.help_panel.is_none())
         {
             welcome::draw(
@@ -407,6 +408,8 @@ impl App {
         } else if let Some(panel) = &mut self.help_panel {
             panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.mcp_panel {
+            panel.draw(frame, panel_area);
+        } else if let Some(panel) = &mut self.plugin_panel {
             panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.plan_panel {
             panel.draw(frame, conversation, self.plan_progress, self.usage.as_ref());

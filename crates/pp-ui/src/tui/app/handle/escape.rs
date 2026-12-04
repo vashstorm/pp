@@ -52,6 +52,7 @@ impl App {
                 State::Running
                     | State::RunningTools
                     | State::ManagingMcp
+                    | State::ManagingPlugins
                     | State::Compacting
                     | State::ReviewingPlan
             )
@@ -62,6 +63,9 @@ impl App {
             match self.state {
                 State::ManagingMcp => {
                     self.secondary_status = Some("Cancelling MCP management…".into());
+                }
+                State::ManagingPlugins => {
+                    self.secondary_status = Some("Cancelling plugin management…".into());
                 }
                 State::Compacting => {
                     self.secondary_status = Some("Cancelling context...".into());

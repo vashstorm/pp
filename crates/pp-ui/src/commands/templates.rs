@@ -1,6 +1,9 @@
 use super::COMMANDS;
 use anyhow::{Context, Result, ensure};
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default)]
 pub struct FileCommands {
@@ -12,42 +15,79 @@ pub struct FileCommand {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) content: String,
+    pub(crate) plugin_root: Option<PathBuf>,
 }
 
 impl FileCommands {
     pub fn from_dir(agent_dir: &Path) -> Self {
+        Self::from_sources(agent_dir, None, None)
+    }
+
+    pub fn from_sources(
+        agent_dir: &Path,
+        cwd: Option<&Path>,
+        plugins: Option<&pp_config::plugins::PluginRegistry>,
+    ) -> Self {
         let mut commands = Self::default();
-        let root = agent_dir.join("commands");
-        let directory = match fs::read_dir(&root) {
-            Ok(directory) => directory,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if let Err(missing) = fs::symlink_metadata(&root)
-                    && missing.kind() == io::ErrorKind::NotFound
-                {
-                    return commands;
-                }
-                commands
-                    .diagnostics
-                    .push(format!("{}: {error}", root.display()));
-                return commands;
-            }
-            Err(error) => {
-                commands
-                    .diagnostics
-                    .push(format!("{}: {error}", root.display()));
-                return commands;
-            }
-        };
-        let mut paths = Vec::new();
-        for entry in directory {
-            match entry {
-                Ok(entry) => paths.push(entry.path()),
-                Err(error) => commands
-                    .diagnostics
-                    .push(format!("{}: {error}", root.display())),
+        commands.scan_root(&agent_dir.join("commands"), None, None, true);
+        if let Some(cwd) = cwd {
+            let project_commands = cwd.join(".pp/commands");
+            if project_commands.exists() {
+                commands.scan_root(&project_commands, None, None, false);
             }
         }
-        paths.sort();
+        if let Some(plugins) = plugins {
+            for (plugin_name, plugin_root, command_path) in plugins.command_roots() {
+                commands.scan_root(&command_path, Some(&plugin_name), Some(&plugin_root), false);
+            }
+        }
+        commands.entries.sort_by(|a, b| a.name.cmp(&b.name));
+        commands
+    }
+
+    fn scan_root(
+        &mut self,
+        root: &Path,
+        plugin_name: Option<&str>,
+        plugin_root: Option<&Path>,
+        report_missing_invalid: bool,
+    ) {
+        let paths = if !report_missing_invalid && root.is_file() {
+            vec![root.to_path_buf()]
+        } else {
+            let directory = match fs::read_dir(root) {
+                Ok(directory) => directory,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if report_missing_invalid {
+                        if let Err(missing) = fs::symlink_metadata(root)
+                            && missing.kind() == io::ErrorKind::NotFound
+                        {
+                            return;
+                        }
+                        self.diagnostics
+                            .push(format!("{}: {error}", root.display()));
+                    }
+                    return;
+                }
+                Err(error) => {
+                    self.diagnostics
+                        .push(format!("{}: {error}", root.display()));
+                    return;
+                }
+            };
+            let mut paths = Vec::new();
+            for entry in directory {
+                match entry {
+                    Ok(entry) => paths.push(entry.path()),
+                    Err(error) => self
+                        .diagnostics
+                        .push(format!("{}: {error}", root.display())),
+                }
+            }
+            paths.sort();
+            paths
+        };
+
         for path in paths {
             if path.extension().is_none_or(|extension| extension != "md")
                 || path
@@ -56,12 +96,12 @@ impl FileCommands {
             {
                 continue;
             }
-            let result = (|| -> Result<Option<FileCommand>> {
+            let result = (|| -> Result<Vec<FileCommand>> {
                 if !fs::metadata(&path)
                     .context("Failed to read command metadata")?
                     .is_file()
                 {
-                    return Ok(None);
+                    return Ok(Vec::new());
                 }
                 let stem = path
                     .file_stem()
@@ -70,18 +110,6 @@ impl FileCommands {
                 ensure!(
                     !stem.is_empty() && !stem.chars().any(|c| c.is_whitespace() || c.is_control()),
                     "invalid command name"
-                );
-                let name = format!("/{stem}");
-                ensure!(
-                    !matches!(name.as_str(), "/think" | "/models")
-                        && !COMMANDS
-                            .iter()
-                            .any(|spec| spec.name == name || spec.aliases.contains(&name.as_str())),
-                    "command name conflicts with a built-in: {name}"
-                );
-                ensure!(
-                    !commands.entries.iter().any(|command| command.name == name),
-                    "duplicate command name: {name}"
                 );
                 let text = fs::read_to_string(&path).context("Failed to read command file")?;
                 let (content, description) = metadata(&text)?;
@@ -102,30 +130,84 @@ impl FileCommands {
                         }
                         description
                     });
-                Ok(Some(FileCommand {
-                    name,
-                    description,
-                    content: content.to_owned(),
-                }))
+                let short_name = format!("/{stem}");
+                let is_builtin = |candidate: &str| {
+                    matches!(candidate, "/think" | "/models")
+                        || COMMANDS
+                            .iter()
+                            .any(|spec| spec.name == candidate || spec.aliases.contains(&candidate))
+                };
+                if let Some(plugin_name) = plugin_name {
+                    let mut created = Vec::new();
+                    let namespaced = format!("/{plugin_name}:{stem}");
+                    if !is_builtin(&namespaced)
+                        && !self
+                            .entries
+                            .iter()
+                            .any(|command| command.name == namespaced)
+                    {
+                        created.push(FileCommand {
+                            name: namespaced,
+                            description: description.clone(),
+                            content: content.to_owned(),
+                            plugin_root: plugin_root.map(Path::to_path_buf),
+                        });
+                    }
+                    if !is_builtin(&short_name)
+                        && !self
+                            .entries
+                            .iter()
+                            .any(|command| command.name == short_name)
+                    {
+                        created.push(FileCommand {
+                            name: short_name,
+                            description,
+                            content: content.to_owned(),
+                            plugin_root: plugin_root.map(Path::to_path_buf),
+                        });
+                    }
+                    Ok(created)
+                } else {
+                    ensure!(
+                        !is_builtin(&short_name),
+                        "command name conflicts with a built-in: {short_name}"
+                    );
+                    ensure!(
+                        !self
+                            .entries
+                            .iter()
+                            .any(|command| command.name == short_name),
+                        "duplicate command name: {short_name}"
+                    );
+                    Ok(vec![FileCommand {
+                        name: short_name,
+                        description,
+                        content: content.to_owned(),
+                        plugin_root: None,
+                    }])
+                }
             })();
             match result {
-                Ok(Some(command)) => commands.entries.push(command),
-                Ok(None) => {}
-                Err(error) => commands
+                Ok(created) => self.entries.extend(created),
+                Err(error) => self
                     .diagnostics
                     .push(format!("{}: {error:#}", path.display())),
             }
         }
-        commands.entries.sort_by(|a, b| a.name.cmp(&b.name));
-        commands
     }
 }
 
 impl FileCommand {
     pub(crate) fn expand(&self, argument: &str) -> String {
+        let base_content = match &self.plugin_root {
+            Some(root) => {
+                std::borrow::Cow::Owned(pp_config::plugins::expand_plugin_vars(&self.content, root))
+            }
+            None => std::borrow::Cow::Borrowed(self.content.as_str()),
+        };
         let args = split_arguments(argument);
-        let mut output = String::with_capacity(self.content.len() + argument.len());
-        let mut remaining = self.content.as_str();
+        let mut output = String::with_capacity(base_content.len() + argument.len());
+        let mut remaining = base_content.as_ref();
         let mut recognized = false;
         while let Some(index) = remaining.find('$') {
             output.push_str(&remaining[..index]);
@@ -286,6 +368,7 @@ mod tests {
             name: "/test".into(),
             description: String::new(),
             content: content.into(),
+            plugin_root: None,
         }
         .expand(args)
     }

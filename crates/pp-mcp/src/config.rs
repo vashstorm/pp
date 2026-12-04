@@ -292,19 +292,54 @@ fn read_native(path: &Path) -> Result<Native> {
 impl Directory {
     /// `discover_user_sources` is decided by how `McpManager` is constructed: production instances discover Claude/Codex
     /// sources under HOME, isolated instances only read `path`; the test dependency is compiled without `cfg(test)`.
-    pub fn load(path: &Path, discover_user_sources: bool) -> Result<Self> {
+    pub fn load(
+        path: &Path,
+        discover_user_sources: bool,
+        plugins: Option<&pp_config::plugins::SharedPlugins>,
+    ) -> Result<Self> {
         let home = discover_user_sources
             .then(|| std::env::var_os("HOME").map(PathBuf::from))
             .flatten();
-        Self::load_at(path, home.as_deref())
+        let plugin_sources = plugins
+            .and_then(|shared| shared.lock().ok())
+            .map(|guard| guard.mcp_sources())
+            .unwrap_or_default();
+        Self::load_with_sources(path, home.as_deref(), &plugin_sources)
     }
+    #[cfg(test)]
     fn load_at(path: &Path, home: Option<&Path>) -> Result<Self> {
+        Self::load_with_sources(path, home, &[])
+    }
+    fn load_with_sources(
+        path: &Path,
+        home: Option<&Path>,
+        plugin_sources: &[(String, PathBuf, pp_config::plugins::PluginMcpSource)],
+    ) -> Result<Self> {
         let native = read_native(path)?;
         let mut dir = Self {
             path: path.into(),
             ..Self::default()
         };
         dir.add(native.mcp_servers, "pp", path, false);
+        for (plugin_name, plugin_root, source) in plugin_sources {
+            let source_path = match source {
+                pp_config::plugins::PluginMcpSource::File(file) => file.clone(),
+                pp_config::plugins::PluginMcpSource::Inline(_) => {
+                    plugin_root.join(".claude-plugin/plugin.json")
+                }
+            };
+            match pp_config::plugins::extract_mcp_servers_map(source, plugin_root) {
+                Ok(map) => {
+                    let label = format!("plugin:{plugin_name}");
+                    dir.add(map, &label, &source_path, false);
+                }
+                Err(error) => {
+                    dir.diagnostics.push(format!(
+                        "invalid plugin MCP config ({plugin_name}): {error:#}"
+                    ));
+                }
+            }
+        }
         if let Some(home) = home {
             for relative in [
                 ".claude.json",
@@ -378,7 +413,9 @@ impl Directory {
                 if codex {
                     value = normalize_codex(&value)?;
                 }
+                let is_plugin = source.starts_with("plugin:");
                 if source != "pp"
+                    && !is_plugin
                     && (value.get("read_only_tools").is_some()
                         || value.get("url").is_some()
                         || value
@@ -417,7 +454,7 @@ impl Directory {
                         serde_json::from_value(value).map_err(|_| anyhow::anyhow!(INVALID))?;
                     ensure!(
                         def.transport.as_deref().is_none_or(|t| t == "stdio")
-                            && (source == "pp" || def.extra.is_empty()),
+                            && (source == "pp" || is_plugin || def.extra.is_empty()),
                         "unsupported"
                     );
                     let cwd = def.cwd.map(|cwd| {
@@ -845,6 +882,47 @@ mod tests {
             assert!(dir.entries["remote"].config.is_none());
             assert_eq!(dir.diagnostics.len(), 1);
             assert!(!dir.diagnostics[0].contains("secret"));
+        }
+        {
+            let home = tempfile::tempdir().unwrap();
+            let pp = home.path().join("mcp.json");
+            put(
+                &pp,
+                json!({"mcpServers":{"shared":{"command":"pp-cmd"}},"disabledServers":["plug-tool"]}),
+            );
+            let plugin_root = home.path().join("plugin");
+            fs::create_dir_all(&plugin_root).unwrap();
+            let mcp_file = plugin_root.join(".mcp.json");
+            put(
+                &mcp_file,
+                json!({
+                    "mcpServers": {
+                        "shared": {"command": "${CLAUDE_PLUGIN_ROOT}/ignored"},
+                        "plug-tool": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/tool", "args": ["--root", "${PP_PLUGIN_ROOT}"]},
+                        "plug-http": {"type": "http", "url": "https://example.com/mcp"}
+                    }
+                }),
+            );
+            let sources = vec![(
+                "demo".to_owned(),
+                plugin_root.clone(),
+                pp_config::plugins::PluginMcpSource::File(mcp_file),
+            )];
+            let dir = Directory::load_with_sources(&pp, None, &sources).unwrap();
+            assert_eq!(dir.entries["shared"].source, "pp");
+            assert_eq!(dir.entries["plug-tool"].source, "plugin:demo");
+            assert!(!dir.entries["plug-tool"].enabled);
+            assert!(dir.entries["plug-http"].enabled);
+            let TransportConfig::Stdio(stdio) =
+                &dir.entries["plug-tool"].config.as_ref().unwrap().transport
+            else {
+                panic!("expected stdio plugin MCP");
+            };
+            assert_eq!(stdio.command, format!("{}/bin/tool", plugin_root.display()));
+            assert_eq!(
+                stdio.args,
+                vec!["--root", &plugin_root.display().to_string()]
+            );
         }
     }
 }

@@ -18,6 +18,10 @@ impl App {
                 .mcp_panel
                 .as_ref()
                 .is_none_or(|panel| panel.allows_input())
+            && self
+                .plugin_panel
+                .as_ref()
+                .is_none_or(|panel| panel.allows_input())
             && self.session_panel.is_none()
             && self.tree_panel.is_none()
             && self.context_panel.is_none()
@@ -342,6 +346,45 @@ impl App {
                                         current: false,
                                     },
                                 )
+                            },
+                        ))
+                        .chain(self.invocable_skills.iter().enumerate().filter_map(
+                            |(index, skill)| {
+                                let shadowed_by_builtin = COMMANDS.iter().any(|spec| {
+                                    std::iter::once(spec.name)
+                                        .chain(spec.aliases.iter().copied())
+                                        .any(|name| {
+                                            name.strip_prefix('/').unwrap_or(name) == skill.name
+                                        })
+                                });
+                                let shadowed_by_file_cmd = self
+                                    .file_commands
+                                    .entries
+                                    .iter()
+                                    .any(|cmd| cmd.name.trim_start_matches('/') == skill.name);
+                                if shadowed_by_builtin || shadowed_by_file_cmd {
+                                    return None;
+                                }
+                                let mut desc = String::new();
+                                if let Some(hint) = &skill.argument_hint {
+                                    desc.push_str(hint);
+                                    desc.push_str(" — ");
+                                }
+                                desc.push_str(&skill.description);
+                                if let Some(plugin) = &skill.plugin_name {
+                                    desc.push_str(&format!(" [plugin:{plugin}]"));
+                                }
+                                Some((
+                                    skill.name.as_str(),
+                                    &[][..],
+                                    MenuItem {
+                                        value: MenuAction::SkillCommand(index),
+                                        label: format!("/{}", skill.name),
+                                        description: desc,
+                                        icon: None,
+                                        current: false,
+                                    },
+                                ))
                             },
                         ))
                         .filter_map(|(name, aliases, item)| {
@@ -825,6 +868,7 @@ impl App {
         if !matches!(self.state, State::Ready)
             || self.queue_paused
             || self.mcp_panel.is_some()
+            || self.plugin_panel.is_some()
             || self.ask_panel.is_some()
             || self.active_settings_tab().is_some()
             || self.skills_pending

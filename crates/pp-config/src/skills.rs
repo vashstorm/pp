@@ -50,6 +50,22 @@ pub struct Skill {
     pub description: String,
     pub path: PathBuf,
     pub enabled: bool,
+    pub user_invocable: bool,
+    pub argument_hint: Option<String>,
+    pub plugin_name: Option<String>,
+    pub plugin_root: Option<PathBuf>,
+}
+
+/// Enabled, user-invocable skill projected for `/` command parsing and completion menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvocableSkill {
+    pub name: String,
+    pub plugin_name: Option<String>,
+    pub description: String,
+    pub argument_hint: Option<String>,
+    pub uri: String,
+    pub base_dir: PathBuf,
+    pub plugin_root: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -75,6 +91,7 @@ impl Skill {
 pub struct SkillTarget {
     pub path: PathBuf,
     pub base_dir: PathBuf,
+    pub plugin_root: Option<PathBuf>,
 }
 
 fn decode_uri_part(value: &str) -> Result<std::borrow::Cow<'_, str>> {
@@ -102,12 +119,17 @@ pub struct Skills {
     pub sources: Vec<SkillSource>,
     settings_path: PathBuf,
     home: PathBuf,
+    cwd: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
 struct Metadata {
     name: String,
     description: String,
+    #[serde(default, rename = "user-invocable", alias = "user_invocable")]
+    user_invocable: Option<bool>,
+    #[serde(default, rename = "argument-hint", alias = "argument_hint")]
+    argument_hint: Option<String>,
 }
 
 fn metadata(text: &str) -> Result<Metadata> {
@@ -158,7 +180,19 @@ impl Skills {
     ///
     /// Discovery is identical to [`Self::from_dir`]; the only difference is that it does not read and parse the same configuration again.
     pub fn from_settings(settings: &config::Settings, dir: &Path) -> Self {
-        Self::rooted(dir).discover(settings)
+        Self::from_settings_with_context(settings, dir, None, None)
+    }
+
+    /// Startup entry point including project `.pp/skills` and enabled plugin skills.
+    pub fn from_settings_with_context(
+        settings: &config::Settings,
+        dir: &Path,
+        cwd: Option<&Path>,
+        plugins: Option<&crate::plugins::PluginRegistry>,
+    ) -> Self {
+        let mut rooted = Self::rooted(dir);
+        rooted.cwd = cwd.map(Path::to_path_buf);
+        rooted.discover_with_plugins(settings, plugins)
     }
 
     fn rooted(dir: &Path) -> Self {
@@ -192,12 +226,27 @@ impl Skills {
     }
 
     pub fn reload(&mut self) -> Result<()> {
+        self.reload_with_plugins(None)
+    }
+
+    pub fn reload_with_plugins(
+        &mut self,
+        plugins: Option<&crate::plugins::PluginRegistry>,
+    ) -> Result<()> {
         let settings = config::read_settings(&self.settings_path)?;
-        *self = self.discover(&settings);
+        *self = self.discover_with_plugins(&settings, plugins);
         Ok(())
     }
 
     fn discover(&self, settings: &config::Settings) -> Self {
+        self.discover_with_plugins(settings, None)
+    }
+
+    fn discover_with_plugins(
+        &self,
+        settings: &config::Settings,
+        plugins: Option<&crate::plugins::PluginRegistry>,
+    ) -> Self {
         let disabled: HashSet<&str> = settings
             .disabled_skills
             .iter()
@@ -206,6 +255,7 @@ impl Skills {
         let mut next = Self {
             settings_path: self.settings_path.clone(),
             home: self.home.clone(),
+            cwd: self.cwd.clone(),
             sources: SkillSource::ALL
                 .into_iter()
                 .filter(|source| settings.skill_sources.contains(source))
@@ -214,19 +264,51 @@ impl Skills {
         };
         let mut visited = HashSet::new();
         let mut files = HashSet::new();
-        let roots = settings
+        struct RootEntry {
+            path: PathBuf,
+            plugin_name: Option<String>,
+            plugin_root: Option<PathBuf>,
+        }
+        let mut roots: Vec<RootEntry> = settings
             .skill_dirs
             .iter()
-            .cloned()
-            .chain(
-                next.sources
-                    .iter()
-                    .flat_map(|source| source.roots().iter().map(|root| (*root).to_owned())),
-            )
-            .collect::<Vec<_>>();
+            .map(|root| RootEntry {
+                path: next.resolve(root),
+                plugin_name: None,
+                plugin_root: None,
+            })
+            .collect();
+        if let Some(cwd) = &next.cwd {
+            let project_skills = cwd.join(".pp/skills");
+            if project_skills.is_dir() {
+                roots.push(RootEntry {
+                    path: project_skills,
+                    plugin_name: None,
+                    plugin_root: None,
+                });
+            }
+        }
+        if let Some(plugins) = plugins {
+            for (plugin_name, plugin_root, skill_dir) in plugins.skill_roots() {
+                roots.push(RootEntry {
+                    path: skill_dir,
+                    plugin_name: Some(plugin_name),
+                    plugin_root: Some(plugin_root),
+                });
+            }
+        }
+        for source in &next.sources {
+            for root in source.roots() {
+                roots.push(RootEntry {
+                    path: next.resolve(root),
+                    plugin_name: None,
+                    plugin_root: None,
+                });
+            }
+        }
         for root in roots {
             let mut candidates = Vec::new();
-            next.scan(&next.resolve(&root), &mut visited, &mut candidates);
+            next.scan(&root.path, &mut visited, &mut candidates);
             candidates.sort_by(|(a, _), (b, _)| a.cmp(b));
             for (candidate, canonical_dir) in candidates {
                 let result = (|| -> Result<_> {
@@ -261,6 +343,13 @@ impl Skills {
                         name: meta.name,
                         description: meta.description,
                         path,
+                        user_invocable: meta.user_invocable.unwrap_or(true),
+                        argument_hint: meta
+                            .argument_hint
+                            .map(|hint| hint.trim().to_owned())
+                            .filter(|hint| !hint.is_empty()),
+                        plugin_name: root.plugin_name.clone(),
+                        plugin_root: root.plugin_root.clone(),
                     }))
                 })();
                 match result {
@@ -340,6 +429,26 @@ impl Skills {
             .collect()
     }
 
+    pub fn invocable_skills(&self) -> Vec<InvocableSkill> {
+        self.entries
+            .iter()
+            .filter(|skill| skill.enabled && skill.user_invocable)
+            .map(|skill| InvocableSkill {
+                name: skill.name.clone(),
+                plugin_name: skill.plugin_name.clone(),
+                description: skill.description.clone(),
+                argument_hint: skill.argument_hint.clone(),
+                uri: skill.uri(),
+                base_dir: skill
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default(),
+                plugin_root: skill.plugin_root.clone(),
+            })
+            .collect()
+    }
+
     pub fn format_summary(headers: &[SkillHeader]) -> String {
         let entries = headers
             .iter()
@@ -365,7 +474,13 @@ impl Skills {
         let skill = self
             .entries
             .iter()
-            .find(|skill| skill.enabled && skill.name == name)
+            .find(|skill| {
+                skill.enabled
+                    && (skill.name == name.as_ref()
+                        || name.split_once(':').is_some_and(|(plugin, short)| {
+                            skill.plugin_name.as_deref() == Some(plugin) && skill.name == short
+                        }))
+            })
             .context("Skill does not exist or is disabled")?;
         let resource = Path::new(resource.as_ref());
         ensure!(
@@ -391,7 +506,11 @@ impl Skills {
             path.starts_with(&base_dir),
             "Skill resource path must stay within its skill directory"
         );
-        Ok(SkillTarget { path, base_dir })
+        Ok(SkillTarget {
+            path,
+            base_dir,
+            plugin_root: skill.plugin_root.clone(),
+        })
     }
 
     pub fn save_selection(&mut self, selection: &[(String, bool)]) -> Result<()> {
@@ -574,7 +693,7 @@ mod tests {
         }
 
         {
-            let (_home, dir) = fixture();
+            let (home, dir) = fixture();
             let mut skills = Skills::from_dir(&dir);
             assert!(skills.entries.is_empty());
             assert!(skills.diagnostics.is_empty());
@@ -587,6 +706,9 @@ mod tests {
                 "private full instructions",
             );
             skill(&dir.join("skills"), "b", "rust", "duplicate");
+            let user_root = home.path().join(".pp/skills");
+            let user_skill = skill(&user_root, "format", "format", "user guidance");
+            skill(&user_root, "rust", "rust", "duplicate across default roots");
             skill(
                 first.parent().unwrap(),
                 "resources/nested",
@@ -596,7 +718,7 @@ mod tests {
             fs::create_dir_all(dir.join("skills/bad")).unwrap();
             fs::write(dir.join("skills/bad/SKILL.md"), "---\nname: bad\n---").unwrap();
             skills.reload().unwrap();
-            assert_eq!(skills.entries.len(), 1);
+            assert_eq!(skills.entries.len(), 2);
             assert_eq!(skills.entries[0].name, "rust");
             assert!(skills.entries[0].enabled);
             assert!(
@@ -604,11 +726,15 @@ mod tests {
                     .description
                     .contains("YAML multiline description")
             );
-            assert_eq!(skills.diagnostics.len(), 2);
+            assert_eq!(skills.diagnostics.len(), 3);
             assert!(!skills.summary().contains("private full instructions"));
             assert_eq!(
                 skills.resolve_uri("skill://rust").unwrap().path,
                 first.canonicalize().unwrap()
+            );
+            assert_eq!(
+                skills.resolve_uri("skill://format").unwrap().path,
+                user_skill.canonicalize().unwrap()
             );
             assert!(skills.resolve_uri("skill://../rust").is_err());
 
@@ -621,6 +747,12 @@ mod tests {
 
         {
             let (home, dir) = fixture();
+            skill(
+                &home.path().join(".pp/skills"),
+                "default",
+                "default",
+                "body",
+            );
             skill(&dir.join("relative"), "z", "same", "first");
             skill(&home.path().join("other"), "a", "same", "second");
             skill(&home.path().join("other"), "b", "other", "third");

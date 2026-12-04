@@ -173,6 +173,22 @@ impl App {
                 }
             }
         }
+        if let Some(panel) = &mut self.plugin_panel
+            && (input_focused || !panel.allows_input())
+            && panel.captures(&event)
+        {
+            if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
+            {
+                return true;
+            }
+            if panel.handle(&event) {
+                self.plugin_panel = None;
+                self.menu_dismissed = true;
+                self.refresh_candidates(false);
+            }
+            *dirty = true;
+            return false;
+        }
         if let Some(panel) = &mut self.mcp_panel
             && (input_focused || !panel.allows_input())
             && panel.captures(&event)

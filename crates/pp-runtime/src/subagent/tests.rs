@@ -34,6 +34,64 @@ pub(super) fn binding(dir: &Path, settings: TaskSettings) -> Binding {
 }
 
 #[test]
+fn claude_plugin_agent_disallowed_tools_inherit_and_max_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin_agents = dir.path().join("plugin/agents");
+    fs::create_dir_all(&plugin_agents).unwrap();
+    fs::write(
+        plugin_agents.join("impeccable-finish-reviewer.md"),
+        "---\nname: impeccable-finish-reviewer\ndescription: Read-only UI finish reviewer\ndisallowedTools: Write, Edit, Bash, Eval, NotebookEdit\nmodel: inherit\neffort: medium\nmaxTurns: 6\n---\nInspect UI changes only.",
+    )
+    .unwrap();
+    fs::write(
+        plugin_agents.join("scoped-reader.md"),
+        "---\nname: scoped-reader\ndescription: Scoped reader\ntools: \"Read, Grep, Glob\"\nmodel: inherit\n---\nRead files.",
+    )
+    .unwrap();
+
+    let mut binding = binding(dir.path(), TaskSettings::default());
+    binding.model = "fixture/custom-parent".into();
+    binding.thinking = ThinkLevel::High;
+    binding.set_plugin_agent_dirs(vec![plugin_agents]);
+
+    binding
+        .execute(
+            "task",
+            &json!({
+                "context": "review",
+                "tasks": [
+                    {"role": "impeccable-finish-reviewer", "task": "check layout"},
+                    {"role": "scoped-reader", "task": "read css"}
+                ]
+            })
+            .to_string(),
+            false,
+            &Default::default(),
+        )
+        .unwrap();
+
+    let state = lock(&binding.inner.state);
+    let reviewer = &state.disk.agents["a1"].spec;
+    assert_eq!(reviewer.model, "fixture/custom-parent");
+    assert_eq!(reviewer.thinking, ThinkLevel::Medium);
+    assert_eq!(reviewer.max_turns, Some(6));
+    assert!(reviewer.readonly);
+    assert!(
+        !reviewer
+            .tools
+            .iter()
+            .any(|t| matches!(t.as_str(), "write" | "edit" | "bash" | "bash_task" | "eval"))
+    );
+    assert!(reviewer.tools.iter().any(|t| t == "read"));
+
+    let scoped = &state.disk.agents["a2"].spec;
+    assert_eq!(scoped.model, "fixture/custom-parent");
+    assert_eq!(scoped.thinking, ThinkLevel::High);
+    assert!(scoped.readonly);
+    assert_eq!(scoped.tools, vec!["read", "rg", "glob"]);
+}
+
+#[test]
 fn child_bindings_cannot_spawn_subagents() {
     let dir = tempfile::tempdir().unwrap();
     let root = binding(
@@ -676,6 +734,7 @@ fn persisted_recovery_wait_errors_and_plan_mode_revive_guard() {
             depth: 1,
             readonly: false,
             isolated: true,
+            max_turns: None,
             cost: None,
         };
         lock(&binding.inner.state).disk.agents.insert(

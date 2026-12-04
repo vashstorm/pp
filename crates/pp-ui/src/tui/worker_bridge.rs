@@ -30,6 +30,10 @@ pub(super) enum WorkerCommand {
         action: pp_mcp::Action,
         cancellation: CancellationToken,
     },
+    Plugin {
+        command: crate::commands::PluginCommand,
+        cancellation: CancellationToken,
+    },
     ReloadModels,
     Shell {
         command: String,
@@ -150,6 +154,14 @@ pub(super) enum WorkerEvent {
         result: Result<()>,
         view: pp_mcp::View,
         show: bool,
+    },
+    PluginManaged {
+        result: Result<String>,
+        registry: pp_config::plugins::PluginRegistry,
+        invocable_skills: Option<Vec<pp_config::skills::InvocableSkill>>,
+        file_commands: Option<crate::commands::FileCommands>,
+        mcp_view: Option<pp_mcp::View>,
+        show_panel: bool,
     },
     McpSnapshot(pp_mcp::View),
     DialogFinished {

@@ -2,20 +2,97 @@ use anyhow::{Context, Result, ensure};
 use pp_config::config::{ModelRole, TaskSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
+
+/// Deserializes an optional tool list from either a YAML sequence (`["Read", "Grep"]`)
+/// or a comma-separated string (`"Write, Edit, NotebookEdit"`).
+fn deserialize_tool_list<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum RawToolList {
+        Seq(Vec<String>),
+        Comma(String),
+    }
+
+    let Some(raw) = Option::<RawToolList>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let items = match raw {
+        RawToolList::Seq(seq) => seq
+            .into_iter()
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty())
+            .collect(),
+        RawToolList::Comma(text) => text
+            .split(',')
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty())
+            .collect(),
+    };
+    Ok(Some(items))
+}
+
+/// Normalizes Claude Code / title-case agent tool names into `pp` native tool names.
+/// Returns `None` for Claude-only tools (`NotebookEdit`, `WebFetch`, etc.) that do not exist in `pp`.
+pub(super) fn normalize_tool_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("mcp__") {
+        return Some(trimmed.to_owned());
+    }
+    let mapped = match trimmed.to_ascii_lowercase().as_str() {
+        "read" => "read",
+        "grep" | "rg" => "rg",
+        "glob" => "glob",
+        "edit" | "multiedit" => "edit",
+        "write" => "write",
+        "bash" => "bash",
+        "bashtask" | "bash_task" => "bash_task",
+        "eval" => "eval",
+        "websearch" | "web_search" => "web_search",
+        "lsp" => "lsp",
+        "wait" => "wait",
+        "ask" | "askuserquestion" => "ask",
+        "todo" | "todowrite" => "todo",
+        "task" | "agent" => "task",
+        _ => return None,
+    };
+    Some(mapped.to_owned())
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Definition {
     pub name: String,
     pub description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_tool_list")]
     pub tools: Option<Vec<String>>,
+    #[serde(
+        default,
+        alias = "disallowedTools",
+        alias = "disallowed_tools",
+        deserialize_with = "deserialize_tool_list"
+    )]
+    pub disallowed_tools: Option<Vec<String>>,
     #[serde(default)]
     pub readonly: bool,
     #[serde(default)]
     pub model: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "effort")]
     pub thinking: Option<pp_core::model::ThinkLevel>,
+    #[serde(default, alias = "maxTurns", alias = "max_turns")]
+    pub max_turns: Option<usize>,
     #[serde(default)]
     pub spawns: Option<Vec<String>>,
     #[serde(default)]
@@ -55,6 +132,9 @@ impl Definition {
             !definition.description.trim().is_empty(),
             "role description must not be empty"
         );
+        if let Some(max_turns) = definition.max_turns {
+            ensure!(max_turns > 0, "maxTurns must be at least 1");
+        }
         definition.prompt = body.trim().to_owned();
         Ok(definition)
     }
@@ -97,20 +177,37 @@ pub(super) fn task_roles() -> impl Iterator<Item = (ModelRole, &'static Definiti
     })
 }
 
-pub(super) fn discover(cwd: &Path, user: &Path, settings: &TaskSettings) -> Vec<Definition> {
+pub(super) fn discover(
+    cwd: &Path,
+    user: &Path,
+    plugin_roots: &[PathBuf],
+    settings: &TaskSettings,
+) -> Vec<Definition> {
     let mut found = BTreeMap::new();
     let project = cwd
         .ancestors()
         .map(|p| p.join(".pp/agents"))
         .find(|p| p.is_dir());
-    for dir in project.into_iter().chain([user.join("agents")]) {
-        let mut files: Vec<_> = fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "md"))
-            .collect();
+    let roots: Vec<PathBuf> = project
+        .into_iter()
+        .chain(plugin_roots.iter().cloned())
+        .chain([user.join("agents")])
+        .collect();
+    for entry in roots {
+        let mut files: Vec<PathBuf> =
+            if entry.is_file() && entry.extension().is_some_and(|e| e == "md") {
+                vec![entry]
+            } else {
+                let mut dir_files: Vec<_> = fs::read_dir(&entry)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "md"))
+                    .collect();
+                dir_files.sort();
+                dir_files
+            };
         files.sort();
         for path in files {
             let parsed = (|| -> Result<Definition> {
@@ -161,6 +258,23 @@ mod tests {
         assert_eq!(role.thinking, Some(pp_core::model::ThinkLevel::Low));
         assert!(role.blocking);
         assert_eq!(role.output.unwrap()["type"], "object");
+        let role = Definition::parse(
+            "---\nname: claude-reviewer\ndescription: Finish reviewer\ndisallowedTools: Write, Edit, NotebookEdit\nmodel: inherit\neffort: medium\nmaxTurns: 12\n---\nReview.",
+        )
+        .unwrap();
+        assert_eq!(
+            role.disallowed_tools.as_deref(),
+            Some(
+                &[
+                    "Write".to_owned(),
+                    "Edit".to_owned(),
+                    "NotebookEdit".to_owned()
+                ][..]
+            )
+        );
+        assert_eq!(role.model.as_deref(), Some("inherit"));
+        assert_eq!(role.thinking, Some(pp_core::model::ThinkLevel::Medium));
+        assert_eq!(role.max_turns, Some(12));
     }
 
     #[test]

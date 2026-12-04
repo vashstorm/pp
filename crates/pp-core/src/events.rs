@@ -158,6 +158,11 @@ pub enum AgentEvent {
         event: String,
         message: String,
     },
+    /// Transient hook progress status (`statusMessage` in plugin hooks); cleared when the handler exits.
+    HookStatus {
+        event: String,
+        message: Option<String>,
+    },
     ModelRequestStarted,
     RequestRetrying {
         reason: RequestRetryReason,

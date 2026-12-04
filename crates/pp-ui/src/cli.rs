@@ -25,9 +25,10 @@ pub use non_interactive::{
     write_output_file,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
+    path::Path,
     sync::mpsc,
 };
 
@@ -48,7 +49,9 @@ use pp_runtime::agent;
 pub fn run_line_mode(
     mut agent: Result<agent::Agent>,
     skills: skills::SharedSkills,
-    file_commands: commands::FileCommands,
+    plugins: pp_config::plugins::SharedPlugins,
+    cwd: &Path,
+    mut file_commands: commands::FileCommands,
     initial_command: Option<String>,
 ) -> Result<()> {
     let mut stderr = io::stderr();
@@ -146,7 +149,15 @@ pub fn run_line_mode(
         if prompt.is_empty() {
             continue;
         }
-        let command = match commands::parse(line.trim_end_matches(['\r', '\n']), &file_commands) {
+        let invocable_skills = skills
+            .lock()
+            .map(|guard| guard.invocable_skills())
+            .unwrap_or_default();
+        let command = match commands::parse_with_skills(
+            line.trim_end_matches(['\r', '\n']),
+            &file_commands,
+            &invocable_skills,
+        ) {
             Ok(command) => command,
             Err(error) => {
                 if synthetic {
@@ -249,6 +260,77 @@ pub fn run_line_mode(
                             stderr,
                             "MCP management unavailable: fix the startup config first"
                         )?,
+                    }
+                }
+                continue;
+            }
+            Some(commands::Command::Plugin(cmd)) => {
+                let token = cancellation::CancellationToken::new();
+                let skip_confirm =
+                    matches!(cmd, commands::PluginCommand::Install { yes: true, .. });
+                let result = (|| -> Result<String> {
+                    let mut reg = plugins
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
+                    let outcome = crate::plugin_cli::execute_command(
+                        &mut reg,
+                        &cmd,
+                        |staged| {
+                            if skip_confirm {
+                                return Ok(true);
+                            }
+                            writeln!(
+                                stderr,
+                                "{}",
+                                crate::plugin_cli::format_install_summary(&staged.summary)
+                            )?;
+                            if synthetic || !io::stdin().is_terminal() {
+                                bail!("non-interactive plugin install requires --yes");
+                            }
+                            write!(
+                                stderr,
+                                "Install and enable plugin `{}` (its hooks and MCP servers will run with your user permissions)? [y/N]: ",
+                                staged.summary.name
+                            )?;
+                            stderr.flush()?;
+                            match input.recv() {
+                                Ok(CliInput::Line(answer)) => Ok(matches!(
+                                    answer.trim().to_ascii_lowercase().as_str(),
+                                    "y" | "yes"
+                                )),
+                                Ok(CliInput::Eof) => Ok(false),
+                                Ok(CliInput::Error(error)) => Err(error.into()),
+                                Err(_) => Ok(false),
+                            }
+                        },
+                        &token,
+                    )?;
+                    if outcome.mutated {
+                        if let Ok(mut skills_guard) = skills.lock() {
+                            skills_guard.reload_with_plugins(Some(&reg))?;
+                        }
+                        if !reg.global_dir().as_os_str().is_empty() {
+                            file_commands = commands::FileCommands::from_sources(
+                                reg.global_dir(),
+                                Some(cwd),
+                                Some(&reg),
+                            );
+                        }
+                        drop(reg);
+                        if let Ok(active) = agent.as_mut() {
+                            active.reload_plugins()?;
+                            active.manage_mcp(&pp_mcp::Action::Reload, &token)?;
+                        }
+                    }
+                    Ok(outcome.message)
+                })();
+                match result {
+                    Ok(message) => writeln!(stderr, "{message}")?,
+                    Err(error) => {
+                        if error.is::<cancellation::CleanupError>() {
+                            return stop_cli_lsp(agent.as_ref().ok(), Err(error));
+                        }
+                        writeln!(stderr, "error: {error:#}")?;
                     }
                 }
                 continue;
@@ -521,6 +603,7 @@ pub fn run_line_mode(
                 | commands::Command::Themes(_)
                 | commands::Command::Skills(_)
                 | commands::Command::Mcp(_)
+                | commands::Command::Plugin(_)
                 | commands::Command::Resume
                 | commands::Command::Tree
                 | commands::Command::Context

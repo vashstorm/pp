@@ -67,6 +67,7 @@ enum OverviewEvent {
     },
     UserInputRejected(IgnoredAny),
     HookDiagnostic(IgnoredAny),
+    HookStatus(IgnoredAny),
     ModelRequestStarted,
     RequestRetrying {
         reason: pp_core::events::RequestRetryReason,
@@ -416,6 +417,7 @@ impl Binding {
                         | OverviewEvent::SubagentResultsInjected(_)
                         | OverviewEvent::ProjectInstructionsLoaded(_)
                         | OverviewEvent::HookDiagnostic(_)
+                        | OverviewEvent::HookStatus(_)
                         | OverviewEvent::UserInputRejected(_)
                         | OverviewEvent::FileChanged(_)
                         | OverviewEvent::AutoReviewStarted(_)

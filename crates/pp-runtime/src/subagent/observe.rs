@@ -417,6 +417,7 @@ impl Inner {
             Some(
                 AgentEvent::ModelOutputProgress { .. }
                     | AgentEvent::HookDiagnostic { .. }
+                    | AgentEvent::HookStatus { .. }
                     | AgentEvent::UserInputRejected { .. }
             )
         ) {

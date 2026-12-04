@@ -818,6 +818,10 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
             description: "Rust skill".into(),
             path: "/skills/rust/SKILL.md".into(),
             enabled: true,
+            user_invocable: true,
+            argument_hint: None,
+            plugin_name: None,
+            plugin_root: None,
         });
         app.skill_panel = Some(skills::Panel::new(snapshot));
         let skills_screen = draw(&mut app, 110, 30);
@@ -1028,6 +1032,10 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
         description: "Rust skill".into(),
         path: "/skills/rust/SKILL.md".into(),
         enabled: true,
+        user_invocable: true,
+        argument_hint: None,
+        plugin_name: None,
+        plugin_root: None,
     });
     app.handle(key(KeyCode::Right), &mut false);
     wait_for_skills(&mut app);

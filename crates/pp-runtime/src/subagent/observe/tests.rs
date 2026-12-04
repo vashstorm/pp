@@ -20,6 +20,7 @@ fn spec() -> Spec {
         depth: 1,
         readonly: false,
         isolated: false,
+        max_turns: None,
         cost: None,
     }
 }

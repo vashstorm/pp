@@ -1,0 +1,38 @@
+{
+  "description": "Offline impeccable plugin hooks",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook_probe.sh\" SessionStart",
+            "statusMessage": "Initializing impeccable plugin..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook_probe.sh\" PostToolUse",
+            "statusMessage": "Checking edited file..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook_probe.sh\" Stop"
+          }
+        ]
+      }
+    ]
+  }
+}

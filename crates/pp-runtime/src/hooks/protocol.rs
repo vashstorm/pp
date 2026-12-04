@@ -25,6 +25,9 @@ pub(crate) struct Context<'a> {
 
 /// Event-specific payload; serialization writes only the fields allowed for that event.
 pub(crate) enum Payload<'a> {
+    SessionStart {
+        source: &'a str,
+    },
     UserPrompt {
         prompt: &'a str,
     },
@@ -68,6 +71,9 @@ pub(crate) fn input(event: HookEvent, context: &Context<'_>, payload: &Payload<'
     );
     object.insert("hook_event_name".into(), Value::from(event.as_str()));
     match payload {
+        Payload::SessionStart { source } => {
+            object.insert("source".into(), Value::from(*source));
+        }
         Payload::UserPrompt { prompt } => {
             object.insert("prompt".into(), Value::from(*prompt));
         }
@@ -145,12 +151,24 @@ pub(super) struct Output {
 /// Parses one handler's decision from the event, exit code and stdout/stderr.
 ///
 /// `response` is used only for post events, to validate `ok`/`cancelled` of `updatedToolOutput`.
+#[cfg(test)]
 pub(super) fn parse(
     event: HookEvent,
     code: Option<i32>,
     stdout: &[u8],
     stderr: &[u8],
     response: Option<&Value>,
+) -> Result<Output> {
+    parse_with_strict(event, code, stdout, stderr, response, true)
+}
+
+pub(super) fn parse_with_strict(
+    event: HookEvent,
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+    response: Option<&Value>,
+    strict: bool,
 ) -> Result<Output> {
     let stdout = std::str::from_utf8(stdout).map_err(|_| {
         anyhow::anyhow!(
@@ -161,8 +179,8 @@ pub(super) fn parse(
     let stderr = String::from_utf8_lossy(stderr);
     let stderr = stderr.trim();
     match code {
-        Some(0) => parse_success(event, stdout, stderr, response),
-        Some(2) => parse_blocking(event, stdout, stderr, response),
+        Some(0) => parse_success(event, stdout, stderr, response, strict),
+        Some(2) => parse_blocking(event, stdout, stderr, response, strict),
         Some(other) => bail!(
             "{} hook exited with status {other}; stderr: {}",
             event.as_str(),
@@ -174,6 +192,7 @@ pub(super) fn parse(
 
 fn default_denial(event: HookEvent) -> &'static str {
     match event {
+        HookEvent::SessionStart => "session start rejected by a SessionStart hook.",
         HookEvent::UserPromptSubmit => "input rejected by a UserPromptSubmit hook.",
         HookEvent::PreToolUse => "tool call rejected by a PreToolUse hook.",
         HookEvent::PostToolUse => "PostToolUse hook reported a failure.",
@@ -187,15 +206,16 @@ fn parse_success(
     stdout: &str,
     stderr: &str,
     response: Option<&Value>,
+    strict: bool,
 ) -> Result<Output> {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
         return Ok(Output::default());
     }
     if !looks_like_json(trimmed) {
-        // Plain text is meaningful only for UserPromptSubmit: it is injected as extra context.
+        // Plain text is meaningful only for SessionStart and UserPromptSubmit: it is injected as extra context.
         return Ok(match event {
-            HookEvent::UserPromptSubmit => Output {
+            HookEvent::SessionStart | HookEvent::UserPromptSubmit => Output {
                 context: vec![bound(trimmed)],
                 ..Output::default()
             },
@@ -208,7 +228,7 @@ fn parse_success(
         Value::Object(object) => object,
         _ => bail!("{} hook stdout must be a JSON object", event.as_str()),
     };
-    interpret(event, &object, stderr, response)
+    interpret(event, &object, stderr, response, strict)
 }
 
 /// exit 2: denial semantics are fixed per event; JSON on stdout may still provide context and messages,
@@ -218,6 +238,7 @@ fn parse_blocking(
     stdout: &str,
     stderr: &str,
     response: Option<&Value>,
+    strict: bool,
 ) -> Result<Output> {
     let reason = if stderr.is_empty() {
         bound(default_denial(event))
@@ -229,7 +250,7 @@ fn parse_blocking(
     if !trimmed.is_empty()
         && looks_like_json(trimmed)
         && let Ok(Value::Object(object)) = serde_json::from_str::<Value>(trimmed)
-        && let Ok(parsed) = interpret(event, &object, stderr, response)
+        && let Ok(parsed) = interpret(event, &object, stderr, response, strict)
     {
         output.context = parsed.context;
         output.system_message = parsed.system_message;
@@ -237,7 +258,10 @@ fn parse_blocking(
         output.updated_output = parsed.updated_output;
     }
     match event {
-        HookEvent::UserPromptSubmit | HookEvent::PreToolUse | HookEvent::Stop => {
+        HookEvent::SessionStart
+        | HookEvent::UserPromptSubmit
+        | HookEvent::PreToolUse
+        | HookEvent::Stop => {
             output.deny = Some(reason);
         }
         // post cannot undo side effects that already happened: stderr is feedback context only.
@@ -260,6 +284,7 @@ fn interpret(
     object: &Map<String, Value>,
     stderr: &str,
     response: Option<&Value>,
+    strict: bool,
 ) -> Result<Output> {
     let mut output = Output::default();
     let mut specific: Option<&Map<String, Value>> = None;
@@ -311,6 +336,13 @@ fn interpret(
                 };
                 specific = Some(nested);
             }
+            other if !strict => {
+                tracing::debug!(
+                    hook = event.as_str(),
+                    field = other,
+                    "ignoring Claude plugin hook field"
+                );
+            }
             other => bail!(
                 "{} hook returned unsupported field {other:?}",
                 event.as_str()
@@ -348,7 +380,7 @@ fn interpret(
         return Ok(output);
     }
     if let Some(nested) = specific {
-        apply_specific(event, nested, stderr, response, &mut output)?;
+        apply_specific(event, nested, stderr, response, &mut output, strict)?;
     }
     Ok(output)
 }
@@ -359,6 +391,7 @@ fn apply_specific(
     stderr: &str,
     response: Option<&Value>,
     output: &mut Output,
+    strict: bool,
 ) -> Result<()> {
     let mut declared: Option<String> = None;
     for (key, value) in nested {
@@ -421,6 +454,13 @@ fn apply_specific(
                     _ => output.context.push(text),
                 }
             }
+            other if !strict => {
+                tracing::debug!(
+                    hook = event.as_str(),
+                    field = other,
+                    "ignoring Claude plugin hookSpecificOutput field"
+                );
+            }
             other => bail!(
                 "{} hook returned unsupported hookSpecificOutput field {other:?}",
                 event.as_str()
@@ -430,6 +470,7 @@ fn apply_specific(
     match declared {
         Some(name) if name == event.as_str() => Ok(()),
         Some(name) => bail!("{} hook reported hookEventName {name:?}", event.as_str()),
+        None if !strict => Ok(()),
         None => bail!(
             "{} hook hookSpecificOutput is missing hookEventName",
             event.as_str()

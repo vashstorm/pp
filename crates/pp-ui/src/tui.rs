@@ -28,6 +28,7 @@ mod permissions;
 mod plan;
 mod plan_leave;
 mod plan_list;
+mod plugins;
 mod render_worker;
 mod resources;
 mod roles;
@@ -151,7 +152,11 @@ pub fn run(
     let settings_path = bootstrap
         .as_ref()
         .map(|bootstrap| bootstrap.dir.join("settings.yml"));
-    let mut app = App::new_with_skills(agent, skills, file_commands, cwd, history_path)?;
+    let plugins = bootstrap
+        .as_ref()
+        .map(|b| b.plugins.clone())
+        .unwrap_or_else(|| pp_config::plugins::PluginRegistry::empty().shared());
+    let mut app = App::new_with_sources(agent, skills, plugins, file_commands, cwd, history_path)?;
     let notification_mode = options.desktop_notifications;
     let desktop_notifier = desktop_notifications::Worker::start(notification_mode);
     pp_core::logging::perf::mark("app_ready");
@@ -456,6 +461,7 @@ fn draw_frame(
 #[derive(Clone, Copy)]
 enum State {
     ManagingMcp,
+    ManagingPlugins,
     Ready,
     Running,
     RunningShell,
@@ -497,6 +503,7 @@ enum MenuAction {
     McpSubcommand(usize),
     McpServer(usize),
     FileCommand(usize),
+    SkillCommand(usize),
     Model(usize),
     Effort(ThinkLevel),
     SandboxMode(pp_config::config::SandboxMode),
@@ -649,10 +656,14 @@ struct App {
     roles_panel: Option<roles::Panel>,
     model_roles: pp_config::config::ModelRoles,
     secondary_status: Option<String>,
+    shared_skills: pp_config::skills::SharedSkills,
+    invocable_skills: Vec<pp_config::skills::InvocableSkill>,
     skill_worker: skills::Worker,
     skill_panel: Option<skills::Panel>,
     skills_pending: bool,
     cached_skills: Option<pp_config::skills::Skills>,
+    plugins: pp_config::plugins::SharedPlugins,
+    plugin_panel: Option<plugins::Panel>,
     theme: pp_config::config::Theme,
     icons: pp_config::config::IconMode,
     tool_style: pp_config::config::ToolStyle,

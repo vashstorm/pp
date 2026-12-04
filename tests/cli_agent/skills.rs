@@ -8,7 +8,7 @@ const SKILL_NAME: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 pub(super) fn install(home: &std::path::Path, folder: &str, name: &str) -> std::path::PathBuf {
-    let file = config_path(home, "skills").join(folder).join("SKILL.md");
+    let file = home.join(".pp/skills").join(folder).join("SKILL.md");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let body = (0..20)
         .map(|index| format!("secret-skill-line-{index:02}\n"))

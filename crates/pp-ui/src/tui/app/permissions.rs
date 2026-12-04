@@ -90,9 +90,14 @@ impl App {
         if !is_permissions {
             return false;
         }
-        match crate::tui::commands::parse(&prompt, &self.file_commands) {
+        match crate::tui::commands::parse_with_skills(
+            &prompt,
+            &self.file_commands,
+            &self.invocable_skills,
+        ) {
             Ok(Some(crate::commands::Command::Permissions(command))) => {
                 self.mcp_panel = None;
+                self.plugin_panel = None;
                 self.help_panel = None;
                 self.apply_permission_command(command);
                 self.remember_input();

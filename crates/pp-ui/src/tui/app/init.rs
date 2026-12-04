@@ -25,6 +25,7 @@ impl App {
         Ok(app)
     }
 
+    #[cfg(test)]
     pub(in crate::tui) fn new_with_skills(
         agent: Result<Agent>,
         skills: pp_config::skills::SharedSkills,
@@ -32,6 +33,28 @@ impl App {
         cwd: &Path,
         history_path: Option<std::path::PathBuf>,
     ) -> Result<Self> {
+        Self::new_with_sources(
+            agent,
+            skills,
+            pp_config::plugins::PluginRegistry::empty().shared(),
+            file_commands,
+            cwd,
+            history_path,
+        )
+    }
+
+    pub(in crate::tui) fn new_with_sources(
+        agent: Result<Agent>,
+        skills: pp_config::skills::SharedSkills,
+        plugins: pp_config::plugins::SharedPlugins,
+        file_commands: commands::FileCommands,
+        cwd: &Path,
+        history_path: Option<std::path::PathBuf>,
+    ) -> Result<Self> {
+        let invocable_skills = skills
+            .lock()
+            .map(|guard| guard.invocable_skills())
+            .unwrap_or_default();
         let mut app = Self {
             stream: Default::default(),
             review_stream: Default::default(),
@@ -120,10 +143,14 @@ impl App {
             roles_panel: None,
             model_roles: Default::default(),
             secondary_status: None,
-            skill_worker: skills::Worker::new(skills)?,
+            shared_skills: skills.clone(),
+            invocable_skills,
+            skill_worker: skills::Worker::new_with_plugins(skills, Some(plugins.clone()))?,
             skill_panel: None,
             skills_pending: false,
             cached_skills: None,
+            plugins,
+            plugin_panel: None,
             theme: super::super::themes::current_theme(),
             icons: super::super::themes::current_icons(),
             tool_style: super::super::themes::current_tool_style(),
@@ -247,6 +274,10 @@ impl App {
         // welcome page, so a race never pops a dialog over it; configuration diagnostics
         // (for example invalid entries) are still reported as startup errors.
         let mut startup_errors = self.mcp_view.diagnostics.clone();
+        startup_errors.extend(agent.hook_diagnostics().iter().cloned());
+        if let Ok(guard) = self.plugins.lock() {
+            startup_errors.extend(guard.diagnostics().iter().cloned());
+        }
         if let Some(warning) = agent.sandbox_status().warning() {
             tracing::warn!(event = "sandbox_unavailable", %warning);
             startup_errors.push(warning);
@@ -293,6 +324,9 @@ impl App {
         // the title stays at 0/0.
         self.set_workflow(agent.workflow().clone());
         let task_status_view = self.task_status_view.clone();
+        let worker_plugins = self.plugins.clone();
+        let worker_skills = self.shared_skills.clone();
+        let worker_cwd = self.history_cwd.clone();
         // Deliberately detached: quitting must not wait for HTTP or foreground tools.
         thread::Builder::new()
             .name("pp-agent".into())
@@ -342,6 +376,61 @@ impl App {
                                 result,
                                 view: agent.mcp_view(),
                                 show: matches!(action, pp_mcp::Action::List),
+                            }
+                        }
+                        WorkerCommand::Plugin {
+                            command,
+                            cancellation,
+                        } => {
+                            let show_panel =
+                                matches!(command, crate::commands::PluginCommand::List);
+                            let mut invocable_skills = None;
+                            let mut file_commands = None;
+                            let mut mcp_view = None;
+                            let result = (|| -> anyhow::Result<String> {
+                                let mut reg = worker_plugins
+                                    .lock()
+                                    .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
+                                let output = crate::plugin_cli::execute_command(
+                                    &mut reg,
+                                    &command,
+                                    |_| Ok(true),
+                                    &cancellation,
+                                )?;
+                                if output.mutated {
+                                    {
+                                        let mut skills_guard =
+                                            worker_skills.lock().map_err(|_| {
+                                                anyhow::anyhow!("skill registry unavailable")
+                                            })?;
+                                        skills_guard.reload_with_plugins(Some(&reg))?;
+                                        invocable_skills = Some(skills_guard.invocable_skills());
+                                    }
+                                    let global_dir = reg.global_dir().to_path_buf();
+                                    file_commands =
+                                        Some(crate::commands::FileCommands::from_sources(
+                                            &global_dir,
+                                            Some(&worker_cwd),
+                                            Some(&reg),
+                                        ));
+                                    drop(reg);
+                                    agent.reload_plugins()?;
+                                    agent.manage_mcp(&pp_mcp::Action::Reload, &cancellation)?;
+                                    mcp_view = Some(agent.mcp_view());
+                                }
+                                Ok(output.message)
+                            })();
+                            let snapshot = worker_plugins
+                                .lock()
+                                .map(|guard| guard.clone())
+                                .unwrap_or_default();
+                            WorkerEvent::PluginManaged {
+                                result,
+                                registry: snapshot,
+                                invocable_skills,
+                                file_commands,
+                                mcp_view,
+                                show_panel,
                             }
                         }
                         WorkerCommand::ReloadModels => WorkerEvent::ModelsReloaded(

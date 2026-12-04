@@ -29,6 +29,12 @@ impl Agent {
             self.stop_subagents()?;
         }
         if let Some(binding) = &mut self.subagent {
+            let dirs = self
+                .plugins
+                .lock()
+                .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?
+                .agent_roots();
+            binding.set_plugin_agent_dirs(dirs);
             binding.set_accounting(self.task_status.accounting.clone());
             binding.set_runtime_models(self.runtime_models.clone());
             if let Some(catalog) = self
@@ -99,6 +105,12 @@ impl Agent {
         let stats_db = self.journal.stats_database().to_owned();
         // Config is frozen within the process: subagents reuse the parent's compiled result and never re-read settings.
         let hooks = self.hooks.clone();
+        let hooks_enabled = self.hooks_enabled;
+        let plugins = self.plugins.clone();
+        let plugin_agent_dirs = plugins
+            .lock()
+            .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?
+            .agent_roots();
         let parent_allowed_tools = self.tools.allowed_tools.clone();
 
         let plan = self
@@ -316,9 +328,13 @@ impl Agent {
                 plan_lease: None,
                 lsp_injected: Default::default(),
                 hooks: hooks.clone(),
+                hooks_enabled,
+                plugins: plugins.clone(),
+                session_start_fired: true,
+                session_start_source: "startup",
                 hook_agent_type: Some(record.spec.definition.clone()),
                 ephemeral: false,
-                max_turns: None,
+                max_turns: record.spec.max_turns,
                 output_schema: None,
                 auto_review: None,
                 ephemeral_subagent_dir: None,
@@ -412,6 +428,7 @@ impl Agent {
             factory,
             validator,
         )?;
+        binding.set_plugin_agent_dirs(plugin_agent_dirs);
         binding.set_accounting(self.task_status.accounting.clone());
         let mcp_names = |access| {
             self.tools

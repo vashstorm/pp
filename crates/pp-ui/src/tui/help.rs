@@ -600,6 +600,7 @@ mod tests {
                 name: "/review".into(),
                 description: "Review source".into(),
                 content: "Review $1".into(),
+                plugin_root: None,
             }],
             diagnostics: vec!["commands/broken.md: Invalid command metadata".into()],
         };
@@ -687,6 +688,7 @@ mod tests {
                 name: "/review".into(),
                 description: "Review source".into(),
                 content: "Review $1".into(),
+                plugin_root: None,
             }],
             diagnostics: vec!["commands/broken.md: Invalid command metadata".into()],
         };

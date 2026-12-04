@@ -119,6 +119,37 @@ impl Agent {
         self.run_user(prompt, None, cancellation, input, emit)
     }
 
+    /// Outcome of SessionStart: `continue:false` or exit-2 denial fails outright; otherwise returns
+    /// additional context to inject once on the first Execute turn of this session lifecycle.
+    fn session_start_hook(
+        &mut self,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<Vec<String>> {
+        if self.session_start_fired
+            || self
+                .subagent
+                .as_ref()
+                .is_some_and(|binding| binding.depth > 0)
+            || self.workflow.mode != pp_core::plan::WorkMode::Execute
+        {
+            return Ok(Vec::new());
+        }
+        let source = self.session_start_source;
+        let result = self.hook_session_start(source, cancellation, emit)?;
+        self.session_start_fired = true;
+        let Some(effect) = result else {
+            return Ok(Vec::new());
+        };
+        if let Some(reason) = effect.stop_reason {
+            bail!("{reason}");
+        }
+        if let Some(reason) = effect.deny_reason {
+            bail!("{reason}");
+        }
+        Ok(effect.additional_context)
+    }
+
     /// Outcome of UserPromptSubmit: a denial or `continue:false` fails outright; otherwise the context
     /// to inject is returned. Subagent task text is not human input and does not pass through here.
     fn user_prompt_hook(
@@ -179,7 +210,8 @@ impl Agent {
             let _ = self.tools.mcp.await_connect(cancellation);
             pp_core::logging::perf::mark("mcp_wait_end");
             // Check before commit: on a denial or failure, append no user message, prepare no plan and request no model.
-            let hook_context = self.user_prompt_hook(prompt, cancellation, emit)?;
+            let mut hook_context = self.session_start_hook(cancellation, emit)?;
+            hook_context.extend(self.user_prompt_hook(prompt, cancellation, emit)?);
             self.connect_pending_plan_mcp(cancellation, self.tools.mcp_access())?;
             self.apply_runtime_models()?;
             self.restore_resolved(emit)?;

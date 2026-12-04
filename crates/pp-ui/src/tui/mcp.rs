@@ -31,7 +31,18 @@ pub(super) struct Panel {
 impl Panel {
     pub fn list(view: &View) -> Self {
         let mut lines = Vec::new();
-        for source in ["pp", "Claude Code", "Codex", "Disabled"] {
+        let mut sources: Vec<String> = vec!["pp".into()];
+        let mut plugin_sources: Vec<String> = view
+            .entries
+            .iter()
+            .filter(|entry| entry.status != "disabled" && entry.source.starts_with("plugin:"))
+            .map(|entry| entry.source.clone())
+            .collect();
+        plugin_sources.sort();
+        plugin_sources.dedup();
+        sources.extend(plugin_sources);
+        sources.extend(["Claude Code".into(), "Codex".into(), "Disabled".into()]);
+        for source in sources {
             let mut path = None;
             let mut entries: Vec<_> = view.entries.iter().collect();
             entries.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.name.cmp(&b.name)));

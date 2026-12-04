@@ -45,7 +45,8 @@ impl McpManager {
             return Ok(());
         }
         // Parsing (production instances also read external sources under HOME) happens outside the state lock.
-        let directory = config::Directory::load(&path, self.discover_user_sources)?;
+        let directory =
+            config::Directory::load(&path, self.discover_user_sources, self.plugins.as_ref())?;
         let mut state = self.lock_state();
         state.directory = directory;
         state.loaded = true;
@@ -304,7 +305,7 @@ impl McpManager {
         cancellation: &CancellationToken,
     ) -> Result<Self> {
         validate_config(configs)?;
-        let manager = Self::with_optional_config(None, cwd.to_owned(), false);
+        let manager = Self::with_optional_config(None, cwd.to_owned(), false, None);
         for (name, config) in configs {
             // The blocking test entry point keeps both stages serial and reports every failure, including the ones the
             // startup path isolates per server.

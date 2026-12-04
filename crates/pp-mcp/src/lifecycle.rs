@@ -116,7 +116,11 @@ impl McpManager {
                     return Ok(());
                 };
                 // A parse failure keeps the old connections and tools and returns the error directly.
-                let directory = config::Directory::load(&path, self.discover_user_sources)?;
+                let directory = config::Directory::load(
+                    &path,
+                    self.discover_user_sources,
+                    self.plugins.as_ref(),
+                )?;
                 // state-level stop: on failure keep servers/tools for retry instead of pretending success.
                 self.stop_all_servers()?;
                 {
