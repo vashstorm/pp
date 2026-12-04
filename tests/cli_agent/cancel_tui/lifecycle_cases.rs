@@ -27,6 +27,7 @@ fn tui_cancel_idle_headers_and_sse_close_connection_before_next_request_and_reco
             pty.ready();
             pty.input("cancel idle prompt\r");
             let (path, body) = raw.expect_request();
+            let (_first_title, _) = receive_raw(&title_server);
             assert_eq!(path, api_path(protocol));
             let first_body = body.clone();
             assert_eq!(
@@ -59,6 +60,7 @@ fn tui_cancel_idle_headers_and_sse_close_connection_before_next_request_and_reco
             pty.draft("kept draft!");
             pty.input("\r");
             let (path, body) = raw.expect_request();
+            let (_second_title, _) = receive_raw(&title_server);
             assert_eq!(path, api_path(protocol));
             let text = serde_json::to_string(&body).unwrap();
             assert!(!text.contains("pp.cancelled"), "pp.cancelled must not reach the request");
@@ -99,7 +101,7 @@ fn tui_cancel_idle_headers_and_sse_close_connection_before_next_request_and_reco
             raw.assert_silent();
             let database = super::stats::database(home.path());
             let statuses: Vec<String> = database
-                .prepare("SELECT status FROM requests ORDER BY id")
+                .prepare("SELECT status FROM requests WHERE purpose!='task_title' ORDER BY id")
                 .unwrap()
                 .query_map([], |r| r.get(0))
                 .unwrap()
@@ -112,9 +114,17 @@ fn tui_cancel_idle_headers_and_sse_close_connection_before_next_request_and_reco
                 .filter_map(|context| context.get("request"))
                 .collect();
             assert_eq!(captured, [&first_body]);
+            let title_statuses: Vec<String> = database
+                .prepare("SELECT status FROM requests WHERE purpose='task_title' ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(title_statuses, ["aborted", "aborted"]);
             let ttft: Option<f64> = database
                 .query_row(
-                    "SELECT ttft_ms FROM requests WHERE status='aborted'",
+                    "SELECT ttft_ms FROM requests WHERE status='aborted' AND purpose!='task_title'",
                     [],
                     |r| r.get(0),
                 )
