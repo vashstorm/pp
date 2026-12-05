@@ -7,7 +7,7 @@ mod store;
 pub use install::StagedInstall;
 pub use manifest::{
     MarketplaceEntry, MarketplaceManifest, MarketplaceSource, PluginComponents, PluginHookSource,
-    PluginInstallSummary, PluginManifest, PluginMcpSource, expand_plugin_vars,
+    PluginInstallSummary, PluginManifest, PluginMcpSource, expand_plugin_vars, expand_skill_vars,
     parse_plugin_hooks_value, read_plugin_hooks_json,
 };
 pub use store::{MarketplaceRecord, PluginRecord, PluginSourceRecord};
@@ -151,14 +151,14 @@ impl PluginRegistry {
             .collect()
     }
 
-    /// `(plugin_name, agent_path)` for all enabled plugins.
-    pub fn agent_sources(&self) -> Vec<(String, PathBuf)> {
+    /// `(plugin_name, plugin_root, agent_path)` for all enabled plugins.
+    pub fn agent_sources(&self) -> Vec<(String, PathBuf, PathBuf)> {
         self.enabled_plugins()
             .flat_map(|plugin| {
                 plugin
                     .agent_paths
                     .iter()
-                    .map(|path| (plugin.name.clone(), path.clone()))
+                    .map(|path| (plugin.name.clone(), plugin.root.clone(), path.clone()))
             })
             .collect()
     }

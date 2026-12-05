@@ -211,7 +211,7 @@ struct Inner {
     semaphore: Arc<Semaphore>,
     dir: Mutex<PathBuf>,
     user: PathBuf,
-    plugin_agent_sources: Mutex<Vec<(String, PathBuf)>>,
+    plugin_agent_sources: Mutex<Vec<(String, PathBuf, PathBuf)>>,
     factory: Mutex<Option<Arc<Factory>>>,
     validate: Arc<Validator>,
     write_lock: Mutex<Option<Arc<Mutex<()>>>>,

@@ -7,4 +7,4 @@ model: inherit
 maxTurns: 3
 ---
 
-Inspect finished changes and summarize findings without modifying files.
+Inspect finished changes using `${PP_PLUGIN_ROOT}/scripts/impeccable` and summarize findings without modifying files.

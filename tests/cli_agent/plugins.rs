@@ -96,7 +96,7 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
     );
 
     // 4. Write config and run `/impeccable:polish spacing` non-interactively:
-    //    covers skill expansion, CLAUDE_PLUGIN_ROOT replacement, PostToolUse Write/Edit hook bridge,
+    //    covers skill expansion, PP_PLUGIN_ROOT/PP_SKILL_DIR replacement, PostToolUse Write/Edit hook bridge,
     //    disallowedTools read-only subagent, plugin MCP tool execution, SessionStart & Stop hooks.
     write_settings(
         home,
@@ -155,7 +155,7 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
         )]),
     );
 
-    // Turn 2: `read("skill://polish")` expanded `${CLAUDE_PLUGIN_ROOT}` and write triggers PostToolUse Edit|Write.
+    // Turn 2: `read("skill://polish")` expanded `${PP_PLUGIN_ROOT}` / `${PP_SKILL_DIR}` / `${CLAUDE_SKILL_DIR}` and write triggers PostToolUse Edit|Write.
     let (req2, body2) = receive_resp(&server);
     let skill_out = body2["input"]
         .as_array()
@@ -166,7 +166,12 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
         .as_str()
         .unwrap();
     assert!(
-        !skill_out.contains("${CLAUDE_PLUGIN_ROOT}") && skill_out.contains("/reference/polish.md"),
+        !skill_out.contains("${PP_PLUGIN_ROOT}")
+            && !skill_out.contains("${PP_SKILL_DIR}")
+            && !skill_out.contains("${CLAUDE_SKILL_DIR}")
+            && skill_out.contains("/reference/polish.md")
+            && skill_out.contains("/skills/polish/scripts/local")
+            && skill_out.contains("/skills/polish/scripts/impeccable"),
         "{skill_out}"
     );
     response_reply(
@@ -202,6 +207,11 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
         let (req, body) = receive_resp(&server);
         if is_child_body(&body) {
             saw_child = true;
+            let instr = body["instructions"].as_str().unwrap_or_default();
+            assert!(
+                !instr.contains("${PP_PLUGIN_ROOT}") && instr.contains("/scripts/impeccable"),
+                "subagent prompt should expand plugin root: {instr}"
+            );
             assert!(response_has_tool(&body, "read"));
             assert!(!response_has_tool(&body, "write"));
             assert!(!response_has_tool(&body, "edit"));
@@ -418,8 +428,9 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
     for listing in [before, enabled] {
         for event in ["SessionStart", "PostToolUse", "Stop"] {
             assert!(
-                listing.contains(&format!("{event}\n  [plugin:impeccable]")),
-                "{listing}"
+                listing.contains(event)
+                    && listing.contains(&format!("hook_probe.sh\" {event}  impeccable ·")),
+                "expected plugin hook for {event} in /hooks output:\n{listing}"
             );
         }
     }

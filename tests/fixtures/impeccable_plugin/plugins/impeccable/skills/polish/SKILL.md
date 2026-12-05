@@ -5,4 +5,4 @@ user-invocable: true
 argument-hint: "[<target>]"
 ---
 
-Consult `${CLAUDE_PLUGIN_ROOT}/reference/polish.md` and run `${CLAUDE_PLUGIN_ROOT}/scripts/impeccable`.
+Consult `${PP_PLUGIN_ROOT}/reference/polish.md`, `${PP_SKILL_DIR}/scripts/local`, and `${CLAUDE_SKILL_DIR}/scripts/impeccable`.

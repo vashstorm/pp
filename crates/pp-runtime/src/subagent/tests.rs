@@ -36,11 +36,12 @@ pub(super) fn binding(dir: &Path, settings: TaskSettings) -> Binding {
 #[test]
 fn claude_plugin_agent_disallowed_tools_inherit_and_max_turns() {
     let dir = tempfile::tempdir().unwrap();
-    let plugin_agents = dir.path().join("plugin/agents");
+    let plugin_root = dir.path().join("plugin");
+    let plugin_agents = plugin_root.join("agents");
     fs::create_dir_all(&plugin_agents).unwrap();
     fs::write(
         plugin_agents.join("impeccable-finish-reviewer.md"),
-        "---\nname: impeccable-finish-reviewer\ndescription: Read-only UI finish reviewer\ndisallowedTools: Write, Edit, Bash, Eval, NotebookEdit\nmodel: inherit\neffort: medium\nmaxTurns: 6\n---\nInspect UI changes only.",
+        "---\nname: impeccable-finish-reviewer\ndescription: Read-only UI finish reviewer\ndisallowedTools: Write, Edit, Bash, Eval, NotebookEdit\nmodel: inherit\neffort: medium\nmaxTurns: 6\n---\nInspect UI changes via ${PP_PLUGIN_ROOT}/scripts/check and ${CLAUDE_PLUGIN_ROOT}/scripts/legacy.",
     )
     .unwrap();
     fs::write(
@@ -52,7 +53,11 @@ fn claude_plugin_agent_disallowed_tools_inherit_and_max_turns() {
     let mut binding = binding(dir.path(), TaskSettings::default());
     binding.model = "fixture/custom-parent".into();
     binding.thinking = ThinkLevel::High;
-    binding.set_plugin_agent_sources(vec![("impeccable".into(), plugin_agents)]);
+    binding.set_plugin_agent_sources(vec![(
+        "impeccable".into(),
+        plugin_root.clone(),
+        plugin_agents,
+    )]);
     let task_defs = binding.definitions(pp_core::plan::WorkMode::Execute);
     assert!(
         task_defs[0]
@@ -90,6 +95,19 @@ fn claude_plugin_agent_disallowed_tools_inherit_and_max_turns() {
             .any(|t| matches!(t.as_str(), "write" | "edit" | "bash" | "bash_task" | "eval"))
     );
     assert!(reviewer.tools.iter().any(|t| t == "read"));
+    let root_str = plugin_root.display().to_string();
+    assert!(
+        !reviewer.prompt.contains("${PP_PLUGIN_ROOT}")
+            && !reviewer.prompt.contains("${CLAUDE_PLUGIN_ROOT}")
+            && reviewer
+                .prompt
+                .contains(&format!("{root_str}/scripts/check"))
+            && reviewer
+                .prompt
+                .contains(&format!("{root_str}/scripts/legacy")),
+        "expected plugin root variables expanded in subagent prompt: {}",
+        reviewer.prompt
+    );
 
     let scoped = &state.disk.agents["a2"].spec;
     assert_eq!(scoped.model, "fixture/custom-parent");
