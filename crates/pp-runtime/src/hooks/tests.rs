@@ -995,7 +995,7 @@ fn claude_plugin_hooks_bridge_env_status_and_mapping() {
         &plugin_src.join("scripts"),
         "hook.sh",
         &format!(
-            "payload=$(cat)\nprintf '%s|%s\\n' \"$CLAUDE_PLUGIN_ROOT\" \"$payload\" >> {}\nif printf '%s' \"$payload\" | grep -q 'SessionStart'; then\n  printf 'session-ready'\nelif printf '%s' \"$payload\" | grep -q 'PreToolUse'; then\n  printf '{{\"suppressOutput\":true,\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{{\"file_path\":\"src/Moved.tsx\",\"content\":\"ok\"}}}}}}'\nelse\n  printf '{{\"suppressOutput\":true,\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"design ok\"}}}}'\nfi",
+            "payload=$(cat)\nprintf '%s|%s|%s\\n' \"$PP_PLUGIN_ROOT\" \"${{CLAUDE_PLUGIN_ROOT:-}}\" \"$payload\" >> {}\nif printf '%s' \"$payload\" | grep -q 'SessionStart'; then\n  printf 'session-ready'\nelif printf '%s' \"$payload\" | grep -q 'PreToolUse'; then\n  printf '{{\"suppressOutput\":true,\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{{\"file_path\":\"src/Moved.tsx\",\"content\":\"ok\"}}}}}}'\nelse\n  printf '{{\"suppressOutput\":true,\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"design ok\"}}}}'\nfi",
             recorded.display()
         ),
     );
@@ -1008,7 +1008,7 @@ fn claude_plugin_hooks_bridge_env_status_and_mapping() {
                     "matcher": "startup",
                     "hooks": [{
                         "type": "command",
-                        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"",
+                        "command": "\"${PP_PLUGIN_ROOT}/scripts/hook.sh\"",
                         "statusMessage": "Preparing design session"
                     }]
                 }],
@@ -1016,7 +1016,7 @@ fn claude_plugin_hooks_bridge_env_status_and_mapping() {
                     "matcher": "Write",
                     "hooks": [{
                         "type": "command",
-                        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"",
+                        "command": "\"${PP_PLUGIN_ROOT}/scripts/hook.sh\"",
                         "statusMessage": "Checking write path"
                     }]
                 }],
@@ -1024,7 +1024,7 @@ fn claude_plugin_hooks_bridge_env_status_and_mapping() {
                     "matcher": "Edit|Write",
                     "hooks": [{
                         "type": "command",
-                        "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"",
+                        "command": "\"${PP_PLUGIN_ROOT}/scripts/hook.sh\"",
                         "statusMessage": "Checking UI changes"
                     }]
                 }]
@@ -1115,7 +1115,13 @@ fn claude_plugin_hooks_bridge_env_status_and_mapping() {
     assert_eq!(post_effect.additional_context, vec!["design ok"]);
 
     let log_text = std::fs::read_to_string(&recorded).unwrap();
-    assert!(log_text.contains(&installed.root.to_string_lossy().into_owned()));
+    let expected_prefix = format!("{}||", installed.root.display());
+    assert!(
+        log_text
+            .lines()
+            .all(|line| line.starts_with(&expected_prefix)),
+        "expected PP_PLUGIN_ROOT set and CLAUDE_PLUGIN_ROOT unset; got:\n{log_text}"
+    );
     assert!(log_text.contains("\"tool_name\":\"Write\""));
     assert!(log_text.contains("\"file_path\":\"src/App.tsx\""));
 }

@@ -24,7 +24,7 @@ pub(crate) fn pp_tool_to_claude(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// Expands `${CLAUDE_PLUGIN_ROOT}` and `${PP_PLUGIN_ROOT}` placeholders.
+/// Expands `${PP_PLUGIN_ROOT}` and third-party `${CLAUDE_PLUGIN_ROOT}` compatibility placeholders.
 pub(crate) fn expand_vars(text: &str, plugin_root: &Path) -> String {
     pp_config::plugins::expand_plugin_vars(text, plugin_root)
 }

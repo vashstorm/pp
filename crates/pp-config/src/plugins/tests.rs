@@ -386,3 +386,25 @@ fn reload_if_changed_detects_external_install_and_toggle() {
     assert!(viewer.reload_if_changed().unwrap());
     assert!(viewer.entries().is_empty());
 }
+
+#[test]
+fn expand_skill_and_plugin_vars_prefers_pp_and_keeps_compat_placeholders() {
+    let skill_dir = Path::new("/tmp/plug/skills/demo");
+    let plugin_root = Path::new("/tmp/plug");
+    assert_eq!(
+        expand_skill_vars(
+            "${PP_SKILL_DIR}/a ${CLAUDE_SKILL_DIR}/b ${PP_PLUGIN_ROOT}/c ${CLAUDE_PLUGIN_ROOT}/d",
+            skill_dir,
+            Some(plugin_root),
+        ),
+        "/tmp/plug/skills/demo/a /tmp/plug/skills/demo/b /tmp/plug/c /tmp/plug/d"
+    );
+    assert_eq!(
+        expand_skill_vars(
+            "${PP_SKILL_DIR}/a ${PP_PLUGIN_ROOT}/untouched",
+            skill_dir,
+            None,
+        ),
+        "/tmp/plug/skills/demo/a ${PP_PLUGIN_ROOT}/untouched"
+    );
+}

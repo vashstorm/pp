@@ -363,10 +363,7 @@ impl Runner {
                                 .map(|item| claude_compat::expand_vars(item, plugin_root))
                                 .collect::<Vec<_>>()
                         });
-                        let env = vec![
-                            ("CLAUDE_PLUGIN_ROOT".to_owned(), root_str.clone()),
-                            ("PP_PLUGIN_ROOT".to_owned(), root_str),
-                        ];
+                        let env = vec![("PP_PLUGIN_ROOT".to_owned(), root_str)];
                         (bytes.as_slice(), false, command, args, env)
                     }
                 };

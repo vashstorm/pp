@@ -222,7 +222,7 @@ impl Binding {
             }
         }
     }
-    pub(crate) fn set_plugin_agent_sources(&self, sources: Vec<(String, PathBuf)>) {
+    pub(crate) fn set_plugin_agent_sources(&self, sources: Vec<(String, PathBuf, PathBuf)>) {
         *lock(&self.inner.plugin_agent_sources) = sources;
     }
     pub(super) fn custom_roles(&self) -> Vec<Definition> {

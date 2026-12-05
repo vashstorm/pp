@@ -182,11 +182,24 @@ pub(crate) fn validate_plugin_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Expands `${CLAUDE_PLUGIN_ROOT}` and `${PP_PLUGIN_ROOT}` placeholders inside a string.
+/// Expands `${PP_PLUGIN_ROOT}` (and third-party `${CLAUDE_PLUGIN_ROOT}` compatibility placeholders) inside a string.
 pub fn expand_plugin_vars(text: &str, plugin_root: &Path) -> String {
     let root = plugin_root.to_string_lossy();
-    text.replace("${CLAUDE_PLUGIN_ROOT}", &root)
-        .replace("${PP_PLUGIN_ROOT}", &root)
+    text.replace("${PP_PLUGIN_ROOT}", &root)
+        .replace("${CLAUDE_PLUGIN_ROOT}", &root)
+}
+
+/// Expands `${PP_SKILL_DIR}` (and third-party `${CLAUDE_SKILL_DIR}` compatibility placeholders)
+/// inside skill content, plus plugin root placeholders when the skill comes from a plugin.
+pub fn expand_skill_vars(text: &str, skill_dir: &Path, plugin_root: Option<&Path>) -> String {
+    let dir = skill_dir.to_string_lossy();
+    let expanded = text
+        .replace("${PP_SKILL_DIR}", &dir)
+        .replace("${CLAUDE_SKILL_DIR}", &dir);
+    match plugin_root {
+        Some(root) => expand_plugin_vars(&expanded, root),
+        None => expanded,
+    }
 }
 
 fn expand_json_vars(value: &mut Value, plugin_root: &Path) {
