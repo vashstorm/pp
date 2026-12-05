@@ -1,4 +1,3 @@
-use crate::tui::settings::{Tab, render as settings_render};
 use anyhow::{Result, anyhow};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -8,18 +7,15 @@ use pp_config::skills::SharedSkills;
 use pp_config::skills::Skill;
 use pp_config::skills::SkillSource;
 use pp_config::skills::Skills;
-use ratatui::{
-    Frame,
-    layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::{ListState, Paragraph, Wrap},
-};
+use ratatui::{layout::Rect, widgets::ListState};
 use std::{
     collections::BTreeMap,
     sync::mpsc::{self, Receiver, Sender},
     thread,
 };
+use unicode_segmentation::UnicodeSegmentation;
+
+mod render;
 
 pub(super) enum Request {
     Open,
@@ -110,16 +106,28 @@ pub(super) struct Panel {
     sources_tab: bool,
     sidebar_focus: bool,
     choices: BTreeMap<String, bool>,
+    query: String,
+    searching: bool,
+    matches: Vec<usize>,
+    detail: Option<Detail>,
     detail_scroll: u16,
     list_scroll: usize,
     pub(super) area: Rect,
     sidebar_area: Rect,
     list_area: Rect,
+    search_area: Rect,
     pub(super) busy: bool,
     pub(super) loading: bool,
     pub(super) saving: bool,
     error: Option<String>,
 }
+
+#[derive(Clone, Copy)]
+enum Detail {
+    Skill,
+    Diagnostics,
+}
+
 pub(super) enum Action {
     None,
     Cancel,
@@ -129,14 +137,17 @@ pub(super) enum Action {
 }
 impl Panel {
     pub(super) fn new(skills: Skills) -> Self {
-        Self {
-            selection: ListState::default()
-                .with_selected((!skills.entries.is_empty()).then_some(0)),
+        let mut panel = Self {
+            selection: ListState::default(),
+            query: String::new(),
+            searching: false,
+            matches: Vec::new(),
+            detail: None,
             detail_scroll: 0,
             list_scroll: 0,
             source_selection: ListState::default().with_selected(Some(0)),
             sources: skills.sources,
-            sources_tab: true,
+            sources_tab: false,
             sidebar_focus: false,
             choices: BTreeMap::new(),
             entries: skills.entries,
@@ -144,37 +155,30 @@ impl Panel {
             area: Rect::default(),
             sidebar_area: Rect::default(),
             list_area: Rect::default(),
+            search_area: Rect::default(),
             busy: false,
             loading: false,
             saving: false,
             error: None,
-        }
+        };
+        panel.refresh_matches(0);
+        panel
     }
 
     pub(super) fn loading(sources_tab: bool) -> Self {
-        Self {
-            selection: ListState::default(),
-            detail_scroll: 0,
-            list_scroll: 0,
-            source_selection: ListState::default().with_selected(Some(0)),
-            sources: Vec::new(),
-            sources_tab,
-            sidebar_focus: false,
-            choices: BTreeMap::new(),
-            entries: Vec::new(),
-            diagnostics: Vec::new(),
-            area: Rect::default(),
-            sidebar_area: Rect::default(),
-            list_area: Rect::default(),
-            busy: true,
-            loading: true,
-            saving: false,
-            error: None,
-        }
+        let mut panel = Self::new(Skills::default());
+        panel.sources_tab = sources_tab;
+        panel.busy = true;
+        panel.loading = true;
+        panel
     }
 
     pub(super) fn is_saving(&self) -> bool {
         self.saving
+    }
+
+    pub(super) fn is_searching(&self) -> bool {
+        self.searching
     }
 
     pub(super) fn set_error(&mut self, message: String) {
@@ -204,8 +208,41 @@ impl Panel {
 
     fn set_tab(&mut self, sources_tab: bool) {
         self.sources_tab = sources_tab;
-        self.detail_scroll = 0;
+        self.searching = false;
+        self.detail = None;
         self.list_scroll = 0;
+    }
+
+    fn refresh_matches(&mut self, selected: usize) {
+        let query = self.query.trim().to_lowercase();
+        self.matches = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, skill)| {
+                (query.is_empty() || skill_label(skill).to_lowercase().contains(&query))
+                    .then_some(index)
+            })
+            .collect();
+        self.selection
+            .select((!self.matches.is_empty()).then(|| selected.min(self.matches.len() - 1)));
+    }
+
+    fn selected_skill(&self) -> Option<usize> {
+        self.selection
+            .selected()
+            .and_then(|index| self.matches.get(index).copied())
+    }
+
+    fn update_query(&mut self) {
+        self.list_scroll = 0;
+        self.refresh_matches(0);
+    }
+
+    fn open_detail(&mut self, detail: Detail) {
+        self.searching = false;
+        self.detail_scroll = 0;
+        self.detail = Some(detail);
     }
 
     pub(super) fn apply_snapshot(&mut self, snapshot: Skills, open_sources: bool) {
@@ -217,14 +254,7 @@ impl Panel {
         if open_sources {
             self.set_tab(true);
         }
-        self.selection.select(
-            (!self.entries.is_empty()).then_some(
-                self.selection
-                    .selected()
-                    .unwrap_or(0)
-                    .min(self.entries.len().saturating_sub(1)),
-            ),
-        );
+        self.refresh_matches(self.selection.selected().unwrap_or(0));
         self.loading = false;
         self.busy = false;
         self.saving = false;
@@ -236,14 +266,7 @@ impl Panel {
         self.entries = snapshot.entries;
         self.diagnostics = snapshot.diagnostics;
         self.sources = snapshot.sources;
-        self.selection.select(
-            (!self.entries.is_empty()).then_some(
-                self.selection
-                    .selected()
-                    .unwrap_or(0)
-                    .min(self.entries.len().saturating_sub(1)),
-            ),
-        );
+        self.refresh_matches(self.selection.selected().unwrap_or(0));
         self.loading = false;
         self.busy = false;
         self.saving = false;
@@ -257,7 +280,28 @@ impl Panel {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 self.key(key)
             }
+            Event::Paste(text)
+                if self.detail.is_none() && !self.sources_tab && !self.sidebar_focus =>
+            {
+                self.searching = true;
+                self.query
+                    .push_str(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+                self.update_query();
+                Action::None
+            }
             Event::Mouse(mouse) if self.area.contains((mouse.column, mouse.row).into()) => {
+                if self.detail.is_some() {
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => {
+                            self.detail_scroll = self.detail_scroll.saturating_sub(3)
+                        }
+                        MouseEventKind::ScrollDown => {
+                            self.detail_scroll = self.detail_scroll.saturating_add(3)
+                        }
+                        _ => {}
+                    }
+                    return Action::None;
+                }
                 match mouse.kind {
                     MouseEventKind::ScrollUp => {
                         self.move_selection(-1);
@@ -271,16 +315,19 @@ impl Panel {
                         let pos = (mouse.column, mouse.row).into();
                         if self.sidebar_area.contains(pos) {
                             self.sidebar_focus = true;
+                            self.searching = false;
                             let row = usize::from(mouse.row - self.sidebar_area.y);
-                            match row {
-                                0 => self.set_tab(true),
-                                1 => self.set_tab(false),
-                                _ => {}
+                            if row < self.current_len() {
+                                self.jump_selection(row);
                             }
                             return Action::None;
                         }
-                        if self.list_area.contains(pos) {
+                        if self.search_area.contains(pos) {
                             self.sidebar_focus = false;
+                            self.searching = true;
+                        } else if self.list_area.contains(pos) {
+                            self.sidebar_focus = false;
+                            self.searching = false;
                             let row = usize::from(mouse.row - self.list_area.y) + self.list_scroll;
                             let switch_col = mouse.column == self.list_area.x + 2;
                             if self.sources_tab {
@@ -290,10 +337,10 @@ impl Panel {
                                         return self.toggle_source(row);
                                     }
                                 }
-                            } else if row < self.entries.len() {
+                            } else if let Some(&index) = self.matches.get(row) {
                                 self.selection.select(Some(row));
                                 if switch_col {
-                                    self.entries[row].enabled = !self.entries[row].enabled;
+                                    self.entries[index].enabled = !self.entries[index].enabled;
                                 }
                             }
                         }
@@ -310,39 +357,94 @@ impl Panel {
         if self.busy {
             return Action::None;
         }
+        let pressed = key.kind == KeyEventKind::Press;
+        if pressed
+            && key.code == KeyCode::Char('s')
+            && key.modifiers == crate::shortcuts::FUNCTION_MODIFIER
+        {
+            return Action::Save(self.draft());
+        }
         if !key.modifiers.is_empty() && key.modifiers != KeyModifiers::SHIFT {
             return Action::None;
         }
+        if self.detail.is_some() {
+            match key.code {
+                KeyCode::Esc | KeyCode::Enter if pressed => self.detail = None,
+                KeyCode::Up => self.detail_scroll = self.detail_scroll.saturating_sub(1),
+                KeyCode::Down => self.detail_scroll = self.detail_scroll.saturating_add(1),
+                KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(5),
+                KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(5),
+                KeyCode::Home => self.detail_scroll = 0,
+                KeyCode::End => self.detail_scroll = u16::MAX,
+                _ => {}
+            }
+            return Action::None;
+        }
+        if self.searching {
+            match key.code {
+                KeyCode::Char(ch) => {
+                    self.query.push(ch);
+                    self.update_query();
+                    return Action::None;
+                }
+                KeyCode::Backspace => {
+                    if let Some((index, _)) = self.query.grapheme_indices(true).next_back() {
+                        self.query.truncate(index);
+                        self.update_query();
+                    }
+                    return Action::None;
+                }
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
+                    self.searching = false;
+                }
+                _ => {}
+            }
+        }
         match key.code {
-            KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(3),
-            KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(3),
-            KeyCode::Esc => return Action::Cancel,
-            KeyCode::Enter if key.kind == KeyEventKind::Press && self.sidebar_focus => {
+            KeyCode::Esc
+                if pressed && !self.sources_tab && (self.searching || !self.query.is_empty()) =>
+            {
+                self.searching = false;
+                self.query.clear();
+                self.update_query();
+            }
+            KeyCode::Esc if pressed => return Action::Cancel,
+            KeyCode::Enter if pressed && self.sidebar_focus => {
                 self.sidebar_focus = false;
             }
-            KeyCode::Enter if key.kind == KeyEventKind::Press => {
-                return Action::Save(self.draft());
+            KeyCode::Enter if pressed && self.sources_tab => return Action::Save(self.draft()),
+            KeyCode::Enter if pressed && self.selected_skill().is_some() => {
+                self.open_detail(Detail::Skill);
             }
-            KeyCode::Tab | KeyCode::BackTab if key.kind == KeyEventKind::Press => {
+            KeyCode::Tab | KeyCode::BackTab if pressed => {
+                self.searching = false;
                 if self.sidebar_area.width > 0 {
                     self.sidebar_focus = !self.sidebar_focus;
                 } else {
                     self.set_tab(!self.sources_tab);
                 }
             }
-            KeyCode::Char('r') if key.kind == KeyEventKind::Press => return Action::Reload,
-            KeyCode::Char(' ') if key.kind == KeyEventKind::Press && !self.sidebar_focus => {
+            KeyCode::Char('/') if pressed && !self.sources_tab => {
+                self.sidebar_focus = false;
+                self.searching = true;
+            }
+            KeyCode::Char('d') if pressed && !self.diagnostics.is_empty() => {
+                self.open_detail(Detail::Diagnostics);
+            }
+            KeyCode::Char('r') if pressed => return Action::Reload,
+            KeyCode::Char(' ') if pressed && !self.sidebar_focus => {
                 if self.sources_tab {
                     let selected = self.source_selection.selected().unwrap_or(0);
                     return self.toggle_source(selected);
                 }
-                let selected = self.selection.selected().unwrap_or(0);
-                if let Some(skill) = self.entries.get_mut(selected) {
-                    skill.enabled = !skill.enabled;
+                if let Some(index) = self.selected_skill() {
+                    self.entries[index].enabled = !self.entries[index].enabled;
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
+            KeyCode::PageUp => self.move_selection(-(self.list_area.height.max(1) as isize)),
+            KeyCode::PageDown => self.move_selection(self.list_area.height.max(1) as isize),
             KeyCode::Home => self.jump_selection(0),
             KeyCode::End => self.jump_selection(self.current_len().saturating_sub(1)),
             _ => {}
@@ -356,13 +458,13 @@ impl Panel {
         } else if self.sources_tab {
             SkillSource::ALL.len()
         } else {
-            self.entries.len()
+            self.matches.len()
         }
     }
 
     fn move_selection(&mut self, delta: isize) {
         if self.sidebar_focus {
-            self.set_tab(delta < 0);
+            self.jump_selection(usize::from(delta > 0));
             return;
         }
         let count = self.current_len();
@@ -374,17 +476,12 @@ impl Panel {
         } else {
             self.selection.selected().unwrap_or(0)
         };
-        let next = if delta < 0 {
-            selected.saturating_sub(1)
-        } else {
-            (selected + 1).min(count.saturating_sub(1))
-        };
-        self.jump_selection(next);
+        self.jump_selection(selected.saturating_add_signed(delta));
     }
 
     fn jump_selection(&mut self, index: usize) {
         if self.sidebar_focus {
-            self.set_tab(index == 0);
+            self.set_tab(index == 1);
             return;
         }
         let count = self.current_len();
@@ -407,356 +504,12 @@ impl Panel {
         }
         Action::Preview(self.draft())
     }
+}
 
-    pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        self.area = area;
-        self.sidebar_area = Rect::default();
-        self.list_area = Rect::default();
-        let p = super::themes::palette();
-        let icons = super::themes::current_icons();
-        let inner = settings_render::draw_frame(frame, area, Tab::Skills, p);
-        if inner.is_empty() {
-            return;
-        }
-
-        let (body, detail_area, footer_area) = if inner.height >= 6 {
-            let detail_height = if inner.height >= 12 { 4 } else { 2 };
-            let sections = Layout::vertical([
-                Constraint::Min(2),
-                Constraint::Length(1),
-                Constraint::Length(detail_height),
-                Constraint::Length(1),
-            ])
-            .split(inner);
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[1].width)),
-                    Style::default().fg(p.muted),
-                ),
-                sections[1],
-            );
-            (sections[0], sections[2], sections[3])
-        } else if inner.height >= 3 {
-            let sections =
-                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
-            (sections[0], Rect::default(), sections[1])
-        } else {
-            (inner, Rect::default(), Rect::default())
-        };
-
-        (self.sidebar_area, self.list_area) = settings_render::split_body(frame, body, p);
-        if self.sidebar_area.is_empty() {
-            self.sidebar_focus = false;
-            if self.list_area.height == 1 {
-                let view = if self.sources_tab {
-                    "Sources"
-                } else {
-                    "Global management"
-                };
-                frame.render_widget(
-                    Line::styled(view, Style::default().fg(p.accent)),
-                    self.list_area,
-                );
-                self.list_area = Rect::default();
-            }
-        } else {
-            self.draw_sidebar(frame, self.sidebar_area, p, icons);
-        }
-        self.draw_list(frame, self.list_area, p, icons);
-
-        self.draw_detail(frame, detail_area, p);
-        self.draw_footer(frame, footer_area, p);
-    }
-
-    fn draw_sidebar(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        p: &super::themes::Palette,
-        icons: pp_config::config::IconMode,
-    ) {
-        if area.is_empty() {
-            return;
-        }
-        let sources_enabled = SkillSource::ALL
-            .iter()
-            .filter(|source| self.sources.contains(source))
-            .count();
-        let sources_count = format!("{sources_enabled}/{}", SkillSource::ALL.len());
-        let skills_enabled = self.entries.iter().filter(|skill| skill.enabled).count();
-        let skills_count = format!("{skills_enabled}/{}", self.entries.len());
-        let global_label = if 2 + 2 + "Global management".len() + 1 + skills_count.len()
-            <= usize::from(area.width.saturating_sub(1))
-        {
-            "Global management"
-        } else {
-            "Global"
-        };
-        let items = [
-            (
-                self.sources_tab,
-                match icons {
-                    pp_config::config::IconMode::Nerd => "\u{f048d}",
-                    pp_config::config::IconMode::Unicode => "◇",
-                    pp_config::config::IconMode::Ascii => "S",
-                },
-                "Sources",
-                sources_count,
-            ),
-            (
-                !self.sources_tab,
-                match icons {
-                    pp_config::config::IconMode::Nerd => "\u{f000e}",
-                    pp_config::config::IconMode::Unicode => "❖",
-                    pp_config::config::IconMode::Ascii => "G",
-                },
-                global_label,
-                skills_count,
-            ),
-        ];
-        let mut lines = Vec::with_capacity(items.len());
-        for (active, icon, name, count) in items {
-            let label_style = if active {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(p.activity)
-            };
-            let used = Line::from(format!("  {icon} {name}{count}")).width();
-            let gap = usize::from(area.width.saturating_sub(1))
-                .saturating_sub(used)
-                .max(1);
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if active && self.sidebar_focus {
-                        "❯ "
-                    } else {
-                        "  "
-                    },
-                    label_style,
-                ),
-                Span::styled(format!("{icon} "), label_style),
-                Span::styled(name, label_style),
-                Span::styled(
-                    format!("{}{count}", " ".repeat(gap)),
-                    Style::default().fg(p.muted),
-                ),
-            ]));
-        }
-        frame.render_widget(Paragraph::new(lines), area);
-    }
-
-    fn draw_list(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        p: &super::themes::Palette,
-        icons: pp_config::config::IconMode,
-    ) {
-        if area.is_empty() {
-            return;
-        }
-        if self.loading {
-            frame.render_widget(
-                Paragraph::new(Line::styled(
-                    "Loading skills...",
-                    Style::default().fg(p.muted),
-                )),
-                area,
-            );
-            return;
-        }
-        let enabled_dot = match icons {
-            pp_config::config::IconMode::Nerd => "\u{f0765}",
-            pp_config::config::IconMode::Unicode => "●",
-            pp_config::config::IconMode::Ascii => "*",
-        };
-        let disabled_dot = match icons {
-            pp_config::config::IconMode::Nerd => "\u{f0766}",
-            pp_config::config::IconMode::Unicode => "○",
-            pp_config::config::IconMode::Ascii => "o",
-        };
-        let visible = usize::from(area.height).max(1);
-
-        if self.sources_tab {
-            let selected_idx = self.source_selection.selected().unwrap_or(0);
-            if selected_idx < self.list_scroll {
-                self.list_scroll = selected_idx;
-            } else if selected_idx >= self.list_scroll + visible {
-                self.list_scroll = selected_idx + 1 - visible;
-            }
-            for (row, (idx, source)) in SkillSource::ALL
-                .into_iter()
-                .enumerate()
-                .skip(self.list_scroll)
-                .take(visible)
-                .enumerate()
-            {
-                let selected = idx == selected_idx && !self.sidebar_focus;
-                let enabled = self.sources.contains(&source);
-                let prefix = if selected { "❯ " } else { "  " };
-                let dot = if enabled { enabled_dot } else { disabled_dot };
-                let dot_color = if enabled { p.added } else { p.muted };
-                let name_style = if selected {
-                    Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-                } else if enabled {
-                    Style::default().fg(p.text)
-                } else {
-                    Style::default().fg(p.muted)
-                };
-                let line = Line::from(vec![
-                    Span::styled(
-                        prefix,
-                        Style::default().fg(if selected { p.accent } else { p.muted }),
-                    ),
-                    Span::styled(format!("{dot} "), Style::default().fg(dot_color)),
-                    Span::styled(format!("{:<8} ", source.name()), name_style),
-                    Span::styled(source.roots().join(", "), Style::default().fg(p.muted)),
-                ]);
-                frame.render_widget(line, Rect::new(area.x, area.y + row as u16, area.width, 1));
-            }
-            return;
-        }
-
-        if self.entries.is_empty() {
-            frame.render_widget(
-                Paragraph::new(
-                    "No skills found. Enable Claude/Codex in Sources, or update skill_dirs and press r.",
-                )
-                .style(Style::default().fg(p.muted))
-                .wrap(Wrap { trim: false }),
-                area,
-            );
-            return;
-        }
-
-        let selected_idx = self.selection.selected().unwrap_or(0);
-        if selected_idx < self.list_scroll {
-            self.list_scroll = selected_idx;
-        } else if selected_idx >= self.list_scroll + visible {
-            self.list_scroll = selected_idx + 1 - visible;
-        }
-        let name_width = self
-            .entries
-            .iter()
-            .map(|skill| skill.name.chars().count())
-            .max()
-            .unwrap_or(12)
-            .min(usize::from(area.width).saturating_sub(10).max(4));
-        for (row, (idx, skill)) in self
-            .entries
-            .iter()
-            .enumerate()
-            .skip(self.list_scroll)
-            .take(visible)
-            .enumerate()
-        {
-            let selected = idx == selected_idx && !self.sidebar_focus;
-            let prefix = if selected { "❯ " } else { "  " };
-            let dot = if skill.enabled {
-                enabled_dot
-            } else {
-                disabled_dot
-            };
-            let dot_color = if skill.enabled { p.added } else { p.muted };
-            let name_style = if selected {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else if skill.enabled {
-                Style::default().fg(p.text)
-            } else {
-                Style::default().fg(p.muted)
-            };
-            let mut spans = vec![
-                Span::styled(
-                    prefix,
-                    Style::default().fg(if selected { p.accent } else { p.muted }),
-                ),
-                Span::styled(format!("{dot} "), Style::default().fg(dot_color)),
-                Span::styled(
-                    format!("{:<width$}  ", skill.name, width = name_width),
-                    name_style,
-                ),
-            ];
-            if let Some(plugin) = &skill.plugin_name {
-                spans.push(Span::styled(
-                    format!("[plugin:{plugin}] "),
-                    Style::default().fg(p.accent),
-                ));
-            }
-            spans.push(Span::styled(
-                skill.description.replace(['\n', '\r'], " "),
-                Style::default().fg(p.muted),
-            ));
-            let line = Line::from(spans);
-            frame.render_widget(line, Rect::new(area.x, area.y + row as u16, area.width, 1));
-        }
-    }
-
-    fn draw_detail(&self, frame: &mut Frame, area: Rect, p: &super::themes::Palette) {
-        if area.is_empty() {
-            return;
-        }
-        let mut details = Vec::new();
-        if self.sources_tab {
-            details.push(Line::styled(
-                "Inherit user skills from selected tools; pp skill_dirs stay active.",
-                Style::default().fg(p.text),
-            ));
-            details.push(Line::styled(
-                "Tab: adjust individual skills. Enter: save sources and skills. Esc: discard.",
-                Style::default().fg(p.muted),
-            ));
-        } else if let Some(skill) = self
-            .selection
-            .selected()
-            .and_then(|index| self.entries.get(index))
-        {
-            let source_line = match &skill.plugin_name {
-                Some(plugin) => format!("Source: {} · Plugin: {plugin}", skill.path.display()),
-                None => format!("Source: {}", skill.path.display()),
-            };
-            details.push(Line::styled(source_line, Style::default().fg(p.muted)));
-            details.push(Line::styled(
-                skill.description.clone(),
-                Style::default().fg(p.text),
-            ));
-        }
-        for diagnostic in &self.diagnostics {
-            details.push(Line::styled(diagnostic, Style::default().fg(p.removed)));
-        }
-        frame.render_widget(
-            Paragraph::new(details)
-                .wrap(Wrap { trim: false })
-                .scroll((self.detail_scroll, 0)),
-            area,
-        );
-    }
-
-    fn draw_footer(&self, frame: &mut Frame, area: Rect, p: &super::themes::Palette) {
-        if area.is_empty() {
-            return;
-        }
-        let line = if let Some(error) = &self.error {
-            Line::styled(error.as_str(), Style::default().fg(p.removed))
-        } else if self.saving {
-            Line::styled("Saving skills...", Style::default().fg(p.accent))
-        } else if self.busy {
-            Line::styled("Loading skills...", Style::default().fg(p.accent))
-        } else if self.sidebar_focus {
-            Line::styled(
-                "←/→ tabs · ↑↓ view · Tab / Shift+Tab / Enter focus list · Esc cancel",
-                Style::default().fg(p.muted),
-            )
-        } else {
-            Line::styled(
-                if self.sidebar_area.width > 0 {
-                    "←/→ tabs · Tab / Shift+Tab focus · ↑↓ select · Space toggle · Enter save · r rescan · Esc cancel"
-                } else {
-                    "←/→ tabs · Tab switch view · ↑↓ select · Space toggle · Enter save · r rescan · Esc cancel"
-                },
-                Style::default().fg(p.muted),
-            )
-        };
-        frame.render_widget(line, area);
+fn skill_label(skill: &Skill) -> std::borrow::Cow<'_, str> {
+    match &skill.plugin_name {
+        Some(plugin) => format!("{plugin}:{}", skill.name).into(),
+        None => skill.name.as_str().into(),
     }
 }
 
@@ -779,11 +532,11 @@ mod tests {
         });
         let mut panel = Panel::new(snapshot);
         let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        panel.key(press(KeyCode::Tab));
         panel.key(press(KeyCode::Char(' ')));
         assert!(!panel.entries[0].enabled);
+        let save = KeyEvent::new(KeyCode::Char('s'), crate::shortcuts::FUNCTION_MODIFIER);
         assert!(
-            matches!(panel.key(press(KeyCode::Enter)), Action::Save(selection) if selection.skills == [("rust".into(), false)])
+            matches!(panel.key(save), Action::Save(selection) if selection.skills == [("rust".into(), false)])
         );
         let mut repeat = press(KeyCode::Char(' '));
         repeat.kind = KeyEventKind::Repeat;
@@ -793,7 +546,6 @@ mod tests {
         assert!(matches!(panel.key(press(KeyCode::Enter)), Action::None));
         assert!(matches!(panel.key(press(KeyCode::Esc)), Action::None));
         let mut empty = Panel::new(Skills::default());
-        empty.key(press(KeyCode::Tab));
         for code in [
             KeyCode::Up,
             KeyCode::Down,
@@ -803,8 +555,6 @@ mod tests {
         ] {
             empty.key(press(code));
         }
-        assert!(
-            matches!(empty.key(press(KeyCode::Enter)), Action::Save(selection) if selection.skills.is_empty())
-        );
+        assert!(matches!(empty.key(save), Action::Save(selection) if selection.skills.is_empty()));
     }
 }

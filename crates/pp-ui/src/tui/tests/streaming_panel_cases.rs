@@ -40,11 +40,12 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
     skill_app.skill_panel = Some(skills::Panel::new(shared.lock().unwrap().clone()));
     skill_app.conversation = skill_app.conversation.fresh();
     skill_app.show_welcome = true;
+    let list = draw(&mut skill_app, 100, 30);
+    assert!(list.contains("d scan warnings") && !list.contains("second diagnostic"));
+    skill_app.handle(key(KeyCode::Char('d')), &mut false);
     let screen = draw(&mut skill_app, 100, 30).replace(' ', "");
     assert!(
-        screen.contains("skillrootmustbeadirectory:first")
-            && screen.contains("seconddiagnostic")
-            && !screen.contains("Skillscanissues")
+        screen.contains("skillrootmustbeadirectory:first") && screen.contains("seconddiagnostic")
     );
     skill_app.skill_panel = None;
     assert!(!draw(&mut skill_app, 100, 30).contains("Skill scan issues"));
@@ -630,7 +631,6 @@ fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
     app.skill_panel = Some(skills::Panel::new(snapshot));
     app.input.insert_str("保留草稿");
     let mut dirty = false;
-    app.handle(key(KeyCode::Tab), &mut dirty);
     app.handle(key(KeyCode::Char(' ')), &mut dirty);
     assert!(!app.skill_panel.as_ref().unwrap().entries[0].enabled);
     for (width, height) in [(100, 30), (20, 4), (1, 1), (100, 30)] {
@@ -647,7 +647,9 @@ fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
     let mut failed = super::app();
     failed.state = State::Ready;
     failed.input.insert_str("main draft");
-    failed.skill_panel = Some(skills::Panel::new(pp_config::skills::Skills::default()));
+    let mut sources = skills::Panel::new(pp_config::skills::Skills::default());
+    sources.show_sources();
+    failed.skill_panel = Some(sources);
     let (requests, _receiver) = mpsc::channel();
     let (sender, replies) = mpsc::channel();
     failed.skill_worker = skills::Worker { requests, replies };

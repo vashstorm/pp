@@ -607,7 +607,7 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
             (settings::Tab::General, "Editing & Tools"),
             (settings::Tab::Roles, "Roles"),
             (settings::Tab::Themes, "Icon Style"),
-            (settings::Tab::Skills, "Sources"),
+            (settings::Tab::Skills, "All Skills"),
         ] {
             if expected != settings::Tab::General {
                 app.handle(key(KeyCode::Right), &mut false);
@@ -627,7 +627,7 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
         wait_for_skills(&mut app);
         let skills_loaded_screen = draw(&mut app, 110, 30);
         assert!(!skills_loaded_screen.contains("Loading skills..."));
-        assert_first_sidebar_item(&skills_loaded_screen, "Sources");
+        assert_first_sidebar_item(&skills_loaded_screen, "All Skills");
         let skills_loaded_buf = draw_buffer(&mut app, 110, 30);
 
         // Switching back to General must render the full settings list from the cached snapshot immediately, with no blank loading frame.
@@ -816,7 +816,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
                 .any(|line| line.starts_with("│❯ "))
         );
 
-        // 2. Skills tab: press `→` to reach Skills, click Global management on the left to switch category, click the toggle icon column to enable or disable a skill.
+        // 2. Skills tab: click All Skills on the left, then click the toggle icon to disable a skill.
         app.handle(key(KeyCode::Right), &mut false);
         wait_for_skills(&mut app);
         let mut snapshot = pp_config::skills::Skills::default();
@@ -830,30 +830,36 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
             plugin_name: None,
             plugin_root: None,
         });
-        app.skill_panel = Some(skills::Panel::new(snapshot));
+        let mut sources = skills::Panel::new(snapshot);
+        sources.show_sources();
+        app.skill_panel = Some(sources);
         let skills_screen = draw(&mut app, 110, 30);
-        let global_row = skills_screen
+        let all_skills_row = skills_screen
             .lines()
-            .position(|line| line.contains("Global management"))
+            .position(|line| line.contains("All Skills"))
             .unwrap() as u16;
-        let global_col = col_of(&skills_screen, global_row, "Global management");
+        let all_skills_col = col_of(&skills_screen, all_skills_row, "All Skills");
         app.handle(
             Event::Mouse(MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
-                column: global_col,
-                row: global_row,
+                column: all_skills_col,
+                row: all_skills_row,
                 modifiers: KeyModifiers::NONE,
             }),
             &mut false,
         );
-        let global_screen = draw(&mut app, 110, 30);
-        assert!(selected_sidebar_item(&global_screen, "Global management"));
-        assert!(global_screen.lines().any(|line| line.starts_with("│❯ ")));
-        let rust_row = global_screen
+        let all_skills_screen = draw(&mut app, 110, 30);
+        assert!(selected_sidebar_item(&all_skills_screen, "All Skills"));
+        assert!(
+            all_skills_screen
+                .lines()
+                .any(|line| line.starts_with("│❯ "))
+        );
+        let rust_row = all_skills_screen
             .lines()
             .position(|line| line.contains("rust"))
             .unwrap() as u16;
-        let switch_col = col_of(&global_screen, rust_row, "\u{f0765}");
+        let switch_col = col_of(&all_skills_screen, rust_row, "✓");
         app.handle(
             Event::Mouse(MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
@@ -876,12 +882,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
         let (mut app, _requests, _events) = plan_app();
         for (tab, first, second, last) in [
             (settings::Tab::Themes, "Icon Style", "Tokyo Night", "Tools"),
-            (
-                settings::Tab::Skills,
-                "Sources",
-                "No skills found",
-                "Global management",
-            ),
+            (settings::Tab::Skills, "All Skills", "claude", "Sources"),
         ] {
             for (code, modifiers) in [
                 (KeyCode::Tab, KeyModifiers::NONE),
@@ -944,6 +945,8 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
                     );
                     app.handle(key(KeyCode::Esc), &mut false);
                 } else {
+                    assert!(draw(&mut app, 40, 30).contains("No skills found"));
+                    app.handle(key(KeyCode::Tab), &mut false);
                     app.handle(key(KeyCode::Down), &mut false);
                     let screen = draw(&mut app, 40, 30);
                     assert!(
@@ -1050,14 +1053,14 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
         .as_mut()
         .unwrap()
         .apply_snapshot(snapshot, false);
-    let skills_sources = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&skills_sources), (1, 0), "{skills_sources}");
-    assert!(selected_sidebar_item(&skills_sources, "Sources"));
+    assert_first_sidebar_item(&draw(&mut app, 110, 30), "All Skills");
     app.handle(key(KeyCode::Down), &mut false);
+    let sources = draw(&mut app, 110, 30);
+    assert_eq!(pane_arrows(&sources), (1, 0), "{sources}");
+    assert!(selected_sidebar_item(&sources, "Sources"));
+    app.handle(key(KeyCode::Up), &mut false);
     app.handle(key(KeyCode::Char(' ')), &mut false);
-    let skills_global = draw(&mut app, 110, 30);
-    assert_eq!(pane_arrows(&skills_global), (1, 0), "{skills_global}");
-    assert!(selected_sidebar_item(&skills_global, "Global management"));
+    assert_first_sidebar_item(&draw(&mut app, 110, 30), "All Skills");
     assert!(app.skill_panel.as_ref().unwrap().entries[0].enabled);
     app.handle(key(KeyCode::Enter), &mut false);
     assert_eq!(pane_arrows(&draw(&mut app, 110, 30)), (0, 1));
@@ -1072,7 +1075,7 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     app.handle(key(KeyCode::Left), &mut false);
     assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
     app.handle(key(KeyCode::Left), &mut false);
-    assert_first_sidebar_item(&draw(&mut app, 110, 30), "Sources");
+    assert_first_sidebar_item(&draw(&mut app, 110, 30), "All Skills");
     let skills_buffer = draw_buffer(&mut app, 110, 30);
     let themes_column = (0..skills_buffer.area.width)
         .find(|&x| skills_buffer[(x, 1)].symbol() == "T")

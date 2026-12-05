@@ -711,7 +711,11 @@ description: Rust 开发与审查指导
 
 `name` 和 `description` 必须为非空字符串，支持 YAML 多行说明和其他元数据。名称作为全局启停标识，需要唯一。`~/` 展开为用户目录，普通相对路径以 `~/.pp/agent` 为基准。
 
-TUI 输入 `/skills` 打开统一设置面板的 Skills 页，左侧依次显示 `Sources`（来源继承）与 `Global management`（逐项启停）两个分类，默认选择 `Sources`。Skills 与 Themes 页都支持 Tab／Shift+Tab 在左侧分类栏与右侧列表之间切换焦点，箭头只显示在当前焦点栏；左侧用 ↑/↓、Home/End 选择分类，Enter 聚焦右侧列表。鼠标点击同样切换焦点。窄窗口隐藏侧边栏，Tab／Shift+Tab 改为切换分类。←/→ 切换顶部设置页签。在 Skills 右侧列表中，↑/↓ 选择、Space 逐项启停技能或切换来源、Enter 统一保存、Esc 放弃本次选择。来源切换会在后台预览新列表，预览期间不改变模型可用技能；切换分类或暂时关闭再开启来源都会保留尚未保存的逐项选择。r 重读配置并扫描（重置未保存选择），PgUp/PgDn 滚动详情及诊断。面板显示名称、说明、来源路径和启用状态；其他自定义目录仍通过 `skill_dirs` 配置。保存将 `skill_sources` 和 `disabled_skills` 一次性原子提交，保留其他字段及未安装技能的禁用记录；常规块映射尽量保留原有注释，流式映射等特殊格式会重新排版为 YAML 块映射。失败保留原运行状态与面板选择。运行任务时拒绝管理并保留草稿；缺少或无效模型配置时仍可管理 skill。
+TUI 输入 `/skills` 打开统一设置面板的 Skills 页。左侧显示 `All Skills`（逐项管理）与 `Sources`（来源继承），默认选择 `All Skills`。Tab／Shift+Tab 切换焦点，左侧用 ↑/↓、Home/End 选择分类，Enter 聚焦右侧列表，也可用鼠标切换。窄窗口用 Tab／Shift+Tab 切换分类。←/→ 切换顶部设置页签。
+
+`All Skills` 每行显示启用状态、技能名、来源以及基于描述文本估算的 token 数。按 `/` 或点击搜索栏可按名称筛选，Enter 查看完整说明、路径及启用状态，Esc 返回列表并保留筛选与选中项。方向键、PgUp/PgDn 或滚轮可浏览列表和详情。Space 逐项启停技能或切换来源。用 macOS 上的 `⌥S` 或其他平台上的 `Ctrl+S` 保存，来源页也可用 Enter 保存。列表中按 Esc 可清除筛选或退出并放弃未保存的选择。按 `r` 重读配置并扫描，有扫描警告时按 `d` 查看。
+
+来源切换会在后台预览新列表，预览期间保持当前模型可用技能。切换分类或暂时关闭再开启来源都会保留尚未保存的逐项选择。其他自定义目录通过 `skill_dirs` 配置。保存将 `skill_sources` 和 `disabled_skills` 一次性原子提交，保留其他字段及未安装技能的禁用记录。常规块映射尽量保留原有注释，流式映射等特殊格式会重新排版为 YAML 块映射。失败保留原运行状态与面板选择。运行任务时拒绝管理并保留草稿，缺少或无效模型配置时仍可管理技能。
 
 行模式支持 `/skills` 查看来源与技能列表，`/skills enable 名称`、`/skills disable 名称` 逐项启停；`/skills sources` 查看来源，`/skills sources enable claude`、`/skills sources enable codex` 开启继承，`/skills sources disable claude` 或 `codex` 关闭继承。TUI 也支持这些参数；`/skills sources` 直接打开来源页。命令仅本地管理，不发送模型请求。
 
