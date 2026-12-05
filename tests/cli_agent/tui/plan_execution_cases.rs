@@ -35,7 +35,19 @@ fn plan_tui_approval_case(fresh: bool) {
     no_more(&fixture);
     assert!(!project.path().join("canary.txt").exists());
     plan_choose(&mut pty, usize::from(!fresh));
-    let (request, body) = pty.request_at(&fixture, api_path(protocol));
+    let ((request, body), (title_request, title_body)) = statusline_requests(&fixture);
+    assert_eq!(request.target(), api_path(protocol));
+    assert_eq!(title_request.target(), api_path(protocol));
+    assert_eq!(
+        cancel_user_messages(&title_body, protocol),
+        ["Create canary"]
+    );
+    plan_final(title_request, protocol, "Implement canary plan");
+    pty.wait_for("approved plan title in the status line", |screen| {
+        screen
+            .contents()
+            .contains("\u{f09a9} Implement canary plan")
+    });
     let encoded = body.to_string();
     assert!(encoded.contains("reviewed bytes"), "{body}");
     assert!(encoded.contains("[Approved Markdown snapshot]"), "{body}");
@@ -203,6 +215,11 @@ fn plan_tui_approval_case(fresh: bool) {
 #[test]
 fn plan_tui_fresh_execution_uses_reviewed_bytes_and_tracks_only_verified_progress() {
     plan_tui_approval_case(true);
+}
+
+#[test]
+fn plan_tui_keep_execution_retains_context_and_shows_new_task_title() {
+    plan_tui_approval_case(false);
 }
 
 #[test]
