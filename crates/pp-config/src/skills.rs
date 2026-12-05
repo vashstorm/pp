@@ -335,7 +335,9 @@ impl Skills {
                         );
                     }
                     Ok(Some(Skill {
-                        enabled: !disabled.contains(meta.name.as_str()),
+                        // Plugin skills follow their plugin's state and ignore `disabled_skills`.
+                        enabled: root.plugin_name.is_some()
+                            || !disabled.contains(meta.name.as_str()),
                         name: meta.name,
                         description: meta.description,
                         path,
@@ -514,10 +516,11 @@ impl Skills {
         config::update_settings(&self.settings_path, |settings| {
             disabled = settings.disabled_skills.into_iter().collect();
             for (name, enabled) in selection {
-                ensure!(
-                    self.entries.iter().any(|entry| &entry.name == name),
-                    "Unknown skill: {name}"
-                );
+                let entry = self.entries.iter().find(|entry| &entry.name == name);
+                ensure!(entry.is_some(), "Unknown skill: {name}");
+                if Self::plugin_managed(entry, *enabled)? {
+                    continue;
+                }
                 if *enabled {
                     disabled.remove(name);
                 } else {
@@ -535,15 +538,43 @@ impl Skills {
             ))
         })?;
         for skill in &mut self.entries {
-            skill.enabled = !disabled.contains(&skill.name);
+            skill.enabled = skill.plugin_name.is_some() || !disabled.contains(&skill.name);
         }
         Ok(())
     }
 
-    fn apply_selection(settings: &mut config::Settings, selection: &Selection) {
+    /// Plugin skills are started and stopped only together with their plugin, never on their own.
+    /// Returns whether `entry` is plugin-managed (and must be skipped), rejecting any attempt to change its state.
+    fn plugin_managed(entry: Option<&Skill>, enabled: bool) -> Result<bool> {
+        if let Some(Skill {
+            name,
+            plugin_name: Some(plugin),
+            enabled: current,
+            ..
+        }) = entry
+        {
+            // Re-submitting the current state is a no-op; any change must go through the plugin.
+            ensure!(
+                enabled == *current,
+                "Skill {name} belongs to plugin {plugin}; enable or disable the plugin instead"
+            );
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn apply_selection(
+        &self,
+        settings: &mut config::Settings,
+        selection: &Selection,
+    ) -> Result<()> {
         settings.skill_sources = selection.sources.clone();
         let mut disabled: BTreeSet<_> = settings.disabled_skills.drain(..).collect();
         for (name, enabled) in &selection.skills {
+            let entry = self.entries.iter().find(|entry| &entry.name == name);
+            if Self::plugin_managed(entry, *enabled)? {
+                continue;
+            }
             if *enabled {
                 disabled.remove(name);
             } else {
@@ -551,6 +582,7 @@ impl Skills {
             }
         }
         settings.disabled_skills = disabled.into_iter().collect();
+        Ok(())
     }
 
     pub fn preview(&self, selection: &Selection) -> Result<Self> {
@@ -563,7 +595,7 @@ impl Skills {
         plugins: Option<&crate::plugins::PluginRegistry>,
     ) -> Result<Self> {
         let mut settings = config::read_settings(&self.settings_path)?;
-        Self::apply_selection(&mut settings, selection);
+        self.apply_selection(&mut settings, selection)?;
         Ok(self.discover_with_plugins(&settings, plugins))
     }
 
@@ -578,7 +610,7 @@ impl Skills {
     ) -> Result<()> {
         let mut next = None;
         config::update_settings_fields(&self.settings_path, |mut settings| {
-            Self::apply_selection(&mut settings, selection);
+            self.apply_selection(&mut settings, selection)?;
             let fields = vec![
                 (
                     "skill_sources",
@@ -665,6 +697,60 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, format!("---\nname: {name}\ndescription: >\n  used for tests\n  YAML multiline description\nextra: [one, two]\n---\n{body}\n")).unwrap();
         path
+    }
+    #[test]
+    fn plugin_skills_reject_independent_toggle_and_ignore_stale_disables() {
+        let (_home, dir) = fixture();
+        skill(&dir.join("skills"), "local", "local", "body");
+        fs::write(
+            dir.join("settings.yml"),
+            "disabled_skills: [polish, local]\n",
+        )
+        .unwrap();
+        let mut skills = Skills::from_dir(&dir);
+        assert!(!skills.entries[0].enabled);
+        skills.entries.push(Skill {
+            name: "polish".into(),
+            description: "plugin skill".into(),
+            path: dir.join("polish/SKILL.md"),
+            enabled: true,
+            user_invocable: true,
+            argument_hint: None,
+            plugin_name: Some("demo".into()),
+            plugin_root: Some(dir.join("polish")),
+        });
+        let stale = || {
+            let mut disabled = config::read_settings(&dir.join("settings.yml"))
+                .unwrap()
+                .disabled_skills;
+            disabled.sort();
+            disabled
+        };
+        let before = stale();
+
+        let error = skills
+            .save_selection(&[("polish".into(), false)])
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("plugin demo"), "{error:#}");
+        let selection = Selection {
+            sources: skills.sources.clone(),
+            skills: vec![("polish".into(), false)],
+        };
+        assert!(skills.save_management(&selection).is_err());
+        assert!(skills.preview(&selection).is_err());
+        assert_eq!(stale(), before);
+
+        // Re-submitting the current state is a no-op and the stale settings entry stays untouched.
+        skills.save_selection(&[("polish".into(), true)]).unwrap();
+        assert!(
+            skills
+                .entries
+                .iter()
+                .find(|s| s.name == "polish")
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(stale(), before);
     }
     #[test]
     fn skill_uri_discovery_symlinks_and_config_roots() {

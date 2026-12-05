@@ -391,6 +391,10 @@ impl Directory {
             "MCP server count exceeds the limit of 32"
         );
         for (name, entry) in &mut dir.entries {
+            // Plugin servers follow their plugin's state; per-server overrides never apply to them.
+            if entry.source.starts_with("plugin:") {
+                continue;
+            }
             if native.enabled_servers.contains(name) {
                 entry.enabled = true;
             }
@@ -496,7 +500,15 @@ impl Directory {
         }
     }
     pub fn save_enabled(&self, name: &str, enabled: bool, token: &CancellationToken) -> Result<()> {
-        ensure!(self.entries.contains_key(name), "unknown MCP server");
+        let entry = self
+            .entries
+            .get(name)
+            .ok_or_else(|| anyhow::anyhow!("unknown MCP server"))?;
+        ensure!(
+            !entry.source.starts_with("plugin:"),
+            "MCP server {name} belongs to {}; enable or disable the plugin instead",
+            entry.source
+        );
         update_native_file(&self.path, token, |config| {
             config.enabled_servers.retain(|n| n != name);
             config.disabled_servers.retain(|n| n != name);
@@ -950,7 +962,8 @@ mod tests {
             let dir = Directory::load_with_sources(&pp, None, &sources).unwrap();
             assert_eq!(dir.entries["shared"].source, "pp");
             assert_eq!(dir.entries["plug-tool"].source, "plugin:demo");
-            assert!(!dir.entries["plug-tool"].enabled);
+            // The stale `disabledServers` entry for a plugin server is ignored.
+            assert!(dir.entries["plug-tool"].enabled);
             assert!(dir.entries["plug-http"].enabled);
             let TransportConfig::Stdio(stdio) =
                 &dir.entries["plug-tool"].config.as_ref().unwrap().transport
@@ -962,6 +975,22 @@ mod tests {
                 stdio.args,
                 vec!["--root", &plugin_root.display().to_string()]
             );
+
+            // Plugin servers cannot be toggled on their own, and stale overrides never apply to them.
+            let err = dir
+                .save_enabled("plug-http", false, &CancellationToken::new())
+                .unwrap_err();
+            assert!(err.to_string().contains("plugin"), "{err:#}");
+            put(
+                &pp,
+                json!({
+                    "mcpServers": {"shared": {"command": "pp-cmd"}},
+                    "disabledServers": ["plug-http", "plug-tool"]
+                }),
+            );
+            let overridden = Directory::load_with_sources(&pp, None, &sources).unwrap();
+            assert!(overridden.entries["plug-tool"].enabled);
+            assert!(overridden.entries["plug-http"].enabled);
 
             // `clear_disabled_servers` removes only requested plugin servers and preserves others.
             put(

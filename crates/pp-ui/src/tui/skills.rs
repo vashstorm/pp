@@ -190,6 +190,7 @@ impl Panel {
         choices.extend(
             self.entries
                 .iter()
+                .filter(|skill| skill.plugin_name.is_none())
                 .map(|skill| (skill.name.clone(), skill.enabled)),
         );
         Selection {
@@ -438,7 +439,14 @@ impl Panel {
                     return self.toggle_source(selected);
                 }
                 if let Some(index) = self.selected_skill() {
-                    self.entries[index].enabled = !self.entries[index].enabled;
+                    if let Some(plugin) = &self.entries[index].plugin_name {
+                        // Plugin skills are started and stopped only with their plugin.
+                        self.set_error(format!(
+                            "Skill belongs to plugin {plugin}; manage it with /plugins"
+                        ));
+                    } else {
+                        self.entries[index].enabled = !self.entries[index].enabled;
+                    }
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
@@ -556,5 +564,30 @@ mod tests {
             empty.key(press(code));
         }
         assert!(matches!(empty.key(save), Action::Save(selection) if selection.skills.is_empty()));
+    }
+    #[test]
+    fn panel_refuses_to_toggle_plugin_skills() {
+        let mut snapshot = Skills::default();
+        snapshot.entries.push(Skill {
+            name: "polish".into(),
+            description: "test".into(),
+            path: "SKILL.md".into(),
+            enabled: true,
+            user_invocable: true,
+            argument_hint: None,
+            plugin_name: Some("demo".into()),
+            plugin_root: None,
+        });
+        let mut panel = Panel::new(snapshot);
+        panel.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(panel.entries[0].enabled);
+        assert!(
+            panel
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("/plugins"))
+        );
+        let save = KeyEvent::new(KeyCode::Char('s'), crate::shortcuts::FUNCTION_MODIFIER);
+        assert!(matches!(panel.key(save), Action::Save(selection) if selection.skills.is_empty()));
     }
 }
