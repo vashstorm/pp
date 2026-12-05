@@ -16,7 +16,8 @@ pub struct ExecutionOutput {
     pub mutated: bool,
 }
 
-/// Clears per-skill and per-server disable overrides in `agent_dir` for components belonging to a newly enabled plugin.
+/// Drops legacy per-skill and per-server disable overrides in `agent_dir` for components of a newly enabled plugin.
+/// Plugin components can no longer be toggled on their own, so these records are stale and ignored anyway.
 pub(crate) fn sync_enabled_plugin_resources(
     plugin: &LoadedPlugin,
     agent_dir: &Path,
