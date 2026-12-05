@@ -56,7 +56,17 @@ fn plan_tui_compact_then_execute_case(outcome: &str) {
         _ => plan_final(request, protocol, "SUMMARY_OF_OLD_PLAN_CONTEXT"),
     }
     if outcome == "success" {
-        let (request, body) = pty.request_at(&fixture, api_path(protocol));
+        let ((request, body), (title_request, title_body)) = statusline_requests(&fixture);
+        assert_eq!(request.target(), api_path(protocol));
+        assert_eq!(title_request.target(), api_path(protocol));
+        assert_eq!(
+            cancel_user_messages(&title_body, protocol),
+            ["Create canary"]
+        );
+        plan_final(title_request, protocol, "Run compacted plan");
+        pty.wait_for("approved plan title after compaction", |screen| {
+            screen.contents().contains("\u{f09a9} Run compacted plan")
+        });
         let encoded = body.to_string();
         assert!(encoded.contains("SUMMARY_OF_OLD_PLAN_CONTEXT"), "{body}");
         assert!(!encoded.contains("OLD_RESEARCH_ONLY_MARKER"), "{body}");

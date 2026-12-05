@@ -826,9 +826,9 @@ impl App {
                                         // Model execution starts only after the UI acknowledges.
                                         Ok(()) => WorkerEvent::completed(
                                             started,
-                                            agent.continue_session(
+                                            agent.run_approved_plan(
                                                 &cancellation,
-                                                Some(&input),
+                                                &input,
                                                 &mut emit,
                                             ),
                                         ),

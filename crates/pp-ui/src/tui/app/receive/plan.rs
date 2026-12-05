@@ -328,7 +328,7 @@ impl App {
                 reply,
             } => {
                 // One-shot handoff: adopt the workflow/replay/todo snapshots and update the
-                // session first, then ACK; only after the ACK may the worker continue_session.
+                // session first, then ACK; only after the ACK may the worker start execution.
                 self.plan_panel = None;
                 self.set_workflow(workflow);
                 let mut note = None;

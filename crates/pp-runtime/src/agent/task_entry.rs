@@ -246,6 +246,27 @@ impl Agent {
         input: Option<&InputQueue>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<RunOutcome> {
+        self.continue_session_with_title(None, cancellation, input, emit)
+    }
+
+    /// Run the committed plan handoff once the UI has acknowledged the execution snapshot.
+    pub fn run_approved_plan(
+        &mut self,
+        cancellation: &CancellationToken,
+        input: &InputQueue,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<RunOutcome> {
+        let title = self.workflow.plan.as_ref().map(|plan| plan.title.clone());
+        self.continue_session_with_title(title.as_deref(), cancellation, Some(input), emit)
+    }
+
+    fn continue_session_with_title(
+        &mut self,
+        title: Option<&str>,
+        cancellation: &CancellationToken,
+        input: Option<&InputQueue>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<RunOutcome> {
         tracing::info!(
             event = "task_started",
             pid = std::process::id(),
@@ -266,7 +287,11 @@ impl Agent {
             self.ensure_task_plan_lease()?;
             self.prepare_plan_task("")?;
             self.ensure_task_plan_lease()?;
-            self.continue_task_status();
+            if let Some(title) = title {
+                self.begin_task_status(title, cancellation);
+            } else {
+                self.continue_task_status();
+            }
             self.sync_auto_review();
             self.run_loop(None, input, cancellation, emit)
         })();

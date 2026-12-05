@@ -336,7 +336,14 @@ fn plan_list_execution_requires_new_local_approval() {
         // Explicit Execute (always Fresh): the new execution session carries only the selected plan and
         // keeps completed progress; the model request is sent only after local approval.
         plan_choose(&mut pty, 0);
-        let (request, exec_body) = pty.request_at(&fixture, api_path(protocol));
+        let ((request, exec_body), (title_request, title_body)) = statusline_requests(&fixture);
+        assert_eq!(request.target(), api_path(protocol));
+        assert_eq!(title_request.target(), api_path(protocol));
+        assert_eq!(cancel_user_messages(&title_body, protocol), ["Listed exec"]);
+        plan_final(title_request, protocol, "Execute listed draft");
+        pty.wait_for("listed plan title in the status line", |screen| {
+            screen.contents().contains("\u{f09a9} Execute listed draft")
+        });
         let users = plan_list_user_texts(protocol, &exec_body);
         assert_eq!(users.len(), 1, "{exec_body}");
         assert!(users[0].contains("APPROVED PLAN EXECUTION"), "{}", users[0]);
