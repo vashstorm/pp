@@ -30,14 +30,17 @@ fn tab_label(tab: Tab) -> String {
         (pp_config::config::IconMode::Nerd, Tab::Roles) => "\u{f0c0}",
         (pp_config::config::IconMode::Nerd, Tab::Themes) => "\u{f1fc}",
         (pp_config::config::IconMode::Nerd, Tab::Skills) => "\u{f0e7}",
+        (pp_config::config::IconMode::Nerd, Tab::Hooks) => "\u{f0c1}",
         (pp_config::config::IconMode::Unicode, Tab::General) => "≡",
         (pp_config::config::IconMode::Unicode, Tab::Roles) => "◈",
         (pp_config::config::IconMode::Unicode, Tab::Themes) => "✦",
         (pp_config::config::IconMode::Unicode, Tab::Skills) => "❖",
+        (pp_config::config::IconMode::Unicode, Tab::Hooks) => "↪",
         (pp_config::config::IconMode::Ascii, Tab::General) => "*",
         (pp_config::config::IconMode::Ascii, Tab::Roles) => "@",
         (pp_config::config::IconMode::Ascii, Tab::Themes) => "~",
         (pp_config::config::IconMode::Ascii, Tab::Skills) => "+",
+        (pp_config::config::IconMode::Ascii, Tab::Hooks) => ">",
     };
     format!("{icon} {}", tab.label())
 }

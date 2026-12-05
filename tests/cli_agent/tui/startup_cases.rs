@@ -210,6 +210,91 @@ fn tui_help_keeps_the_main_input_visible_and_editable() {
 }
 
 #[test]
+fn tui_hooks_groups_events_and_shares_toggles_with_settings() {
+    let server = server();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    std::fs::write(
+        config_path(home, "hooks.yml"),
+        "PreToolUse:\n  - matcher: write\n    hooks:\n      - type: command\n        command: check-write\nSessionStart:\n  - hooks:\n      - type: command\n        command: touch hook-ran\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".pp/hooks.yml"),
+        "Stop:\n  - hooks:\n      - type: command\n        command: check-completion\n",
+    )
+    .unwrap();
+    let plugin_dir = home.join(".pp/plugins/audit");
+    std::fs::create_dir_all(plugin_dir.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(plugin_dir.join("hooks")).unwrap();
+    std::fs::write(
+        plugin_dir.join(".claude-plugin/plugin.json"),
+        r#"{"name":"audit","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_dir.join("hooks/hooks.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"finish-audit"}]}]}}"#,
+    )
+    .unwrap();
+    let mut pty = Pty::start(&server, home);
+    pty.ready();
+    pty.input("/hooks\r");
+    pty.wait_for("hook groups are visible", |screen| {
+        let text = screen.contents();
+        screen.alternate_screen()
+            && text.contains(" Settings ")
+            && text.contains("[plugin:audit] finish-audit")
+    });
+    let text = pty.parser.screen().contents();
+    let start = text.find("SessionStart").unwrap();
+    let pre_tool = text.find("PreToolUse").unwrap();
+    let stop = text.find("Stop").unwrap();
+    assert!(start < pre_tool && pre_tool < stop, "{text}");
+    assert!(text[start..pre_tool].contains("touch hook-ran"), "{text}");
+    assert!(
+        text[pre_tool..stop].contains("[match:write] check-write"),
+        "{text}"
+    );
+    assert!(
+        text[stop..].find("check-completion").unwrap()
+            < text[stop..].find("[plugin:audit]").unwrap(),
+        "{text}"
+    );
+    pty.input("\r");
+    pty.wait_for("native hook is disabled", |screen| {
+        screen
+            .contents()
+            .contains("1. [disabled] [user] touch hook-ran")
+    });
+    pty.input("\x1b[F\r");
+    pty.wait_for("plugin hooks are read only", |screen| {
+        screen
+            .contents()
+            .contains("Plugin hooks are managed through /plugins.")
+    });
+    pty.input("\x1b");
+    pty.wait_for("hooks panel closes", |screen| !screen.alternate_screen());
+    pty.input("/setting hooks\r");
+    pty.wait_for("settings opens the same hook configuration", |screen| {
+        let text = screen.contents();
+        screen.alternate_screen() && text.contains("1. [disabled] [user] touch hook-ran")
+    });
+    pty.input(" ");
+    pty.wait_for("native hook is re-enabled", |screen| {
+        screen
+            .contents()
+            .contains("1. [enabled] [user] touch hook-ran")
+    });
+    pty.input("\x1b");
+    pty.wait_for("settings closes", |screen| !screen.alternate_screen());
+    pty.input("/quit\r");
+    pty.finish();
+    assert!(!home.join("hook-ran").exists());
+    no_more_after_exit(&server);
+}
+
+#[test]
 fn tui_tips_reuses_help_panel_navigation_and_input() {
     let server = server();
     let dir = tempfile::tempdir().unwrap();
@@ -301,6 +386,7 @@ const TIPS_COMMANDS: &[&str] = &[
     "/dump",
     "/effort",
     "/help",
+    "/hooks",
     "/init",
     "/login",
     "/logout",

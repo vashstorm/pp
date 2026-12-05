@@ -99,6 +99,7 @@ impl App {
         self.model_picker_draft = None;
         self.model_panel = None;
         self.settings_panel = None;
+        self.hook_panel = None;
         self.roles_panel = None;
         self.context_panel = None;
         self.help_panel = None;
@@ -137,6 +138,7 @@ impl App {
         self.context_panel = None;
         self.help_panel = None;
         self.roles_panel = None;
+        self.hook_panel = None;
         self.plan_list_panel = None;
         self.plan_list_pending = None;
         self.plan_reenter_standby = false;
@@ -359,6 +361,7 @@ impl App {
             || self.plan_list_panel.is_some()
             || self.model_panel.is_some()
             || self.settings_panel.is_some()
+            || self.hook_panel.is_some()
             || self.roles_panel.is_some()
             || self.themes_panel.is_some()
             || self.first_setting.is_some()
@@ -684,6 +687,7 @@ impl App {
             || self.plugin_panel.is_some()
             || self.auth_panel.is_some()
             || self.settings_panel.is_some()
+            || self.hook_panel.is_some()
             || self.roles_panel.is_some()
             || self.subagent_panel.is_some()
             || self.history_browser

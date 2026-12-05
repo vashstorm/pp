@@ -1,5 +1,6 @@
 #[cfg(debug_assertions)]
 use pp_mock_ai::MockTest;
+pub(crate) mod hooks;
 mod permissions;
 mod plugin;
 mod templates;
@@ -74,7 +75,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         display_label: Some("/setting (config)"),
         aliases: &["/settings", "/config"],
         category: CommandCategory::Config,
-        usage: "/setting [general|roles|themes|skills]",
+        usage: "/setting [general|roles|themes|skills|hooks]",
         description: "Open Settings TUI (/config, /settings)",
     },
     CommandSpec {
@@ -432,6 +433,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         description: "Manage installed plugins and marketplaces",
     },
     CommandSpec {
+        name: "/hooks",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Config,
+        usage: hooks::USAGE,
+        description: "List lifecycle hooks and enable or disable native hooks",
+    },
+    CommandSpec {
         name: "/quit",
         display_label: None,
         aliases: &[],
@@ -469,6 +478,7 @@ pub(crate) enum SettingTab {
     Roles,
     Themes,
     Skills,
+    Hooks,
 }
 
 #[cfg(debug_assertions)]
@@ -482,6 +492,7 @@ pub(crate) struct WebSearchTestCommand {
 pub(crate) enum Command<'a> {
     Help,
     Tips,
+    Hooks(hooks::Action),
     Stats(&'a str),
     New,
     Compact,
@@ -559,6 +570,7 @@ pub(crate) fn parse_with_skills<'a>(
         "/test-permission" => Command::TestPermission,
         "/help" => Command::Help,
         "/tips" => Command::Tips,
+        "/hooks" => return Ok(Some(Command::Hooks(hooks::Action::parse(argument)?))),
         "/stats" => return Ok(Some(Command::Stats(argument))),
         "/new" => Command::New,
         "/init" => Command::Prompt(pp_tools::project_instructions::INIT_PROMPT.to_owned()),
@@ -584,7 +596,8 @@ pub(crate) fn parse_with_skills<'a>(
                 "roles" => SettingTab::Roles,
                 "themes" => SettingTab::Themes,
                 "skills" => SettingTab::Skills,
-                _ => bail!("usage: /setting [general|roles|themes|skills]"),
+                "hooks" => SettingTab::Hooks,
+                _ => bail!("usage: /setting [general|roles|themes|skills|hooks]"),
             };
             return Ok(Some(Command::Setting(tab)));
         }

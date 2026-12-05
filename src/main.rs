@@ -1107,7 +1107,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
             agent,
             skills,
             plugins,
-            global_dir.as_deref().ok(),
+            bootstrap.as_ref(),
             &cwd,
             file_commands,
             initial_command,

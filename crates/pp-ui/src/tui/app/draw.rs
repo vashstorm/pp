@@ -164,6 +164,16 @@ impl App {
             return;
         }
         if !self.native_render
+            && let Some(panel) = &mut self.hook_panel
+        {
+            panel.draw(
+                frame,
+                area,
+                self.hook_listing.as_ref().map_err(String::as_str),
+            );
+            return;
+        }
+        if !self.native_render
             && let Some(panel) = &mut self.roles_panel
         {
             panel.update_roles(

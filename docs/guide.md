@@ -277,7 +277,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/help`、`/tips` | 查看完整帮助或全部操作提示 | TUI / 行模式 |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 后台启动本地统计服务并打开浏览器，等同于 `pp stats` | TUI / 行模式 |
 | `/model [provider/model]` | 选择模型，保留历史 | TUI / 行模式 |
-| `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换，`/config`、`/settings` 别名，命令补全支持 `setting` 与 `config`）；行模式按子页提示或复用 themes/skills 列表 | TUI（部分行模式） |
+| `/setting [general\|roles\|themes\|skills\|hooks]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills · Hooks` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换，`/config`、`/settings` 为别名）。行模式按子页提示或复用现有列表 | TUI（部分行模式） |
 | `/setup` | 打开全屏外观设置向导，逐项预览并统一保存 | 仅 TUI |
 | `/roles` | 打开统一设置面板的 Roles 页配置七个模型 Role 的 model 和 effort，不改变当前模型 | 仅 TUI |
 | `/agents` | 打开 Agent Hub 查看、跟随和控制子 Agent（`⌥ + A / Alt + A`），行模式输出快照 | TUI / 行模式 |
@@ -286,6 +286,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/init` | 使用当前模型创建或更新项目 `AGENTS.md` | TUI / 行模式 |
 | `/compact` | 摘要较早上下文，保留近期交互和可见记录 | TUI / 行模式 |
 | `/skills` | 管理技能来源与逐项启停；另支持 `sources [enable\|disable claude\|codex]`、`enable 名称` / `disable 名称` | TUI / 行模式 |
+| `/hooks [list\|enable ID\|disable ID]` | 查看生命周期 Hook，逐条启停用户级和项目级 Hook。插件条目标注 `[plugin:名称]`，由 `/plugins` 管理 | TUI / 行模式 |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或查看、添加与撤销已保存的全局授权 | TUI / 行模式 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看当前沙盒生效模式、网络状态、可写根及降级原因，或在当前会话临时覆盖模式（支持在设置中调整默认 `tools.sandbox` 后按运行时策略切换） | TUI / 行模式 |
 | `/resume` | 选择已保存会话；命令行 `pp -r` 直接打开本面板，按 ID 恢复使用 `pp -r ID` | 仅 TUI |
@@ -1053,7 +1054,11 @@ TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草�
 
 ### 生命周期 hooks
 
-`hooks` 从两个独立文件读取：用户级 `~/.pp/agent/hooks.yml` 与项目级 `<启动目录>/.pp/hooks.yml`。两者的文件形状相同，同一事件的组先执行用户级、再执行项目级，互不覆盖；两个文件都缺失时没有任何 hooks。`settings.yml` 中的旧 `hooks` 字段会被忽略。配置在 Agent 构造时冻结，修改后需重启 pp。只支持 `type: command` 的外部命令，支持 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Stop` 五个事件。
+Hook 来自用户级 `~/.pp/agent/hooks.yml`、项目级 `<启动目录>/.pp/hooks.yml` 和已启用插件。用户级与项目级文件格式相同，同一事件按用户、项目、插件顺序加载。`settings.yml` 中的旧 `hooks` 字段会被忽略。配置在启动时读取，插件热重载时同步更新。支持 `type: command` 的外部命令和六个事件 `SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Stop`。
+
+在 TUI 输入 `/hooks` 或 `/setting hooks`，可按事件查看命令、参数、匹配条件和启用状态。用方向键选择用户级或项目级 Hook，再按 Enter 或空格切换。行模式下先用 `/hooks list` 查看编号，再用 `/hooks enable ID` 或 `/hooks disable ID` 修改，这两条带参数的命令在 TUI 也可用。插件条目标注 `[plugin:名称]`，通过 `/plugins` 管理。
+
+修改保存到个人 `settings.yml` 的 `disabled_hooks`，同一进程后续触发立即使用新状态，重启后继续生效。项目级覆盖按工作目录和 Hook 定义区分，原始 `hooks.yml` 可继续照常维护。以 `--no-hooks` 启动时，本次运行的所有 Hook 都停用，管理页也暂停切换。
 
 ```yaml
 # ~/.pp/agent/hooks.yml 或 <项目>/.pp/hooks.yml，直接以事件名开头
@@ -1072,8 +1077,8 @@ Stop:
 - 项目级配置只从启动目录下的 `.pp/hooks.yml` 读取。文件缺失、为空或只有注释都表示没有 hooks。未知事件和未知字段会被忽略。无效 YAML、无效的已知字段、无效正则与无法读取的文件都会阻止 Agent 构造，错误带来源路径但不回显文件内容。
 
 - `command` 不得为空白；给出 `args` 时直接 exec（不经 shell，空格不被拆分），否则执行 `bash --noprofile --norc -c`。子进程工作目录是事件 `cwd`，继承环境但移除 `BASH_ENV`；宿主 cwd 与环境不变，不注入 `CLAUDE_*`。`timeout` 默认 30 秒，允许 1–3600；`onFailure` 只接受 `block`／`continue`。
-- `matcher` 只对三个工具事件生效，按 pp 原生工具名匹配：缺省、空串与 `*` 匹配全部；只含字母数字、`_`、`-`、空格、逗号、`|` 的写法是逗号／`|` 分割的精确名称列表；其余按 Rust `regex`（区分大小写、未锚定）编译。不要在 `UserPromptSubmit`／`Stop` 上写名称或正则。无效正则阻止 Agent 构造，错误只报事件名与下标。
-- 资格：根 Agent 的 Execute 拿到全部五个事件，可写子 Agent 只有三个工具事件；Plan、Review、只读子 Agent、人工 `run_shell`、任务标题与压缩请求都不启动任何 hook 进程。`bash` 等人工命令不会命中工具事件。
+- `matcher` 对三个工具事件匹配工具名，对 `SessionStart` 匹配会话来源（`startup`、`resume` 或 `clear`）。缺省、空串与 `*` 匹配全部。只含字母数字、`_`、`-`、空格、逗号、`|` 的写法是逗号／`|` 分割的精确名称列表，其余按 Rust `regex`（区分大小写、未锚定）编译。`UserPromptSubmit` 与 `Stop` 只支持匹配全部。原生配置中的无效正则阻止 Agent 构造，错误只报事件名与下标。
+- 根 Agent 的 Execute 模式支持全部六个事件，可写子 Agent 支持三个工具事件。Plan、Review、只读子 Agent、人工 `run_shell`、任务标题与压缩请求都不启动 Hook 进程。
 - stdin 是一个 JSON 对象，公共字段为 `session_id`、`transcript_path`（pp 自己的 `.zst` 会话日志，不是 Claude transcript；读取时需逐帧解码 Zstd 并展开共享值表，不能直接当文本逐行读取）、`cwd`、`permission_mode`（`fullAccess`／`auto`／`acceptEdits`／`manual`／`plan`）与 `hook_event_name`；`UserPromptSubmit` 带 `prompt`，工具事件带 `tool_name`、`tool_input`、`tool_use_id`（子 Agent 另带 `agent_id`、`agent_type`），post 事件另带 pp 原生 JSON `tool_response` 或 `error`，`Stop` 带 `stop_hook_active` 与 `last_assistant_message`。
 - stdout 为空表示没有决定；`{`／`[` 开头的输出按 JSON 对象解析，损坏、尾部多余文本或非对象都是协议错误。普通文本只有 `UserPromptSubmit` 会作为额外上下文注入。决定字段为顶层 `continue`、`stopReason`、`systemMessage`、`decision`、`reason`，以及 `hookSpecificOutput` 内的 `hookEventName`、`permissionDecision`、`permissionDecisionReason`、`updatedInput`、`additionalContext`、`updatedToolOutput`。未知或不适用于该事件的字段、非对象 `updatedInput`／`updatedToolOutput`、`updatedMCPToolOutput` 与 `defer` 都被明确拒绝。顶层 `decision:"block"` 缺少 `reason` 时仍按默认拒绝理由阻止执行（`PostToolUse` 作为模型反馈注入）。`stopReason` 只作为 `continue:false` 的停止理由，单独出现不停止任务；空白理由回落到固定默认理由。
 - 退出码 `0` 表示按 JSON 决定；`2` 表示拒绝（`UserPromptSubmit` 拒绝输入、`PreToolUse` 拒绝工具、`Stop` 用 stderr 理由续跑、post 只注入 stderr 反馈）；其他退出码、启动失败、超时、输出超限与协议错误在控制点默认阻止任务，post 默认告警并保留原结果，`onFailure` 可显式改判。取消与无法确认回收的进程组错误永远停止任务。

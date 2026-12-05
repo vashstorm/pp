@@ -219,6 +219,7 @@ impl App {
                 invocable_skills,
                 file_commands,
                 mcp_view,
+                hook_listing,
                 show_panel,
                 keep_panel,
             } => {
@@ -234,6 +235,9 @@ impl App {
                 }
                 if let Some(view) = mcp_view {
                     self.mcp_view = view;
+                }
+                if let Some(listing) = hook_listing {
+                    self.hook_listing = Ok(listing);
                 }
                 if keep_panel && let Some(panel) = &mut self.plugin_panel {
                     panel.apply_snapshot(&registry);
@@ -282,6 +286,10 @@ impl App {
                         self.notify(Level::Error, msg);
                     }
                 }
+                changed = true;
+            }
+            WorkerEvent::HookSaved(result) => {
+                self.finish_hook_change(result);
                 changed = true;
             }
 

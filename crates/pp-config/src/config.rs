@@ -25,7 +25,7 @@ pub use roles::{ModelRole, ModelRoles, RoleAssignment, RoleModel, RoleRoute};
 mod hooks;
 pub use hooks::{
     CommandHook, DEFAULT_HOOK_TIMEOUT_SECONDS, HookEvent, HookFailurePolicy, HookHandlerType,
-    HookMatcherGroup, HooksSettings, MAX_HOOK_TIMEOUT_SECONDS,
+    HookMatcherGroup, HooksSettings, MAX_HOOK_TIMEOUT_SECONDS, set_hook_enabled,
 };
 
 mod sections;
@@ -216,6 +216,8 @@ pub struct Settings {
     pub skill_sources: Vec<crate::skills::SkillSource>,
     #[serde(default)]
     pub disabled_skills: Vec<String>,
+    #[serde(default)]
+    pub disabled_hooks: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub edit: EditMode,
     // Idle timeout for connecting to the model and for consecutive runs without data; it does not limit the total time of a whole generation.
@@ -417,6 +419,7 @@ fn default_settings() -> Settings {
         skill_dirs: default_skill_dirs(),
         skill_sources: Vec::new(),
         disabled_skills: Vec::new(),
+        disabled_hooks: Default::default(),
         edit: EditMode::Replace,
         request_timeout_seconds: default_request_timeout_seconds(),
         rate_limit_retry_budget_seconds: default_rate_limit_retry_budget_seconds(),

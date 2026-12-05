@@ -49,6 +49,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
         invocable_skills: None,
         file_commands: None,
         mcp_view: None,
+        hook_listing: None,
         show_panel: true,
         keep_panel: false,
     });
@@ -81,6 +82,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
         invocable_skills: Some(Vec::new()),
         file_commands: Some(commands::FileCommands::default()),
         mcp_view: None,
+        hook_listing: None,
         show_panel: false,
         keep_panel: true,
     });
@@ -141,6 +143,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
             diagnostics: Vec::new(),
         }),
         mcp_view: None,
+        hook_listing: None,
         show_panel: false,
         keep_panel: false,
     });

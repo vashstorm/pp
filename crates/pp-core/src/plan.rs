@@ -1,5 +1,5 @@
 mod document;
-mod hash;
+pub(crate) mod hash;
 mod tasks;
 
 pub use document::{

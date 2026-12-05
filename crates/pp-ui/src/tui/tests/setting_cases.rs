@@ -311,6 +311,7 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
             ("/settings", settings::Tab::General, "\u{f013} General"),
             ("/setting roles", settings::Tab::Roles, "\u{f0c0} Roles"),
             ("/config themes", settings::Tab::Themes, "\u{f1fc} Themes"),
+            ("/setting hooks", settings::Tab::Hooks, "\u{f0c1} Hooks"),
         ] {
             app.insert_input(cmd.into());
             app.submit(PendingKind::Steering);
@@ -574,11 +575,15 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
             (Theme::Default, IconMode::Nerd)
         );
 
-        // `←` wraps backwards to Skills, then `→` returns to General.
+        // `←` wraps backwards to Hooks and then Skills.
+        app.handle(key(KeyCode::Left), &mut false);
+        assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
         app.handle(key(KeyCode::Left), &mut false);
         wait_for_skills(&mut app);
         assert_eq!(app.active_settings_tab(), Some(settings::Tab::Skills));
 
+        app.handle(key(KeyCode::Right), &mut false);
+        assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
         app.handle(key(KeyCode::Right), &mut false);
         assert_eq!(app.active_settings_tab(), Some(settings::Tab::General));
     }
@@ -627,14 +632,16 @@ fn scenario_setting_tabs_switch_revert_and_keep_stable_geometry() {
 
         // Switching back to General must render the full settings list from the cached snapshot immediately, with no blank loading frame.
         app.handle(key(KeyCode::Right), &mut false);
+        assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
+        app.handle(key(KeyCode::Right), &mut false);
         assert!(app.needs_alternate());
         let general_revisit = draw(&mut app, 110, 30);
         assert!(!general_revisit.contains("Loading settings.yml..."));
         assert!(general_revisit.contains("Edit mode"));
         flush_settings(&mut app);
 
-        // The Settings title, tab bar and separator stay aligned on all four tabs.
-        let tab_labels = ["General", "Roles", "Themes", "Skills"];
+        // The Settings title, tab bar and separator stay aligned across the settings panels.
+        let tab_labels = ["General", "Roles", "Themes", "Skills", "Hooks"];
         let expected_cols: Vec<usize> = tab_labels
             .iter()
             .map(|label| screens[0].1.lines().nth(1).unwrap().find(label).unwrap())
@@ -1058,13 +1065,14 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     assert!(!app.skill_panel.as_ref().unwrap().entries[0].enabled);
 
     // Revisiting a tab returns to its first category after the list had focus.
-    for (direction, first_item) in [
-        (KeyCode::Right, "Editing & Tools"),
-        (KeyCode::Left, "Sources"),
-    ] {
-        app.handle(key(direction), &mut false);
-        assert_first_sidebar_item(&draw(&mut app, 110, 30), first_item);
-    }
+    app.handle(key(KeyCode::Right), &mut false);
+    assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
+    app.handle(key(KeyCode::Right), &mut false);
+    assert_first_sidebar_item(&draw(&mut app, 110, 30), "Editing & Tools");
+    app.handle(key(KeyCode::Left), &mut false);
+    assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
+    app.handle(key(KeyCode::Left), &mut false);
+    assert_first_sidebar_item(&draw(&mut app, 110, 30), "Sources");
     let skills_buffer = draw_buffer(&mut app, 110, 30);
     let themes_column = (0..skills_buffer.area.width)
         .find(|&x| skills_buffer[(x, 1)].symbol() == "T")

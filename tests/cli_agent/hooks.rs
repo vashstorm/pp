@@ -128,3 +128,56 @@ printf '{"systemMessage":"hook\\u001b[2Jnotice"}'"#,
         "hook diagnostics must not emit raw terminal escapes: {stderr:?}"
     );
 }
+
+#[test]
+fn hooks_cli_native_overrides_apply_immediately_and_survive_restart() {
+    let server = server();
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path();
+    let user_hooks =
+        "Stop:\n  - hooks:\n      - type: command\n        command: printf U >> hook-log\n";
+    let project_hooks =
+        "Stop:\n  - hooks:\n      - type: command\n        command: printf P >> hook-log\n";
+    write_hooks(cwd, user_hooks).unwrap();
+    std::fs::write(cwd.join(".pp/hooks.yml"), project_hooks).unwrap();
+    let log = cwd.join("hook-log");
+
+    let mut cli = Cli::start(&server, cwd, None);
+    cli.input("/hooks disable 1\nfirst task\n/quit\n");
+    let (request, _) = receive(&server);
+    final_reply(request, "First done.");
+    let output = cli.finish();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("1. [disabled] [user]"), "{stderr}");
+    assert!(stderr.contains("2. [enabled] [project]"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "P");
+    no_more_after_exit(&server);
+
+    let mut cli = Cli::start_with_existing_files_args(cwd, None, &["--no-hooks"]);
+    cli.input("/hooks enable 1\n/quit\n");
+    let output = cli.finish();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Lifecycle hooks are disabled"));
+
+    let mut cli = Cli::start_with_existing_files(cwd, None);
+    cli.input("second task\n/hooks enable 1\nthird task\n/quit\n");
+    let (request, _) = receive(&server);
+    final_reply(request, "Second done.");
+    let (request, _) = receive(&server);
+    final_reply(request, "Third done.");
+    let output = cli.finish();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("1. [enabled] [user]"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "PPUP");
+    assert_eq!(
+        std::fs::read_to_string(config_path(cwd, "hooks.yml")).unwrap(),
+        user_hooks
+    );
+    assert_eq!(
+        std::fs::read_to_string(cwd.join(".pp/hooks.yml")).unwrap(),
+        project_hooks
+    );
+    no_more_after_exit(&server);
+}

@@ -1,4 +1,4 @@
-//! Unified `/setting` TUI: four-tab frame, the `General` category edit panel and the background config Worker.
+//! Unified `/setting` tabs, General panel and background configuration worker.
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender},
@@ -8,8 +8,10 @@ use std::{
 use anyhow::{Context, Result};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use pp_config::config::{SettingPatch, Settings, read_settings, update_general_setting};
+use pp_runtime::agent::{Bootstrap, HookListing};
 use ratatui::layout::Rect;
 
+pub(in crate::tui) mod hooks;
 mod items;
 pub(in crate::tui) mod render;
 
@@ -22,11 +24,17 @@ pub(in crate::tui) enum Tab {
     Roles,
     Themes,
     Skills,
+    Hooks,
 }
 
 impl Tab {
-    pub(in crate::tui) const ALL: [Self; 4] =
-        [Self::General, Self::Roles, Self::Themes, Self::Skills];
+    pub(in crate::tui) const ALL: [Self; 5] = [
+        Self::General,
+        Self::Roles,
+        Self::Themes,
+        Self::Skills,
+        Self::Hooks,
+    ];
 
     pub(in crate::tui) fn label(self) -> &'static str {
         match self {
@@ -34,6 +42,7 @@ impl Tab {
             Self::Roles => "Roles",
             Self::Themes => "Themes",
             Self::Skills => "Skills",
+            Self::Hooks => "Hooks",
         }
     }
 
@@ -43,6 +52,7 @@ impl Tab {
             Self::Roles => "roles",
             Self::Themes => "themes",
             Self::Skills => "skills",
+            Self::Hooks => "hooks",
         }
     }
 
@@ -52,6 +62,7 @@ impl Tab {
             crate::commands::SettingTab::Roles => Self::Roles,
             crate::commands::SettingTab::Themes => Self::Themes,
             crate::commands::SettingTab::Skills => Self::Skills,
+            crate::commands::SettingTab::Hooks => Self::Hooks,
         }
     }
 
@@ -74,12 +85,21 @@ impl Tab {
 
 enum Request {
     Load(PathBuf),
-    Save { path: PathBuf, patch: SettingPatch },
+    Save {
+        path: PathBuf,
+        patch: SettingPatch,
+    },
+    SaveHook {
+        bootstrap: Box<Bootstrap>,
+        id: String,
+        enabled: bool,
+    },
 }
 
 pub(in crate::tui) enum Reply {
     Loaded(Result<Settings>),
     Saved(Result<Settings>),
+    HookSaved(Result<HookListing>),
 }
 
 pub(in crate::tui) struct Worker {
@@ -101,6 +121,11 @@ impl Worker {
                         Request::Save { path, patch } => {
                             Reply::Saved(update_general_setting(&path, patch))
                         }
+                        Request::SaveHook {
+                            bootstrap,
+                            id,
+                            enabled,
+                        } => Reply::HookSaved(bootstrap.set_hook_enabled(&id, enabled)),
                     };
                     if sender.send(reply).is_err() {
                         break;
@@ -136,6 +161,23 @@ impl Worker {
 
     pub(in crate::tui) fn try_recv(&self) -> Option<Reply> {
         self.replies.try_recv().ok()
+    }
+
+    pub(in crate::tui) fn save_hook(
+        &self,
+        bootstrap: Bootstrap,
+        id: String,
+        enabled: bool,
+    ) -> Result<()> {
+        self.requests
+            .as_ref()
+            .context("settings worker stopped")?
+            .send(Request::SaveHook {
+                bootstrap: Box::new(bootstrap),
+                id,
+                enabled,
+            })
+            .map_err(|_| anyhow::anyhow!("settings worker stopped"))
     }
 }
 

@@ -340,7 +340,7 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
     assert!(!hook_log.exists());
 
     // 2. Interactive line mode:
-    //    - `/skills`, `/help`, `/mcp list` show `[plugin:impeccable]` / `plugin:impeccable`
+    //    - `/skills`, `/help`, `/mcp list`, `/hooks` show plugin labels
     //    - `/quick-audit` expands command
     //    - `/plugins disable impeccable` hot-reloads skills/commands/MCP/hooks off
     //    - `/plugins enable impeccable` hot-reloads them back on
@@ -350,7 +350,7 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         &["--yolo"],
         &[("IMPECCABLE_HOOK_LOG", &hook_log_str)],
     );
-    line_cli.input("/skills\n/help\n/mcp list\n/quick-audit header\n");
+    line_cli.input("/skills\n/help\n/mcp list\n/hooks\n/quick-audit header\n");
     let (req_cmd, body_cmd) = receive_resp(&server);
     assert!(
         body_cmd.to_string().contains("/scripts/impeccable")
@@ -369,7 +369,7 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         .count();
     assert!(hook_before >= 1);
 
-    line_cli.input("/plugins disable impeccable\n/skills\n/mcp list\nafter-disable\n/plugins enable impeccable\nafter-reenable\n/quit\n");
+    line_cli.input("/plugins disable impeccable\n/skills\n/mcp list\n/hooks\nafter-disable\n/plugins enable impeccable\n/hooks\nafter-reenable\n/quit\n");
     let (req_after, body_after) = receive_resp(&server);
     assert!(
         !response_has_tool(&body_after, "mcp__impeccable-tools__audit_token"),
@@ -413,6 +413,27 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
     );
     assert!(stderr.contains("Disabled plugin `impeccable`."), "{stderr}");
     assert!(stderr.contains("Enabled plugin `impeccable`."), "{stderr}");
+    let (before, changed) = stderr.split_once("Disabled plugin `impeccable`.").unwrap();
+    let (disabled, enabled) = changed.split_once("Enabled plugin `impeccable`.").unwrap();
+    for listing in [before, enabled] {
+        for event in ["SessionStart", "PostToolUse", "Stop"] {
+            assert!(
+                listing.contains(&format!("{event}\n  [plugin:impeccable]")),
+                "{listing}"
+            );
+        }
+    }
+    assert!(
+        disabled.contains("No lifecycle hooks are configured."),
+        "{disabled}"
+    );
+    assert!(!disabled.contains("hook_probe.sh"), "{disabled}");
+
+    let no_hooks = run_pp_cmd(&work, home, &["--no-hooks", "/hooks"]);
+    assert!(no_hooks.status.success());
+    let stderr = String::from_utf8_lossy(&no_hooks.stderr);
+    assert!(stderr.contains("Lifecycle hooks are disabled"), "{stderr}");
+    assert!(!stderr.contains("hook_probe.sh"), "{stderr}");
 
     // `pp plugins uninstall impeccable` cleans up cleanly.
     let uninstall = run_pp_cmd(&work, home, &["plugins", "uninstall", "impeccable"]);

@@ -32,7 +32,7 @@ pub fn project_plans_dir(project_path: &Path) -> Result<PathBuf> {
 }
 
 /// Pure FIPS 180-4 SHA-256 (avoids pulling in an extra workspace dependency).
-fn sha256(data: &[u8]) -> [u8; 32] {
+pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a_2f98,
         0x7137_4491,

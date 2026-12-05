@@ -146,7 +146,9 @@ fn tui_setting_tabs_persist_general_and_revert_unsaved_theme() {
         (Theme::Default, IconMode::Nerd)
     );
 
-    // 3. Press `←` to cycle to Skills, `Esc` to close the unified Setting panel, then use the `/config` alias to verify the config survived a restart.
+    // 3. Press `←` through Hooks to Skills, close Settings with Esc, and verify the saved config via `/config` after restarting.
+    pty.input("\x1b[D");
+    pty.text("No lifecycle hooks are configured.");
     pty.input("\x1b[D");
     pty.text("Inherit user skills");
     pty.input("\x1b");

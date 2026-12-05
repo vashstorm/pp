@@ -7,6 +7,7 @@
 
 mod claude_compat;
 mod exec;
+mod management;
 pub(crate) mod protocol;
 
 #[cfg(test)]
@@ -14,6 +15,8 @@ pub(crate) mod protocol;
 mod integration;
 
 use anyhow::{Context as _, Result, bail};
+use management::NativeSource;
+pub use management::{HookEntry, HookEventGroup, HookListing, NativeHook};
 use pp_config::config::{HookEvent, HookFailurePolicy, HooksSettings};
 use pp_config::plugins::{
     PluginHookSource, PluginRegistry, parse_plugin_hooks_value, read_plugin_hooks_json,
@@ -21,8 +24,12 @@ use pp_config::plugins::{
 use pp_core::cancellation::{CancellationToken, Cancelled, CleanupError};
 use pp_core::events::AgentEvent;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::RwLock,
+};
 
 use protocol::Output;
 
@@ -43,7 +50,10 @@ pub(crate) struct HookEffect {
 #[derive(Clone, Debug)]
 enum HookProtocol {
     Native,
-    ClaudePlugin { plugin_root: PathBuf },
+    ClaudePlugin {
+        plugin_name: String,
+        plugin_root: PathBuf,
+    },
 }
 
 struct Handler {
@@ -52,6 +62,7 @@ struct Handler {
     timeout: Duration,
     on_failure: Option<HookFailurePolicy>,
     status_message: Option<String>,
+    native: Option<NativeHook>,
 }
 
 #[derive(Debug)]
@@ -121,6 +132,7 @@ struct Group {
 pub(crate) struct Runner {
     events: [Vec<Group>; HookEvent::ALL.len()],
     startup_diagnostics: Vec<String>,
+    disabled: RwLock<BTreeSet<String>>,
 }
 
 impl Runner {
@@ -128,6 +140,7 @@ impl Runner {
         Self {
             events: std::array::from_fn(|_| Vec::new()),
             startup_diagnostics: Vec::new(),
+            disabled: RwLock::default(),
         }
     }
 
@@ -137,7 +150,21 @@ impl Runner {
         project: &Path,
         plugins: &PluginRegistry,
     ) -> Result<Self> {
-        let mut runner = Self::compile(&pp_config::config::load_hooks(user, project)?)?;
+        let mut runner = Self::empty();
+        let settings = pp_config::config::read_settings(&user.with_file_name("settings.yml"))?;
+        runner.disabled = RwLock::new(settings.disabled_hooks);
+        for (path, project) in [(user, false), (project, true)] {
+            let settings = pp_config::config::read_hooks(path)?;
+            let groups = Self::compile_groups(
+                &settings,
+                HookProtocol::Native,
+                Some(NativeSource { path, project }),
+            )
+            .with_context(|| format!("compiling hooks from {}", path.display()))?;
+            for (slot, groups) in runner.events.iter_mut().zip(groups) {
+                slot.extend(groups);
+            }
+        }
         for (plugin_name, plugin_root, source) in plugins.hook_sources() {
             let parsed = match &source {
                 PluginHookSource::File(path) => read_plugin_hooks_json(path),
@@ -147,8 +174,10 @@ impl Runner {
                 Self::compile_groups(
                     &settings,
                     HookProtocol::ClaudePlugin {
+                        plugin_name: plugin_name.clone(),
                         plugin_root: plugin_root.clone(),
                     },
+                    None,
                 )
             }) {
                 Ok(groups_by_event) => {
@@ -166,18 +195,21 @@ impl Runner {
         Ok(runner)
     }
 
+    #[cfg(test)]
     pub(crate) fn compile(settings: &HooksSettings) -> Result<Self> {
         Ok(Self {
-            events: Self::compile_groups(settings, HookProtocol::Native)?,
-            startup_diagnostics: Vec::new(),
+            events: Self::compile_groups(settings, HookProtocol::Native, None)?,
+            ..Self::empty()
         })
     }
 
     fn compile_groups(
         settings: &HooksSettings,
         protocol: HookProtocol,
+        source: Option<NativeSource<'_>>,
     ) -> Result<[Vec<Group>; HookEvent::ALL.len()]> {
         let mut events: [Vec<Group>; HookEvent::ALL.len()] = std::array::from_fn(|_| Vec::new());
+        let mut occurrences = BTreeMap::new();
         for (index, event) in HookEvent::ALL.iter().enumerate() {
             for (group_index, group) in settings.groups(*event).iter().enumerate() {
                 if group.hooks.is_empty() {
@@ -187,14 +219,22 @@ impl Runner {
                 let handlers = group
                     .hooks
                     .iter()
-                    .map(|hook| Handler {
-                        command: hook.command.clone(),
-                        args: hook.args.clone(),
-                        timeout: Duration::from_secs(hook.timeout),
-                        on_failure: hook.on_failure,
-                        status_message: hook.status_message.clone(),
+                    .map(|hook| {
+                        let native = source
+                            .map(|source| {
+                                source.identify(*event, &group.matcher, hook, &mut occurrences)
+                            })
+                            .transpose()?;
+                        Ok(Handler {
+                            command: hook.command.clone(),
+                            args: hook.args.clone(),
+                            timeout: Duration::from_secs(hook.timeout),
+                            on_failure: hook.on_failure,
+                            status_message: hook.status_message.clone(),
+                            native,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
                 events[index].push(Group {
                     protocol: protocol.clone(),
                     matcher,
@@ -210,7 +250,11 @@ impl Runner {
     }
 
     pub(crate) fn has_handlers(&self, event: HookEvent) -> bool {
-        !self.events[event_index(event)].is_empty()
+        let disabled = self.disabled.read().unwrap_or_else(|err| err.into_inner());
+        self.events[event_index(event)]
+            .iter()
+            .flat_map(|group| &group.handlers)
+            .any(|handler| handler.enabled(&disabled))
     }
 
     /// Runs every matching handler for the event serially and merges decisions by event rules.
@@ -275,6 +319,9 @@ impl Runner {
             }
             for (index, handler) in group.handlers.iter().enumerate() {
                 pp_core::cancellation::check(cancellation)?;
+                if !handler.enabled(&self.disabled.read().unwrap_or_else(|err| err.into_inner())) {
+                    continue;
+                }
                 let (bytes, strict, command, expanded_args, env) = match &group.protocol {
                     HookProtocol::Native => {
                         let bytes = match &encoded_native {
@@ -294,7 +341,7 @@ impl Runner {
                             Vec::new(),
                         )
                     }
-                    HookProtocol::ClaudePlugin { plugin_root } => {
+                    HookProtocol::ClaudePlugin { plugin_root, .. } => {
                         let bytes = match &encoded_claude {
                             Some(bytes) => bytes,
                             None => {

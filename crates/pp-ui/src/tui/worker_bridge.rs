@@ -35,6 +35,10 @@ pub(super) enum WorkerCommand {
         keep_panel: bool,
         cancellation: CancellationToken,
     },
+    SetHookEnabled {
+        id: String,
+        enabled: bool,
+    },
     ReloadModels,
     Shell {
         command: String,
@@ -162,9 +166,11 @@ pub(super) enum WorkerEvent {
         invocable_skills: Option<Vec<pp_config::skills::InvocableSkill>>,
         file_commands: Option<crate::commands::FileCommands>,
         mcp_view: Option<pp_mcp::View>,
+        hook_listing: Option<pp_runtime::agent::HookListing>,
         show_panel: bool,
         keep_panel: bool,
     },
+    HookSaved(Result<pp_runtime::agent::HookListing>),
     McpSnapshot(pp_mcp::View),
     DialogFinished {
         call_id: String,

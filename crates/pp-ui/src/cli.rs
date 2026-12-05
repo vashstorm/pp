@@ -50,11 +50,12 @@ pub fn run_line_mode(
     mut agent: Result<agent::Agent>,
     skills: skills::SharedSkills,
     plugins: pp_config::plugins::SharedPlugins,
-    agent_dir: Option<&Path>,
+    bootstrap: Option<&agent::Bootstrap>,
     cwd: &Path,
     mut file_commands: commands::FileCommands,
     initial_command: Option<String>,
 ) -> Result<()> {
+    let agent_dir = bootstrap.map(|bootstrap| bootstrap.dir.as_path());
     let mut stderr = io::stderr();
     let mut stdout = io::stdout().lock();
     writeln!(stderr, "pp — use /help for commands")?;
@@ -212,6 +213,9 @@ pub fn run_line_mode(
             }
             Some(commands::Command::Setting(commands::SettingTab::Roles)) => {
                 Some(commands::Command::Roles)
+            }
+            Some(commands::Command::Setting(commands::SettingTab::Hooks)) => {
+                Some(commands::Command::Hooks(commands::hooks::Action::List))
             }
             other => other,
         };
@@ -398,6 +402,50 @@ pub fn run_line_mode(
             }
             Some(commands::Command::Tips) => {
                 writeln!(stderr, "{}", tips::text())?;
+                continue;
+            }
+            Some(commands::Command::Hooks(action)) => {
+                let listing = (|| {
+                    let listing = match &agent {
+                        Ok(active) => active.hook_listing(),
+                        Err(_) => bootstrap
+                            .context("Hook configuration is unavailable.")?
+                            .hook_listing()?,
+                    };
+                    if let commands::hooks::Action::Set { number, enabled } = action {
+                        let id = commands::hooks::native_id(&listing, number)?;
+                        match &agent {
+                            Ok(active) => active.set_hook_enabled(id, enabled),
+                            Err(_) => bootstrap
+                                .context("Hook configuration is unavailable.")?
+                                .set_hook_enabled(id, enabled),
+                        }
+                    } else {
+                        Ok(listing)
+                    }
+                })();
+                match listing {
+                    Ok(listing) => {
+                        if let Some(message) = commands::hooks::empty_message(&listing) {
+                            writeln!(stderr, "{message}")?;
+                        }
+                        let mut number = 1;
+                        for group in listing.groups {
+                            writeln!(stderr, "{}", group.event.as_str())?;
+                            for entry in group.entries {
+                                writeln!(
+                                    stderr,
+                                    "  {}",
+                                    commands::hooks::numbered_entry_text(&entry, &mut number)
+                                )?;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let message = commands::hooks::single_line(&format!("{error:#}"));
+                        writeln!(stderr, "error: {message}")?;
+                    }
+                }
                 continue;
             }
             Some(commands::Command::Stats(arguments)) => {
@@ -608,6 +656,7 @@ pub fn run_line_mode(
             Some(
                 commands::Command::Help
                 | commands::Command::Tips
+                | commands::Command::Hooks(_)
                 | commands::Command::Stats(_)
                 | commands::Command::Quit
                 | commands::Command::Themes(_)

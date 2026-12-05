@@ -192,7 +192,7 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 
 | Command | Purpose |
 | --- | --- |
-| `/setting [general\|roles\|themes\|skills]` | Open the unified Settings TUI (shown as `/setting (config)` in completion; `General · Roles · Themes · Skills` with icons and the active tab highlighted, switch tabs via `←/→` or click; `/config` and `/settings` aliases). Tabs sit below the Settings title. General shows a scrollable list with underlined section headings and indented rows with aligned setting and value columns. Opening or switching to a tab focuses its first sidebar item when the sidebar is visible. |
+| `/setting [general\|roles\|themes\|skills\|hooks]` | Open the unified Settings TUI (shown as `/setting (config)` in completion; `General · Roles · Themes · Skills · Hooks` with icons and the active tab highlighted, switch tabs via `←/→` or click; `/config` and `/settings` aliases). Tabs sit below the Settings title. General shows a scrollable list with underlined section headings and indented rows with aligned setting and value columns. Opening or switching to a tab focuses its first sidebar item when the sidebar is visible. |
 | `/setup` | Open the full-screen appearance wizard to preview the icon style, color theme, and tool cards. Review and save all three together. |
 | `/roles`, `/agents` | Open the Roles tab in the Setting TUI, or open Agent Hub (`⌥ + A / Alt + A`) |
 | `/stats [--host IP] [--port PORT] [--no-open]` | Open the local statistics page, using the same server as `pp stats` |
@@ -209,6 +209,7 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 | `/test-write` | Dev/test only: typewriter reply at 12.5 mock tokens/s; the two writes of a 24/28-line `/tmp/pp-test-write/demo.txt` stream at 240 mock tokens/s so the write preview scrolls its tail, then an escape failure and bash cleanup |
 | `/test-ui` | Dev/test only: native Responses SSE reasoning and Markdown/code chunks at 12.5 mock tokens/s |
 | `/mcp [list\|enable <name>\|disable <name>\|reconnect <name>\|reload\|help]` | Manage MCP servers without restarting |
+| `/hooks [list\|enable ID\|disable ID]` | Open Settings → Hooks in the TUI or list hooks in line mode. Toggle user and project hooks with Enter/Space or the numbered commands. Plugin hooks are managed through `/plugins`. |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | Inspect or switch the process permission mode, or manage global Codex-style rules saved in `~/.pp/agent/permission.toml` |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | Inspect the active sandbox, or override its mode for this session |
 | `/compact`, `/new` | Compact context or start a new session |

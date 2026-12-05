@@ -1,5 +1,8 @@
 //! Agent construction entry points, shared model state and prompt snapshot refresh.
-use super::{Agent, InstructionRefreshKey, Session, debug, persistence::SessionJournal};
+use super::{
+    Agent, Bootstrap, HookListing, InstructionRefreshKey, Session, debug,
+    persistence::SessionJournal,
+};
 use anyhow::{Context, Result, ensure};
 use async_openai::types::chat::ChatCompletionRequestMessage;
 use pp_config::config::ModelCatalog;
@@ -9,23 +12,53 @@ use pp_config::model_state::{ModelState, Selection};
 use pp_core::cancellation;
 use pp_llm::OpenAiClient;
 use pp_tools::Tools;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn load_hooks(
+    user: &Path,
+    cwd: &Path,
+    plugins: &pp_config::plugins::SharedPlugins,
+) -> Result<crate::hooks::Runner> {
+    let guard = plugins
+        .lock()
+        .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
+    crate::hooks::Runner::load_with_plugins(user, &cwd.join(".pp/hooks.yml"), &guard)
+}
+
+impl Bootstrap {
+    /// Lists configured hooks even when the model could not be initialized.
+    pub fn hook_listing(&self) -> Result<HookListing> {
+        let runner = if self.hooks_enabled {
+            load_hooks(&self.dir.join("hooks.yml"), &self.cwd, &self.plugins)?
+        } else {
+            crate::hooks::Runner::empty()
+        };
+        Ok(runner.listing(self.hooks_enabled))
+    }
+
+    pub fn set_hook_enabled(&self, id: &str, enabled: bool) -> Result<HookListing> {
+        ensure!(
+            self.hooks_enabled,
+            "Lifecycle hooks are disabled for this run (--no-hooks)."
+        );
+        let runner = load_hooks(&self.dir.join("hooks.yml"), &self.cwd, &self.plugins)?;
+        runner.set_enabled(&self.dir.join("settings.yml"), id, enabled)?;
+        Ok(runner.listing(true))
+    }
+}
 
 impl Agent {
     /// Merge and compile user-level `~/.pp/agent/hooks.yml`, startup `.pp/hooks.yml`, and enabled plugin `hooks.json`.
     pub(in crate::agent) fn compile_hooks(
         catalog: &ModelCatalog,
-        cwd: &std::path::Path,
+        cwd: &Path,
         plugins: &pp_config::plugins::SharedPlugins,
     ) -> Result<std::sync::Arc<crate::hooks::Runner>> {
-        let user = catalog.hooks_path();
-        let project = cwd.join(".pp/hooks.yml");
-        let guard = plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
-        Ok(std::sync::Arc::new(
-            crate::hooks::Runner::load_with_plugins(&user, &project, &guard)?,
-        ))
+        Ok(std::sync::Arc::new(load_hooks(
+            &catalog.hooks_path(),
+            cwd,
+            plugins,
+        )?))
     }
 
     /// Recompiles plugin hooks and refreshes subagent plugin discovery after `/plugins` changes.
@@ -47,6 +80,20 @@ impl Agent {
 
     pub fn hook_diagnostics(&self) -> &[String] {
         self.hooks.startup_diagnostics()
+    }
+
+    pub fn hook_listing(&self) -> HookListing {
+        self.hooks.listing(self.hooks_enabled)
+    }
+
+    pub fn set_hook_enabled(&self, id: &str, enabled: bool) -> Result<HookListing> {
+        ensure!(
+            self.hooks_enabled,
+            "Lifecycle hooks are disabled for this run (--no-hooks)."
+        );
+        let settings = self.catalog.hooks_path().with_file_name("settings.yml");
+        self.hooks.set_enabled(&settings, id, enabled)?;
+        Ok(self.hook_listing())
     }
 
     /// Install one shared Registry from the current settings; an invalid config only disables LSP and does not
