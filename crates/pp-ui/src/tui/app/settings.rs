@@ -57,6 +57,10 @@ impl App {
                 .roles_panel
                 .as_ref()
                 .is_some_and(|panel| panel.is_typing_input()),
+            Some(settings::Tab::Skills) => self
+                .skill_panel
+                .as_ref()
+                .is_some_and(skills::Panel::is_searching),
             _ => false,
         }
     }

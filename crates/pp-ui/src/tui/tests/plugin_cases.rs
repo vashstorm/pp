@@ -207,7 +207,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
     app.apply_menu_action(MenuAction::SkillCommand(1), false);
     assert_eq!(app.input.lines(), &["/polish"]);
 
-    // 3. `/skills` panel shows `[plugin:demo-plug]` and `/mcp list` Disabled group shows `[plugin:demo-plug]`.
+    // 3. The skills list qualifies plugin names, and Enter opens the full description.
     let mut skills_snapshot = Skills::default();
     skills_snapshot.entries.push(Skill {
         name: "polish".into(),
@@ -220,18 +220,24 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
         plugin_root: None,
     });
     let mut skill_panel = crate::tui::skills::Panel::new(skills_snapshot);
-    skill_panel.handle(key(KeyCode::Tab));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 16)).unwrap();
     term.draw(|f| skill_panel.draw(f, f.area())).unwrap();
-    let skill_text: String = term
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect();
-    assert!(skill_text.contains("[plugin:demo-plug]"), "{skill_text}");
-    assert!(skill_text.contains("Plugin: demo-plug"), "{skill_text}");
+    let screen = |term: &ratatui::Terminal<ratatui::backend::TestBackend>| {
+        term.backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>()
+    };
+    let skill_text = screen(&term);
+    assert!(skill_text.contains("demo-plug:polish"), "{skill_text}");
+    assert!(!skill_text.contains("Fix visual details"), "{skill_text}");
+    skill_panel.handle(key(KeyCode::Enter));
+    term.draw(|f| skill_panel.draw(f, f.area())).unwrap();
+    let detail = screen(&term);
+    assert!(detail.contains("Fix visual details"), "{detail}");
+    assert!(detail.contains("Plugin: demo-plug"), "{detail}");
 
     let mut mcp_panel = crate::tui::mcp::Panel::list(&pp_mcp::View {
         entries: vec![pp_mcp::EntryView {

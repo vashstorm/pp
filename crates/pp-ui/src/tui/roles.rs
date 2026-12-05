@@ -103,7 +103,7 @@ fn fallback_icon() -> &'static str {
     }
 }
 
-fn search_icon() -> &'static str {
+pub(super) fn search_icon() -> &'static str {
     match super::themes::current_icons() {
         pp_config::config::IconMode::Nerd => "\u{f0349}",
         pp_config::config::IconMode::Unicode => "⌕",

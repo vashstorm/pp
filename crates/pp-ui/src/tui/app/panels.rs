@@ -803,7 +803,7 @@ impl App {
                         }
                         panel
                     }
-                    None => skills::Panel::loading(true),
+                    None => skills::Panel::loading(open_sources),
                 };
                 panel.busy = true;
                 self.skill_panel = Some(panel);
