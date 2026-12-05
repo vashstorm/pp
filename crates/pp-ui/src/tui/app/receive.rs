@@ -290,6 +290,7 @@ impl App {
             | WorkerEvent::McpSnapshot(_)
             | WorkerEvent::McpManaged { .. }
             | WorkerEvent::PluginManaged { .. }
+            | WorkerEvent::HookSaved(_)
             | WorkerEvent::SandboxStatus(_)
             | WorkerEvent::Dumped(_)
             | WorkerEvent::LspWarmupFailed { .. }

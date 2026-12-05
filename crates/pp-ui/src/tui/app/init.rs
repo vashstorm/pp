@@ -151,6 +151,8 @@ impl App {
             cached_skills: None,
             plugins,
             plugin_panel: None,
+            hook_listing: Err("Hook configuration is unavailable.".into()),
+            hook_panel: None,
             theme: super::super::themes::current_theme(),
             icons: super::super::themes::current_icons(),
             tool_style: super::super::themes::current_tool_style(),
@@ -270,6 +272,7 @@ impl App {
         let lsp_cleanup = agent.lsp_cleanup();
         let lsp_registry = agent.lsp_registry();
         self.mcp_view = agent.mcp_view();
+        self.hook_listing = Ok(agent.hook_listing());
         // Background connect failures are shown uniformly by the multi-line MCP tip on the
         // welcome page, so a race never pops a dialog over it; configuration diagnostics
         // (for example invalid entries) are still reported as startup errors.
@@ -395,6 +398,7 @@ impl App {
                             let mut invocable_skills = None;
                             let mut file_commands = None;
                             let mut mcp_view = None;
+                            let mut hook_listing = None;
                             let result = (|| -> anyhow::Result<String> {
                                 let mut reg = worker_plugins
                                     .lock()
@@ -424,7 +428,9 @@ impl App {
                                             ));
                                     }
                                     drop(reg);
-                                    agent.reload_plugins()?;
+                                    let reloaded = agent.reload_plugins();
+                                    hook_listing = Some(agent.hook_listing());
+                                    reloaded?;
                                     agent.manage_mcp(&pp_mcp::Action::Reload, &cancellation)?;
                                     mcp_view = Some(agent.mcp_view());
                                 }
@@ -440,9 +446,13 @@ impl App {
                                 invocable_skills,
                                 file_commands,
                                 mcp_view,
+                                hook_listing,
                                 show_panel,
                                 keep_panel,
                             }
+                        }
+                        WorkerCommand::SetHookEnabled { id, enabled } => {
+                            WorkerEvent::HookSaved(agent.set_hook_enabled(&id, enabled))
                         }
                         WorkerCommand::ReloadModels => WorkerEvent::ModelsReloaded(
                             agent

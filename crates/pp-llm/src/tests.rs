@@ -146,6 +146,7 @@ pub(crate) fn test_client_at(base_url: &str, budget_seconds: u64, reference: &st
             skill_dirs: Vec::new(),
             skill_sources: Vec::new(),
             disabled_skills: Vec::new(),
+            disabled_hooks: Default::default(),
             edit: pp_config::config::EditMode::Replace,
             request_timeout_seconds: 120,
             rate_limit_retry_budget_seconds: budget_seconds,

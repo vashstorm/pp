@@ -1,8 +1,11 @@
 //! Unified Setting TUI coordination layer: tab switching, general settings panel
 //! interaction, preview rollback and command/completion wiring.
-use crate::tui::{
-    App, Event, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind, editor, roles, settings,
-    skills,
+use crate::{
+    commands::hooks,
+    tui::{
+        App, Event, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind, State, WorkerCommand,
+        editor, roles, settings, skills,
+    },
 };
 use crossterm::event::{MouseButton, MouseEventKind};
 use pp_config::config::Settings;
@@ -18,6 +21,8 @@ impl App {
             Some(settings::Tab::Themes)
         } else if self.skill_panel.is_some() {
             Some(settings::Tab::Skills)
+        } else if self.hook_panel.is_some() {
+            Some(settings::Tab::Hooks)
         } else {
             None
         }
@@ -33,6 +38,7 @@ impl App {
                 .skill_panel
                 .as_ref()
                 .is_some_and(skills::Panel::is_saving)
+            || self.hook_panel.as_ref().is_some_and(|panel| panel.saving)
     }
 
     fn roles_picker_open(&self) -> bool {
@@ -62,6 +68,8 @@ impl App {
             Some((settings::Tab::Roles, panel.area))
         } else if let Some(panel) = &self.themes_panel {
             Some((settings::Tab::Themes, panel.area))
+        } else if let Some(panel) = &self.hook_panel {
+            Some((settings::Tab::Hooks, panel.area))
         } else {
             self.skill_panel
                 .as_ref()
@@ -86,6 +94,9 @@ impl App {
         if keep != Some(settings::Tab::Skills) {
             self.skill_panel = None;
             self.skills_pending = false;
+        }
+        if keep != Some(settings::Tab::Hooks) {
+            self.hook_panel = None;
         }
     }
 
@@ -127,6 +138,13 @@ impl App {
                     panel.focus_sidebar();
                 }
             }
+            settings::Tab::Hooks => {
+                self.clear_other_settings_tabs(Some(settings::Tab::Hooks));
+                self.menu = None;
+                self.file_query = None;
+                self.menu_dismissed = true;
+                self.hook_panel = Some(settings::hooks::Panel::default());
+            }
         }
     }
 
@@ -135,6 +153,62 @@ impl App {
         self.remember_input();
         self.clear_input();
         self.open_settings(target);
+    }
+
+    pub(in crate::tui) fn submit_hooks_command(&mut self, action: hooks::Action) {
+        self.submit_setting_command(crate::commands::SettingTab::Hooks);
+        if let hooks::Action::Set { number, enabled } = action {
+            let id = self
+                .hook_listing
+                .as_ref()
+                .map_err(|message| anyhow::anyhow!("{message}"))
+                .and_then(|listing| hooks::native_id(listing, number))
+                .map(str::to_owned);
+            match id {
+                Ok(id) => self.request_hook_change(id, enabled),
+                Err(error) => self.finish_hook_change(Err(error)),
+            }
+        }
+    }
+
+    fn request_hook_change(&mut self, id: String, enabled: bool) {
+        if !matches!(self.state, State::Ready | State::Unavailable)
+            || self.active_cancellation.is_some()
+        {
+            self.finish_hook_change(Err(anyhow::anyhow!(
+                "Finish or cancel the current task before changing hooks."
+            )));
+            return;
+        }
+        let result = if let Some(commands) = &self.commands {
+            commands
+                .send(WorkerCommand::SetHookEnabled { id, enabled })
+                .map_err(|_| anyhow::anyhow!("Agent worker stopped."))
+        } else if let Some(bootstrap) = self.bootstrap.clone() {
+            self.settings_worker.save_hook(bootstrap, id, enabled)
+        } else {
+            Err(anyhow::anyhow!("Hook configuration is unavailable."))
+        };
+        match result {
+            Ok(()) => {
+                if let Some(panel) = &mut self.hook_panel {
+                    panel.begin_save();
+                }
+            }
+            Err(error) => self.finish_hook_change(Err(error)),
+        }
+    }
+
+    pub(in crate::tui) fn finish_hook_change(
+        &mut self,
+        result: anyhow::Result<pp_runtime::agent::HookListing>,
+    ) {
+        let result = result.map(|listing| self.hook_listing = Ok(listing));
+        if let Some(panel) = &mut self.hook_panel {
+            panel.finish_save(result);
+        } else if let Err(error) = result {
+            self.notify(Level::Error, hooks::single_line(&format!("{error:#}")));
+        }
     }
 
     pub(in crate::tui) fn complete_setting_tab(
@@ -178,6 +252,17 @@ impl App {
         } else if let Some(panel) = &mut self.themes_panel {
             let action = panel.handle(event);
             self.apply_themes_action(action);
+        } else if let Some(panel) = &mut self.hook_panel {
+            match panel.handle(event, self.hook_listing.as_ref().ok()) {
+                settings::hooks::Action::None => {}
+                settings::hooks::Action::Close => {
+                    self.hook_panel = None;
+                    self.menu_dismissed = true;
+                }
+                settings::hooks::Action::Toggle { id, enabled } => {
+                    self.request_hook_change(id, enabled)
+                }
+            }
         } else if let Some(panel) = &mut self.skill_panel {
             self.escape_tap.reset();
             match panel.handle(event) {
@@ -268,6 +353,7 @@ impl App {
         let mut changed = false;
         while let Some(reply) = self.settings_worker.try_recv() {
             match reply {
+                settings::Reply::HookSaved(result) => self.finish_hook_change(result),
                 settings::Reply::Loaded(result) => {
                     if let Ok(settings) = &result {
                         self.cached_settings = Some(settings.clone());

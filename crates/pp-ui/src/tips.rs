@@ -39,6 +39,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             tip("/effort", "set thinking level"),
             tip("/setup", "appearance wizard"),
             tip("/help", "list commands/usage"),
+            tip("/hooks", "manage hooks"),
             tip("/init", "create AGENTS.md"),
             tip("/login", "log in subscription"),
             tip("/logout", "remove saved login"),

@@ -128,6 +128,11 @@ pub fn run(
     bootstrap: Option<pp_runtime::agent::Bootstrap>,
     initial_command: Option<String>,
 ) -> Result<()> {
+    let fallback_hooks = if agent.is_err() {
+        bootstrap.as_ref().map(|bootstrap| bootstrap.hook_listing())
+    } else {
+        None
+    };
     // A failure or panic in the middle of initialization also restores terminal mode.
     let _guard = TerminalGuard;
     surface::initialize().context("initializing terminal")?;
@@ -157,6 +162,10 @@ pub fn run(
         .map(|b| b.plugins.clone())
         .unwrap_or_else(|| pp_config::plugins::PluginRegistry::empty().shared());
     let mut app = App::new_with_sources(agent, skills, plugins, file_commands, cwd, history_path)?;
+    if let Some(listing) = fallback_hooks {
+        app.hook_listing =
+            listing.map_err(|error| commands::hooks::single_line(&format!("{error:#}")));
+    }
     let notification_mode = options.desktop_notifications;
     let desktop_notifier = desktop_notifications::Worker::start(notification_mode);
     pp_core::logging::perf::mark("app_ready");
@@ -666,6 +675,8 @@ struct App {
     cached_skills: Option<pp_config::skills::Skills>,
     plugins: pp_config::plugins::SharedPlugins,
     plugin_panel: Option<plugins::Panel>,
+    hook_listing: Result<pp_runtime::agent::HookListing, String>,
+    hook_panel: Option<settings::hooks::Panel>,
     theme: pp_config::config::Theme,
     icons: pp_config::config::IconMode,
     tool_style: pp_config::config::ToolStyle,

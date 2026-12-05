@@ -71,6 +71,7 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ("/config roles", Command::Setting(SettingTab::Roles)),
         ("/settings themes", Command::Setting(SettingTab::Themes)),
         ("/setting skills", Command::Setting(SettingTab::Skills)),
+        ("/setting hooks", Command::Setting(SettingTab::Hooks)),
         ("/roles", Command::Roles),
         ("/agents", Command::Agents),
         (
@@ -131,6 +132,15 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ),
         (" /help \n", Command::Help),
         (" /tips ", Command::Tips),
+        (" /hooks ", Command::Hooks(hooks::Action::List)),
+        ("/hooks list", Command::Hooks(hooks::Action::List)),
+        (
+            "/hooks disable 2",
+            Command::Hooks(hooks::Action::Set {
+                number: 2.try_into().unwrap(),
+                enabled: false,
+            }),
+        ),
         (" /stats ", Command::Stats("")),
         (
             "/stats --port 0 --no-open",
@@ -201,12 +211,16 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         "/mcp list x",
         "/mcp enable",
         "/mcp enable a b",
+        "/hooks extra",
+        "/hooks enable 0",
+        "/hooks disable",
+        "/hooks disable 1 extra",
     ] {
         assert!(parse(invalid, &files).is_err(), "{invalid}");
     }
     assert_eq!(
         parse("/setting unknown", &files).unwrap_err().to_string(),
-        "usage: /setting [general|roles|themes|skills]"
+        "usage: /setting [general|roles|themes|skills|hooks]"
     );
     for non_cmd in [
         "",

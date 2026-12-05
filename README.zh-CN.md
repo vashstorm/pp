@@ -177,7 +177,7 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 
 | 命令 | 用途 |
 | --- | --- |
-| `/setting [general\|roles\|themes\|skills]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换；`/config` 和 `/settings` 为别名）。左栏列出分组，`General` 右栏连续展示设置，各组标题带下划线，设置项缩进，名称与值分列对齐。打开或切换到任一页签时，若左栏可见，焦点会落在第一项。 |
+| `/setting [general\|roles\|themes\|skills\|hooks]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills · Hooks` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换，`/config` 和 `/settings` 为别名）。左栏列出分组，`General` 右栏连续展示设置，各组标题带下划线，设置项缩进，名称与值分列对齐。打开或切换到任一页签时，若左栏可见，焦点会落在第一项。 |
 | `/setup` | 打开全屏外观设置向导，依次预览图标风格、配色主题和工具卡片，确认后一次保存三项。 |
 | `/roles`、`/agents` | 打开模型角色设置页，或打开 Agent Hub（也可用 `⌥ + A / Alt + A`） |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 打开本地统计页面，复用 `pp stats` 的服务 |
@@ -194,6 +194,7 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 | `/test-write` | 仅 dev/test：12.5 mock token/s 的打字机回复；24/28 行正文以 240 mock token/s 写入 `/tmp/pp-test-write/demo.txt`，写入卡片可见尾部滚动；随后越界失败，最后用 bash 工具删除 |
 | `/test-ui` | 仅 dev/test：以 12.5 mock token/s 输出原生 Responses SSE 思考与 Markdown／代码分片 |
 | `/mcp [list\|enable <name>\|disable <name>\|reconnect <name>\|reload\|help]` | 查看和管理 MCP 服务，无需重启 |
+| `/hooks [list\|enable ID\|disable ID]` | 在 TUI 直达设置的 Hooks 页，在行模式列出 Hook。用 Enter、空格或带编号的命令启停用户级和项目级 Hook。插件 Hook 由 `/plugins` 管理。 |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或管理 Codex 风格 `~/.pp/agent/permission.toml` 中保存的全局授权 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看当前沙盒状态，或在本次会话内临时覆盖沙盒模式 |
 | `/compact`、`/new` | 压缩上下文，或开始新会话 |

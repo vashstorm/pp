@@ -30,6 +30,7 @@ mod model_switch;
 mod session_lifecycle;
 mod task_entry;
 mod tool_access;
+pub use crate::hooks::{HookEntry, HookEventGroup, HookListing, NativeHook};
 pub use dump::{DumpFile, DumpMode, DumpOutput};
 #[cfg(debug_assertions)]
 pub use tool_access::run_web_search_standalone;

@@ -7,6 +7,27 @@
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::Path};
+
+/// Saves a native hook override while preserving other settings and concurrent updates.
+pub fn set_hook_enabled(path: &Path, id: &str, enabled: bool) -> Result<BTreeSet<String>> {
+    let settings = super::update_settings_fields_returning(path, |mut settings| {
+        let changed = if enabled {
+            settings.disabled_hooks.remove(id)
+        } else {
+            settings.disabled_hooks.insert(id.to_owned())
+        };
+        Ok(if changed {
+            vec![(
+                "disabled_hooks",
+                serde_yaml::to_value(&settings.disabled_hooks)?,
+            )]
+        } else {
+            Vec::new()
+        })
+    })?;
+    Ok(settings.disabled_hooks)
+}
 
 /// Maximum hook timeout in seconds; anything larger is rejected as a configuration error.
 pub const MAX_HOOK_TIMEOUT_SECONDS: u64 = 3600;

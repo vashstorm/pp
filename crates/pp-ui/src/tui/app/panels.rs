@@ -323,6 +323,10 @@ impl App {
             self.submit_setting_command(tab);
             return false;
         }
+        if let Some(Command::Hooks(action)) = command {
+            self.submit_hooks_command(action);
+            return false;
+        }
         if matches!(command, Some(Command::FirstSetting)) {
             self.remember_input();
             self.clear_input();
@@ -353,7 +357,7 @@ impl App {
         }
         if matches!(self.state, State::ReviewingPlan) {
             match command {
-                // Quit, help and tips do not go through the worker; every other submission
+                // Local reference panels do not go through the worker; every other submission
                 // (including steering/followup) is rejected and the draft is kept as-is.
                 Some(Command::Quit | Command::Help | Command::Tips) => {}
                 _ => {
@@ -732,6 +736,7 @@ impl App {
                 Some(
                     Command::Help
                     | Command::Tips
+                    | Command::Hooks(_)
                     | Command::Stats(_)
                     | Command::Quit
                     | Command::Themes(_)
