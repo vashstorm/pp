@@ -67,10 +67,7 @@ impl Worker {
                             Request::Open | Request::Sources => {}
                             Request::Reload => skills.reload_with_plugins(plugin_ref)?,
                             Request::Save(selection) => {
-                                skills.save_management(&selection)?;
-                                if plugin_ref.is_some() {
-                                    skills.reload_with_plugins(plugin_ref)?;
-                                }
+                                skills.save_management_with_plugins(&selection, plugin_ref)?;
                             }
                             Request::Toggle(name, enabled) => {
                                 skills.save_selection(&[(name, enabled)])?;
@@ -79,12 +76,11 @@ impl Worker {
                                 }
                             }
                             Request::Source(source, enabled) => {
-                                skills.save_source(source, enabled)?;
-                                if plugin_ref.is_some() {
-                                    skills.reload_with_plugins(plugin_ref)?;
-                                }
+                                skills.save_source_with_plugins(source, enabled, plugin_ref)?;
                             }
-                            Request::Preview(selection) => return skills.preview(&selection),
+                            Request::Preview(selection) => {
+                                return skills.preview_with_plugins(&selection, plugin_ref);
+                            }
                         }
                         Ok(skills.clone())
                     })();
@@ -669,7 +665,7 @@ impl Panel {
             } else {
                 Style::default().fg(p.muted)
             };
-            let line = Line::from(vec![
+            let mut spans = vec![
                 Span::styled(
                     prefix,
                     Style::default().fg(if selected { p.accent } else { p.muted }),
@@ -679,11 +675,18 @@ impl Panel {
                     format!("{:<width$}  ", skill.name, width = name_width),
                     name_style,
                 ),
-                Span::styled(
-                    skill.description.replace(['\n', '\r'], " "),
-                    Style::default().fg(p.muted),
-                ),
-            ]);
+            ];
+            if let Some(plugin) = &skill.plugin_name {
+                spans.push(Span::styled(
+                    format!("[plugin:{plugin}] "),
+                    Style::default().fg(p.accent),
+                ));
+            }
+            spans.push(Span::styled(
+                skill.description.replace(['\n', '\r'], " "),
+                Style::default().fg(p.muted),
+            ));
+            let line = Line::from(spans);
             frame.render_widget(line, Rect::new(area.x, area.y + row as u16, area.width, 1));
         }
     }
@@ -707,10 +710,11 @@ impl Panel {
             .selected()
             .and_then(|index| self.entries.get(index))
         {
-            details.push(Line::styled(
-                format!("Source: {}", skill.path.display()),
-                Style::default().fg(p.muted),
-            ));
+            let source_line = match &skill.plugin_name {
+                Some(plugin) => format!("Source: {} · Plugin: {plugin}", skill.path.display()),
+                None => format!("Source: {}", skill.path.display()),
+            };
+            details.push(Line::styled(source_line, Style::default().fg(p.muted)));
             details.push(Line::styled(
                 skill.description.clone(),
                 Style::default().fg(p.text),

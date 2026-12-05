@@ -71,6 +71,7 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
         name: "/re".into(),
         description: "Exact match".into(),
         content: "Review now.".into(),
+        plugin_name: None,
         plugin_root: None,
     });
     let (mut rank_app, rank_req) = file_commands_app(files);

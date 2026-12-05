@@ -502,6 +502,8 @@ enum MenuAction {
     Command(usize),
     McpSubcommand(usize),
     McpServer(usize),
+    PluginSubcommand(usize),
+    PluginName(usize),
     FileCommand(usize),
     SkillCommand(usize),
     Model(usize),

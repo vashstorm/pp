@@ -16,7 +16,7 @@ use std::{
 };
 
 use super::{
-    LoadedPlugin, PluginInstallSummary, PluginRegistry,
+    LoadedPlugin, PluginInstallSummary, PluginOrigin, PluginRegistry,
     manifest::{
         MarketplaceEntry, MarketplaceSource, inspect_plugin_dir, read_marketplace_manifest,
         resolve_contained_path, summarize_plugin, validate_plugin_name,
@@ -254,8 +254,8 @@ fn replace_dir(staged: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ensure_tmp_root(global_dir: &Path) -> Result<PathBuf> {
-    let dir = plugins_root(global_dir).join("tmp");
+fn ensure_tmp_root(plugins_dir: &Path) -> Result<PathBuf> {
+    let dir = plugins_root(plugins_dir).join("tmp");
     fs::create_dir_all(&dir).context("creating plugins tmp directory")?;
     Ok(dir)
 }
@@ -289,10 +289,10 @@ pub(super) fn marketplace_add(
     token: &CancellationToken,
 ) -> Result<String> {
     ensure!(
-        !registry.global_dir.as_os_str().is_empty(),
+        !registry.plugins_dir.as_os_str().is_empty(),
         "plugin registry is unconfigured"
     );
-    let tmp_root = ensure_tmp_root(&registry.global_dir)?;
+    let tmp_root = ensure_tmp_root(&registry.plugins_dir)?;
     let stage = tempfile::tempdir_in(&tmp_root)?;
     let stage_repo = stage.path().join("repo");
 
@@ -311,14 +311,14 @@ pub(super) fn marketplace_add(
 
     let manifest = read_marketplace_manifest(&stage_repo)?;
     let name = manifest.name.clone();
-    let dest = marketplaces_dir(&registry.global_dir).join(&name);
+    let dest = marketplaces_dir(&registry.plugins_dir).join(&name);
     let source_text = if local_path.is_dir() {
         fs::canonicalize(local_path)?.to_string_lossy().into_owned()
     } else {
         spec.to_owned()
     };
 
-    update_registry(&registry.global_dir, token, |data| {
+    update_registry(&registry.plugins_dir, token, |data| {
         replace_dir(&stage_repo, &dest)?;
         data.marketplaces.insert(
             name.clone(),
@@ -343,7 +343,7 @@ pub(super) fn marketplace_remove(
 ) -> Result<()> {
     validate_plugin_name(name)?;
     let mut removed_path = None;
-    update_registry(&registry.global_dir, token, |data| {
+    update_registry(&registry.plugins_dir, token, |data| {
         let record = data
             .marketplaces
             .remove(name)
@@ -365,6 +365,11 @@ pub(super) fn marketplace_update(
     name: Option<&str>,
     token: &CancellationToken,
 ) -> Result<Vec<String>> {
+    ensure!(
+        !registry.plugins_dir.as_os_str().is_empty(),
+        "plugin registry is unconfigured"
+    );
+    registry.reload()?;
     let targets: Vec<MarketplaceRecord> = match name {
         Some(name) => vec![
             registry
@@ -379,7 +384,7 @@ pub(super) fn marketplace_update(
     let mut updated = Vec::new();
     for record in targets {
         cancellation::check(token)?;
-        let tmp_root = ensure_tmp_root(&registry.global_dir)?;
+        let tmp_root = ensure_tmp_root(&registry.plugins_dir)?;
         let stage = tempfile::tempdir_in(&tmp_root)?;
         let stage_repo = stage.path().join("repo");
         if let Some(url) = &record.url {
@@ -401,7 +406,7 @@ pub(super) fn marketplace_update(
             manifest.name,
             record.name
         );
-        update_registry(&registry.global_dir, token, |data| {
+        update_registry(&registry.plugins_dir, token, |data| {
             replace_dir(&stage_repo, &record.path)?;
             if let Some(entry) = data.marketplaces.get_mut(&record.name) {
                 entry.updated_at_ms = now_ms();
@@ -529,10 +534,10 @@ pub(super) fn prepare_install(
     token: &CancellationToken,
 ) -> Result<StagedInstall> {
     ensure!(
-        !registry.global_dir.as_os_str().is_empty(),
+        !registry.plugins_dir.as_os_str().is_empty(),
         "plugin registry is unconfigured"
     );
-    let tmp_root = ensure_tmp_root(&registry.global_dir)?;
+    let tmp_root = ensure_tmp_root(&registry.plugins_dir)?;
     let staging = tempfile::tempdir_in(&tmp_root)?;
 
     let mut pending_marketplace = None;
@@ -543,7 +548,7 @@ pub(super) fn prepare_install(
         validate_plugin_name(plugin)?;
         validate_plugin_name(mkt)?;
         let record = registry.data.marketplaces.get(mkt).ok_or_else(|| {
-            anyhow::anyhow!("Unknown marketplace `{mkt}`; run `/plugin marketplace add` first")
+            anyhow::anyhow!("Unknown marketplace `{mkt}`; run `/plugins marketplace add` first")
         })?;
         let manifest = read_marketplace_manifest(&record.path)?;
         let entry = manifest
@@ -643,7 +648,7 @@ pub(super) fn prepare_install(
     };
 
     let loaded = inspect_plugin_dir(&plugin_root, marketplace_name, true)?;
-    let display_root = installed_dir(&registry.global_dir).join(&loaded.name);
+    let display_root = installed_dir(&registry.plugins_dir).join(&loaded.name);
     let summary = summarize_plugin(&loaded, &display_root);
     Ok(StagedInstall {
         summary,
@@ -700,11 +705,11 @@ pub(super) fn commit_install(
         ..
     } = staged;
     let name = loaded.name.clone();
-    let dest = installed_dir(&registry.global_dir).join(&name);
+    let dest = installed_dir(&registry.plugins_dir).join(&name);
 
-    update_registry(&registry.global_dir, token, |data| {
+    update_registry(&registry.plugins_dir, token, |data| {
         if let Some((mkt_name, mkt_source, mkt_url, mkt_repo)) = pending_marketplace {
-            let mkt_dest = marketplaces_dir(&registry.global_dir).join(&mkt_name);
+            let mkt_dest = marketplaces_dir(&registry.plugins_dir).join(&mkt_name);
             replace_dir(&mkt_repo, &mkt_dest)?;
             data.marketplaces.insert(
                 mkt_name.clone(),
@@ -718,6 +723,7 @@ pub(super) fn commit_install(
             );
         }
         replace_dir(&plugin_root, &dest)?;
+        data.disabled_local_plugins.remove(&name);
         data.plugins.insert(
             name.clone(),
             PluginRecord {
@@ -749,12 +755,26 @@ pub(super) fn set_enabled(
     token: &CancellationToken,
 ) -> Result<()> {
     validate_plugin_name(name)?;
-    update_registry(&registry.global_dir, token, |data| {
-        let record = data
-            .plugins
-            .get_mut(name)
-            .ok_or_else(|| anyhow::anyhow!("Unknown plugin: {name}"))?;
-        record.enabled = enabled;
+    ensure!(
+        !registry.plugins_dir.as_os_str().is_empty(),
+        "plugin registry is unconfigured"
+    );
+    registry.reload()?;
+    let is_local = registry
+        .plugin(name)
+        .is_some_and(|entry| entry.origin == PluginOrigin::LocalDirectory);
+    update_registry(&registry.plugins_dir, token, |data| {
+        if let Some(record) = data.plugins.get_mut(name) {
+            record.enabled = enabled;
+        } else if is_local {
+            if enabled {
+                data.disabled_local_plugins.remove(name);
+            } else {
+                data.disabled_local_plugins.insert(name.to_owned());
+            }
+        } else {
+            bail!("Unknown plugin: {name}");
+        }
         Ok(())
     })?;
     registry.reload()?;
@@ -767,14 +787,27 @@ pub(super) fn uninstall(
     token: &CancellationToken,
 ) -> Result<()> {
     validate_plugin_name(name)?;
+    ensure!(
+        !registry.plugins_dir.as_os_str().is_empty(),
+        "plugin registry is unconfigured"
+    );
+    registry.reload()?;
+    let is_local = registry
+        .plugin(name)
+        .is_some_and(|entry| entry.origin == PluginOrigin::LocalDirectory);
     let mut removed_path = None;
-    update_registry(&registry.global_dir, token, |data| {
-        let record = data
-            .plugins
-            .remove(name)
-            .ok_or_else(|| anyhow::anyhow!("Unknown plugin: {name}"))?;
-        removed_path = Some(record.install_path);
-        Ok(())
+    update_registry(&registry.plugins_dir, token, |data| {
+        if let Some(record) = data.plugins.remove(name) {
+            removed_path = Some(record.install_path);
+            Ok(())
+        } else if is_local {
+            bail!(
+                "Plugin `{name}` is a local directory in `{}`; remove it from disk or disable it instead",
+                registry.plugins_dir.display()
+            );
+        } else {
+            bail!("Unknown plugin: {name}");
+        }
     })?;
     if let Some(path) = removed_path
         && path.exists()
@@ -790,22 +823,34 @@ pub(super) fn update(
     name: Option<&str>,
     token: &CancellationToken,
 ) -> Result<Vec<String>> {
+    ensure!(
+        !registry.plugins_dir.as_os_str().is_empty(),
+        "plugin registry is unconfigured"
+    );
+    registry.reload()?;
     let records: Vec<PluginRecord> = match name {
-        Some(name) => vec![
-            registry
-                .data
-                .plugins
-                .get(name)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Unknown plugin: {name}"))?,
-        ],
+        Some(name) => {
+            if let Some(record) = registry.data.plugins.get(name).cloned() {
+                vec![record]
+            } else if registry
+                .plugin(name)
+                .is_some_and(|entry| entry.origin == PluginOrigin::LocalDirectory)
+            {
+                bail!(
+                    "Plugin `{name}` is a local directory in `{}`; update it directly on disk",
+                    registry.plugins_dir.display()
+                );
+            } else {
+                bail!("Unknown plugin: {name}");
+            }
+        }
         None => registry.data.plugins.values().cloned().collect(),
     };
     let mut updated = Vec::new();
     for record in records {
         cancellation::check(token)?;
         let was_enabled = record.enabled;
-        let tmp_root = ensure_tmp_root(&registry.global_dir)?;
+        let tmp_root = ensure_tmp_root(&registry.plugins_dir)?;
         let staging = tempfile::tempdir_in(&tmp_root)?;
         let (plugin_dir, next_source) = match &record.source {
             PluginSourceRecord::Local { path } => {
@@ -858,7 +903,7 @@ pub(super) fn update(
             loaded.name,
             record.name
         );
-        update_registry(&registry.global_dir, token, |data| {
+        update_registry(&registry.plugins_dir, token, |data| {
             replace_dir(&plugin_dir, &record.install_path)?;
             if let Some(entry) = data.plugins.get_mut(&record.name) {
                 entry.source = next_source;

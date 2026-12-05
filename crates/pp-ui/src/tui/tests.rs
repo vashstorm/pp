@@ -281,6 +281,7 @@ fn review_files() -> commands::FileCommands {
             name: "/review".into(),
             description: "Review source".into(),
             content: "Review $1 now.".into(),
+            plugin_name: None,
             plugin_root: None,
         }],
         diagnostics: Vec::new(),

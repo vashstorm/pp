@@ -181,10 +181,30 @@ impl App {
             {
                 return true;
             }
-            if panel.handle(&event) {
-                self.plugin_panel = None;
-                self.menu_dismissed = true;
-                self.refresh_candidates(false);
+            match panel.handle(&event) {
+                crate::tui::plugins::Action::None => {}
+                crate::tui::plugins::Action::Close => {
+                    self.plugin_panel = None;
+                    self.menu_dismissed = true;
+                    self.refresh_candidates(false);
+                }
+                crate::tui::plugins::Action::Toggle { name, enabled } => {
+                    let cmd = if enabled {
+                        crate::commands::PluginCommand::Enable(name)
+                    } else {
+                        crate::commands::PluginCommand::Disable(name)
+                    };
+                    self.submit_plugin_panel_command(cmd);
+                }
+                crate::tui::plugins::Action::Install { target } => {
+                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Install {
+                        target,
+                        yes: true,
+                    });
+                }
+                crate::tui::plugins::Action::Reload => {
+                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Reload);
+                }
             }
             *dirty = true;
             return false;

@@ -293,7 +293,7 @@ The linked guides below are in Chinese.
 | --- | --- | --- |
 | [Project instructions](docs/guide.md#项目级-agentsmd) | Ancestor and on-demand directory `AGENTS.md` files | Refresh scoped rules; local edits require rules in the generating request |
 | [Skills](docs/guide.md#技能支持) | `~/.pp/agent/skills/`, `~/.pp/skills/`, `<cwd>/.pp/skills/` | Load `SKILL.md` on demand, invoke directly via `/skill-name` (or `user-invocable: false` to hide), and manage with `/skills` |
-| [Plugins](docs/guide.md#插件与-claude-code-插件兼容) | `~/.pp/agent/plugins/`, `pp plugin`, `/plugin`, `--no-plugins` | Install Claude Code-compatible plugins (marketplaces, git, or local directories) bundling skills, slash commands, subagents, hooks, and MCP servers with explicit confirmation |
+| [Plugins](docs/guide.md#插件与-claude-code-插件兼容) | `~/.pp/plugins/`, `pp plugins`, `/plugins`, `--no-plugins` | Install or drop Claude Code-compatible plugins (marketplaces, git, or local directories) bundling skills, slash commands, subagents, hooks, and MCP servers with interactive enable/disable |
 | [System prompts](docs/guide.md#系统提示词) | `cwd/.pp/` or `~/.pp/agent/` | Replace base instructions with `SYSTEM.md` or `SYSTEM_TEMPLATE.md`, or append with `APPEND_SYSTEM.md` |
 | [Prompt commands](docs/guide.md#markdown-提示词命令) | `~/.pp/agent/commands/*.md`, `<cwd>/.pp/commands/*.md` | Expand Markdown templates with `/command arguments` |
 | [MCP tools](docs/guide.md#mcp-工具) | `~/.pp/agent/mcp.json`, `/mcp` | Connect stdio and remote HTTP/SSE servers; configure Context7 or [Exa search and page fetching](docs/guide.md#接入-exa), use connected tools in Plan and Execute, grant read-only access for Review and read-only subagents, and manage connections |

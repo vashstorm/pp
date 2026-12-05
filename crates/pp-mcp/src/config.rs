@@ -497,60 +497,99 @@ impl Directory {
     }
     pub fn save_enabled(&self, name: &str, enabled: bool, token: &CancellationToken) -> Result<()> {
         ensure!(self.entries.contains_key(name), "unknown MCP server");
-        let parent = self.path.parent().ok_or_else(|| anyhow::anyhow!(INVALID))?;
-        fs::create_dir_all(parent)
-            .map_err(|_| anyhow::anyhow!("cannot create MCP config directory"))?;
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(parent.join("mcp.lock"))
-            .map_err(|_| anyhow::anyhow!("cannot open MCP config lock"))?;
-        ensure!(
-            lock.metadata().is_ok_and(|m| m.is_file()),
-            "MCP config lock must be a regular file"
-        );
-        let start = Instant::now();
-        loop {
-            cancellation::check(token)?;
-            match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => break,
-                Err(rustix::io::Errno::INTR | rustix::io::Errno::WOULDBLOCK) => {}
-                Err(_) => bail!("cannot acquire MCP config lock"),
+        update_native_file(&self.path, token, |config| {
+            config.enabled_servers.retain(|n| n != name);
+            config.disabled_servers.retain(|n| n != name);
+            if enabled {
+                config.enabled_servers.push(name.into());
+            } else {
+                config.disabled_servers.push(name.into());
             }
-            ensure!(
-                start.elapsed() < Duration::from_secs(30),
-                "timed out waiting for the MCP config lock"
-            );
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        // Re-read after taking the lock so services and enable/disable settings just saved by another process are kept.
-        let mut config = read_native(&self.path)?;
-        config.enabled_servers.retain(|n| n != name);
-        config.disabled_servers.retain(|n| n != name);
-        if enabled {
-            config.enabled_servers.push(name.into());
-        } else {
-            config.disabled_servers.push(name.into());
-        }
-        let data = serde_json::to_vec_pretty(&config).map_err(|_| anyhow::anyhow!(INVALID))?;
-        let save = || -> std::io::Result<()> {
-            let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-            tmp.as_file()
-                .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-            tmp.write_all(&data)?;
-            tmp.write_all(b"\n")?;
-            tmp.as_file().sync_all()?;
-            tmp.persist(&self.path).map_err(|e| e.error)?;
-            Ok(())
-        };
-        cancellation::check(token)?;
-        save().map_err(|_| anyhow::anyhow!("failed to save MCP config"))?;
-        Ok(())
+            Ok(true)
+        })
     }
+}
+
+/// Removes `names` from `disabledServers` in `mcp.json` when present, leaving absent files untouched.
+pub fn clear_disabled_servers(
+    path: &Path,
+    names: &[String],
+    token: &CancellationToken,
+) -> Result<()> {
+    if names.is_empty() || !path.exists() {
+        return Ok(());
+    }
+    let current = read_native(path)?;
+    if !current
+        .disabled_servers
+        .iter()
+        .any(|disabled| names.iter().any(|name| name == disabled))
+    {
+        return Ok(());
+    }
+    update_native_file(path, token, |config| {
+        let before = config.disabled_servers.len();
+        config
+            .disabled_servers
+            .retain(|entry| !names.iter().any(|name| name == entry));
+        Ok(config.disabled_servers.len() != before)
+    })
+}
+
+fn update_native_file(
+    path: &Path,
+    token: &CancellationToken,
+    mutator: impl FnOnce(&mut Native) -> Result<bool>,
+) -> Result<()> {
+    let parent = path.parent().ok_or_else(|| anyhow::anyhow!(INVALID))?;
+    fs::create_dir_all(parent)
+        .map_err(|_| anyhow::anyhow!("cannot create MCP config directory"))?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(parent.join("mcp.lock"))
+        .map_err(|_| anyhow::anyhow!("cannot open MCP config lock"))?;
+    ensure!(
+        lock.metadata().is_ok_and(|m| m.is_file()),
+        "MCP config lock must be a regular file"
+    );
+    let start = Instant::now();
+    loop {
+        cancellation::check(token)?;
+        match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => break,
+            Err(rustix::io::Errno::INTR | rustix::io::Errno::WOULDBLOCK) => {}
+            Err(_) => bail!("cannot acquire MCP config lock"),
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(30),
+            "timed out waiting for the MCP config lock"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // Re-read after taking the lock so services and enable/disable settings just saved by another process are kept.
+    let mut config = read_native(path)?;
+    if !mutator(&mut config)? {
+        return Ok(());
+    }
+    let data = serde_json::to_vec_pretty(&config).map_err(|_| anyhow::anyhow!(INVALID))?;
+    let save = || -> std::io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        tmp.as_file()
+            .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        tmp.write_all(&data)?;
+        tmp.write_all(b"\n")?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path).map_err(|e| e.error)?;
+        Ok(())
+    };
+    cancellation::check(token)?;
+    save().map_err(|_| anyhow::anyhow!("failed to save MCP config"))?;
+    Ok(())
 }
 
 fn normalize_codex(value: &Value) -> Result<Value> {
@@ -923,6 +962,20 @@ mod tests {
                 stdio.args,
                 vec!["--root", &plugin_root.display().to_string()]
             );
+
+            // `clear_disabled_servers` removes only requested plugin servers and preserves others.
+            put(
+                &pp,
+                json!({
+                    "mcpServers": {"shared": {"command": "pp-cmd"}},
+                    "disabledServers": ["plug-tool", "shared"],
+                    "extraField": {"keep": true}
+                }),
+            );
+            clear_disabled_servers(&pp, &["plug-tool".into()], &CancellationToken::new()).unwrap();
+            let updated = read_native(&pp).unwrap();
+            assert_eq!(updated.disabled_servers, vec!["shared"]);
+            assert_eq!(updated.extra["extraField"], json!({"keep": true}));
         }
     }
 }

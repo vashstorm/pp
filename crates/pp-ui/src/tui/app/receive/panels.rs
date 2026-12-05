@@ -220,6 +220,7 @@ impl App {
                 file_commands,
                 mcp_view,
                 show_panel,
+                keep_panel,
             } => {
                 self.active_cancellation = None;
                 self.secondary_status = None;
@@ -234,11 +235,23 @@ impl App {
                 if let Some(view) = mcp_view {
                     self.mcp_view = view;
                 }
+                if keep_panel && let Some(panel) = &mut self.plugin_panel {
+                    panel.apply_snapshot(&registry);
+                }
                 match result {
                     Ok(message) => {
                         if show_panel {
                             self.plugin_panel = Some(crate::tui::plugins::Panel::list(&registry));
                             self.menu = None;
+                        } else if keep_panel {
+                            self.notify(
+                                Level::Normal,
+                                message
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("Plugins updated")
+                                    .to_owned(),
+                            );
                         } else if message.lines().count() > 1 {
                             self.append("Plugin", &message);
                             self.notify(
@@ -257,7 +270,16 @@ impl App {
                         if error.is::<pp_core::cancellation::CleanupError>() {
                             self.state = State::Unavailable;
                         }
-                        self.notify(Level::Error, format!("{error:#}"));
+                        let msg = format!("{error:#}");
+                        if show_panel && !error.is::<pp_core::cancellation::Cancelled>() {
+                            let mut panel = crate::tui::plugins::Panel::list(&registry);
+                            panel.set_error(msg.clone());
+                            self.plugin_panel = Some(panel);
+                            self.menu = None;
+                        } else if keep_panel && let Some(panel) = &mut self.plugin_panel {
+                            panel.set_error(msg.clone());
+                        }
+                        self.notify(Level::Error, msg);
                     }
                 }
                 changed = true;

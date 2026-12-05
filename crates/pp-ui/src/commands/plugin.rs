@@ -1,8 +1,27 @@
-//! `/plugin` slash command parser and usage text.
+//! `/plugins` slash command parser and usage text.
 
 use anyhow::{Result, bail, ensure};
 
-pub(crate) const PLUGIN_USAGE: &str = "usage: /plugin [list|install <target>|uninstall <name>|enable <name>|disable <name>|update [name]|reload|marketplace <add <source>|list [name]|update [name]|remove <name>>]";
+pub(crate) const PLUGIN_USAGE: &str = "usage: /plugins [list|install <target>|uninstall <name>|enable <name>|disable <name>|update [name]|reload|marketplace <add <source>|list [name]|update [name]|remove <name>>]";
+
+pub(crate) const SUBCOMMANDS: &[(&str, &str, bool)] = &[
+    ("list", "Open interactive plugins manager", false),
+    ("enable", "Enable a plugin and its components", true),
+    ("disable", "Disable a plugin and its components", true),
+    (
+        "install",
+        "Install a plugin from git, marketplace, or path",
+        true,
+    ),
+    ("uninstall", "Uninstall an installed plugin", true),
+    ("update", "Update installed plugin(s)", true),
+    ("reload", "Reload plugins and marketplaces from disk", false),
+    (
+        "marketplace",
+        "Manage plugin marketplaces (add|list|update|remove)",
+        true,
+    ),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PluginCommand {

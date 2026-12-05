@@ -76,7 +76,7 @@ impl Panel {
                     }
                     _ => ("○", muted()),
                 };
-                lines.push(Line::from(vec![
+                let mut row_spans = vec![
                     Span::styled(
                         format!("   {} ", pp_core::text::display_text(&entry.name)),
                         Style::default().fg(gold()),
@@ -85,7 +85,14 @@ impl Panel {
                         format!("{icon} {}", entry.status),
                         Style::default().fg(color),
                     ),
-                ]));
+                ];
+                if source == "Disabled" && entry.source.starts_with("plugin:") {
+                    row_spans.push(Span::styled(
+                        format!(" [{}]", pp_core::text::display_text(&entry.source)),
+                        Style::default().fg(muted()),
+                    ));
+                }
+                lines.push(Line::from(row_spans));
             }
         }
         if lines.is_empty() {

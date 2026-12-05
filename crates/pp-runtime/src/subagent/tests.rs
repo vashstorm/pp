@@ -52,7 +52,14 @@ fn claude_plugin_agent_disallowed_tools_inherit_and_max_turns() {
     let mut binding = binding(dir.path(), TaskSettings::default());
     binding.model = "fixture/custom-parent".into();
     binding.thinking = ThinkLevel::High;
-    binding.set_plugin_agent_dirs(vec![plugin_agents]);
+    binding.set_plugin_agent_sources(vec![("impeccable".into(), plugin_agents)]);
+    let task_defs = binding.definitions(pp_core::plan::WorkMode::Execute);
+    assert!(
+        task_defs[0]
+            .description
+            .as_deref()
+            .is_some_and(|desc| desc.contains("[plugin:impeccable]"))
+    );
 
     binding
         .execute(

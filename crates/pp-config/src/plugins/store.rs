@@ -1,11 +1,11 @@
-//! Persistent `~/.pp/agent/plugins/plugins.json` registry with flock serialization and atomic replacement.
+//! Persistent `~/.pp/plugins/plugins.json` registry with flock serialization and atomic replacement.
 
 use crate::auth::StoreLock;
 use anyhow::{Context, Result, ensure};
 use pp_core::cancellation::CancellationToken;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -81,6 +81,8 @@ pub(super) struct RegistryData {
     pub marketplaces: BTreeMap<String, MarketplaceRecord>,
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginRecord>,
+    #[serde(default)]
+    pub disabled_local_plugins: BTreeSet<String>,
 }
 
 fn default_version() -> u32 {
@@ -93,24 +95,25 @@ impl Default for RegistryData {
             version: REGISTRY_VERSION,
             marketplaces: BTreeMap::new(),
             plugins: BTreeMap::new(),
+            disabled_local_plugins: BTreeSet::new(),
         }
     }
 }
 
-pub(super) fn plugins_root(global_dir: &Path) -> PathBuf {
-    global_dir.join("plugins")
+pub(super) fn plugins_root(plugins_dir: &Path) -> PathBuf {
+    plugins_dir.to_path_buf()
 }
 
-pub(super) fn registry_path(global_dir: &Path) -> PathBuf {
-    plugins_root(global_dir).join("plugins.json")
+pub(super) fn registry_path(plugins_dir: &Path) -> PathBuf {
+    plugins_dir.join("plugins.json")
 }
 
-pub(super) fn marketplaces_dir(global_dir: &Path) -> PathBuf {
-    plugins_root(global_dir).join("marketplaces")
+pub(super) fn marketplaces_dir(plugins_dir: &Path) -> PathBuf {
+    plugins_dir.join("marketplaces")
 }
 
-pub(super) fn installed_dir(global_dir: &Path) -> PathBuf {
-    plugins_root(global_dir).join("installed")
+pub(super) fn installed_dir(plugins_dir: &Path) -> PathBuf {
+    plugins_dir.join("installed")
 }
 
 pub(super) fn now_ms() -> u64 {

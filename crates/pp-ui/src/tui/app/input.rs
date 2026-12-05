@@ -88,6 +88,75 @@ impl App {
         }
         let mut preferred = 0;
         let items = match argument {
+            Some(("/plugins" | "/plugin", argument)) => {
+                let words: Vec<_> = argument.split_whitespace().collect();
+                if words.len() > 1 || argument.ends_with(char::is_whitespace) && !words.is_empty() {
+                    let action = words[0];
+                    let prefix = words.get(1).copied().unwrap_or("");
+                    let guard = self.plugins.lock().ok();
+                    guard
+                        .as_deref()
+                        .map(|reg| {
+                            reg.entries()
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, entry)| {
+                                    entry.name.starts_with(prefix)
+                                        && match action {
+                                            "enable" => !entry.enabled,
+                                            "disable" => entry.enabled,
+                                            "uninstall" | "remove" | "update" => {
+                                                entry.origin
+                                                    == pp_config::plugins::PluginOrigin::Installed
+                                            }
+                                            _ => false,
+                                        }
+                                })
+                                .map(|(index, entry)| {
+                                    let status = if entry.enabled { "enabled" } else { "disabled" };
+                                    let origin = match (&entry.origin, &entry.marketplace) {
+                                        (pp_config::plugins::PluginOrigin::LocalDirectory, _) => {
+                                            "local".to_owned()
+                                        }
+                                        (
+                                            pp_config::plugins::PluginOrigin::Installed,
+                                            Some(mkt),
+                                        ) => {
+                                            format!("@{mkt}")
+                                        }
+                                        (pp_config::plugins::PluginOrigin::Installed, None) => {
+                                            "installed".to_owned()
+                                        }
+                                    };
+                                    MenuItem {
+                                        value: MenuAction::PluginName(index),
+                                        label: entry.name.clone(),
+                                        description: format!("{origin} · {status}"),
+                                        icon: None,
+                                        current: false,
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    crate::commands::PLUGIN_SUBCOMMANDS
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (name, _, _))| name.starts_with(argument.trim()))
+                        .map(|(index, (name, description, arg))| MenuItem {
+                            value: MenuAction::PluginSubcommand(index),
+                            label: (*name).into(),
+                            description: format!(
+                                "{description}{}",
+                                if *arg { " · <name>" } else { "" }
+                            ),
+                            icon: None,
+                            current: false,
+                        })
+                        .collect()
+                }
+            }
             Some(("/mcp", argument)) => {
                 let words: Vec<_> = argument.split_whitespace().collect();
                 if words.len() > 1 || argument.ends_with(char::is_whitespace) && !words.is_empty() {
@@ -335,13 +404,19 @@ impl App {
                         })
                         .chain(self.file_commands.entries.iter().enumerate().map(
                             |(index, command)| {
+                                let description = match &command.plugin_name {
+                                    Some(plugin) => {
+                                        format!("{} [plugin:{plugin}]", command.description)
+                                    }
+                                    None => command.description.clone(),
+                                };
                                 (
                                     command.name.as_str(),
                                     &[][..],
                                     MenuItem {
                                         value: MenuAction::FileCommand(index),
                                         label: command.name.clone(),
-                                        description: command.description.clone(),
+                                        description,
                                         icon: None,
                                         current: false,
                                     },
@@ -455,7 +530,12 @@ impl App {
             };
             let menu = if matches!(
                 menu.items().first().map(|item| item.value),
-                Some(MenuAction::McpSubcommand(_) | MenuAction::McpServer(_))
+                Some(
+                    MenuAction::McpSubcommand(_)
+                        | MenuAction::McpServer(_)
+                        | MenuAction::PluginSubcommand(_)
+                        | MenuAction::PluginName(_)
+                )
             ) {
                 menu.with_accent(super::super::themes::palette().menu_file_selected)
             } else {

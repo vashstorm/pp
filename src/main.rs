@@ -219,9 +219,11 @@ enum Command {
     InitConfig,
     /// Manage installed plugins and marketplaces
     #[command(
-        after_help = "Examples:\n  pp plugin list\n  pp plugin marketplace add owner/repo\n  pp plugin install plugin@marketplace --yes\n  pp plugin enable <name>\n  pp plugin disable <name>\n  pp plugin uninstall <name>"
+        name = "plugins",
+        alias = "plugin",
+        after_help = "Examples:\n  pp plugins list\n  pp plugins marketplace add owner/repo\n  pp plugins install plugin@marketplace --yes\n  pp plugins enable <name>\n  pp plugins disable <name>\n  pp plugins uninstall <name>"
     )]
-    Plugin {
+    Plugins {
         /// Plugin action arguments (list, install, uninstall, enable, disable, update, reload, marketplace ...)
         #[arg(
             trailing_var_arg = true,
@@ -493,8 +495,12 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 port,
                 no_open,
             } => stats::server::run(host, port, !no_open, session_titles()),
-            Command::Plugin { args } => {
-                let message = pp_ui::plugin_cli::run_subcommand(&config::global_dir()?, &args)?;
+            Command::Plugins { args } => {
+                let message = pp_ui::plugin_cli::run_subcommand(
+                    &config::plugins_dir()?,
+                    &config::global_dir()?,
+                    &args,
+                )?;
                 if !message.is_empty() {
                     writeln!(io::stdout().lock(), "{message}")?;
                 }
@@ -720,8 +726,8 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
     let plugins = if args.no_plugins {
         plugins::PluginRegistry::empty()
     } else {
-        match &global_dir {
-            Ok(dir) => plugins::PluginRegistry::from_dir(dir),
+        match config::plugins_dir() {
+            Ok(dir) => plugins::PluginRegistry::from_dir(&dir),
             Err(_) => plugins::PluginRegistry::empty(),
         }
     }
@@ -1097,7 +1103,15 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 return cli::stop_cli_lsp(Some(&*active), Err(error));
             }
         }
-        cli::run_line_mode(agent, skills, plugins, &cwd, file_commands, initial_command)
+        cli::run_line_mode(
+            agent,
+            skills,
+            plugins,
+            global_dir.as_deref().ok(),
+            &cwd,
+            file_commands,
+            initial_command,
+        )
     })();
     stop_mcp(&mcp, result)
 }

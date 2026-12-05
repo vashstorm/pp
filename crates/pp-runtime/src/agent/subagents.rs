@@ -29,12 +29,12 @@ impl Agent {
             self.stop_subagents()?;
         }
         if let Some(binding) = &mut self.subagent {
-            let dirs = self
+            let sources = self
                 .plugins
                 .lock()
                 .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?
-                .agent_roots();
-            binding.set_plugin_agent_dirs(dirs);
+                .agent_sources();
+            binding.set_plugin_agent_sources(sources);
             binding.set_accounting(self.task_status.accounting.clone());
             binding.set_runtime_models(self.runtime_models.clone());
             if let Some(catalog) = self
@@ -107,10 +107,10 @@ impl Agent {
         let hooks = self.hooks.clone();
         let hooks_enabled = self.hooks_enabled;
         let plugins = self.plugins.clone();
-        let plugin_agent_dirs = plugins
+        let plugin_agent_sources = plugins
             .lock()
             .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?
-            .agent_roots();
+            .agent_sources();
         let parent_allowed_tools = self.tools.allowed_tools.clone();
 
         let plan = self
@@ -428,7 +428,7 @@ impl Agent {
             factory,
             validator,
         )?;
-        binding.set_plugin_agent_dirs(plugin_agent_dirs);
+        binding.set_plugin_agent_sources(plugin_agent_sources);
         binding.set_accounting(self.task_status.accounting.clone());
         let mcp_names = |access| {
             self.tools

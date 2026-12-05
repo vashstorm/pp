@@ -127,7 +127,7 @@ impl Binding {
             settings,
             dir: Mutex::new(dir),
             user,
-            plugin_agent_dirs: Mutex::new(Vec::new()),
+            plugin_agent_sources: Mutex::new(Vec::new()),
             factory: Mutex::new(Some(factory)),
             validate,
             write_lock: Mutex::new(None),
@@ -222,15 +222,15 @@ impl Binding {
             }
         }
     }
-    pub(crate) fn set_plugin_agent_dirs(&self, dirs: Vec<PathBuf>) {
-        *lock(&self.inner.plugin_agent_dirs) = dirs;
+    pub(crate) fn set_plugin_agent_sources(&self, sources: Vec<(String, PathBuf)>) {
+        *lock(&self.inner.plugin_agent_sources) = sources;
     }
     pub(super) fn custom_roles(&self) -> Vec<Definition> {
-        let plugin_dirs = lock(&self.inner.plugin_agent_dirs).clone();
+        let plugin_sources = lock(&self.inner.plugin_agent_sources).clone();
         catalog::discover(
             &self.cwd,
             &self.inner.user,
-            &plugin_dirs,
+            &plugin_sources,
             &self.inner.settings,
         )
     }

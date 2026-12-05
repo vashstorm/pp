@@ -327,6 +327,13 @@ impl App {
         let worker_plugins = self.plugins.clone();
         let worker_skills = self.shared_skills.clone();
         let worker_cwd = self.history_cwd.clone();
+        let worker_agent_dir = agent
+            .models()
+            .catalog_snapshot()
+            .mcp_path()
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf);
         // Deliberately detached: quitting must not wait for HTTP or foreground tools.
         thread::Builder::new()
             .name("pp-agent".into())
@@ -380,6 +387,7 @@ impl App {
                         }
                         WorkerCommand::Plugin {
                             command,
+                            keep_panel,
                             cancellation,
                         } => {
                             let show_panel =
@@ -394,6 +402,7 @@ impl App {
                                 let output = crate::plugin_cli::execute_command(
                                     &mut reg,
                                     &command,
+                                    worker_agent_dir.as_deref(),
                                     |_| Ok(true),
                                     &cancellation,
                                 )?;
@@ -406,13 +415,14 @@ impl App {
                                         skills_guard.reload_with_plugins(Some(&reg))?;
                                         invocable_skills = Some(skills_guard.invocable_skills());
                                     }
-                                    let global_dir = reg.global_dir().to_path_buf();
-                                    file_commands =
-                                        Some(crate::commands::FileCommands::from_sources(
-                                            &global_dir,
-                                            Some(&worker_cwd),
-                                            Some(&reg),
-                                        ));
+                                    if let Some(agent_dir) = &worker_agent_dir {
+                                        file_commands =
+                                            Some(crate::commands::FileCommands::from_sources(
+                                                agent_dir,
+                                                Some(&worker_cwd),
+                                                Some(&reg),
+                                            ));
+                                    }
                                     drop(reg);
                                     agent.reload_plugins()?;
                                     agent.manage_mcp(&pp_mcp::Action::Reload, &cancellation)?;
@@ -431,6 +441,7 @@ impl App {
                                 file_commands,
                                 mcp_view,
                                 show_panel,
+                                keep_panel,
                             }
                         }
                         WorkerCommand::ReloadModels => WorkerEvent::ModelsReloaded(

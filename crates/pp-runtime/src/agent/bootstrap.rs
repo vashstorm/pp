@@ -28,18 +28,18 @@ impl Agent {
         ))
     }
 
-    /// Recompiles plugin hooks and refreshes subagent plugin discovery after `/plugin` changes.
+    /// Recompiles plugin hooks and refreshes subagent plugin discovery after `/plugins` changes.
     pub fn reload_plugins(&mut self) -> Result<()> {
         if self.hooks_enabled {
             self.hooks = Self::compile_hooks(&self.catalog, self.tools.cwd(), &self.plugins)?;
         }
         if let Some(binding) = &self.subagent {
-            let dirs = self
+            let sources = self
                 .plugins
                 .lock()
                 .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?
-                .agent_roots();
-            binding.set_plugin_agent_dirs(dirs);
+                .agent_sources();
+            binding.set_plugin_agent_sources(sources);
         }
         self.invalidate_instruction_refresh();
         Ok(())

@@ -117,6 +117,14 @@ fn plugin_manifest_hooks_and_path_containment() {
     assert_eq!(loaded.agent_paths.len(), 1);
     assert_eq!(loaded.hook_sources.len(), 1);
     assert_eq!(loaded.mcp_sources.len(), 1);
+    assert_eq!(loaded.components.skills, vec!["impeccable"]);
+    assert_eq!(loaded.components.agents, vec!["impeccable-finish-reviewer"]);
+    assert_eq!(loaded.components.mcp_servers, vec!["preview"]);
+    assert_eq!(
+        loaded.components.hook_events,
+        vec!["SessionStart", "PostToolUse"]
+    );
+    assert_eq!(loaded.components.hook_count, 2);
 
     let hooks = match &loaded.hook_sources[0] {
         PluginHookSource::File(path) => read_plugin_hooks_json(path).unwrap(),
@@ -159,11 +167,12 @@ fn plugin_manifest_hooks_and_path_containment() {
 fn plugin_lifecycle_and_skills_integration() {
     let home = tempfile::tempdir().unwrap();
     let global_dir = home.path().join(".pp/agent");
+    let plugins_dir = home.path().join(".pp/plugins");
     let workspace = tempfile::tempdir().unwrap();
     let fixture = create_impeccable_fixture(home.path());
     let token = CancellationToken::new();
 
-    let mut registry = PluginRegistry::from_dir(&global_dir);
+    let mut registry = PluginRegistry::from_dir(&plugins_dir);
     let mkt_name = registry
         .marketplace_add(fixture.to_str().unwrap(), &token)
         .unwrap();
@@ -176,6 +185,8 @@ fn plugin_lifecycle_and_skills_integration() {
             .len(),
         1
     );
+    assert_eq!(registry.marketplace_plugins().len(), 1);
+    assert!(!registry.marketplace_plugins()[0].installed);
 
     let staged = registry
         .prepare_install("impeccable@impeccable-mkt", &token)
@@ -188,8 +199,11 @@ fn plugin_lifecycle_and_skills_integration() {
 
     let installed = registry.commit_install(staged, &token).unwrap();
     assert!(installed.enabled);
+    assert_eq!(installed.origin, PluginOrigin::Installed);
+    assert_eq!(registry.marketplace_plugins().len(), 1);
+    assert!(registry.marketplace_plugins()[0].installed);
     assert_eq!(
-        fs::metadata(global_dir.join("plugins/plugins.json"))
+        fs::metadata(plugins_dir.join("plugins.json"))
             .unwrap()
             .permissions()
             .mode()
@@ -229,11 +243,39 @@ fn plugin_lifecycle_and_skills_integration() {
     );
     assert!(skills.resolve_uri("skill://impeccable:impeccable").is_ok());
 
-    // Disable hides skill/hook/mcp sources without deleting files.
+    // `preview_with_plugins` keeps plugin skills when adjusting sources.
+    let previewed = skills
+        .preview_with_plugins(&crate::skills::Selection::default(), Some(&registry))
+        .unwrap();
+    assert!(
+        previewed
+            .entries
+            .iter()
+            .any(|entry| entry.name == "impeccable"
+                && entry.plugin_name.as_deref() == Some("impeccable"))
+    );
+
+    // `clear_disabled_skills` restores individually disabled plugin skills.
+    fs::create_dir_all(&global_dir).unwrap();
+    fs::write(
+        global_dir.join("settings.yml"),
+        "disabled_skills:\n  - impeccable\n  - keep-disabled\n",
+    )
+    .unwrap();
+    crate::skills::clear_disabled_skills(
+        &global_dir.join("settings.yml"),
+        &installed.components.skills,
+    )
+    .unwrap();
+    let updated_settings = config::read_settings(&global_dir.join("settings.yml")).unwrap();
+    assert_eq!(updated_settings.disabled_skills, vec!["keep-disabled"]);
+
+    // Disable hides skill/hook/mcp/agent sources without deleting files.
     registry.set_enabled("impeccable", false, &token).unwrap();
     assert!(registry.skill_roots().is_empty());
     assert!(registry.hook_sources().is_empty());
     assert!(registry.mcp_sources().is_empty());
+    assert!(registry.agent_sources().is_empty());
 
     // Re-enable & update from marketplace.
     registry.set_enabled("impeccable", true, &token).unwrap();
@@ -256,4 +298,91 @@ fn plugin_lifecycle_and_skills_integration() {
     registry.uninstall("impeccable", &token).unwrap();
     assert!(registry.entries().is_empty());
     assert!(!root.exists());
+}
+
+#[test]
+fn local_directory_plugins_autodiscover_and_toggle_enabled_state() {
+    let home = tempfile::tempdir().unwrap();
+    let plugins_dir = home.path().join(".pp/plugins");
+    let local_plugin = plugins_dir.join("local-pack");
+    fs::create_dir_all(local_plugin.join(".claude-plugin")).unwrap();
+    fs::create_dir_all(local_plugin.join("commands")).unwrap();
+    fs::create_dir_all(local_plugin.join("skills/hello")).unwrap();
+    fs::write(
+        local_plugin.join(".claude-plugin/plugin.json"),
+        json!({
+            "name": "local-pack",
+            "version": "0.1.0",
+            "description": "Directly placed local plugin"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(local_plugin.join("commands/ping.md"), "Ping $ARGUMENTS").unwrap();
+    fs::write(
+        local_plugin.join("skills/hello/SKILL.md"),
+        "---\nname: hello\ndescription: Say hello\n---\nHello\n",
+    )
+    .unwrap();
+
+    let token = CancellationToken::new();
+    let mut registry = PluginRegistry::from_dir(&plugins_dir);
+    assert_eq!(registry.entries().len(), 1);
+    let entry = registry.plugin("local-pack").unwrap();
+    assert_eq!(entry.origin, PluginOrigin::LocalDirectory);
+    assert!(entry.enabled);
+    assert_eq!(entry.components.commands, vec!["/ping"]);
+    assert_eq!(entry.components.skills, vec!["hello"]);
+
+    registry.set_enabled("local-pack", false, &token).unwrap();
+    let reloaded = PluginRegistry::from_dir(&plugins_dir);
+    assert!(!reloaded.plugin("local-pack").unwrap().enabled);
+    assert!(reloaded.skill_roots().is_empty());
+    assert!(reloaded.command_roots().is_empty());
+
+    // Uninstalling or updating a directly placed directory plugin refuses without deleting it.
+    assert!(registry.uninstall("local-pack", &token).is_err());
+    assert!(registry.update(Some("local-pack"), &token).is_err());
+    assert!(local_plugin.is_dir());
+
+    registry.set_enabled("local-pack", true, &token).unwrap();
+    assert!(registry.plugin("local-pack").unwrap().enabled);
+    assert_eq!(registry.skill_roots().len(), 1);
+    assert_eq!(registry.command_roots().len(), 1);
+}
+
+#[test]
+fn reload_if_changed_detects_external_install_and_toggle() {
+    let home = tempfile::tempdir().unwrap();
+    let plugins_dir = home.path().join(".pp/plugins");
+    let src = home.path().join("ext-plugin");
+    fs::create_dir_all(src.join(".claude-plugin")).unwrap();
+    fs::write(
+        src.join(".claude-plugin/plugin.json"),
+        json!({"name": "ext-plug", "version": "1.0.0"}).to_string(),
+    )
+    .unwrap();
+
+    let token = CancellationToken::new();
+    let mut viewer = PluginRegistry::from_dir(&plugins_dir);
+    assert!(viewer.entries().is_empty());
+    assert!(!viewer.reload_if_changed().unwrap());
+
+    // Simulate an external `pp plugins install` writing to disk while `viewer` is already loaded.
+    let mut installer = PluginRegistry::from_dir(&plugins_dir);
+    installer.install(src.to_str().unwrap(), &token).unwrap();
+
+    assert!(viewer.reload_if_changed().unwrap());
+    assert_eq!(viewer.entries().len(), 1);
+    assert_eq!(viewer.entries()[0].name, "ext-plug");
+    assert!(!viewer.reload_if_changed().unwrap());
+
+    // Uninstalling from a stale registry still reloads and removes the externally installed plugin.
+    let mut stale = PluginRegistry::from_dir(&plugins_dir);
+    installer.set_enabled("ext-plug", false, &token).unwrap();
+    assert!(viewer.reload_if_changed().unwrap());
+    assert!(!viewer.plugin("ext-plug").unwrap().enabled);
+    stale.uninstall("ext-plug", &token).unwrap();
+    assert!(viewer.reload_if_changed().unwrap());
+    assert!(viewer.entries().is_empty());
 }
