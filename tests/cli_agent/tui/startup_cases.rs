@@ -216,7 +216,7 @@ fn tui_hooks_groups_events_and_shares_toggles_with_settings() {
     let home = dir.path();
     std::fs::write(
         config_path(home, "hooks.yml"),
-        "PreToolUse:\n  - matcher: write\n    hooks:\n      - type: command\n        command: check-write\nSessionStart:\n  - hooks:\n      - type: command\n        command: touch hook-ran\n",
+        "PreToolUse:\n  - matcher: write\n    hooks:\n      - type: command\n        command: check-write\n        args: []\nSessionStart:\n  - hooks:\n      - type: command\n        command: touch hook-ran\n",
     )
     .unwrap();
     std::fs::write(
@@ -234,7 +234,8 @@ fn tui_hooks_groups_events_and_shares_toggles_with_settings() {
     .unwrap();
     std::fs::write(
         plugin_dir.join("hooks/hooks.json"),
-        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"finish-audit"}]}]}}"#,
+        // The CJK path exercises truncation by display columns.
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"finish-audit ./审计报告/运行记录/完成记录/summary.json"}]}]}}"#,
     )
     .unwrap();
     let mut pty = Pty::start(&server, home);
@@ -242,30 +243,95 @@ fn tui_hooks_groups_events_and_shares_toggles_with_settings() {
     pty.input("/hooks\r");
     pty.wait_for("hook groups are visible", |screen| {
         let text = screen.contents();
-        screen.alternate_screen()
-            && text.contains(" Settings ")
-            && text.contains("[plugin:audit] finish-audit")
+        screen.alternate_screen() && text.contains(" Settings ") && text.contains("audit · command")
     });
     let text = pty.parser.screen().contents();
     let start = text.find("SessionStart").unwrap();
     let pre_tool = text.find("PreToolUse").unwrap();
     let stop = text.find("Stop").unwrap();
     assert!(start < pre_tool && pre_tool < stop, "{text}");
-    assert!(text[start..pre_tool].contains("touch hook-ran"), "{text}");
+    let session = text[start..pre_tool].lines().nth(1).unwrap();
     assert!(
-        text[pre_tool..stop].contains("[match:write] check-write"),
+        session.contains("[User]") && session.contains("touch hook-ran"),
+        "{text}"
+    );
+    let pre_tool_group = &text[pre_tool..stop];
+    assert!(
+        pre_tool_group.starts_with("PreToolUse  before tool execution"),
+        "{text}"
+    );
+    let write = pre_tool_group.lines().nth(1).unwrap();
+    assert!(
+        write.contains("check-write") && write.contains("write · command"),
+        "{text}"
+    );
+    assert!(!write.contains("[]"), "{text}");
+    assert_eq!(
+        pre_tool_group
+            .lines()
+            .nth(2)
+            .unwrap()
+            .trim_matches(['│', ' ']),
+        "",
+        "{text}"
+    );
+    let stop_group = &text[stop..];
+    let project = stop_group.lines().nth(1).unwrap();
+    let plugin = stop_group.lines().nth(2).unwrap();
+    assert!(
+        project.contains("[Project]") && project.contains("check-completion"),
         "{text}"
     );
     assert!(
-        text[stop..].find("check-completion").unwrap()
-            < text[stop..].find("[plugin:audit]").unwrap(),
+        plugin.contains("[Plugin]") && plugin.contains("finish-audit"),
         "{text}"
     );
+    let screen = pty.parser.screen();
+    let metadata_column = project.chars().position(|symbol| symbol == '#').unwrap() as u16;
+    let aligned_rows = screen
+        .rows(metadata_column, 30)
+        .filter(|line| {
+            line.starts_with("#1 enabled")
+                || line.starts_with("#2 enabled")
+                || line.starts_with("#3 enabled")
+                || line.starts_with("audit · command")
+        })
+        .count();
+    assert_eq!(aligned_rows, 4, "{text}");
+
+    pty.resize(20, 52);
+    pty.wait_for(
+        "narrow hook columns retain status and truncate the command",
+        |screen| {
+            let text = screen.contents();
+            text.contains("#1 enabled")
+                && text.lines().any(|line| {
+                    line.contains("finish-audit")
+                        && line.contains('…')
+                        && line.contains("audit · command")
+                })
+        },
+    );
+    pty.input("\x1b[B");
+    pty.wait_for("down skips the gap and the next event heading", |screen| {
+        screen
+            .contents()
+            .lines()
+            .any(|line| line.contains("❯ [User]") && line.contains("check-write"))
+    });
+    pty.input("\x1b[A");
+    pty.wait_for("up selects the previous event's hook", |screen| {
+        screen
+            .contents()
+            .lines()
+            .any(|line| line.contains("❯ [User]") && line.contains("touch hook-ran"))
+    });
     pty.input("\r");
     pty.wait_for("native hook is disabled", |screen| {
         screen
             .contents()
-            .contains("1. [disabled] [user] touch hook-ran")
+            .lines()
+            .any(|line| line.contains("touch hook-ran") && line.contains("#1 disabled"))
     });
     pty.input("\x1b[F\r");
     pty.wait_for("plugin hooks are read only", |screen| {
@@ -278,13 +344,17 @@ fn tui_hooks_groups_events_and_shares_toggles_with_settings() {
     pty.input("/setting hooks\r");
     pty.wait_for("settings opens the same hook configuration", |screen| {
         let text = screen.contents();
-        screen.alternate_screen() && text.contains("1. [disabled] [user] touch hook-ran")
+        screen.alternate_screen()
+            && text
+                .lines()
+                .any(|line| line.contains("touch hook-ran") && line.contains("#1 disabled"))
     });
     pty.input(" ");
     pty.wait_for("native hook is re-enabled", |screen| {
         screen
             .contents()
-            .contains("1. [enabled] [user] touch hook-ran")
+            .lines()
+            .any(|line| line.contains("touch hook-ran") && line.contains("#1 enabled"))
     });
     pty.input("\x1b");
     pty.wait_for("settings closes", |screen| !screen.alternate_screen());

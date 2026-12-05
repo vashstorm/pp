@@ -286,7 +286,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/init` | 使用当前模型创建或更新项目 `AGENTS.md` | TUI / 行模式 |
 | `/compact` | 摘要较早上下文，保留近期交互和可见记录 | TUI / 行模式 |
 | `/skills` | 管理技能来源与逐项启停；另支持 `sources [enable\|disable claude\|codex]`、`enable 名称` / `disable 名称` | TUI / 行模式 |
-| `/hooks [list\|enable ID\|disable ID]` | 查看生命周期 Hook，逐条启停用户级和项目级 Hook。插件条目标注 `[plugin:名称]`，由 `/plugins` 管理 | TUI / 行模式 |
+| `/hooks [list\|enable ID\|disable ID]` | 按事件查看生命周期 Hook，逐条启停用户级和项目级 Hook。`[Plugin]` 条目由 `/plugins` 管理 | TUI / 行模式 |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或查看、添加与撤销已保存的全局授权 | TUI / 行模式 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看当前沙盒生效模式、网络状态、可写根及降级原因，或在当前会话临时覆盖模式（支持在设置中调整默认 `tools.sandbox` 后按运行时策略切换） | TUI / 行模式 |
 | `/resume` | 选择已保存会话；命令行 `pp -r` 直接打开本面板，按 ID 恢复使用 `pp -r ID` | 仅 TUI |
@@ -1056,7 +1056,7 @@ TUI 恢复可见消息、工具结果和错误，输入框为空；不恢复草�
 
 Hook 来自用户级 `~/.pp/agent/hooks.yml`、项目级 `<启动目录>/.pp/hooks.yml` 和已启用插件。用户级与项目级文件格式相同，同一事件按用户、项目、插件顺序加载。`settings.yml` 中的旧 `hooks` 字段会被忽略。配置在启动时读取，插件热重载时同步更新。支持 `type: command` 的外部命令和六个事件 `SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`Stop`。
 
-在 TUI 输入 `/hooks` 或 `/setting hooks`，可按事件查看命令、参数、匹配条件和启用状态。用方向键选择用户级或项目级 Hook，再按 Enter 或空格切换。行模式下先用 `/hooks list` 查看编号，再用 `/hooks enable ID` 或 `/hooks disable ID` 修改，这两条带参数的命令在 TUI 也可用。插件条目标注 `[plugin:名称]`，通过 `/plugins` 管理。
+`/hooks` 按事件分组，标题旁说明触发时机，每条 Hook 分列显示来源、命令及参数、匹配条件等信息。`[User]` 和 `[Project]` 条目显示 `#编号` 和启用状态，`[Plugin]` 条目显示插件名，由 `/plugins` 管理。在 TUI 可通过 `/hooks` 或 `/setting hooks` 打开列表，用方向键选中用户级或项目级 Hook，再按 Enter 或空格切换。行模式用 `/hooks list` 查看完整命令和编号，可在两种模式下用 `/hooks enable ID` 或 `/hooks disable ID` 修改状态。
 
 修改保存到个人 `settings.yml` 的 `disabled_hooks`，同一进程后续触发立即使用新状态，重启后继续生效。项目级覆盖按工作目录和 Hook 定义区分，原始 `hooks.yml` 可继续照常维护。以 `--no-hooks` 启动时，本次运行的所有 Hook 都停用，管理页也暂停切换。
 

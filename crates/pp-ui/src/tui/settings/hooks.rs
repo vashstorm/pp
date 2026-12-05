@@ -1,5 +1,8 @@
 use super::{Tab, render};
-use crate::{commands::hooks, tui::themes};
+use crate::{
+    commands::hooks::{self, COLUMN_GAP, EntryText, MAX_COMMAND_WIDTH, Row, SOURCE_WIDTH},
+    tui::{themes, tool_display::clip},
+};
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use pp_runtime::agent::{HookEntry, HookListing};
@@ -7,7 +10,7 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::{Modifier, Style},
-    text::Line,
+    text::{Line, Span},
     widgets::{List, ListState},
 };
 
@@ -45,6 +48,7 @@ impl Panel {
         let palette = themes::palette();
         let body = render::draw_frame(frame, area, Tab::Hooks, palette);
         if body.is_empty() {
+            self.rows = Rect::default();
             return;
         }
         let footer = if self.saving {
@@ -72,40 +76,59 @@ impl Panel {
                 return;
             }
         };
-        let mut number = 1;
-        let mut lines = Vec::new();
-        for group in &listing.groups {
-            lines.push(Line::styled(
-                group.event.as_str(),
-                Style::default()
-                    .fg(palette.activity)
-                    .add_modifier(Modifier::UNDERLINED),
-            ));
-            lines.extend(group.entries.iter().map(|entry| {
-                let color = if entry.native.is_some() && entry.enabled {
-                    palette.text
-                } else {
-                    palette.activity
-                };
-                Line::styled(
-                    hooks::numbered_entry_text(entry, &mut number),
-                    Style::default().fg(color),
-                )
-            }));
-        }
+        let rows: Vec<_> = hooks::rows(listing).collect();
         if self
             .selection
             .selected()
-            .is_none_or(|index| entry_at(listing, index).is_none())
+            .is_none_or(|index| entry_at(&rows, index).is_none())
         {
-            self.selection.select(Some(1));
+            self.selection
+                .select(rows.iter().position(|row| matches!(row, Row::Entry(_))));
         }
-        let list = List::new(lines).highlight_symbol("❯ ").highlight_style(
-            Style::default()
-                .fg(palette.accent)
-                .add_modifier(Modifier::BOLD),
-        );
-        frame.render_stateful_widget(list, self.rows, &mut self.selection);
+
+        let remaining = usize::from(self.rows.width).saturating_sub(2 + SOURCE_WIDTH + COLUMN_GAP);
+        let command_width = (remaining * 3 / 5).min(MAX_COMMAND_WIDTH);
+        let details_width = remaining - command_width;
+        let primary = Style::default().fg(palette.text);
+        let secondary = Style::default().fg(palette.activity);
+        let focused = Style::default()
+            .fg(palette.accent)
+            .add_modifier(Modifier::BOLD);
+        let selected = self.selection.selected();
+        let mut number = 1;
+        let lines = rows.into_iter().enumerate().map(|(index, row)| match row {
+            Row::Heading(event) => Line::from(vec![
+                Span::styled(event.as_str(), primary),
+                Span::raw("  "),
+                Span::styled(hooks::event_description(event), secondary),
+            ]),
+            Row::Entry(entry) => {
+                let EntryText {
+                    source,
+                    command,
+                    details,
+                } = EntryText::new(entry, &mut number);
+                let is_selected = selected == Some(index);
+                let command_style = if is_selected {
+                    focused
+                } else if entry.enabled {
+                    primary
+                } else {
+                    secondary
+                };
+                let command = Span::styled(clip(&command, command_width, true), command_style);
+                let gap = COLUMN_GAP + command_width.saturating_sub(command.width());
+                Line::from(vec![
+                    Span::styled(if is_selected { "❯ " } else { "  " }, focused),
+                    Span::styled(format!("{source:SOURCE_WIDTH$}"), secondary),
+                    command,
+                    Span::raw(" ".repeat(gap)),
+                    Span::styled(clip(&details, details_width, true), secondary),
+                ])
+            }
+            Row::Gap => Line::default(),
+        });
+        frame.render_stateful_widget(List::new(lines), self.rows, &mut self.selection);
     }
 
     pub fn handle(&mut self, event: Event, listing: Option<&HookListing>) -> Action {
@@ -119,18 +142,15 @@ impl Panel {
         let Some(listing) = listing.filter(|listing| listing.enabled) else {
             return Action::None;
         };
-        let current = self.selection.selected().unwrap_or(1);
-        let last = listing
-            .groups
-            .iter()
-            .map(|group| 1 + group.entries.len())
-            .sum::<usize>();
-        let up = |start| {
-            (0..start)
-                .rev()
-                .find(|row| entry_at(listing, *row).is_some())
-        };
-        let down = |start| (start..last).find(|row| entry_at(listing, *row).is_some());
+        let rows: Vec<_> = hooks::rows(listing).collect();
+        let last = rows.len();
+        let current = self
+            .selection
+            .selected()
+            .filter(|&row| row < last)
+            .unwrap_or(1);
+        let up = |start| (0..start).rev().find(|row| entry_at(&rows, *row).is_some());
+        let down = |start| (start..last).find(|row| entry_at(&rows, *row).is_some());
         let page = usize::from(self.rows.height.max(1));
         let target = match event {
             Event::Key(key)
@@ -140,12 +160,12 @@ impl Panel {
                 match key.code {
                     KeyCode::Up => up(current),
                     KeyCode::Down => down(current + 1),
-                    KeyCode::PageUp => up(current.saturating_sub(page - 1).max(2)),
-                    KeyCode::PageDown => down((current + page).min(last.saturating_sub(1))),
-                    KeyCode::Home => (last > 1).then_some(1),
-                    KeyCode::End => last.checked_sub(1),
+                    KeyCode::PageUp => up(current.saturating_sub(page - 1)).or_else(|| down(0)),
+                    KeyCode::PageDown => down(current + page).or_else(|| up(last)),
+                    KeyCode::Home => down(0),
+                    KeyCode::End => up(last),
                     KeyCode::Enter | KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
-                        if let Some(entry) = entry_at(listing, current) {
+                        if let Some(entry) = entry_at(&rows, current) {
                             if let Some(native) = &entry.native {
                                 return Action::Toggle {
                                     id: native.id.clone(),
@@ -164,7 +184,7 @@ impl Panel {
                 match mouse.kind {
                     MouseEventKind::Down(MouseButton::Left) => {
                         let row = self.selection.offset() + usize::from(mouse.row - self.rows.y);
-                        entry_at(listing, row).map(|_| row)
+                        entry_at(&rows, row).map(|_| row)
                     }
                     MouseEventKind::ScrollUp => up(current),
                     MouseEventKind::ScrollDown => down(current + 1),
@@ -181,13 +201,9 @@ impl Panel {
     }
 }
 
-fn entry_at(listing: &HookListing, mut row: usize) -> Option<&HookEntry> {
-    for group in &listing.groups {
-        row = row.checked_sub(1)?;
-        if let Some(entry) = group.entries.get(row) {
-            return Some(entry);
-        }
-        row -= group.entries.len();
+fn entry_at<'a>(rows: &[Row<'a>], row: usize) -> Option<&'a HookEntry> {
+    match rows.get(row)? {
+        Row::Entry(entry) => Some(entry),
+        _ => None,
     }
-    None
 }
