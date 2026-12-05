@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn explicit_stats_prompts_reach_the_model() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    let models = fixture_models(&server);
+    for args in [
+        &["--ephemeral", "--", "stats"][..],
+        &["-p", "stats"],
+        &["-p", "--ephemeral", "stats"],
+    ] {
+        let cli = Cli::start_with_mode(home.path(), None, fixture_settings(), &models, args);
+        let (request, body) = receive(&server);
+        slash_assert_message(
+            body["messages"].as_array().unwrap().last().unwrap(),
+            "user",
+            "stats",
+        );
+        final_reply(request, "Stats prompt received.");
+        let output = cli.finish();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"Stats prompt received.\n");
+    }
+}
+
+#[test]
 fn initial_prompt_precedes_stdin_in_the_same_session() {
     let server = server();
     let home = tempfile::tempdir().unwrap();
