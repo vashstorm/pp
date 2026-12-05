@@ -153,6 +153,8 @@ pp --model deepseek/deepseek-flash:high /commit
 pp /stats --host 127.0.0.1 --port 0 --no-open
 ```
 
+`pp stats` 启动统计服务。在 `stats` 前传入 Agent 启动选项会报用法错误。如果要发送提示词 `stats`，交互模式用 `pp -- stats`，非交互单次任务用 `pp -p stats`。
+
 非交互 `-p` 模式默认仅开放只读工具（`Read, Grep, Glob`）、禁用子 Agent，并自动读取管道 stdin（存在显式 prompt 时追加在其后）。可通过 `--allowed-tools`（兼容别名 `--allowed_tools`，支持逗号分隔工具名、`mcp__*`、`*`、开启子 Agent 的 `Task`，以及基于 AST 校验每个叶子命令的 `Bash(prefix:*)` / `Bash(exact)` 规则）扩展能力并在本次运行免交互审批放行，也可通过 `--disallowed-tools`（别名 `--disallowed_tools`）叠加禁用工具或特定 `Bash(...)` 命令。`--mode stream-json` 将事件流（从 `init` 到终态 `result`，失败时同样写一条 `status: "error"` 的终态记录）实时输出到 `stdout`，日志与报错走 `stderr`；`--mode json` 仅在结束时向 `stdout` 输出单条终态 `result` JSON 对象。
 
 2 期非交互参数：`-C`/`--cd <DIR>` 在启动前切换工作目录（`-o` 与 `--output-schema` 文件路径仍按调用方目录解析）；`--ephemeral`（别名 `--no-session-persistence`）内存运行不落盘、不加锁（配合 `-r`/`-c` 时只读恢复）；`--max-turns <N>` 限制最大模型轮次；`--timeout <DURATION>` 与 `SIGINT`/`SIGTERM` 触发优雅取消并回收子进程；`--output-schema` 校验最终输出 JSON（最多自动纠错重试 2 次）；`-o`/`--output-file` 在成功后原子写入最终助手正文；`--effort` 临时覆盖思考档位；`--no-hooks` 跳过生命周期 Hooks。退出码约定：`0` 成功、`1` 运行期错误、`2` CLI 用法错误、`3` 超出 `--max-turns`、`124` `--timeout` 超时、`130` `SIGINT`、`143` `SIGTERM`。

@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn stats_subcommand_takes_priority_over_an_implicit_prompt() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["stats", "--help"][..],
+        &["--ephemeral", "stats", "--help"],
+    ] {
+        let output = Cli::spawn(home.path(), args, &[]).finish();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("Usage: pp stats"), "{stdout}");
+    }
+
+    let output = Cli::spawn(home.path(), &["--ephemeral", "stats"], &[]).finish();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("pp stats"), "{stderr}");
+}
+
+#[test]
 fn stats_slash_starts_reuses_and_stops_server_without_models() {
     use crate::streaming::{LiveCli, Pipe};
     let home = tempfile::tempdir().unwrap();

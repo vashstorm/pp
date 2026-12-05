@@ -38,6 +38,8 @@ struct Args {
     subcommand: Option<Command>,
 
     /// Submit a prompt or command at startup, or supply the prompt for -p
+    ///
+    /// Use `pp -- stats` to submit `stats` as an interactive prompt.
     #[arg(value_name = "COMMAND_OR_PROMPT", num_args = 1.., trailing_var_arg = true)]
     command: Vec<String>,
 
@@ -257,6 +259,19 @@ fn parse_args() -> Args {
                 Err(error) => error.exit(),
             },
             Err(error) => error.exit(),
+        }
+    } else if initial.command.first().is_some_and(|arg| arg == "stats") {
+        // Recognize stats after agent options while preserving the explicit `--` escape.
+        let mut cmd = Args::command().args_conflicts_with_subcommands(false);
+        let matches = cmd
+            .try_get_matches_from_mut(&raw)
+            .unwrap_or_else(|error| error.exit());
+        if matches.subcommand_name() == Some("stats") {
+            cmd.error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "agent options cannot precede the stats subcommand; use 'pp stats [OPTIONS]'",
+            )
+            .exit();
         }
     }
     initial
