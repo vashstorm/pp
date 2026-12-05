@@ -3,6 +3,8 @@
 use super::*;
 use pp_runtime::subagent::SubagentCounts;
 
+const MAX_TITLE_COLUMNS: usize = 48;
+
 /// K from a thousand, M from a million, dropping a meaningless .0; the CLI still uses full integers.
 pub(in crate::tui) fn abbreviate_tokens(tokens: u64) -> String {
     if tokens < 1000 {
@@ -268,7 +270,7 @@ pub(in crate::tui) fn metric_fields(
     let mut fields = [
         Some(activity_field(speed.map(|(rate, _)| rate), subagents)),
         task.and_then(|(t, _)| t.title.as_ref())
-            .map(|title| title_field(title, 32)),
+            .map(|title| title_field(title, MAX_TITLE_COLUMNS)),
         Some(metrics.context),
         Some(pair_field(
             io_icon(icons),
@@ -675,8 +677,10 @@ mod tests {
         let context = context_icon(icons);
         let group = subagent_group_icon(icons);
         let usage = status_usage();
+        // Mixed CJK and emoji exercise the display-column and grapheme boundaries.
+        let title_text = "需要保留中文以及🙂的长任务标题以验证显示宽度";
         let task = pp_config::task_status::Snapshot {
-            title: Some("需要保留中文以及🙂的长任务标题以验证显示宽度".into()),
+            title: Some(title_text.into()),
             cost: 0.02,
             ..Default::default()
         };
@@ -698,6 +702,7 @@ mod tests {
         };
         let full = render(240, &task);
         assert!(line_text(&full).starts_with(&format!(" {group} 3 · {group} 12 · ")));
+        assert!(line_text(&full).contains(title_text));
         let full_width = full.width() as u16;
         assert_eq!(render(full_width, &task), full);
         let shrunk = render(full_width - 2, &task);
