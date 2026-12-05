@@ -425,22 +425,7 @@ pub fn run_line_mode(
                     }
                 })();
                 match listing {
-                    Ok(listing) => {
-                        if let Some(message) = commands::hooks::empty_message(&listing) {
-                            writeln!(stderr, "{message}")?;
-                        }
-                        let mut number = 1;
-                        for group in listing.groups {
-                            writeln!(stderr, "{}", group.event.as_str())?;
-                            for entry in group.entries {
-                                writeln!(
-                                    stderr,
-                                    "  {}",
-                                    commands::hooks::numbered_entry_text(&entry, &mut number)
-                                )?;
-                            }
-                        }
-                    }
+                    Ok(listing) => commands::hooks::write_listing(&listing, &mut stderr)?,
                     Err(error) => {
                         let message = commands::hooks::single_line(&format!("{error:#}"));
                         writeln!(stderr, "error: {message}")?;

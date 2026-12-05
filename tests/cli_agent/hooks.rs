@@ -136,8 +136,7 @@ fn hooks_cli_native_overrides_apply_immediately_and_survive_restart() {
     let cwd = temp.path();
     let user_hooks =
         "Stop:\n  - hooks:\n      - type: command\n        command: printf U >> hook-log\n";
-    let project_hooks =
-        "Stop:\n  - hooks:\n      - type: command\n        command: printf P >> hook-log\n";
+    let project_hooks = "Stop:\n  - hooks:\n      - type: command\n        command: sh\n        args: [\"-c\", \"printf P >> hook-log\", \"\"]\n";
     write_hooks(cwd, user_hooks).unwrap();
     std::fs::write(cwd.join(".pp/hooks.yml"), project_hooks).unwrap();
     let log = cwd.join("hook-log");
@@ -149,8 +148,23 @@ fn hooks_cli_native_overrides_apply_immediately_and_survive_restart() {
     let output = cli.finish();
     assert!(output.status.success(), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("1. [disabled] [user]"), "{stderr}");
-    assert!(stderr.contains("2. [enabled] [project]"), "{stderr}");
+    let user = stderr
+        .lines()
+        .find(|line| line.starts_with("[User]"))
+        .unwrap();
+    let project = stderr
+        .lines()
+        .find(|line| line.starts_with("[Project]"))
+        .unwrap();
+    assert!(
+        user.contains("printf U >> hook-log") && user.contains("#1 disabled"),
+        "{stderr}"
+    );
+    assert!(
+        project.contains("sh -c 'printf P >> hook-log' ''") && project.contains("#2 enabled"),
+        "{stderr}"
+    );
+    assert_eq!(user.find('#'), project.find('#'), "{stderr}");
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "P");
     no_more_after_exit(&server);
 
@@ -169,7 +183,12 @@ fn hooks_cli_native_overrides_apply_immediately_and_survive_restart() {
     let output = cli.finish();
     assert!(output.status.success(), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("1. [enabled] [user]"), "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("[User]") && line.contains("#1 enabled")),
+        "{stderr}"
+    );
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "PPUP");
     assert_eq!(
         std::fs::read_to_string(config_path(cwd, "hooks.yml")).unwrap(),
