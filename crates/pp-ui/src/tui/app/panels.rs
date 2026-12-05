@@ -435,14 +435,30 @@ impl App {
         }
         if let Some(Command::Plugin(plugin_cmd)) = &command {
             if matches!(plugin_cmd, crate::commands::PluginCommand::List) {
-                self.remember_input();
-                self.clear_input();
-                let guard = self
-                    .plugins
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                self.plugin_panel = Some(crate::tui::plugins::Panel::list(&guard));
-                self.menu = None;
+                if matches!(self.state, State::Ready) && !self.has_pending() {
+                    let cancellation = pp_core::cancellation::CancellationToken::new();
+                    if self.send_submission(
+                        WorkerCommand::Plugin {
+                            command: plugin_cmd.clone(),
+                            keep_panel: false,
+                            cancellation: cancellation.clone(),
+                        },
+                        State::ManagingPlugins,
+                    ) {
+                        self.active_cancellation = Some(cancellation);
+                        self.clear_input();
+                        self.secondary_status = Some("Loading plugins…".into());
+                    }
+                } else {
+                    self.remember_input();
+                    self.clear_input();
+                    let guard = self
+                        .plugins
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    self.plugin_panel = Some(crate::tui::plugins::Panel::list(&guard));
+                    self.menu = None;
+                }
             } else if !matches!(self.state, State::Ready) || self.has_pending() {
                 self.notify(
                     Level::Error,
@@ -453,6 +469,7 @@ impl App {
                 if self.send_submission(
                     WorkerCommand::Plugin {
                         command: plugin_cmd.clone(),
+                        keep_panel: false,
                         cancellation: cancellation.clone(),
                     },
                     State::ManagingPlugins,
@@ -808,6 +825,40 @@ impl App {
         }
     }
 
+    pub(in crate::tui) fn submit_plugin_panel_command(
+        &mut self,
+        command: crate::commands::PluginCommand,
+    ) {
+        if !matches!(self.state, State::Ready) || self.has_pending() {
+            let message = if matches!(self.state, State::Unavailable) {
+                self.unavailable
+                    .clone()
+                    .unwrap_or_else(|| "Model configuration unavailable.".into())
+            } else {
+                "Finish or cancel the current task before managing plugins.".into()
+            };
+            if let Some(panel) = &mut self.plugin_panel {
+                panel.set_error(message);
+            }
+            return;
+        }
+        let cancellation = pp_core::cancellation::CancellationToken::new();
+        if self.send(
+            WorkerCommand::Plugin {
+                command,
+                keep_panel: true,
+                cancellation: cancellation.clone(),
+            },
+            State::ManagingPlugins,
+        ) {
+            self.active_cancellation = Some(cancellation);
+            self.secondary_status = Some("Managing plugins…".into());
+            if let Some(panel) = &mut self.plugin_panel {
+                panel.busy = true;
+            }
+        }
+    }
+
     pub(in crate::tui) fn apply_menu_action(&mut self, action: MenuAction, confirm: bool) -> bool {
         if confirm && matches!(action, MenuAction::Model(_)) && !matches!(self.state, State::Ready)
         {
@@ -872,6 +923,34 @@ impl App {
                     let name = entry.name.clone();
                     self.input = editor();
                     self.input.insert_str(format!("/mcp {action} {name}"));
+                    self.menu = None;
+                    self.menu_dismissed = true;
+                    return confirm && self.submit(PendingKind::Steering);
+                }
+            }
+            MenuAction::PluginSubcommand(index) => {
+                let (name, _, argument) = crate::commands::PLUGIN_SUBCOMMANDS[index];
+                self.input = editor();
+                self.input.insert_str(format!(
+                    "/plugins {name}{}",
+                    if argument { " " } else { "" }
+                ));
+                self.refresh_candidates(true);
+                return confirm && !argument && self.submit(PendingKind::Steering);
+            }
+            MenuAction::PluginName(index) => {
+                let name =
+                    self.plugins.lock().ok().and_then(|guard| {
+                        guard.entries().get(index).map(|entry| entry.name.clone())
+                    });
+                if let Some(name) = name {
+                    let action = self.input.lines()[0]
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("")
+                        .to_owned();
+                    self.input = editor();
+                    self.input.insert_str(format!("/plugins {action} {name}"));
                     self.menu = None;
                     self.menu_dismissed = true;
                     return confirm && self.submit(PendingKind::Steering);

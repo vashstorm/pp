@@ -32,6 +32,7 @@ pub(super) enum WorkerCommand {
     },
     Plugin {
         command: crate::commands::PluginCommand,
+        keep_panel: bool,
         cancellation: CancellationToken,
     },
     ReloadModels,
@@ -162,6 +163,7 @@ pub(super) enum WorkerEvent {
         file_commands: Option<crate::commands::FileCommands>,
         mcp_view: Option<pp_mcp::View>,
         show_panel: bool,
+        keep_panel: bool,
     },
     McpSnapshot(pp_mcp::View),
     DialogFinished {

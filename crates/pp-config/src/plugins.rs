@@ -1,4 +1,4 @@
-//! Plugin discovery, manifest parsing, installation, and persistent registry (`~/.pp/agent/plugins`).
+//! Plugin discovery, manifest parsing, installation, and persistent registry (`~/.pp/plugins`).
 
 mod install;
 mod manifest;
@@ -6,7 +6,7 @@ mod store;
 
 pub use install::StagedInstall;
 pub use manifest::{
-    MarketplaceEntry, MarketplaceManifest, MarketplaceSource, PluginHookSource,
+    MarketplaceEntry, MarketplaceManifest, MarketplaceSource, PluginComponents, PluginHookSource,
     PluginInstallSummary, PluginManifest, PluginMcpSource, expand_plugin_vars,
     parse_plugin_hooks_value, read_plugin_hooks_json,
 };
@@ -16,20 +16,29 @@ use anyhow::Result;
 use pp_core::cancellation::CancellationToken;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
 pub type SharedPlugins = Arc<Mutex<PluginRegistry>>;
 
-/// Materialized plugin entry resolved from disk and registered in `plugins.json`.
-#[derive(Clone, Debug)]
+/// Origin of a discovered plugin in `~/.pp/plugins`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginOrigin {
+    Installed,
+    LocalDirectory,
+}
+
+/// Materialized plugin entry resolved from disk and registered in `plugins.json` or `~/.pp/plugins/<name>`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct LoadedPlugin {
     pub name: String,
     pub version: Option<String>,
     pub description: Option<String>,
     pub marketplace: Option<String>,
+    pub origin: PluginOrigin,
     pub root: PathBuf,
     pub enabled: bool,
     pub skill_dirs: Vec<PathBuf>,
@@ -37,15 +46,28 @@ pub struct LoadedPlugin {
     pub agent_paths: Vec<PathBuf>,
     pub hook_sources: Vec<PluginHookSource>,
     pub mcp_sources: Vec<PluginMcpSource>,
+    pub components: PluginComponents,
     pub diagnostics: Vec<String>,
 }
 
-/// Process-level snapshot and manager for installed plugins and marketplaces.
+/// A plugin catalog entry advertised by a registered marketplace under `~/.pp/plugins/marketplaces/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarketplacePlugin {
+    pub name: String,
+    pub marketplace: String,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub source: String,
+    pub installed: bool,
+}
+
+/// Process-level snapshot and manager for installed/local plugins and marketplaces.
 #[derive(Clone, Debug, Default)]
 pub struct PluginRegistry {
-    global_dir: PathBuf,
+    plugins_dir: PathBuf,
     data: store::RegistryData,
     entries: Vec<LoadedPlugin>,
+    marketplace_plugins: Vec<MarketplacePlugin>,
     diagnostics: Vec<String>,
 }
 
@@ -58,9 +80,9 @@ impl PluginRegistry {
         Arc::new(Mutex::new(self))
     }
 
-    pub fn from_dir(global_dir: &Path) -> Self {
+    pub fn from_dir(plugins_dir: &Path) -> Self {
         let mut registry = Self {
-            global_dir: global_dir.to_path_buf(),
+            plugins_dir: plugins_dir.to_path_buf(),
             ..Self::default()
         };
         if let Err(error) = registry.reload() {
@@ -69,16 +91,25 @@ impl PluginRegistry {
         registry
     }
 
-    pub fn global_dir(&self) -> &Path {
-        &self.global_dir
+    pub fn plugins_dir(&self) -> &Path {
+        &self.plugins_dir
     }
 
     pub fn entries(&self) -> &[LoadedPlugin] {
         &self.entries
     }
 
+    pub fn plugin(&self, name: &str) -> Option<&LoadedPlugin> {
+        self.entries.iter().find(|plugin| plugin.name == name)
+    }
+
     pub fn marketplaces(&self) -> &BTreeMap<String, MarketplaceRecord> {
         &self.data.marketplaces
+    }
+
+    /// Cached plugin entries advertised by registered marketplaces (populated during `reload()`).
+    pub fn marketplace_plugins(&self) -> &[MarketplacePlugin] {
+        &self.marketplace_plugins
     }
 
     pub fn diagnostics(&self) -> &[String] {
@@ -120,6 +151,18 @@ impl PluginRegistry {
             .collect()
     }
 
+    /// `(plugin_name, agent_path)` for all enabled plugins.
+    pub fn agent_sources(&self) -> Vec<(String, PathBuf)> {
+        self.enabled_plugins()
+            .flat_map(|plugin| {
+                plugin
+                    .agent_paths
+                    .iter()
+                    .map(|path| (plugin.name.clone(), path.clone()))
+            })
+            .collect()
+    }
+
     /// `(plugin_name, plugin_root, hook_source)` for all enabled plugins.
     pub fn hook_sources(&self) -> Vec<(String, PathBuf, PluginHookSource)> {
         self.enabled_plugins()
@@ -154,21 +197,36 @@ impl PluginRegistry {
         manifest::read_marketplace_manifest(&record.path)
     }
 
+    /// Reloads from disk and reports whether the discovered plugin entries changed.
+    pub fn reload_if_changed(&mut self) -> Result<bool> {
+        let before = self.entries.clone();
+        self.reload()?;
+        Ok(self.entries != before)
+    }
+
     pub fn reload(&mut self) -> Result<()> {
-        if self.global_dir.as_os_str().is_empty() {
+        if self.plugins_dir.as_os_str().is_empty() {
             self.data = store::RegistryData::default();
             self.entries.clear();
+            self.marketplace_plugins.clear();
             self.diagnostics.clear();
             return Ok(());
         }
-        let registry_path = store::registry_path(&self.global_dir);
+        let registry_path = store::registry_path(&self.plugins_dir);
         let data = store::read_registry(&registry_path)?;
         let mut entries = Vec::with_capacity(data.plugins.len());
         let mut diagnostics = Vec::new();
+        let mut seen_names = BTreeSet::new();
+        let mut seen_roots = BTreeSet::new();
         for (name, record) in &data.plugins {
+            seen_names.insert(record.name.clone());
+            if let Ok(root) = fs::canonicalize(&record.install_path) {
+                seen_roots.insert(root);
+            }
             match manifest::load_installed_plugin(record) {
                 Ok(mut loaded) => {
                     diagnostics.extend(loaded.diagnostics.iter().cloned());
+                    loaded.origin = PluginOrigin::Installed;
                     loaded.enabled = record.enabled;
                     entries.push(loaded);
                 }
@@ -179,6 +237,7 @@ impl PluginRegistry {
                         version: record.version.clone(),
                         description: None,
                         marketplace: record.marketplace.clone(),
+                        origin: PluginOrigin::Installed,
                         root: record.install_path.clone(),
                         enabled: false,
                         skill_dirs: Vec::new(),
@@ -186,13 +245,93 @@ impl PluginRegistry {
                         agent_paths: Vec::new(),
                         hook_sources: Vec::new(),
                         mcp_sources: Vec::new(),
+                        components: PluginComponents::default(),
                         diagnostics: vec![format!("{error:#}")],
                     });
                 }
             }
         }
+        if self.plugins_dir.is_dir() {
+            match fs::read_dir(&self.plugins_dir) {
+                Ok(dir_entries) => {
+                    let mut candidates: Vec<PathBuf> =
+                        dir_entries.flatten().map(|entry| entry.path()).collect();
+                    candidates.sort();
+                    for candidate in candidates {
+                        let Some(folder_name) = candidate.file_name().and_then(|n| n.to_str())
+                        else {
+                            continue;
+                        };
+                        if folder_name.starts_with('.')
+                            || matches!(folder_name, "installed" | "marketplaces" | "tmp")
+                        {
+                            continue;
+                        }
+                        if !candidate.is_dir()
+                            || !candidate.join(".claude-plugin/plugin.json").is_file()
+                        {
+                            continue;
+                        }
+                        match manifest::inspect_plugin_dir(&candidate, None, true) {
+                            Ok(mut loaded) => {
+                                if !seen_names.insert(loaded.name.clone())
+                                    || !seen_roots.insert(loaded.root.clone())
+                                {
+                                    diagnostics.push(format!(
+                                        "local plugin `{}` at {} skipped: duplicate plugin name or directory",
+                                        loaded.name,
+                                        candidate.display()
+                                    ));
+                                    continue;
+                                }
+                                diagnostics.extend(loaded.diagnostics.iter().cloned());
+                                loaded.origin = PluginOrigin::LocalDirectory;
+                                loaded.enabled =
+                                    !data.disabled_local_plugins.contains(&loaded.name);
+                                entries.push(loaded);
+                            }
+                            Err(error) => {
+                                diagnostics.push(format!(
+                                    "local plugin at {}: {error:#}",
+                                    candidate.display()
+                                ));
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    diagnostics.push(format!(
+                        "scanning plugins directory {}: {error}",
+                        self.plugins_dir.display()
+                    ));
+                }
+            }
+        }
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut marketplace_plugins = Vec::new();
+        for (mkt_name, record) in &data.marketplaces {
+            match manifest::read_marketplace_manifest(&record.path) {
+                Ok(manifest) => {
+                    for entry in manifest.plugins {
+                        let installed = entries.iter().any(|plugin| plugin.name == entry.name);
+                        marketplace_plugins.push(MarketplacePlugin {
+                            name: entry.name,
+                            marketplace: mkt_name.clone(),
+                            version: entry.version,
+                            description: entry.description,
+                            source: entry.source.display(),
+                            installed,
+                        });
+                    }
+                }
+                Err(error) => {
+                    diagnostics.push(format!("marketplace `{mkt_name}`: {error:#}"));
+                }
+            }
+        }
         self.data = data;
         self.entries = entries;
+        self.marketplace_plugins = marketplace_plugins;
         self.diagnostics = diagnostics;
         Ok(())
     }

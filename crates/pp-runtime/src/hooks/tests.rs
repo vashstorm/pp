@@ -977,6 +977,7 @@ fn hooks_runner_order_policies_matching_stdin_and_stop() {
 fn claude_plugin_hooks_bridge_env_status_and_mapping() {
     let home = tempfile::tempdir().unwrap();
     let global_dir = home.path().join(".pp/agent");
+    let plugins_dir = home.path().join(".pp/plugins");
     let plugin_src = home.path().join("plugin-src");
     let workspace = home.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -1033,7 +1034,7 @@ fn claude_plugin_hooks_bridge_env_status_and_mapping() {
     )
     .unwrap();
 
-    let mut registry = pp_config::plugins::PluginRegistry::from_dir(&global_dir);
+    let mut registry = pp_config::plugins::PluginRegistry::from_dir(&plugins_dir);
     let installed = registry
         .install(plugin_src.to_str().unwrap(), &CancellationToken::new())
         .unwrap();

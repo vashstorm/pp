@@ -1,43 +1,111 @@
 use super::*;
 use pp_config::plugins::PluginRegistry;
-use pp_config::skills::InvocableSkill;
+use pp_config::skills::{InvocableSkill, Skill, Skills};
 use pp_core::events::AgentEvent;
 
 #[test]
 fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
-    // 1. `/plugin list` opens the read-only plugin panel and Esc closes it cleanly.
-    let mut app = app();
+    // 1. `/plugins list` dispatches a worker reload when idle so externally installed plugins appear in the panel,
+    //    Space toggles enable/disable via worker, and Esc closes cleanly.
+    let (mut app, requests, _events) = plan_app();
     let temp = tempfile::tempdir().unwrap();
     let plugin_src = temp.path().join("demo-plugin");
     std::fs::create_dir_all(plugin_src.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(plugin_src.join("commands")).unwrap();
     std::fs::write(
         plugin_src.join(".claude-plugin/plugin.json"),
         r#"{"name":"demo-plug","version":"0.2.0","description":"Demo UI plugin"}"#,
     )
     .unwrap();
-    let mut reg = PluginRegistry::from_dir(&temp.path().join("agent"));
+    std::fs::write(
+        plugin_src.join("commands/audit.md"),
+        "---\ndescription: Audit UI\n---\nAudit",
+    )
+    .unwrap();
+    let mut reg = PluginRegistry::from_dir(&temp.path().join("plugins"));
     let token = pp_core::cancellation::CancellationToken::new();
     let staged = reg
         .prepare_install(plugin_src.to_str().unwrap(), &token)
         .unwrap();
     reg.commit_install(staged, &token).unwrap();
-    app.plugins = reg.clone().shared();
+    // Simulate a stale startup registry before `/plugins list` reloads it via worker.
+    app.plugins = PluginRegistry::from_dir(&temp.path().join("empty-plugins")).shared();
 
-    app.input.insert_str("/plugin list");
+    app.input.insert_str("/plugins list");
     app.submit(PendingKind::Steering);
+    assert!(matches!(app.state, State::ManagingPlugins));
+    assert!(matches!(
+        requests.try_recv().unwrap(),
+        WorkerCommand::Plugin {
+            command: crate::commands::PluginCommand::List,
+            keep_panel: false,
+            ..
+        }
+    ));
+    app.plugins = reg.clone().shared();
+    app.receive_event_for_test(WorkerEvent::PluginManaged {
+        result: Ok(crate::plugin_cli::format_registry_list(&reg)),
+        registry: reg.clone(),
+        invocable_skills: None,
+        file_commands: None,
+        mcp_view: None,
+        show_panel: true,
+        keep_panel: false,
+    });
+    assert!(matches!(app.state, State::Ready));
     assert!(app.plugin_panel.is_some());
     assert!(app.needs_alternate());
     let panel_screen = draw(&mut app, 100, 30);
     assert!(
-        panel_screen.contains("Installed Plugins") && panel_screen.contains("demo-plug"),
+        panel_screen.contains("Plugins (1/1)")
+            && panel_screen.contains("demo-plug")
+            && panel_screen.contains("Commands: /audit"),
         "{panel_screen}"
     );
     let mut dirty = false;
+    app.handle(key(KeyCode::Char(' ')), &mut dirty);
+    assert!(matches!(
+        requests.try_recv().unwrap(),
+        WorkerCommand::Plugin {
+            command: crate::commands::PluginCommand::Disable(ref name),
+            keep_panel: true,
+            ..
+        } if name == "demo-plug"
+    ));
+
+    // Keeping panel open while PluginManaged arrives updates panel snapshot cleanly.
+    reg.set_enabled("demo-plug", false, &token).unwrap();
+    app.receive_event_for_test(WorkerEvent::PluginManaged {
+        result: Ok("Disabled plugin `demo-plug`.".into()),
+        registry: reg.clone(),
+        invocable_skills: Some(Vec::new()),
+        file_commands: Some(commands::FileCommands::default()),
+        mcp_view: None,
+        show_panel: false,
+        keep_panel: true,
+    });
+    assert!(app.plugin_panel.is_some());
+    let disabled_screen = draw(&mut app, 100, 30);
+    assert!(
+        disabled_screen.contains("Plugins (0/1)"),
+        "{disabled_screen}"
+    );
+
     app.handle(key(KeyCode::Esc), &mut dirty);
     assert!(app.plugin_panel.is_none());
 
-    // 2. WorkerEvent::PluginManaged refreshes invocable_skills and slash completion includes skills
-    //    while built-ins still shadow conflicting skill names.
+    // While a task is running, `/plugins` still opens immediately with the current snapshot.
+    app.state = State::Running;
+    app.input.insert_str("/plugins");
+    app.submit(PendingKind::Steering);
+    assert!(app.plugin_panel.is_some());
+    assert!(requests.try_recv().is_err());
+    app.handle(key(KeyCode::Esc), &mut dirty);
+    assert!(app.plugin_panel.is_none());
+    app.state = State::Ready;
+
+    // 2. WorkerEvent::PluginManaged refreshes invocable_skills and slash completion includes skills + file commands with plugin labels.
+    reg.set_enabled("demo-plug", true, &token).unwrap();
     app.state = State::ManagingPlugins;
     app.receive_event_for_test(WorkerEvent::PluginManaged {
         result: Ok("Reloaded".into()),
@@ -62,9 +130,19 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
                 plugin_root: None,
             },
         ]),
-        file_commands: None,
+        file_commands: Some(commands::FileCommands {
+            entries: vec![commands::FileCommand {
+                name: "/audit".into(),
+                description: "Audit UI".into(),
+                content: "Audit".into(),
+                plugin_name: Some("demo-plug".into()),
+                plugin_root: None,
+            }],
+            diagnostics: Vec::new(),
+        }),
         mcp_view: None,
         show_panel: false,
+        keep_panel: false,
     });
     assert!(matches!(app.state, State::Ready));
     assert_eq!(app.invocable_skills.len(), 2);
@@ -79,6 +157,30 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
                 && item.description.contains("[plugin:demo-plug]")
         }),
         "polish skill missing from menu"
+    );
+
+    app.clear_input();
+    app.insert_input("/aud".into());
+    app.refresh_candidates(true);
+    let cmd_menu = app.menu.as_ref().expect("file command completion open");
+    assert!(
+        cmd_menu.items().iter().any(|item| {
+            item.label == "/audit" && item.description.contains("[plugin:demo-plug]")
+        }),
+        "plugin command label missing from menu"
+    );
+
+    // `/plugins disable ` completes enabled plugin names.
+    app.clear_input();
+    app.insert_input("/plugins disable ".into());
+    app.refresh_candidates(true);
+    let plugin_menu = app.menu.as_ref().expect("plugin name completion open");
+    assert!(
+        plugin_menu
+            .items()
+            .iter()
+            .any(|item| item.label == "demo-plug"),
+        "demo-plug missing from `/plugins disable ` completion"
     );
 
     // Shadowed `/help` skill must not add a duplicate `/help` completion item.
@@ -102,7 +204,52 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
     app.apply_menu_action(MenuAction::SkillCommand(1), false);
     assert_eq!(app.input.lines(), &["/polish"]);
 
-    // 3. HookStatus updates live activity phase during an active run cleanly.
+    // 3. `/skills` panel shows `[plugin:demo-plug]` and `/mcp list` Disabled group shows `[plugin:demo-plug]`.
+    let mut skills_snapshot = Skills::default();
+    skills_snapshot.entries.push(Skill {
+        name: "polish".into(),
+        description: "Fix visual details".into(),
+        path: temp.path().join("SKILL.md"),
+        enabled: true,
+        user_invocable: true,
+        argument_hint: None,
+        plugin_name: Some("demo-plug".into()),
+        plugin_root: None,
+    });
+    let mut skill_panel = crate::tui::skills::Panel::new(skills_snapshot);
+    skill_panel.handle(key(KeyCode::Tab));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 16)).unwrap();
+    term.draw(|f| skill_panel.draw(f, f.area())).unwrap();
+    let skill_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(skill_text.contains("[plugin:demo-plug]"), "{skill_text}");
+    assert!(skill_text.contains("Plugin: demo-plug"), "{skill_text}");
+
+    let mut mcp_panel = crate::tui::mcp::Panel::list(&pp_mcp::View {
+        entries: vec![pp_mcp::EntryView {
+            name: "demo-srv".into(),
+            source: "plugin:demo-plug".into(),
+            path: temp.path().join(".mcp.json"),
+            status: "disabled",
+        }],
+        diagnostics: Vec::new(),
+    });
+    term.draw(|f| mcp_panel.draw(f, f.area())).unwrap();
+    let mcp_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(mcp_text.contains("[plugin:demo-plug]"), "{mcp_text}");
+
+    // 4. HookStatus updates live activity phase during an active run cleanly.
     app.clear_input();
     app.menu = None;
     app.show_welcome = false;

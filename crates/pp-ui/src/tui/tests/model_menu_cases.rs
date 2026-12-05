@@ -67,7 +67,9 @@ fn scenario_command_menu_lists_debug_only_and_prioritizes_prefixes() {
     for (query, first, completed) in [
         ("/roles", "/roles", "/roles"),
         ("/MDL", "/model", "/model"),
-        ("/PLS", "/plan-list", "/plan-list"),
+        ("/PLS", "/plan-list", "/PLS"),
+        ("/PLST", "/plan-list", "/plan-list"),
+        ("/PLUG", "/plugins", "/plugins"),
         ("/LIST", "/plan-list", "/plan-list"),
         ("/PLAN", "/plan", "/PLAN"),
         ("/RE", "/resume", "/resume"),
@@ -550,6 +552,7 @@ fn scenario_completion_commands_models_and_files_across_editable_states() {
             name: name.into(),
             description: String::new(),
             content: String::new(),
+            plugin_name: None,
             plugin_root: None,
         })
         .collect();

@@ -103,6 +103,8 @@ pub struct Definition {
     pub prompt: String,
     #[serde(skip)]
     pub source: String,
+    #[serde(skip)]
+    pub plugin_name: Option<String>,
 }
 
 impl Definition {
@@ -180,7 +182,7 @@ pub(super) fn task_roles() -> impl Iterator<Item = (ModelRole, &'static Definiti
 pub(super) fn discover(
     cwd: &Path,
     user: &Path,
-    plugin_roots: &[PathBuf],
+    plugin_sources: &[(String, PathBuf)],
     settings: &TaskSettings,
 ) -> Vec<Definition> {
     let mut found = BTreeMap::new();
@@ -188,12 +190,17 @@ pub(super) fn discover(
         .ancestors()
         .map(|p| p.join(".pp/agents"))
         .find(|p| p.is_dir());
-    let roots: Vec<PathBuf> = project
+    let roots: Vec<(Option<&str>, PathBuf)> = project
         .into_iter()
-        .chain(plugin_roots.iter().cloned())
-        .chain([user.join("agents")])
+        .map(|path| (None, path))
+        .chain(
+            plugin_sources
+                .iter()
+                .map(|(plugin, path)| (Some(plugin.as_str()), path.clone())),
+        )
+        .chain(std::iter::once((None, user.join("agents"))))
         .collect();
-    for entry in roots {
+    for (plugin_name, entry) in roots {
         let mut files: Vec<PathBuf> =
             if entry.is_file() && entry.extension().is_some_and(|e| e == "md") {
                 vec![entry]
@@ -219,6 +226,7 @@ pub(super) fn discover(
                     "custom role name is reserved"
                 );
                 def.source = path.display().to_string();
+                def.plugin_name = plugin_name.map(str::to_owned);
                 Ok(def)
             })();
             match parsed {

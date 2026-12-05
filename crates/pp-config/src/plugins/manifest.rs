@@ -11,7 +11,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use super::{LoadedPlugin, PluginRecord};
+use super::{LoadedPlugin, PluginOrigin, PluginRecord};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
@@ -93,6 +93,29 @@ pub enum MarketplaceSource {
     Descriptor(MarketplaceSourceDescriptor),
 }
 
+impl MarketplaceSource {
+    pub fn display(&self) -> String {
+        match self {
+            Self::RelativePath(path) => path.clone(),
+            Self::Descriptor(desc) => {
+                if let Some(repo) = &desc.repo {
+                    match &desc.path {
+                        Some(path) => format!("{repo} ({path})"),
+                        None => repo.clone(),
+                    }
+                } else if let Some(url) = &desc.url {
+                    match &desc.path {
+                        Some(path) => format!("{url} ({path})"),
+                        None => url.clone(),
+                    }
+                } else {
+                    desc.source.clone()
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct MarketplaceSourceDescriptor {
@@ -119,6 +142,17 @@ pub enum PluginHookSource {
 pub enum PluginMcpSource {
     File(PathBuf),
     Inline(Value),
+}
+
+/// Discovered component names and counts inside a plugin directory.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginComponents {
+    pub skills: Vec<String>,
+    pub commands: Vec<String>,
+    pub agents: Vec<String>,
+    pub mcp_servers: Vec<String>,
+    pub hook_events: Vec<String>,
+    pub hook_count: usize,
 }
 
 /// Human-readable summary presented before confirming an installation.
@@ -441,11 +475,12 @@ pub(crate) fn inspect_plugin_dir(
         mcp_sources.push(inline);
     }
 
-    Ok(LoadedPlugin {
+    let mut loaded = LoadedPlugin {
         name: manifest.name,
         version: manifest.version,
         description: manifest.description,
         marketplace,
+        origin: PluginOrigin::Installed,
         root: canonical_root,
         enabled,
         skill_dirs,
@@ -453,8 +488,11 @@ pub(crate) fn inspect_plugin_dir(
         agent_paths,
         hook_sources,
         mcp_sources,
+        components: PluginComponents::default(),
         diagnostics,
-    })
+    };
+    loaded.components = collect_components(&loaded);
+    Ok(loaded)
 }
 
 pub(crate) fn load_installed_plugin(record: &PluginRecord) -> Result<LoadedPlugin> {
@@ -538,49 +576,167 @@ pub fn extract_mcp_servers_map(
     Ok(result)
 }
 
-fn count_skill_files(dir: &Path) -> usize {
-    if !dir.is_dir() {
-        return 0;
+fn frontmatter_name(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
     }
-    if dir.join("SKILL.md").is_file() {
-        return 1;
-    }
-    let mut count = 0;
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            count += count_skill_files(&path);
+    let mut yaml = String::new();
+    let mut closed = false;
+    for line in lines {
+        if line.trim() == "---" {
+            closed = true;
+            break;
         }
+        yaml.push_str(line);
+        yaml.push('\n');
     }
-    count
+    if !closed {
+        return None;
+    }
+    let value: serde_yaml::Value = serde_yaml::from_str(&yaml).ok()?;
+    let name = value.get("name")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
-fn count_md_files(paths: &[PathBuf]) -> usize {
-    let mut count = 0;
+fn push_unique_name(target: &mut Vec<String>, seen: &mut BTreeSet<String>, name: String) {
+    if seen.insert(name.clone()) {
+        target.push(name);
+    }
+}
+
+fn collect_skill_names(dir: &Path, seen: &mut BTreeSet<String>, out: &mut Vec<String>) {
+    if !dir.is_dir() {
+        return;
+    }
+    let skill_md = dir.join("SKILL.md");
+    if skill_md.is_file() {
+        if let Some(name) = frontmatter_name(&skill_md) {
+            push_unique_name(out, seen, name);
+        }
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    children.sort();
+    for path in children {
+        if path.is_dir() {
+            collect_skill_names(&path, seen, out);
+        }
+    }
+}
+
+fn collect_md_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
     for path in paths {
-        if path.is_file() && path.extension().is_some_and(|ext| ext == "md") {
-            count += 1;
+        if path.is_file()
+            && path.extension().is_some_and(|ext| ext == "md")
+            && !path
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+        {
+            files.push(path.clone());
         } else if path.is_dir()
             && let Ok(entries) = fs::read_dir(path)
         {
-            for entry in entries.flatten() {
-                let child = entry.path();
-                if child.is_file() && child.extension().is_some_and(|ext| ext == "md") {
-                    count += 1;
+            let mut children: Vec<PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|child| {
+                    child.is_file()
+                        && child.extension().is_some_and(|ext| ext == "md")
+                        && !child
+                            .file_name()
+                            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+                })
+                .collect();
+            children.sort();
+            files.extend(children);
+        }
+    }
+    files
+}
+
+fn collect_components(loaded: &LoadedPlugin) -> PluginComponents {
+    let mut skills = Vec::new();
+    let mut seen_skills = BTreeSet::new();
+    for dir in &loaded.skill_dirs {
+        collect_skill_names(dir, &mut seen_skills, &mut skills);
+    }
+
+    let mut commands = Vec::new();
+    let mut seen_commands = BTreeSet::new();
+    for path in collect_md_files(&loaded.command_paths) {
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            && !stem.is_empty()
+        {
+            push_unique_name(&mut commands, &mut seen_commands, format!("/{stem}"));
+        }
+    }
+
+    let mut agents = Vec::new();
+    let mut seen_agents = BTreeSet::new();
+    for path in collect_md_files(&loaded.agent_paths) {
+        let name = frontmatter_name(&path).or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        });
+        if let Some(name) = name {
+            push_unique_name(&mut agents, &mut seen_agents, name);
+        }
+    }
+
+    let mut hook_events = Vec::new();
+    let mut seen_events = BTreeSet::new();
+    let mut hook_count = 0;
+    for source in &loaded.hook_sources {
+        let parsed = match source {
+            PluginHookSource::File(path) => read_plugin_hooks_json(path),
+            PluginHookSource::Inline(value) => parse_plugin_hooks_value(value),
+        };
+        if let Ok(settings) = parsed {
+            for event in HookEvent::ALL {
+                for group in settings.groups(event) {
+                    if !group.hooks.is_empty() {
+                        hook_count += group.hooks.len();
+                        push_unique_name(
+                            &mut hook_events,
+                            &mut seen_events,
+                            event.as_str().to_owned(),
+                        );
+                    }
                 }
             }
         }
     }
-    count
+
+    let mut mcp_servers = Vec::new();
+    let mut seen_mcp = BTreeSet::new();
+    for source in &loaded.mcp_sources {
+        if let Ok(map) = extract_mcp_servers_map(source, &loaded.root) {
+            for name in map.into_keys() {
+                push_unique_name(&mut mcp_servers, &mut seen_mcp, name);
+            }
+        }
+    }
+
+    PluginComponents {
+        skills,
+        commands,
+        agents,
+        mcp_servers,
+        hook_events,
+        hook_count,
+    }
 }
 
 pub(crate) fn summarize_plugin(loaded: &LoadedPlugin, display_root: &Path) -> PluginInstallSummary {
-    let skills_count = loaded.skill_dirs.iter().map(|d| count_skill_files(d)).sum();
-    let commands_count = count_md_files(&loaded.command_paths);
-    let agents_count = count_md_files(&loaded.agent_paths);
     let mut hook_commands = Vec::new();
     for source in &loaded.hook_sources {
         let parsed = match source {
@@ -600,20 +756,14 @@ pub(crate) fn summarize_plugin(loaded: &LoadedPlugin, display_root: &Path) -> Pl
             }
         }
     }
-    let mut mcp_servers = Vec::new();
-    for source in &loaded.mcp_sources {
-        if let Ok(map) = extract_mcp_servers_map(source, &loaded.root) {
-            mcp_servers.extend(map.into_keys());
-        }
-    }
     PluginInstallSummary {
         name: loaded.name.clone(),
         version: loaded.version.clone(),
         description: loaded.description.clone(),
-        skills_count,
-        commands_count,
-        agents_count,
+        skills_count: loaded.components.skills.len(),
+        commands_count: loaded.components.commands.len(),
+        agents_count: loaded.components.agents.len(),
         hook_commands,
-        mcp_servers,
+        mcp_servers: loaded.components.mcp_servers.clone(),
     }
 }

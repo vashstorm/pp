@@ -368,13 +368,22 @@ fn default_skill_dirs() -> Vec<String> {
     vec!["~/.pp/agent/skills".into(), "~/.pp/skills".into()]
 }
 
-pub fn global_dir() -> Result<PathBuf> {
+fn home_dir(target: &str) -> Result<PathBuf> {
     let home = std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
-        .context("HOME is required to locate ~/.pp/agent")?;
+        .with_context(|| format!("HOME is required to locate {target}"))?;
     let home = PathBuf::from(home);
     ensure!(home.is_absolute(), "HOME must be an absolute path");
-    Ok(home.join(".pp/agent"))
+    Ok(home)
+}
+
+pub fn global_dir() -> Result<PathBuf> {
+    Ok(home_dir("~/.pp/agent")?.join(".pp/agent"))
+}
+
+/// Global plugins root directory (`~/.pp/plugins`).
+pub fn plugins_dir() -> Result<PathBuf> {
+    Ok(home_dir("~/.pp/plugins")?.join(".pp/plugins"))
 }
 
 /// Project-scoped plan directory under a given home directory (`<home>/.pp/plans/<hash_id>`).

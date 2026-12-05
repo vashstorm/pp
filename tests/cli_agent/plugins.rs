@@ -45,32 +45,38 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
 
     // 1. Register local marketplace and inspect available plugins.
     let mkt_src = impeccable_fixture_path();
-    let add = run_pp_cmd(&work, home, &["plugin", "marketplace", "add", &mkt_src]);
+    let add = run_pp_cmd(&work, home, &["plugins", "marketplace", "add", &mkt_src]);
     assert!(
         add.status.success(),
         "marketplace add failed: {}",
         String::from_utf8_lossy(&add.stderr)
     );
-    let mkt_list = run_pp_cmd(&work, home, &["plugin", "marketplace", "list"]);
+    let mkt_list = run_pp_cmd(&work, home, &["plugins", "marketplace", "list"]);
     assert!(mkt_list.status.success());
     let mkt_out = String::from_utf8_lossy(&mkt_list.stdout);
     assert!(mkt_out.contains("impeccable@impeccable"), "{mkt_out}");
 
     // 2. Non-interactive install without --yes must fail confirmation check.
-    let deny_install = run_pp_cmd(&work, home, &["plugin", "install", "impeccable@impeccable"]);
+    let deny_install = run_pp_cmd(
+        &work,
+        home,
+        &["plugins", "install", "impeccable@impeccable"],
+    );
     assert!(!deny_install.status.success());
 
-    // 3. Install with --yes succeeds, prints summary, and registers plugin cleanly.
+    // 3. Install with --yes succeeds, prints summary, and registers plugin under ~/.pp/plugins/.
     let install = run_pp_cmd(
         &work,
         home,
-        &["plugin", "install", "impeccable@impeccable", "--yes"],
+        &["plugins", "install", "impeccable@impeccable", "--yes"],
     );
     assert!(
         install.status.success(),
         "plugin install failed: {}",
         String::from_utf8_lossy(&install.stderr)
     );
+    assert!(home.join(".pp/plugins/plugins.json").is_file());
+    assert!(!home.join(".pp/agent/plugins").exists());
     let install_out = String::from_utf8_lossy(&install.stdout);
     assert!(
         install_out.contains("Installed and enabled plugin `impeccable`")
@@ -78,9 +84,16 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
             && install_out.contains("mcp server: impeccable-tools"),
         "{install_out}"
     );
-    let list = run_pp_cmd(&work, home, &["plugin", "list"]);
+    let list = run_pp_cmd(&work, home, &["plugins", "list"]);
     assert!(list.status.success());
-    assert!(String::from_utf8_lossy(&list.stdout).contains("[x] impeccable"));
+    let list_out = String::from_utf8_lossy(&list.stdout);
+    assert!(
+        list_out.contains("[x] impeccable")
+            && list_out.contains("skills: internal-helper, polish")
+            && list_out.contains("commands: /quick-audit")
+            && list_out.contains("mcp: impeccable-tools"),
+        "{list_out}"
+    );
 
     // 4. Write config and run `/impeccable:polish spacing` non-interactively:
     //    covers skill expansion, CLAUDE_PLUGIN_ROOT replacement, PostToolUse Write/Edit hook bridge,
@@ -267,16 +280,26 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         "{}/tests/fixtures/impeccable_plugin/plugins/impeccable",
         env!("CARGO_MANIFEST_DIR")
     );
-    let install = run_pp_cmd(&work, home, &["plugin", "install", &plugin_dir, "--yes"]);
+    let install = run_pp_cmd(&work, home, &["plugins", "install", &plugin_dir, "--yes"]);
     assert!(
         install.status.success(),
         "{}",
         String::from_utf8_lossy(&install.stderr)
     );
 
+    // Individually disable the plugin's skill and MCP server first; enabling the plugin should restore them.
     write_settings(
         home,
-        json!({"rate_limit_retry_budget_seconds": 0}).to_string(),
+        json!({
+            "rate_limit_retry_budget_seconds": 0,
+            "disabled_skills": ["polish"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        config_path(home, "mcp.json"),
+        json!({"disabledServers": ["impeccable-tools"]}).to_string(),
     )
     .unwrap();
     std::fs::write(
@@ -284,6 +307,10 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         response_models(&server, Some("response")),
     )
     .unwrap();
+
+    // Re-enabling via CLI alias `pp plugin enable` clears per-item disable overrides for its components.
+    let reenable_cli = run_pp_cmd(&work, home, &["plugin", "enable", "impeccable"]);
+    assert!(reenable_cli.status.success());
 
     // 1. `--no-plugins` suppresses plugin MCP tools and plugin hooks completely.
     let hook_log = dir.path().join("hooks-disabled.log");
@@ -312,15 +339,18 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
     assert!(out.status.success());
     assert!(!hook_log.exists());
 
-    // 2. Interactive line mode: `/quick-audit UI` expands command, `/plugin disable impeccable`
-    //    hot-reloads MCP/skills/hooks so the next prompt sees no plugin MCP tool and no hooks.
+    // 2. Interactive line mode:
+    //    - `/skills`, `/help`, `/mcp list` show `[plugin:impeccable]` / `plugin:impeccable`
+    //    - `/quick-audit` expands command
+    //    - `/plugins disable impeccable` hot-reloads skills/commands/MCP/hooks off
+    //    - `/plugins enable impeccable` hot-reloads them back on
     let mut line_cli = Cli::start_env(
         &work,
         home,
         &["--yolo"],
         &[("IMPECCABLE_HOOK_LOG", &hook_log_str)],
     );
-    line_cli.input("/quick-audit header\n");
+    line_cli.input("/skills\n/help\n/mcp list\n/quick-audit header\n");
     let (req_cmd, body_cmd) = receive_resp(&server);
     assert!(
         body_cmd.to_string().contains("/scripts/impeccable")
@@ -339,13 +369,28 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         .count();
     assert!(hook_before >= 1);
 
-    line_cli.input("/plugin disable impeccable\nafter-disable\n/quit\n");
+    line_cli.input("/plugins disable impeccable\n/skills\n/mcp list\nafter-disable\n/plugins enable impeccable\nafter-reenable\n/quit\n");
     let (req_after, body_after) = receive_resp(&server);
     assert!(
         !response_has_tool(&body_after, "mcp__impeccable-tools__audit_token"),
-        "plugin MCP tool should be removed after interactive /plugin disable; body={body_after}"
+        "plugin MCP tool should be removed after interactive /plugins disable; body={body_after}"
+    );
+    assert!(
+        !body_after.to_string().contains("skill://polish"),
+        "plugin skill should be removed after interactive /plugins disable"
     );
     response_final(req_after, "disabled-ok");
+
+    let (req_reenabled, body_reenabled) = receive_resp(&server);
+    assert!(
+        response_has_tool(&body_reenabled, "mcp__impeccable-tools__audit_token"),
+        "plugin MCP tool should be restored after interactive /plugins enable; body={body_reenabled}"
+    );
+    assert!(
+        body_reenabled.to_string().contains("skill://polish"),
+        "plugin skill should be restored after interactive /plugins enable"
+    );
+    response_final(req_reenabled, "reenabled-ok");
 
     let line_out = line_cli.finish_within(Duration::from_secs(10));
     assert!(
@@ -354,9 +399,82 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         String::from_utf8_lossy(&line_out.stderr)
     );
     let stderr = String::from_utf8_lossy(&line_out.stderr);
+    assert!(
+        stderr.contains("[x] polish [plugin:impeccable]"),
+        "expected plugin label in /skills output; stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("Quick plugin slash audit [plugin:impeccable]"),
+        "expected plugin label in /help output; stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("plugin:impeccable"),
+        "expected plugin label in /mcp list output; stderr={stderr}"
+    );
     assert!(stderr.contains("Disabled plugin `impeccable`."), "{stderr}");
+    assert!(stderr.contains("Enabled plugin `impeccable`."), "{stderr}");
 
-    // `pp plugin uninstall impeccable` cleans up cleanly.
-    let uninstall = run_pp_cmd(&work, home, &["plugin", "uninstall", "impeccable"]);
+    // `pp plugins uninstall impeccable` cleans up cleanly.
+    let uninstall = run_pp_cmd(&work, home, &["plugins", "uninstall", "impeccable"]);
     assert!(uninstall.status.success());
+
+    // 3. Direct folder in `~/.pp/plugins/<name>/` is auto-discovered and toggleable.
+    let direct_dir = home.join(".pp/plugins/impeccable");
+    std::fs::create_dir_all(direct_dir.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(direct_dir.join("commands")).unwrap();
+    std::fs::write(
+        direct_dir.join(".claude-plugin/plugin.json"),
+        r#"{"name":"direct-plug","version":"0.1.0","description":"Direct plugin"}"#,
+    )
+    .unwrap();
+    std::fs::write(direct_dir.join("commands/direct.md"), "Direct $ARGUMENTS").unwrap();
+    let direct_list = run_pp_cmd(&work, home, &["plugins", "list"]);
+    assert!(direct_list.status.success());
+    let direct_out = String::from_utf8_lossy(&direct_list.stdout);
+    assert!(
+        direct_out.contains("[x] direct-plug (0.1.0 · local)")
+            && direct_out.contains("commands: /direct"),
+        "{direct_out}"
+    );
+    assert!(
+        run_pp_cmd(&work, home, &["plugins", "disable", "direct-plug"])
+            .status
+            .success()
+    );
+    let after_disable_list = run_pp_cmd(&work, home, &["plugins", "list"]);
+    assert!(String::from_utf8_lossy(&after_disable_list.stdout).contains("[ ] direct-plug"));
+    assert!(
+        run_pp_cmd(&work, home, &["plugins", "enable", "direct-plug"])
+            .status
+            .success()
+    );
+    assert!(
+        String::from_utf8_lossy(&run_pp_cmd(&work, home, &["plugins", "list"]).stdout)
+            .contains("[x] direct-plug")
+    );
+
+    // 4. External `pp plugins install` while an interactive session is already running is visible in `/plugins`.
+    let mut live = crate::streaming::LiveCli::new(Cli::start_env(
+        &work,
+        home,
+        &["--yolo"],
+        &[("IMPECCABLE_HOOK_LOG", &hook_log_str)],
+    ));
+    live.input("/plugins\n");
+    live.wait_for(crate::streaming::Pipe::Stderr, "[x] direct-plug");
+    let late_install = run_pp_cmd(&work, home, &["plugins", "install", &plugin_dir, "--yes"]);
+    assert!(
+        late_install.status.success(),
+        "{}",
+        String::from_utf8_lossy(&late_install.stderr)
+    );
+    live.input("/plugins\n");
+    live.wait_for(crate::streaming::Pipe::Stderr, "[x] impeccable");
+    live.input("/quit\n");
+    let live_out = live.finish_within(Duration::from_secs(10));
+    assert!(
+        live_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&live_out.stderr)
+    );
 }

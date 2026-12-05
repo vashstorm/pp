@@ -50,6 +50,7 @@ pub fn run_line_mode(
     mut agent: Result<agent::Agent>,
     skills: skills::SharedSkills,
     plugins: pp_config::plugins::SharedPlugins,
+    agent_dir: Option<&Path>,
     cwd: &Path,
     mut file_commands: commands::FileCommands,
     initial_command: Option<String>,
@@ -275,6 +276,7 @@ pub fn run_line_mode(
                     let outcome = crate::plugin_cli::execute_command(
                         &mut reg,
                         &cmd,
+                        agent_dir,
                         |staged| {
                             if skip_confirm {
                                 return Ok(true);
@@ -309,12 +311,9 @@ pub fn run_line_mode(
                         if let Ok(mut skills_guard) = skills.lock() {
                             skills_guard.reload_with_plugins(Some(&reg))?;
                         }
-                        if !reg.global_dir().as_os_str().is_empty() {
-                            file_commands = commands::FileCommands::from_sources(
-                                reg.global_dir(),
-                                Some(cwd),
-                                Some(&reg),
-                            );
+                        if let Some(dir) = agent_dir {
+                            file_commands =
+                                commands::FileCommands::from_sources(dir, Some(cwd), Some(&reg));
                         }
                         drop(reg);
                         if let Ok(active) = agent.as_mut() {
@@ -337,16 +336,21 @@ pub fn run_line_mode(
             }
             Some(commands::Command::Skills(selection)) => {
                 let result = (|| -> Result<()> {
+                    let plugin_guard = plugins.lock().ok();
+                    let plugin_ref = plugin_guard.as_deref();
                     let mut skills = skills
                         .lock()
                         .map_err(|_| anyhow::anyhow!("skill registry unavailable"))?;
                     match selection {
                         commands::SkillCommand::List | commands::SkillCommand::Sources => {}
                         commands::SkillCommand::Toggle(name, enabled) => {
-                            skills.save_selection(&[(name.to_owned(), enabled)])?
+                            skills.save_selection(&[(name.to_owned(), enabled)])?;
+                            if plugin_ref.is_some() {
+                                skills.reload_with_plugins(plugin_ref)?;
+                            }
                         }
                         commands::SkillCommand::Source(source, enabled) => {
-                            skills.save_source(source, enabled)?
+                            skills.save_source_with_plugins(source, enabled, plugin_ref)?;
                         }
                     }
                     for source in skills::SkillSource::ALL {
@@ -363,11 +367,17 @@ pub fn run_line_mode(
                         )?;
                     }
                     for skill in &skills.entries {
+                        let plugin_tag = skill
+                            .plugin_name
+                            .as_deref()
+                            .map(|plugin| format!(" [plugin:{plugin}]"))
+                            .unwrap_or_default();
                         writeln!(
                             stderr,
-                            "[{}] {} — {} ({})",
+                            "[{}] {}{} — {} ({})",
                             if skill.enabled { "x" } else { " " },
                             skill.name,
+                            plugin_tag,
                             skill.description,
                             skill.path.display()
                         )?;

@@ -238,10 +238,6 @@ impl Skills {
         Ok(())
     }
 
-    fn discover(&self, settings: &config::Settings) -> Self {
-        self.discover_with_plugins(settings, None)
-    }
-
     fn discover_with_plugins(
         &self,
         settings: &config::Settings,
@@ -558,12 +554,28 @@ impl Skills {
     }
 
     pub fn preview(&self, selection: &Selection) -> Result<Self> {
+        self.preview_with_plugins(selection, None)
+    }
+
+    pub fn preview_with_plugins(
+        &self,
+        selection: &Selection,
+        plugins: Option<&crate::plugins::PluginRegistry>,
+    ) -> Result<Self> {
         let mut settings = config::read_settings(&self.settings_path)?;
         Self::apply_selection(&mut settings, selection);
-        Ok(self.discover(&settings))
+        Ok(self.discover_with_plugins(&settings, plugins))
     }
 
     pub fn save_management(&mut self, selection: &Selection) -> Result<()> {
+        self.save_management_with_plugins(selection, None)
+    }
+
+    pub fn save_management_with_plugins(
+        &mut self,
+        selection: &Selection,
+        plugins: Option<&crate::plugins::PluginRegistry>,
+    ) -> Result<()> {
         let mut next = None;
         config::update_settings_fields(&self.settings_path, |mut settings| {
             Self::apply_selection(&mut settings, selection);
@@ -577,7 +589,7 @@ impl Skills {
                     serde_yaml::to_value(&settings.disabled_skills)?,
                 ),
             ];
-            next = Some(self.discover(&settings));
+            next = Some(self.discover_with_plugins(&settings, plugins));
             Ok(fields)
         })?;
         *self = next.context("Skill selection was not prepared")?;
@@ -585,6 +597,15 @@ impl Skills {
     }
 
     pub fn save_source(&mut self, source: SkillSource, enabled: bool) -> Result<()> {
+        self.save_source_with_plugins(source, enabled, None)
+    }
+
+    pub fn save_source_with_plugins(
+        &mut self,
+        source: SkillSource,
+        enabled: bool,
+        plugins: Option<&crate::plugins::PluginRegistry>,
+    ) -> Result<()> {
         let mut next = None;
         config::update_settings(&self.settings_path, |mut settings| {
             settings.skill_sources.retain(|value| *value != source);
@@ -592,12 +613,41 @@ impl Skills {
                 settings.skill_sources.push(source);
             }
             let value = serde_yaml::to_value(&settings.skill_sources)?;
-            next = Some(self.discover(&settings));
+            next = Some(self.discover_with_plugins(&settings, plugins));
             Ok(("skill_sources", value))
         })?;
         *self = next.context("Skill source selection was not prepared")?;
         Ok(())
     }
+}
+
+/// Removes `names` from `disabled_skills` in `settings.yml` when present, leaving absent files untouched.
+pub fn clear_disabled_skills(settings_path: &Path, names: &[String]) -> Result<()> {
+    if names.is_empty() || !settings_path.exists() {
+        return Ok(());
+    }
+    let current = config::read_settings(settings_path)?;
+    if !current
+        .disabled_skills
+        .iter()
+        .any(|disabled| names.iter().any(|name| name == disabled))
+    {
+        return Ok(());
+    }
+    config::update_settings(settings_path, |settings| {
+        let mut disabled = settings.disabled_skills;
+        disabled.retain(|entry| !names.iter().any(|name| name == entry));
+        Ok((
+            "disabled_skills",
+            serde_yaml::Value::Sequence(
+                disabled
+                    .into_iter()
+                    .map(serde_yaml::Value::String)
+                    .collect(),
+            ),
+        ))
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

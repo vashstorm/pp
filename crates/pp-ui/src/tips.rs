@@ -48,6 +48,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             tip("/permissions", "switch permissions"),
             tip("/plan", "plan, then approve"),
             tip("/plan-list", "manage saved plans"),
+            tip("/plugins", "manage plugins"),
             tip("/quit", "quit pp"),
             tip("/resume", "reopen a session"),
             tip("/roles", "role model/effort"),

@@ -51,7 +51,10 @@ impl Binding {
             .collect::<Vec<_>>();
         let help = available
             .iter()
-            .map(|(def, _)| format!("{}: {}", def.name, def.description))
+            .map(|(def, _)| match &def.plugin_name {
+                Some(plugin) => format!("{}: {} [plugin:{plugin}]", def.name, def.description),
+                None => format!("{}: {}", def.name, def.description),
+            })
             .collect::<Vec<_>>()
             .join("; ");
         let example = json!({

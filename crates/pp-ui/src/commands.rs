@@ -4,7 +4,7 @@ mod permissions;
 mod plugin;
 mod templates;
 pub(crate) use permissions::PermissionCommand;
-pub(crate) use plugin::PluginCommand;
+pub(crate) use plugin::{PluginCommand, SUBCOMMANDS as PLUGIN_SUBCOMMANDS};
 pub use templates::{FileCommand, FileCommands};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -424,11 +424,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         description: "Manage skill sources and per-item toggles",
     },
     CommandSpec {
-        name: "/plugin",
+        name: "/plugins",
         display_label: None,
-        aliases: &[],
+        aliases: &["/plugin"],
         category: CommandCategory::Config,
-        usage: "/plugin [list|install TARGET|uninstall NAME|enable NAME|disable NAME|update [NAME]|reload|marketplace ...]",
+        usage: "/plugins [list|install TARGET|uninstall NAME|enable NAME|disable NAME|update [NAME]|reload|marketplace ...]",
         description: "Manage installed plugins and marketplaces",
     },
     CommandSpec {
@@ -924,7 +924,7 @@ fn spec_order(name: &str) -> usize {
         "/setting" => 0,
         "/themes" => 1,
         "/skills" => 2,
-        "/plugin" => 3,
+        "/plugins" => 3,
         "/mcp" => 4,
         "/stats" => 5,
         "/login" => 6,
@@ -987,7 +987,11 @@ pub(crate) fn help(files: &FileCommands) -> String {
         lines.push("Custom Commands".to_owned());
         for file in &files.entries {
             let usage = format!("{} [arguments]", file.name);
-            lines.push(format_help_row(&usage, &file.description));
+            let description = match &file.plugin_name {
+                Some(plugin) => format!("{} [plugin:{plugin}]", file.description),
+                None => file.description.clone(),
+            };
+            lines.push(format_help_row(&usage, &description));
         }
     }
     lines.join("\n")

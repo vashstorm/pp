@@ -451,6 +451,10 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
 
     let empty = FileCommands::default();
     assert_eq!(
+        parse("/plugins", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::List))
+    );
+    assert_eq!(
         parse("/plugin", &empty).unwrap(),
         Some(Command::Plugin(PluginCommand::List))
     );
@@ -467,10 +471,11 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
             "/tmp/mkt".into()
         )))
     );
-    assert!(parse("/plugin install", &empty).is_err());
+    assert!(parse("/plugins install", &empty).is_err());
 
     let temp = tempfile::tempdir().unwrap();
     let global_dir = temp.path().join("agent");
+    let plugins_dir = temp.path().join("plugins");
     let cwd = temp.path().join("work");
     let plugin_src = temp.path().join("src-plugin");
     std::fs::create_dir_all(plugin_src.join(".claude-plugin")).unwrap();
@@ -492,7 +497,7 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
     )
     .unwrap();
 
-    let mut reg = PluginRegistry::from_dir(&global_dir);
+    let mut reg = PluginRegistry::from_dir(&plugins_dir);
     let token = pp_core::cancellation::CancellationToken::new();
     let staged = reg
         .prepare_install(plugin_src.to_str().unwrap(), &token)
@@ -505,6 +510,8 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
         .iter()
         .find(|entry| entry.name == "/audit")
         .expect("plugin command loaded");
+    assert_eq!(cmd.plugin_name.as_deref(), Some("impeccable"));
+    assert!(help(&files).contains("Run audit [plugin:impeccable]"));
     let expanded = cmd.expand("button.tsx");
     assert!(
         !expanded.contains("${CLAUDE_PLUGIN_ROOT}")

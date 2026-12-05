@@ -1,14 +1,41 @@
-//! Shared execution and formatting for `pp plugin` CLI subcommand and interactive `/plugin`.
+//! Shared execution and formatting for `pp plugins` CLI subcommand and interactive `/plugins`.
 
 use crate::commands::PluginCommand;
 use anyhow::{Context, Result, bail};
-use pp_config::plugins::{PluginInstallSummary, PluginRegistry, StagedInstall};
+use pp_config::plugins::{
+    LoadedPlugin, PluginInstallSummary, PluginOrigin, PluginRegistry, StagedInstall,
+};
 use pp_core::cancellation::CancellationToken;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::{
+    io::{self, BufRead, IsTerminal, Write},
+    path::Path,
+};
 
 pub struct ExecutionOutput {
     pub message: String,
     pub mutated: bool,
+}
+
+/// Clears per-skill and per-server disable overrides in `agent_dir` for components belonging to a newly enabled plugin.
+pub(crate) fn sync_enabled_plugin_resources(
+    plugin: &LoadedPlugin,
+    agent_dir: &Path,
+    token: &CancellationToken,
+) -> Result<()> {
+    if !plugin.components.skills.is_empty() {
+        pp_config::skills::clear_disabled_skills(
+            &agent_dir.join("settings.yml"),
+            &plugin.components.skills,
+        )?;
+    }
+    if !plugin.components.mcp_servers.is_empty() {
+        pp_mcp::clear_disabled_servers(
+            &agent_dir.join("mcp.json"),
+            &plugin.components.mcp_servers,
+            token,
+        )?;
+    }
+    Ok(())
 }
 
 /// Formats a plugin install security summary for user confirmation.
@@ -39,33 +66,58 @@ pub fn format_install_summary(summary: &PluginInstallSummary) -> String {
 /// Formats the current plugin & marketplace registry status.
 pub fn format_registry_list(registry: &PluginRegistry) -> String {
     let mut lines = Vec::new();
-    lines.push("Installed plugins:".to_owned());
+    lines.push("Installed & local plugins:".to_owned());
     if registry.entries().is_empty() {
         lines.push("  (none)".to_owned());
     } else {
         for plugin in registry.entries() {
-            let status = if plugin.enabled {
-                "enabled"
-            } else {
-                "disabled"
-            };
             let version = plugin.version.as_deref().unwrap_or("-");
-            let mkt = plugin
-                .marketplace
-                .as_deref()
-                .map(|m| format!(" @{m}"))
-                .unwrap_or_default();
+            let source_tag = match (&plugin.origin, &plugin.marketplace) {
+                (PluginOrigin::LocalDirectory, _) => " · local".to_owned(),
+                (PluginOrigin::Installed, Some(mkt)) => format!(" · @{mkt}"),
+                (PluginOrigin::Installed, None) => String::new(),
+            };
             lines.push(format!(
-                "  [{}] {} ({version}{mkt}) — {} skill(s), {} command(s), {} agent(s), {} hook(s), {} mcp",
+                "  [{}] {} ({version}{source_tag}) — {} skill(s), {} command(s), {} agent(s), {} hook(s), {} mcp",
                 if plugin.enabled { "x" } else { " " },
                 plugin.name,
-                plugin.skill_dirs.len(),
-                plugin.command_paths.len(),
-                plugin.agent_paths.len(),
-                plugin.hook_sources.len(),
-                plugin.mcp_sources.len(),
+                plugin.components.skills.len(),
+                plugin.components.commands.len(),
+                plugin.components.agents.len(),
+                plugin.components.hook_count,
+                plugin.components.mcp_servers.len(),
             ));
-            let _ = status;
+            if !plugin.components.skills.is_empty() {
+                lines.push(format!(
+                    "      skills: {}",
+                    plugin.components.skills.join(", ")
+                ));
+            }
+            if !plugin.components.commands.is_empty() {
+                lines.push(format!(
+                    "      commands: {}",
+                    plugin.components.commands.join(", ")
+                ));
+            }
+            if !plugin.components.mcp_servers.is_empty() {
+                lines.push(format!(
+                    "      mcp: {}",
+                    plugin.components.mcp_servers.join(", ")
+                ));
+            }
+            if !plugin.components.agents.is_empty() {
+                lines.push(format!(
+                    "      agents: {}",
+                    plugin.components.agents.join(", ")
+                ));
+            }
+            if !plugin.components.hook_events.is_empty() {
+                lines.push(format!(
+                    "      hooks: {} ({})",
+                    plugin.components.hook_events.join(", "),
+                    plugin.components.hook_count
+                ));
+            }
         }
     }
     lines.push(String::new());
@@ -73,8 +125,18 @@ pub fn format_registry_list(registry: &PluginRegistry) -> String {
     if registry.marketplaces().is_empty() {
         lines.push("  (none)".to_owned());
     } else {
+        let mkt_plugins = registry.marketplace_plugins();
         for (name, record) in registry.marketplaces() {
             lines.push(format!("  {name} — {}", record.source));
+            for entry in mkt_plugins.iter().filter(|p| p.marketplace == *name) {
+                let ver = entry.version.as_deref().unwrap_or("-");
+                let status = if entry.installed {
+                    "installed"
+                } else {
+                    "not installed"
+                };
+                lines.push(format!("    {}@{name} ({ver}) [{status}]", entry.name));
+            }
         }
     }
     for diag in registry.diagnostics() {
@@ -94,7 +156,7 @@ pub(crate) fn format_marketplace_plugins(
     };
     if names.is_empty() {
         return Ok(
-            "No marketplaces registered; use `pp plugin marketplace add <repo-or-path>`.".into(),
+            "No marketplaces registered; use `pp plugins marketplace add <repo-or-path>`.".into(),
         );
     }
     for name in names {
@@ -115,14 +177,18 @@ pub(crate) fn format_marketplace_plugins(
 pub(crate) fn execute_command(
     registry: &mut PluginRegistry,
     command: &PluginCommand,
+    agent_dir: Option<&Path>,
     confirm_install: impl FnOnce(&StagedInstall) -> Result<bool>,
     token: &CancellationToken,
 ) -> Result<ExecutionOutput> {
     match command {
-        PluginCommand::List => Ok(ExecutionOutput {
-            message: format_registry_list(registry),
-            mutated: false,
-        }),
+        PluginCommand::List => {
+            let mutated = registry.reload_if_changed()?;
+            Ok(ExecutionOutput {
+                message: format_registry_list(registry),
+                mutated,
+            })
+        }
         PluginCommand::Reload => {
             registry.reload()?;
             Ok(ExecutionOutput {
@@ -131,6 +197,7 @@ pub(crate) fn execute_command(
             })
         }
         PluginCommand::Install { target, .. } => {
+            registry.reload()?;
             let staged = registry.prepare_install(target, token)?;
             if !confirm_install(&staged)? {
                 return Ok(ExecutionOutput {
@@ -140,6 +207,9 @@ pub(crate) fn execute_command(
             }
             let summary = format_install_summary(&staged.summary);
             let installed = registry.commit_install(staged, token)?;
+            if let Some(dir) = agent_dir {
+                sync_enabled_plugin_resources(&installed, dir, token)?;
+            }
             Ok(ExecutionOutput {
                 message: format!(
                     "Installed and enabled plugin `{}`.\n{summary}",
@@ -157,6 +227,11 @@ pub(crate) fn execute_command(
         }
         PluginCommand::Enable(name) => {
             registry.set_enabled(name, true, token)?;
+            if let Some(dir) = agent_dir
+                && let Some(plugin) = registry.plugin(name)
+            {
+                sync_enabled_plugin_resources(plugin, dir, token)?;
+            }
             Ok(ExecutionOutput {
                 message: format!("Enabled plugin `{name}`."),
                 mutated: true,
@@ -188,10 +263,13 @@ pub(crate) fn execute_command(
                 mutated: false,
             })
         }
-        PluginCommand::MarketplaceList(name) => Ok(ExecutionOutput {
-            message: format_marketplace_plugins(registry, name.as_deref())?,
-            mutated: false,
-        }),
+        PluginCommand::MarketplaceList(name) => {
+            registry.reload()?;
+            Ok(ExecutionOutput {
+                message: format_marketplace_plugins(registry, name.as_deref())?,
+                mutated: false,
+            })
+        }
         PluginCommand::MarketplaceUpdate(name) => {
             let updated = registry.marketplace_update(name.as_deref(), token)?;
             let message = if updated.is_empty() {
@@ -214,16 +292,17 @@ pub(crate) fn execute_command(
     }
 }
 
-/// CLI `pp plugin ...` entry point (usable without model configuration).
-pub fn run_subcommand(global_dir: &std::path::Path, args: &[String]) -> Result<String> {
+/// CLI `pp plugins ...` entry point (usable without model configuration).
+pub fn run_subcommand(plugins_dir: &Path, agent_dir: &Path, args: &[String]) -> Result<String> {
     let joined = args.join(" ");
     let command = PluginCommand::parse(&joined)?;
-    let mut registry = PluginRegistry::from_dir(global_dir);
+    let mut registry = PluginRegistry::from_dir(plugins_dir);
     let token = CancellationToken::new();
     let skip_confirm = matches!(command, PluginCommand::Install { yes: true, .. });
     let outcome = execute_command(
         &mut registry,
         &command,
+        Some(agent_dir),
         |staged| {
             if skip_confirm {
                 return Ok(true);

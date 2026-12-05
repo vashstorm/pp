@@ -15,6 +15,7 @@ pub struct FileCommand {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) content: String,
+    pub(crate) plugin_name: Option<String>,
     pub(crate) plugin_root: Option<PathBuf>,
 }
 
@@ -150,6 +151,7 @@ impl FileCommands {
                             name: namespaced,
                             description: description.clone(),
                             content: content.to_owned(),
+                            plugin_name: Some(plugin_name.to_owned()),
                             plugin_root: plugin_root.map(Path::to_path_buf),
                         });
                     }
@@ -163,6 +165,7 @@ impl FileCommands {
                             name: short_name,
                             description,
                             content: content.to_owned(),
+                            plugin_name: Some(plugin_name.to_owned()),
                             plugin_root: plugin_root.map(Path::to_path_buf),
                         });
                     }
@@ -183,6 +186,7 @@ impl FileCommands {
                         name: short_name,
                         description,
                         content: content.to_owned(),
+                        plugin_name: None,
                         plugin_root: None,
                     }])
                 }
@@ -368,6 +372,7 @@ mod tests {
             name: "/test".into(),
             description: String::new(),
             content: content.into(),
+            plugin_name: None,
             plugin_root: None,
         }
         .expand(args)

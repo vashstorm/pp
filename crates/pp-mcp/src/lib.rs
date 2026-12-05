@@ -11,7 +11,7 @@ mod remote;
 mod remote_tests;
 mod view;
 pub use command::{Action, SUBCOMMANDS, help};
-pub use config::{EntryView, View};
+pub use config::{EntryView, View, clear_disabled_servers};
 pub use connect_status::{ConnectPhase, ConnectSnapshot, ServerConnect};
 pub use view::ToolSummary;
 

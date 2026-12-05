@@ -268,10 +268,11 @@ impl HelpBlock {
                 .entries
                 .iter()
                 .map(|file| {
-                    (
-                        format!("{} [arguments]", file.name),
-                        file.description.clone(),
-                    )
+                    let description = match &file.plugin_name {
+                        Some(plugin) => format!("{} [plugin:{plugin}]", file.description),
+                        None => file.description.clone(),
+                    };
+                    (format!("{} [arguments]", file.name), description)
                 })
                 .collect(),
             diagnostics: files.diagnostics.clone(),
@@ -600,6 +601,7 @@ mod tests {
                 name: "/review".into(),
                 description: "Review source".into(),
                 content: "Review $1".into(),
+                plugin_name: Some("demo".into()),
                 plugin_root: None,
             }],
             diagnostics: vec!["commands/broken.md: Invalid command metadata".into()],
@@ -649,7 +651,7 @@ mod tests {
             wide_text
                 .iter()
                 .any(|line| line.starts_with("/review [arguments]")
-                    && line.contains("Review source"))
+                    && line.contains("Review source [plugin:demo]"))
         );
         assert!(
             wide_text
@@ -688,6 +690,7 @@ mod tests {
                 name: "/review".into(),
                 description: "Review source".into(),
                 content: "Review $1".into(),
+                plugin_name: None,
                 plugin_root: None,
             }],
             diagnostics: vec!["commands/broken.md: Invalid command metadata".into()],
