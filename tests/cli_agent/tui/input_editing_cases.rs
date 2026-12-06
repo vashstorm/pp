@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn tui_statistics_failure_is_logged_without_touching_input() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    // Make the stats database path unusable without affecting configuration or session storage.
+    std::fs::create_dir_all(home.path().join(".pp/stats/stats.db")).unwrap();
+    let mut pty = Pty::start(&server, home.path());
+    pty.ready();
+    pty.input("Run with unavailable statistics\r");
+    let (request, _) = pty.request(&server);
+    final_reply(request, "Task completed without statistics");
+    pty.text("Task completed without statistics");
+    pty.ready();
+    assert!(
+        !String::from_utf8_lossy(&pty.raw).contains("statistics unavailable"),
+        "the statistics warning was displayed in the terminal"
+    );
+    assert_eq!(pty.prompt(), "");
+
+    pty.input("Follow-up draft");
+    pty.draft("Follow-up draft");
+    pty.input("\x03");
+    pty.finish();
+
+    let logs = super::super::logging::log_text(home.path());
+    assert!(
+        logs.lines().any(|line| {
+            let record: Value = serde_json::from_str(line).unwrap();
+            record["level"] == "WARN" && record["fields"]["event"] == "statistics_unavailable"
+        }),
+        "statistics failure was missing from the diagnostic log"
+    );
+}
+
+#[test]
 fn tui_real_task_keeps_draft_and_preserves_multiline() {
     let server = server();
     let dir = tempfile::tempdir().unwrap();

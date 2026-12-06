@@ -35,6 +35,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    io::{self, Write},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -134,11 +135,22 @@ pub fn database_path() -> Result<PathBuf> {
         .join("stats/stats.db"))
 }
 
-static WARNED: AtomicBool = AtomicBool::new(false);
-pub fn warn() {
-    tracing::warn!(event = "statistics_unavailable");
-    if !WARNED.swap(true, Ordering::Relaxed) {
-        eprintln!("warning: statistics unavailable; model tasks are unaffected");
+static SHOW_STDERR_WARNING: AtomicBool = AtomicBool::new(true);
+const WARNING_MESSAGE: &str = "statistics unavailable; model tasks are unaffected";
+
+/// Keep statistics warnings in the diagnostic log while the TUI owns the terminal.
+pub fn suppress_stderr_warning() {
+    SHOW_STDERR_WARNING.store(false, Ordering::Relaxed);
+}
+
+fn warn() {
+    tracing::warn!(
+        event = "statistics_unavailable",
+        pid = std::process::id(),
+        "{WARNING_MESSAGE}"
+    );
+    if SHOW_STDERR_WARNING.swap(false, Ordering::Relaxed) {
+        let _ = writeln!(io::stderr(), "warning: {WARNING_MESSAGE}");
     }
 }
 
