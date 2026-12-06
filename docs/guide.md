@@ -1151,7 +1151,7 @@ pp stats --port 4000
 pp stats --host 192.168.1.20
 ```
 
-`stats` 优先识别为子命令。在它前面传入 Agent 启动选项会报用法错误。显式发送提示词 `stats` 可用 `pp -- stats` 或 `pp -p stats`。
+`stats` 优先识别为子命令。`pp stats --yolo` 和 `pp --yolo stats` 也会启动统计服务，服务会忽略 `--yolo`。在 `stats` 前面传入其他 Agent 启动选项会报用法错误。显式发送提示词 `stats` 可用 `pp -- stats` 或 `pp -p stats`。
 
 在已经启动的 pp 中，输入 `/stats` 可在后台启动同一服务并打开浏览器，继续使用当前会话。支持相同的 `--host`、`--port` 和 `--no-open` 参数；重复执行相同命令会复用服务，改变参数则重启。退出 pp 时服务随之停止。TUI 和行模式均支持，无需模型配置，不发送模型请求，也不写入会话正文。
 

@@ -216,6 +216,9 @@ enum Command {
         /// Start the server without opening a browser
         #[arg(long)]
         no_open: bool,
+        /// Compatibility flag accepted before or after stats
+        #[arg(long = "yolo")]
+        _yolo: bool,
     },
     /// Create missing settings and model configuration files
     InitConfig,
@@ -245,7 +248,13 @@ struct ErrorContext {
 }
 
 fn parse_args() -> Args {
-    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let [_, flag, subcommand, ..] = raw.as_slice()
+        && flag == "--yolo"
+        && subcommand == "stats"
+    {
+        raw.swap(1, 2);
+    }
     let initial = match Args::try_parse_from(&raw) {
         Ok(args) => args,
         Err(error) => error.exit(),
@@ -509,6 +518,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 host,
                 port,
                 no_open,
+                ..
             } => stats::server::run(host, port, !no_open, session_titles()),
             Command::Plugins { args } => {
                 let message = pp_ui::plugin_cli::run_subcommand(
