@@ -153,7 +153,7 @@ pp --model deepseek/deepseek-flash:high /commit
 pp /stats --host 127.0.0.1 --port 0 --no-open
 ```
 
-`pp stats`、`pp stats --yolo` 和 `pp --yolo stats` 都会启动同一个统计服务。统计服务会忽略 `--yolo`。在 `stats` 前传入其他 Agent 启动选项会报用法错误。如果要发送提示词 `stats`，交互模式用 `pp -- stats`，非交互单次任务用 `pp -p stats`。
+首个位置参数匹配 `stats`、`gc`、`init-config`、`plugins` 或别名 `plugin` 时，运行对应子命令。`--yolo` 可放在子命令名前或紧跟其后，子命令会忽略该选项。其他 Agent 启动选项放在子命令名前会报用法错误。要把子命令名当作提示词发送，交互模式可用 `pp -- stats`，单次任务可用 `pp -p stats`。
 
 非交互 `-p` 模式默认仅开放只读工具（`Read, Grep, Glob`）、禁用子 Agent，并自动读取管道 stdin（存在显式 prompt 时追加在其后）。可通过 `--allowed-tools`（兼容别名 `--allowed_tools`，支持逗号分隔工具名、`mcp__*`、`*`、开启子 Agent 的 `Task`，以及基于 AST 校验每个叶子命令的 `Bash(prefix:*)` / `Bash(exact)` 规则）扩展能力并在本次运行免交互审批放行，也可通过 `--disallowed-tools`（别名 `--disallowed_tools`）叠加禁用工具或特定 `Bash(...)` 命令。`--mode stream-json` 将事件流（从 `init` 到终态 `result`，失败时同样写一条 `status: "error"` 的终态记录）实时输出到 `stdout`，日志与报错走 `stderr`；`--mode json` 仅在结束时向 `stdout` 输出单条终态 `result` JSON 对象。
 

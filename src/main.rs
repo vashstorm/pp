@@ -17,7 +17,7 @@ use pp_stats as stats;
 use pp_ui::tui;
 
 use anyhow::{Context, Result, ensure};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
 use std::{
     io::{self, IsTerminal, Write},
     path::PathBuf,
@@ -142,15 +142,15 @@ struct Args {
     continue_session: Option<Option<String>>,
 
     /// Select a permission preset for this run (plan, manual, acceptEdits, auto, fullAccess)
-    #[arg(long, value_name = "MODE", conflicts_with = "sandbox")]
+    #[arg(long, value_name = "MODE", conflicts_with_all = ["sandbox", "yolo"])]
     permission_mode: Option<pp_config::config::PermissionMode>,
 
-    /// Shortcut for --permission-mode fullAccess (Full Access)
-    #[arg(long, conflicts_with_all = ["permission_mode", "sandbox"])]
+    /// Use Full Access in agent sessions, equivalent to --permission-mode fullAccess
+    #[arg(long, global = true)]
     yolo: bool,
 
     /// Override tools.sandbox.mode from settings.yml for this run
-    #[arg(long, value_enum, value_name = "MODE")]
+    #[arg(long, value_enum, value_name = "MODE", conflicts_with = "yolo")]
     sandbox: Option<SandboxModeCli>,
 
     /// Select the model for this run as [provider/]model[:effort] without saving preferences
@@ -216,9 +216,6 @@ enum Command {
         /// Start the server without opening a browser
         #[arg(long)]
         no_open: bool,
-        /// Compatibility flag accepted before or after stats
-        #[arg(long = "yolo")]
-        _yolo: bool,
     },
     /// Create missing settings and model configuration files
     InitConfig,
@@ -248,42 +245,41 @@ struct ErrorContext {
 }
 
 fn parse_args() -> Args {
-    let mut raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if let [_, flag, subcommand, ..] = raw.as_slice()
-        && flag == "--yolo"
-        && subcommand == "stats"
+    let raw: Vec<_> = std::env::args_os().collect();
+    let mut parser = Args::command();
+    let mut matches = parser
+        .try_get_matches_from_mut(&raw)
+        .unwrap_or_else(|error| error.exit());
+
+    if matches.value_source("prompt") == Some(ValueSource::CommandLine) {
+        matches = Args::command()
+            .mut_arg("command", |arg| arg.trailing_var_arg(false).num_args(0..=1))
+            .try_get_matches_from(&raw)
+            .unwrap_or_else(|error| error.exit());
+    } else if matches
+        .get_many::<String>("command")
+        .and_then(|mut input| input.next())
+        .is_some_and(|word| parser.find_subcommand(word).is_some())
     {
-        raw.swap(1, 2);
-    }
-    let initial = match Args::try_parse_from(&raw) {
-        Ok(args) => args,
-        Err(error) => error.exit(),
-    };
-    if initial.prompt.is_some() {
-        let cmd =
-            Args::command().mut_arg("command", |arg| arg.trailing_var_arg(false).num_args(0..=1));
-        match cmd.try_get_matches_from(&raw) {
-            Ok(matches) => match Args::from_arg_matches(&matches) {
-                Ok(args) => return args,
-                Err(error) => error.exit(),
-            },
-            Err(error) => error.exit(),
-        }
-    } else if initial.command.first().is_some_and(|arg| arg == "stats") {
-        // Recognize stats after agent options while preserving the explicit `--` escape.
-        let mut cmd = Args::command().args_conflicts_with_subcommands(false);
-        let matches = cmd
+        // Resolve a registered name after root options, still letting clap honor `--`.
+        let mut parser = Args::command().args_conflicts_with_subcommands(false);
+        matches = parser
             .try_get_matches_from_mut(&raw)
             .unwrap_or_else(|error| error.exit());
-        if matches.subcommand_name() == Some("stats") {
-            cmd.error(
-                clap::error::ErrorKind::ArgumentConflict,
-                "agent options cannot precede the stats subcommand; use 'pp stats [OPTIONS]'",
-            )
-            .exit();
+        if let Some(name) = matches.subcommand_name()
+            && parser.get_arguments().any(|arg| {
+                !arg.is_global_set()
+                    && matches.value_source(arg.get_id().as_str()) == Some(ValueSource::CommandLine)
+            })
+        {
+            let message =
+                format!("only --yolo can precede the '{name}' subcommand; use 'pp {name} --help'");
+            parser
+                .error(clap::error::ErrorKind::ArgumentConflict, message)
+                .exit();
         }
     }
-    initial
+    Args::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
 }
 
 fn main() -> ExitCode {
@@ -518,7 +514,6 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 host,
                 port,
                 no_open,
-                ..
             } => stats::server::run(host, port, !no_open, session_titles()),
             Command::Plugins { args } => {
                 let message = pp_ui::plugin_cli::run_subcommand(
