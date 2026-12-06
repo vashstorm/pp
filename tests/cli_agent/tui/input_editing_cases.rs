@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn tui_first_prompt_records_session_start_statistics() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config_path(home.path(), "hooks.yml"),
+        "SessionStart:\n  - hooks:\n      - type: command\n        command: 'true'\n",
+    )
+    .unwrap();
+    let mut pty = Pty::start(&server, home.path());
+    pty.ready();
+    pty.input("Run the first task\r");
+    let (request, _) = pty.request(&server);
+    final_reply(request, "First task completed");
+    pty.text("First task completed");
+    pty.completed();
+    pty.input("/quit\r");
+    pty.finish();
+
+    let db = rusqlite::Connection::open_with_flags(
+        home.path().join(".pp/stats/stats.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let status: String = db
+        .query_row(
+            "SELECT status FROM hook_runs WHERE event='SessionStart'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "ok");
+    assert!(!super::super::logging::log_text(home.path()).contains("statistics_unavailable"));
+}
+
+#[test]
 fn tui_statistics_failure_is_logged_without_touching_input() {
     let server = server();
     let home = tempfile::tempdir().unwrap();
