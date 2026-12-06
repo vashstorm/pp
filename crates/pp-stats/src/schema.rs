@@ -1,5 +1,6 @@
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension};
+use pp_config::config::HookEvent;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 /// Expected shape of tables, indexes and added columns; `schema_current` uses it to decide read-only
 /// whether the structure needs upgrading.
@@ -35,18 +36,17 @@ const COLUMNS: [(&str, &[&str]); 2] = [
 /// Retired indexes that must be dropped from legacy databases.
 const DEPRECATED_INDEXES: [&str; 1] = ["tool_calls_error_time"];
 
-/// Creates tables and indexes, adds columns and refreshes planner statistics when the structure
-/// changes.
+/// Creates tables and indexes, upgrades legacy constraints, adds columns and refreshes planner
+/// statistics when the structure changes.
 ///
-/// `PRAGMA user_version` is never read or written: legacy databases are idempotently repaired by
-/// missing column/index, and historical rows stay untouched. When the structure is complete the whole
-/// function degrades to a read-only probe — no write lock, no DDL, no `ANALYZE` — so opening the stats
-/// database before every write no longer enters a write transaction.
+/// `PRAGMA user_version` is never read or written. The schema itself identifies needed upgrades,
+/// and historical rows are preserved. When the structure is complete, opening the database only
+/// performs a read-only probe.
 pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
     if schema_current(conn)? {
         return Ok(());
     }
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS requests (
             id INTEGER PRIMARY KEY, request_key TEXT NOT NULL UNIQUE, timestamp INTEGER NOT NULL,
@@ -70,21 +70,9 @@ pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
             tool TEXT NOT NULL, timestamp INTEGER NOT NULL,
             status TEXT NOT NULL CHECK(status IN ('ok','error','cancelled')),
             error_message TEXT, duration_ms REAL NOT NULL, result_chars INTEGER, UNIQUE(session_file, call_id)
-        );
-        CREATE TABLE IF NOT EXISTS hook_runs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp INTEGER NOT NULL,
-            session_file TEXT NOT NULL,
-            project TEXT NOT NULL,
-            cwd TEXT NOT NULL,
-            event TEXT NOT NULL CHECK(event IN ('UserPromptSubmit','PreToolUse','PostToolUse','PostToolUseFailure','Stop')),
-            tool TEXT,
-            status TEXT NOT NULL CHECK(status IN ('ok','blocked','error')),
-            modified INTEGER NOT NULL DEFAULT 0,
-            duration_ms REAL NOT NULL
         );",
     )?;
-    let mut changed = false;
+    let mut changed = ensure_hook_runs(&tx)?;
     for (name, ddl) in [
         (
             "requests_time",
@@ -163,11 +151,71 @@ pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// Read-only check that tables, indexes and added columns are all ready and that retired indexes are
-/// gone.
-///
-/// Shares the same expected-shape constants with the slow path of [`ensure_schema`], so the two can
-/// never drift apart.
+fn hook_event_check() -> String {
+    let events = HookEvent::ALL
+        .map(|event| format!("'{}'", event.as_str()))
+        .join(",");
+    format!("CHECK(event IN ({events}))")
+}
+
+fn hook_runs_schema(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='hook_runs'",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+fn ensure_hook_runs(tx: &Transaction<'_>) -> Result<bool> {
+    let event_check = hook_event_check();
+    // Recheck inside the write transaction in case another process has already upgraded the table.
+    let schema = hook_runs_schema(tx)?;
+    if schema
+        .as_ref()
+        .is_some_and(|sql| sql.contains(&event_check))
+    {
+        return Ok(false);
+    }
+    let table = if schema.is_some() {
+        "hook_runs_new"
+    } else {
+        "hook_runs"
+    };
+    tx.execute_batch(&format!(
+        "CREATE TABLE {table} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp INTEGER NOT NULL,
+            session_file TEXT NOT NULL,
+            project TEXT NOT NULL,
+            cwd TEXT NOT NULL,
+            event TEXT NOT NULL {event_check},
+            tool TEXT,
+            status TEXT NOT NULL CHECK(status IN ('ok','blocked','error')),
+            modified INTEGER NOT NULL DEFAULT 0,
+            duration_ms REAL NOT NULL
+        );"
+    ))?;
+    if schema.is_some() {
+        // SQLite requires rebuilding the table to change a CHECK constraint. Preserve the sequence
+        // even if the highest IDs have been deleted. The caller recreates the indexes before commit.
+        tx.execute_batch(
+            "INSERT INTO hook_runs_new
+                 (id,timestamp,session_file,project,cwd,event,tool,status,modified,duration_ms)
+             SELECT id,timestamp,session_file,project,cwd,event,tool,status,modified,duration_ms
+             FROM hook_runs;
+             UPDATE sqlite_sequence
+             SET seq=max(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='hook_runs'),0))
+             WHERE name='hook_runs_new';
+             DROP TABLE hook_runs;
+             ALTER TABLE hook_runs_new RENAME TO hook_runs;",
+        )?;
+    }
+    Ok(true)
+}
+
+/// Read-only check that tables, indexes, added columns and the hook event constraint are all ready
+/// and that retired indexes are gone.
 fn schema_current(conn: &Connection) -> Result<bool> {
     let mut tables = Vec::with_capacity(TABLES.len());
     let mut indexes = Vec::with_capacity(INDEXES.len());
@@ -205,7 +253,7 @@ fn schema_current(conn: &Connection) -> Result<bool> {
             return Ok(false);
         }
     }
-    Ok(true)
+    Ok(hook_runs_schema(conn)?.is_some_and(|sql| sql.contains(&hook_event_check())))
 }
 
 fn index_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
@@ -252,6 +300,88 @@ mod tests {
     use rusqlite::params;
     use serde_json::{Value, json};
     use std::path::Path;
+
+    #[test]
+    fn stats_schema_upgrades_legacy_hook_events_without_losing_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stats.db");
+        let store = open_store(&path).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "DROP TABLE hook_runs;
+                 CREATE TABLE hook_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp INTEGER NOT NULL,
+                    session_file TEXT NOT NULL,
+                    project TEXT NOT NULL,
+                    cwd TEXT NOT NULL,
+                    event TEXT NOT NULL CHECK(event IN ('UserPromptSubmit','PreToolUse','PostToolUse','PostToolUseFailure','Stop')),
+                    tool TEXT,
+                    status TEXT NOT NULL CHECK(status IN ('ok','blocked','error')),
+                    modified INTEGER NOT NULL DEFAULT 0,
+                    duration_ms REAL NOT NULL
+                 );
+                 CREATE INDEX hook_runs_time ON hook_runs(timestamp DESC,id DESC);
+                 CREATE INDEX hook_runs_event ON hook_runs(event,timestamp DESC);
+                 CREATE INDEX hook_runs_session ON hook_runs(session_file);
+                 INSERT INTO hook_runs VALUES
+                    (3,1000,'/sessions/old.zst','project','/work/project','PreToolUse','Bash','blocked',1,2.5),
+                    (9,1001,'/sessions/old.zst','project','/work/project','Stop',NULL,'ok',0,1.0);
+                 DELETE FROM hook_runs WHERE id=9;",
+            )
+            .unwrap();
+        drop(store);
+
+        let mut store = open_store(&path).unwrap();
+        store
+            .hook(&crate::HookRun {
+                session_file: Path::new("/sessions/new.zst"),
+                cwd: Path::new("/work/project"),
+                event: pp_config::config::HookEvent::SessionStart,
+                tool: None,
+                status: crate::HookStatus::Ok,
+                modified: false,
+                timestamp: 2000,
+                duration_ms: 4.0,
+            })
+            .unwrap();
+        drop(store);
+
+        let store = open_store(&path).unwrap();
+        let mut statement = store
+            .conn
+            .prepare("SELECT id,event,status,tool,modified,duration_ms FROM hook_runs ORDER BY id")
+            .unwrap();
+        let runs = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, f64>(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            runs,
+            [
+                (
+                    3,
+                    "PreToolUse".into(),
+                    "blocked".into(),
+                    Some("Bash".into()),
+                    true,
+                    2.5
+                ),
+                (10, "SessionStart".into(), "ok".into(), None, false, 4.0),
+            ]
+        );
+    }
 
     #[test]
     fn stats_schema_index_restore_and_idempotency() {
