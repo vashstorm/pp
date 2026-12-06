@@ -676,6 +676,9 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         server
     };
     let use_tui = !print_mode && io::stdin().is_terminal() && io::stdout().is_terminal();
+    if use_tui {
+        pp_stats::suppress_stderr_warning();
+    }
     let startup_permission = if args.yolo {
         Some(pp_config::config::PermissionMode::FullAccess)
     } else {

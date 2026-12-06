@@ -44,7 +44,7 @@ fn assert_volume_names(home: &Path, expected: &[String]) {
 }
 
 // Every volume is bounded and every line is standalone legal JSON.
-fn log_text(home: &Path) -> String {
+pub(super) fn log_text(home: &Path) -> String {
     let mut bytes = Vec::new();
     for (name, path) in log_files(home) {
         let volume = fs::read(&path).unwrap();
