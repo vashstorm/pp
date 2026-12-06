@@ -13,7 +13,7 @@ use super::format::{
     parse_locations,
 };
 use super::position::position_json;
-use super::servers::{display_path, real_servers_for, resolve_path, wait_for_project};
+use super::servers::{display_path, real_servers_for, resolve_path};
 use super::{Action, Params, deny_service, done, project_aware, with_server, with_useless};
 
 /// Actions that require an explicit `symbol` (on project-aware servers).
@@ -82,7 +82,7 @@ pub(super) fn navigation(
             action.as_str()
         );
     }
-    wait_for_project(&client, &definition, action, &path, deadline, cancellation)?;
+    client.require_workspace_ready(deadline, cancellation)?;
     let line = params.line.unwrap_or(1);
     let mut service = deny_service();
     let (content, useless) =

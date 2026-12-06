@@ -1,20 +1,53 @@
-//! Workspace root discovery and appending, plus rust-analyzer's workspace-ready polling.
+//! Workspace root discovery and appending, plus rust-analyzer's readiness signals.
 
-use anyhow::Result;
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::transport::ServerRequest;
+use crate::transport::{Failure, ServerRequest};
 use crate::uri::path_to_uri;
 use pp_core::cancellation::CancellationToken;
 
-use super::handshake::{is_rust_analyzer, unauthorized_edit};
-use super::{
-    Client, DEFAULT_READY_POLL, DEFAULT_READY_SETTLE, DEFAULT_READY_TIMEOUT,
-    DEFAULT_STATUS_TIMEOUT, Op,
-};
+use super::handshake::unauthorized_edit;
+use super::{Client, DEFAULT_READY_POLL, DEFAULT_READY_SETTLE, DEFAULT_STATUS_TIMEOUT, Op, POLL};
+
+pub(super) const WORKSPACE_NOT_READY: &str =
+    "rust-analyzer did not finish loading and indexing the workspace before the deadline.";
+
+#[derive(Clone)]
+pub(crate) enum WorkspaceStatus {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+impl WorkspaceStatus {
+    pub(super) fn from_rust_analyzer(params: &Value) -> Option<Self> {
+        match (
+            params.get("quiescent")?.as_bool()?,
+            params.get("health")?.as_str()?,
+        ) {
+            (false, _) => Some(Self::Loading),
+            (true, "ok" | "warning") => Some(Self::Ready),
+            (true, "error") => {
+                let message = params
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.trim().is_empty())
+                    .unwrap_or("No additional details were provided.");
+                Some(Self::Failed(
+                    pp_core::logging::diagnostic_text(message)
+                        .chars()
+                        .take(1000)
+                        .collect(),
+                ))
+            }
+            _ => None,
+        }
+    }
+}
 
 /// `WorkspaceFolder` shape for a single workspace root; initialize and later appends share the same shape.
 pub(super) fn folder_json(path: &Path) -> Value {
@@ -105,24 +138,46 @@ impl Client {
             .collect()
     }
 
-    /// rust-analyzer's workspace-ready polling; other servers return immediately.
-    pub(crate) fn wait_workspace_ready(
+    pub(crate) fn workspace_status(&self) -> Option<WorkspaceStatus> {
+        self.workspace_status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn require_workspace_ready(
         &self,
         deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        if !is_rust_analyzer(&self.command) {
-            return Ok(());
+        ensure!(
+            self.wait_workspace_ready(deadline, cancellation)?,
+            "{WORKSPACE_NOT_READY}"
+        );
+        Ok(())
+    }
+
+    /// Wait without holding the document operation lock. A connected server can return empty
+    /// results while its project is loading, even after the analyzerStatus text lists a workspace.
+    pub(crate) fn wait_workspace_ready(
+        &self,
+        deadline: Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<bool> {
+        if !self.definition.is_rust_analyzer() {
+            return Ok(true);
         }
         let ready = self.definition.ready;
-        let total = ready
+        let limit = ready
             .timeout_ms
             .map(Duration::from_millis)
-            .unwrap_or(DEFAULT_READY_TIMEOUT);
+            .and_then(|total| Instant::now().checked_add(total))
+            .map_or(deadline, |at| deadline.min(at));
         let poll = ready
             .poll_ms
             .map(Duration::from_millis)
-            .unwrap_or(DEFAULT_READY_POLL);
+            .unwrap_or(DEFAULT_READY_POLL)
+            .max(POLL);
         let settle = ready
             .settle_ms
             .map(Duration::from_millis)
@@ -131,18 +186,31 @@ impl Client {
             .status_request_timeout_ms
             .map(Duration::from_millis)
             .unwrap_or(DEFAULT_STATUS_TIMEOUT);
-        let started = Instant::now();
-        let limit = started
-            .checked_add(total)
-            .map_or(deadline, |at| deadline.min(at));
+        // Give notification-capable servers a chance to send their initial loading status before
+        // using the legacy RPC. Once a notification arrives, it takes precedence over that RPC.
+        let mut next_probe = Instant::now().checked_add(poll).unwrap_or(limit);
         let mut service = |request: ServerRequest| request.respond(unauthorized_edit());
-        self.operation(limit, cancellation, &mut service, |op| {
-            loop {
-                pp_core::cancellation::check(cancellation)?;
-                let now = Instant::now();
-                if now >= limit {
-                    return Ok(());
+        loop {
+            pp_core::cancellation::check(cancellation)?;
+            if self.is_closed() {
+                bail!(
+                    "rust-analyzer disconnected while loading the workspace: {}",
+                    self.close_reason()
+                );
+            }
+            let status = self.workspace_status();
+            match status {
+                Some(WorkspaceStatus::Ready) => return Ok(true),
+                Some(WorkspaceStatus::Failed(reason)) => {
+                    bail!("rust-analyzer could not load the workspace: {reason}");
                 }
+                _ => {}
+            }
+            let now = Instant::now();
+            if now >= limit {
+                return Ok(false);
+            }
+            if status.is_none() && now >= next_probe {
                 let poll_deadline = now
                     .checked_add(status_timeout)
                     .map_or(limit, |at| at.min(limit));
@@ -151,29 +219,25 @@ impl Client {
                     json!({}),
                     poll_deadline,
                     cancellation,
-                    op.service,
+                    &mut service,
                 );
                 match probe {
                     Ok(Value::String(status))
-                        if !status.starts_with("No workspaces") && started.elapsed() >= settle =>
+                        if status.starts_with("Workspaces:")
+                            && self.started.elapsed() >= settle
+                            && self.workspace_status().is_none() =>
                     {
-                        return Ok(());
+                        return Ok(true);
                     }
-                    Err(crate::transport::Failure::Cancelled) => {
+                    Err(Failure::Cancelled) => {
                         return Err(pp_core::cancellation::Cancelled.into());
-                    }
-                    Err(crate::transport::Failure::Closed) => {
-                        return Ok(());
                     }
                     _ => {}
                 }
-                let remaining = limit.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Ok(());
-                }
-                std::thread::sleep(poll.min(remaining));
+                next_probe = Instant::now().checked_add(poll).unwrap_or(limit);
             }
-        })
+            std::thread::sleep(POLL.min(limit.saturating_duration_since(Instant::now())));
+        }
     }
 
     /// Add the file's checkout to the workspace before opening `path`.

@@ -197,6 +197,7 @@ pub(super) fn code_actions(
             &definition.name,
         ));
     }
+    client.require_workspace_ready(deadline, cancellation)?;
     let query = params
         .query
         .as_deref()

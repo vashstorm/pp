@@ -2,8 +2,8 @@
 //!
 //! Built-in definitions come from oh-my-pi (MIT License) at the pinned commit
 //! `1c291b87e4b889398cc4b8e4ccdfa650b56a0486`,
-//! file `packages/coding-agent/src/lsp/defaults.json`, with only TypeScript's
-//! `hostInfo` changed to `pp`. Configuration reads only `~/.pp/agent/lsp.json` and
+//! file `packages/coding-agent/src/lsp/defaults.json` and adapted for pp.
+//! Configuration reads only `~/.pp/agent/lsp.json` and
 //! `<startup-cwd>/.pp/lsp.json`, never a plugin marketplace, Claude/Codex directories or
 //! YAML variants. Every parse error reports only the source file, field path and error category, never echoing commands,
 //! arguments or configuration values.
@@ -46,7 +46,7 @@ const NODE_ROOT_MARKERS: &[&str] = &[
 const RUBY_ROOT_MARKERS: &[&str] = &["Gemfile", "Gemfile.lock"];
 const GO_ROOT_MARKERS: &[&str] = &["go.mod", "go.sum", "go.work"];
 
-/// rust-analyzer `workspace/ready` polling parameters; `None` keeps the module default.
+/// rust-analyzer readiness budget and legacy status polling parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReadyTimings {
     pub(crate) timeout_ms: Option<u64>,
@@ -72,9 +72,23 @@ pub(crate) struct ServerDefinition {
     pub(crate) ready: ReadyTimings,
     /// Absolute path of the executable resolved during discovery; `None` when not discovered.
     pub(crate) resolved_command: Option<PathBuf>,
+    /// Project root when the language server needs a different directory from the session.
+    workspace_root: Option<PathBuf>,
 }
 
 impl ServerDefinition {
+    pub(crate) fn is_rust_analyzer(&self) -> bool {
+        self.name == "rust-analyzer"
+            || Path::new(&self.command).file_name().is_some_and(|name| {
+                name.eq_ignore_ascii_case("rust-analyzer")
+                    || name.eq_ignore_ascii_case("rust-analyzer.exe")
+            })
+    }
+
+    pub(crate) fn workspace_root<'a>(&'a self, cwd: &'a Path) -> &'a Path {
+        self.workspace_root.as_deref().unwrap_or(cwd)
+    }
+
     /// Actual arguments used to spawn: `$PID` is replaced with the current process ID (omnisharp).
     pub(crate) fn spawn_args(&self) -> Vec<String> {
         self.args
@@ -517,6 +531,7 @@ fn finish_definition(
             .map_or_else(|| Value::Object(Map::new()), Raw::to_json),
         ready,
         resolved_command: None,
+        workspace_root: None,
     })
 }
 
@@ -848,14 +863,24 @@ pub(crate) fn discover(cwd: &Path, definitions: &[ServerDefinition]) -> Vec<Serv
         if definition.disabled {
             continue;
         }
-        if !ctx.has_any_marker(&definition.root_markers) {
+        let workspace_root = if ctx.has_any_marker(&definition.root_markers) {
+            None
+        } else if definition.is_rust_analyzer() {
+            let Some(root) = cwd.ancestors().skip(1).find(|parent| {
+                DiscoveryContext::new(parent).has_any_marker(&definition.root_markers)
+            }) else {
+                continue;
+            };
+            Some(root.to_path_buf())
+        } else {
             continue;
-        }
+        };
         let Some(resolved) = ctx.resolve_command(&definition.command) else {
             continue;
         };
         let mut found = definition.clone();
         found.resolved_command = Some(resolved);
+        found.workspace_root = workspace_root;
         servers.push(found);
     }
     select_typescript_server(&mut servers);

@@ -25,6 +25,7 @@ class Server:
         self.output_lock = threading.Lock()
         self.log_lock = threading.Lock()
         self.callback_sent = False
+        self.rust_workspace_status = False
         if self.args.scan_extension:
             self.scan_workspace()
 
@@ -60,6 +61,14 @@ class Server:
                 self.record({"barrier": name})
                 with path.open("rb", buffering=0) as stream:
                     stream.read(1)
+
+    def rust_workspace_loaded(self) -> None:
+        self.barrier("rust-workspace")
+        self.send({
+            "method": "experimental/serverStatus",
+            "params": {"health": "ok", "quiescent": True},
+        })
+        self.record({"event": "rust-workspace-loaded"})
 
     # -- UTF-16 document helpers -------------------------------------------
     @staticmethod
@@ -303,6 +312,10 @@ class Server:
         result = None
         if method == "initialize":
             self.barrier("initialize")
+            self.rust_workspace_status = self.args.rust_workspace_status and (
+                params.get("capabilities", {}).get("experimental", {})
+                .get("serverStatusNotification", False)
+            )
             capabilities = {
                 "textDocumentSync": {"openClose": True, "change": 1},
                 "hoverProvider": True,
@@ -330,6 +343,12 @@ class Server:
                 capabilities["workspace"]["fileOperations"] = {"willRename": {"filters": [{"pattern": {"glob": "**/*"}}]}}
             result = {"capabilities": capabilities}
         elif method == "initialized":
+            if self.rust_workspace_status:
+                self.send({
+                    "method": "experimental/serverStatus",
+                    "params": {"health": "ok", "quiescent": False},
+                })
+                threading.Thread(target=self.rust_workspace_loaded, daemon=True).start()
             # The server asks for configuration/workspace roots right after initialized: both entries must
             # already be in the transport before the handshake, otherwise the client answers null/empty lists.
             if self.args.probe_initialized:
@@ -523,6 +542,7 @@ def main() -> None:
     )
     parser.add_argument("--no-format-capability", action="store_true")
     parser.add_argument("--probe-initialized", action="store_true")
+    parser.add_argument("--rust-workspace-status", action="store_true")
     parser.add_argument("--real-navigation", action="store_true")
     parser.add_argument("--scan-extension")
     parser.add_argument("--workspace-dir")

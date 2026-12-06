@@ -590,7 +590,7 @@ impl Registry {
             self.set_status(name, Some("initializing".to_owned()));
             let started = Client::start(
                 &definition,
-                &self.inner.cwd,
+                definition.workspace_root(&self.inner.cwd),
                 identity.clone(),
                 generation,
                 deadline,
@@ -884,11 +884,12 @@ fn identity_of(definition: &config::ServerDefinition, cwd: &Path) -> String {
         definition.init_options,
         definition.settings,
         definition.language_id,
+        definition.is_rust_analyzer(),
     ])
     .to_string();
     format!(
         "{}\u{1f}{}\u{1f}{}",
-        cwd.display(),
+        definition.workspace_root(cwd).display(),
         spawn.display(),
         payload
     )

@@ -16,21 +16,21 @@ use pp_core::cancellation::CancellationToken;
 use super::diagnostics::{Diagnostics, Signals};
 use super::document::DocumentState;
 use super::handshake::{initialize_handshake, startup_failure, unauthorized_edit};
-use super::workspace::folder_json;
+use super::workspace::{WorkspaceStatus, folder_json};
 use super::{EXIT_GRACE, HANDSHAKE_GRACE, SHUTDOWN_TIMEOUT};
 
 pub(crate) struct Client {
     pub(crate) name: String,
     pub(crate) root: PathBuf,
     pub(crate) identity: String,
-    pub(crate) command: PathBuf,
     pub(crate) definition: ServerDefinition,
     pub(crate) capabilities: ServerCapabilities,
     pub(crate) diagnostics: Arc<Diagnostics>,
     pub(crate) signals: Arc<Signals>,
+    pub(super) workspace_status: Arc<Mutex<Option<WorkspaceStatus>>>,
     /// Workspace generation at client creation; the registry uses it to drop stale clients.
     pub(crate) _generation: u64,
-    pub(crate) _started: Instant,
+    pub(super) started: Instant,
     pub(crate) transport: Transport,
     pub(super) documents: Mutex<HashMap<PathBuf, DocumentState>>,
     pub(super) op_lock: Mutex<()>,
@@ -80,9 +80,12 @@ impl Client {
             .context("language server executable was not resolved")?;
         let diagnostics = Arc::new(Diagnostics::default());
         let signals = Arc::new(Signals::default());
+        let workspace_status = Arc::new(Mutex::new(None));
         let sink = {
             let diagnostics = diagnostics.clone();
             let signals = signals.clone();
+            let workspace_status = workspace_status.clone();
+            let rust_analyzer = definition.is_rust_analyzer();
             Arc::new(move |method: &str, params: Value| match method {
                 "textDocument/publishDiagnostics" => {
                     if let Ok(parsed) = serde_json::from_value::<PublishDiagnosticsParams>(params) {
@@ -91,6 +94,11 @@ impl Client {
                     }
                 }
                 "$/progress" => signals.apply_progress(&params),
+                "experimental/serverStatus" if rust_analyzer => {
+                    if let Some(status) = WorkspaceStatus::from_rust_analyzer(&params) {
+                        *workspace_status.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+                    }
+                }
                 "workspace/diagnostic/refresh" => diagnostics.refresh(),
                 "window/logMessage" | "window/showMessage" => {
                     let text = params
@@ -123,13 +131,13 @@ impl Client {
             name: definition.name.clone(),
             root: cwd.to_path_buf(),
             identity,
-            command,
             definition: definition.clone(),
             capabilities,
             diagnostics,
             signals,
+            workspace_status,
             _generation: generation,
-            _started: now,
+            started: now,
             transport,
             documents: Mutex::new(HashMap::new()),
             op_lock: Mutex::new(()),

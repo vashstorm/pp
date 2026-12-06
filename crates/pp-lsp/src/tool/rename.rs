@@ -11,7 +11,7 @@ use std::time::Instant;
 use pp_core::cancellation::CancellationToken;
 
 use super::position::position_json;
-use super::servers::{display_path, real_servers_for, resolve_path, wait_for_project};
+use super::servers::{display_path, real_servers_for, resolve_path};
 use super::suggestion::{parse_workspace_edit, suggestion_result};
 use super::{Action, LspToolHost, Params, deny_service, done, project_aware, with_server};
 
@@ -86,7 +86,7 @@ pub(super) fn rename(
             "symbol is required for project-aware rename on line {line}; pass symbol=<name>, optionally name#N"
         );
     }
-    wait_for_project(&client, &definition, action, &path, deadline, cancellation)?;
+    client.require_workspace_ready(deadline, cancellation)?;
     let mut service = deny_service();
     let edit = client.operation(deadline, cancellation, &mut service, |op| {
         rename_request(
