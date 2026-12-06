@@ -128,9 +128,13 @@ pub(super) fn workspace_symbols(
             }
         };
         let mut service = deny_service();
-        let outcome = client.operation(deadline, cancellation, &mut service, |op| {
-            Ok(op.request_raw("workspace/symbol", json!({"query": query})))
-        });
+        let outcome = client
+            .require_workspace_ready(deadline, cancellation)
+            .and_then(|()| {
+                client.operation(deadline, cancellation, &mut service, |op| {
+                    Ok(op.request_raw("workspace/symbol", json!({"query": query})))
+                })
+            });
         let value = match outcome {
             Ok(Ok(value)) => {
                 responded.push(definition.name.clone());

@@ -13,13 +13,13 @@ use std::time::Duration;
 pub(crate) use document::read_document_text;
 pub(crate) use lifecycle::Client;
 pub(crate) use operation::Op;
+pub(crate) use workspace::WorkspaceStatus;
 
 pub(super) const POLL: Duration = Duration::from_millis(20);
 /// Settle window for unversioned reports.
 pub(super) const SETTLE: Duration = Duration::from_millis(250);
 /// After a cold start/reopen, an unversioned empty report is not considered clean within this window.
 pub(super) const COLD_WINDOW: Duration = Duration::from_secs(12);
-pub(super) const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const DEFAULT_READY_POLL: Duration = Duration::from_millis(100);
 pub(super) const DEFAULT_READY_SETTLE: Duration = Duration::from_secs(2);
 pub(super) const DEFAULT_STATUS_TIMEOUT: Duration = Duration::from_millis(1000);

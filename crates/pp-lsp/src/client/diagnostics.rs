@@ -14,6 +14,7 @@ use pp_core::cancellation::CancellationToken;
 use pp_core::lsp_report::ReportStatus;
 
 use super::handshake::unauthorized_edit;
+use super::workspace::WORKSPACE_NOT_READY;
 use super::{COLD_WINDOW, Client, Op, POLL, SETTLE};
 
 /// Result of one diagnostic wait; `diagnostics: None` means unverified and must never be read as clean.
@@ -296,6 +297,11 @@ impl Client {
             return Ok(DiagnosticOutcome::unsupported(
                 "The server advertises neither text document synchronization nor pull diagnostics."
                     .to_owned(),
+            ));
+        }
+        if !self.wait_workspace_ready(deadline, cancellation)? {
+            return Ok(DiagnosticOutcome::unverified(
+                WORKSPACE_NOT_READY.to_owned(),
             ));
         }
         let mut service = |request: ServerRequest| request.respond(unauthorized_edit());

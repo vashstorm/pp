@@ -1,6 +1,7 @@
 //! status / capabilities / reload: server status queries and reconnection.
 
 use crate::Registry;
+use crate::client::WorkspaceStatus;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -41,7 +42,16 @@ pub(super) fn status(registry: &Registry) -> Result<Value> {
             let label = match registry.state(&definition.name) {
                 crate::ClientState::NotStarted => "not started".to_owned(),
                 crate::ClientState::Initializing => "initializing".to_owned(),
-                crate::ClientState::Ready => "ready".to_owned(),
+                crate::ClientState::Ready => match registry
+                    .client(&definition.name)
+                    .and_then(|client| client.workspace_status())
+                {
+                    Some(WorkspaceStatus::Loading) => "indexing workspace".to_owned(),
+                    Some(WorkspaceStatus::Failed(reason)) => {
+                        format!("workspace load failed: {reason}")
+                    }
+                    _ => "ready".to_owned(),
+                },
                 crate::ClientState::Failed(reason) => format!("failed: {reason}"),
             };
             lines.push(format!("  {}: {label}", definition.name));
@@ -59,7 +69,7 @@ pub(super) fn status(registry: &Registry) -> Result<Value> {
     if !discovered.is_empty() {
         lines.push(
             "Note: 'not started' means the server was discovered but no request has started it yet; \
-             'ready' means a live process exists for this workspace."
+             'ready' means the server is connected and has no reported workspace load in progress."
                 .to_owned(),
         );
     }

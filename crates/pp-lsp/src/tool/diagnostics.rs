@@ -26,12 +26,6 @@ pub(super) fn diagnostics_action(
         file != "*",
         "Workspace diagnostics are not run by LSP. Use bash for cargo check, tsc, go build or other project checks."
     );
-    // Without an explicit timeout the diagnostics wait follows requestTimeout; an explicit timeout has already shortened
-    // the call deadline, and both share the same absolute deadline.
-    let diagnostic_deadline = match params.timeout {
-        Some(_) => deadline,
-        None => deadline.min(Instant::now() + registry.settings().request_budget()),
-    };
     let targets = diagnostics::resolve_targets(registry.cwd(), file, cancellation)?;
     if targets.paths.is_empty() {
         return Ok(done(
@@ -40,6 +34,19 @@ pub(super) fn diagnostics_action(
             format!("No files matched pattern: {file}"),
         ));
     }
+    // Give explicit Rust diagnostics the same cold-start budget as navigation. Other
+    // diagnostics keep their configured budget, and an explicit timeout always wins.
+    let diagnostic_deadline = if params.timeout.is_some()
+        || targets.paths.iter().any(|path| {
+            registry
+                .servers_for_file(path)
+                .iter()
+                .any(|server| server.is_rust_analyzer())
+        }) {
+        deadline
+    } else {
+        deadline.min(Instant::now() + registry.settings().request_budget())
+    };
     let mut sections = Vec::new();
     if targets.truncated {
         sections.push(format!(

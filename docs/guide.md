@@ -864,9 +864,11 @@ cargo nextest run --locked --workspace mcp_
 | `query` | `symbols` 工作区搜索的非空查询词；或 `code_actions` 的动作类型筛选，如 `quickfix`、`refactor`、`source.organizeImports`。按建议标题选择应使用 `selection`。 |
 | `new_name` | `rename` 的新符号名，或 `rename_file` 的目标文件／目录路径；目标路径相对启动目录，也可使用绝对路径。建议仍需经过普通工具执行。 |
 | `selection` | 仅用于 `code_actions`，传字符串形式的从 0 开始的序号（如 `"0"`），或标题子串。省略时列出建议；选择时保持原来的文件、行、符号与类型筛选一致。 |
-| `timeout` | 可选，总调用等待预算，单位秒，范围 5..=300，包含服务器启动／索引等待。省略时普通动作使用至少 20 秒的预算，diagnostics 使用配置的 `requestTimeout`。 |
+| `timeout` | 可选，总调用等待预算，单位秒，范围 5..=300，包含服务器启动／索引等待。省略时普通动作和 Rust 诊断使用至少 20 秒的预算，其他诊断使用配置的 `requestTimeout`。 |
 
 代码探索遵循项目与技能的工具选择规则：适用的专业 MCP 优先，之后优先使用 LSP 处理语义问题；字面文本与路径发现用 `rg`／`glob`。LSP 报告不可用或覆盖不足时，说明原因后使用搜索和读取补齐。首次实际查询会按需启动服务器，`status` 中的 `not started` 是懒启动的正常状态，无需先 `reload`；`capabilities` 会启动服务器以检查能力。Plan／Review 可以查询建议，只有 Execute 可以 `reload`，修改操作仍受原有工具门禁约束。
+
+从 Rust 项目的子目录启动时，`pp` 会向上查找最近的项目标记，并用该目录初始化 `rust-analyzer`。Rust 语义导航和诊断会等待工作区索引就绪。`status` 会显示索引中或工作区加载失败，诊断等待超时显示为未验证。
 
 行为设置在 `~/.pp/agent/settings.yml`：
 

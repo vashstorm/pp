@@ -7,6 +7,8 @@
     ],
     "rootMarkers": [
       "Cargo.toml",
+      "rust-project.json",
+      ".rust-project.json",
       "rust-analyzer.toml"
     ],
     "initOptions": {},

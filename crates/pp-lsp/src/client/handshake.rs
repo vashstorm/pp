@@ -54,7 +54,7 @@ pub(super) fn initialize_handshake(
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| cwd.display().to_string()),
                 }],
-                "capabilities": client_capabilities(),
+                "capabilities": client_capabilities(definition.is_rust_analyzer()),
                 "initializationOptions": definition.init_options,
                 "trace": "off",
             }),
@@ -113,18 +113,8 @@ pub(super) fn startup_failure(startup: anyhow::Error, cleanup: Result<()>) -> an
     }
 }
 
-pub(super) fn is_rust_analyzer(command: &Path) -> bool {
-    command
-        .file_name()
-        .map(|name| {
-            let name = name.to_string_lossy().to_ascii_lowercase();
-            name == "rust-analyzer" || name == "rust-analyzer.exe"
-        })
-        .unwrap_or(false)
-}
-
-fn client_capabilities() -> Value {
-    json!({
+fn client_capabilities(rust_analyzer: bool) -> Value {
+    let mut capabilities = json!({
         "general": {
             "positionEncodings": ["utf-16"],
             "markdown": {"parser": "none"},
@@ -193,5 +183,9 @@ fn client_capabilities() -> Value {
                 "didDelete": false,
             },
         },
-    })
+    });
+    if rust_analyzer {
+        capabilities["experimental"] = json!({"serverStatusNotification": true});
+    }
+    capabilities
 }

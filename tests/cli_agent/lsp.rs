@@ -838,3 +838,6 @@ fn lsp_roundtrip_plan_readonly_denies_mutations_and_server_apply_edit() {
 }
 
 include!("lsp/lifecycle_cases.rs");
+
+#[path = "lsp/rust_workspace_cases.rs"]
+mod rust_workspace_cases;
