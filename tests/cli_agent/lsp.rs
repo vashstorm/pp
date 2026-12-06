@@ -731,7 +731,7 @@ fn lsp_roundtrip_plan_readonly_denies_mutations_and_server_apply_edit() {
             .contents()
             .lines()
             .last()
-            .is_some_and(|line| line.contains(" Plan · "))
+            .is_some_and(|line| line.contains(" plan "))
     });
     lsp_assert_schema(&body, "completion", true);
     lsp_calls_reply(

@@ -150,7 +150,7 @@ fn tui_setting_tabs_persist_general_and_revert_unsaved_theme() {
     pty.input("\x1b[D");
     pty.text("No lifecycle hooks are configured.");
     pty.input("\x1b[D");
-    pty.text("Inherit user skills");
+    pty.text("All Skills");
     pty.input("\x1b");
     pty.ready();
     pty.input("\x03");

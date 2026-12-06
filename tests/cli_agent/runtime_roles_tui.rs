@@ -1,6 +1,6 @@
 fn runtime_role_save(pty: &mut Pty, role: usize, model: &str) {
     pty.input("/roles\r");
-    pty.text("Model roles");
+    pty.text("Override none");
     pty.input("\t");
     for _ in 0..role {
         pty.input("\x1b[B");
@@ -12,7 +12,7 @@ fn runtime_role_save(pty: &mut Pty, role: usize, model: &str) {
     pty.input("\r");
     pty.wait_for("role saved and back on the role list", |screen| {
         let text = screen.contents();
-        text.contains("Model roles")
+        text.contains("Override none")
             && !text.contains("Choose an effort for this role")
             && !text.contains("Saving…")
     });
