@@ -1,30 +1,69 @@
 use super::*;
 
 #[test]
-fn explicit_stats_prompts_reach_the_model() {
+fn registered_subcommands_accept_yolo_before_or_after_the_name() {
+    let home = tempfile::tempdir().unwrap();
+    for (name, tail, expected) in [
+        ("gc", "7", "Sessions:"),
+        ("plugins", "list", "Installed & local plugins:"),
+        ("plugin", "list", "Installed & local plugins:"),
+    ] {
+        for args in [["--yolo", name, tail], [name, "--yolo", tail]] {
+            let output = Cli::spawn(home.path(), &args, &[]).finish();
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.contains(expected), "{args:?}: {stdout}");
+        }
+    }
+}
+
+#[test]
+fn init_config_accepts_yolo_and_creates_default_files() {
+    for args in [["--yolo", "init-config"], ["init-config", "--yolo"]] {
+        let home = tempfile::tempdir().unwrap();
+        let output = Cli::spawn(home.path(), &args, &[]).finish();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(config_path(home.path(), "models.yml").is_file());
+        assert!(config_path(home.path(), "settings.yml").is_file());
+    }
+}
+
+#[test]
+fn startup_input_dispatch_preserves_prompts() {
     let server = server();
     let home = tempfile::tempdir().unwrap();
     let models = fixture_models(&server);
-    for args in [
-        &["--ephemeral", "--", "stats"][..],
-        &["-p", "stats"],
-        &["-p", "--ephemeral", "stats"],
+    for (args, prompt) in [
+        (&["--ephemeral", "--", "stats"][..], "stats"),
+        (&["-p", "stats"], "stats"),
+        (&["-p", "--ephemeral", "stats"], "stats"),
+        (&["--yolo", "--", "gc"], "gc"),
+        (&["--yolo", "-p", "plugin"], "plugin"),
+        (&["--yolo", "Explain", "plugins"], "Explain plugins"),
     ] {
         let cli = Cli::start_with_mode(home.path(), None, fixture_settings(), &models, args);
         let (request, body) = receive(&server);
         slash_assert_message(
             body["messages"].as_array().unwrap().last().unwrap(),
             "user",
-            "stats",
+            prompt,
         );
-        final_reply(request, "Stats prompt received.");
+        final_reply(request, "Prompt received.");
         let output = cli.finish();
         assert!(
             output.status.success(),
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(output.stdout, b"Stats prompt received.\n");
+        assert_eq!(output.stdout, b"Prompt received.\n");
     }
 }
 
