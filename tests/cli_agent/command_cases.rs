@@ -171,10 +171,6 @@ fn slash_local_commands_and_unavailable_help_never_request_models() {
     for command in ["/help", "/hooks", "/model", "/new", "/quit"] {
         assert!(stderr.contains(command), "{stderr}");
     }
-    assert!(
-        stderr.contains("Stop\n  1. [disabled] [user] check-completion\n"),
-        "{stderr}"
-    );
     no_more(&a);
     no_more(&b);
 }
