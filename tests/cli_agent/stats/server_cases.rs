@@ -24,6 +24,18 @@ fn stats_subcommand_takes_priority_over_an_implicit_prompt() {
 }
 
 #[test]
+fn stats_accepts_yolo_before_or_after_the_subcommand() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        ["stats", "--yolo", "--port", "0", "--no-open"],
+        ["--yolo", "stats", "--port", "0", "--no-open"],
+    ] {
+        let (_cli, address) = stats_endpoint(Cli::spawn(home.path(), &args, &[]));
+        assert_eq!(http(&address, "/", &address).0, 200, "{args:?}");
+    }
+}
+
+#[test]
 fn stats_slash_starts_reuses_and_stops_server_without_models() {
     use crate::streaming::{LiveCli, Pipe};
     let home = tempfile::tempdir().unwrap();

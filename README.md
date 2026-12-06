@@ -159,7 +159,7 @@ pp --model deepseek/deepseek-flash:high /commit
 pp /stats --host 127.0.0.1 --port 0 --no-open
 ```
 
-`pp stats` starts the statistics server. Agent startup options before `stats` cause a usage error. To send `stats` as a prompt, use `pp -- stats` in an interactive session or `pp -p stats` for a single run.
+`pp stats`, `pp stats --yolo`, and `pp --yolo stats` all start the same statistics server. The server ignores `--yolo`. Other agent startup options before `stats` cause a usage error. To send `stats` as a prompt, use `pp -- stats` in an interactive session or `pp -p stats` for a single run.
 
 Non-interactive `-p` runs default to read-only tools (`Read, Grep, Glob`) with subagents disabled, and accept piped stdin (combined after any explicit prompt). Pass `--allowed-tools` (alias `--allowed_tools`, supporting comma-separated tool names, `mcp__*`, `*`, `Task` for subagents, and AST-checked `Bash(prefix:*)` / `Bash(exact)` rules) to expand and pre-approve capabilities for that run, and `--disallowed-tools` (alias `--disallowed_tools`) to subtract tools or `Bash(...)` patterns. `--mode stream-json` writes real-time JSONL events (`init` through terminal `result`, including `status: "error"` on failure) to `stdout` while keeping logs and errors on `stderr`; `--mode json` emits only the terminal `result` JSON object to `stdout`.
 
