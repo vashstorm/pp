@@ -220,7 +220,7 @@ impl App {
         // Submitting restores the conversation area so command results and later output are
         // visible.
         self.mcp_panel = None;
-        self.plugin_panel = None;
+        self.close_plugin_panel();
         self.help_panel = None;
         #[cfg(debug_assertions)]
         if matches!(command, Some(Command::TestPermission)) {
@@ -438,8 +438,14 @@ impl App {
             return false;
         }
         if let Some(Command::Plugin(plugin_cmd)) = &command {
-            if matches!(plugin_cmd, crate::commands::PluginCommand::List) {
+            let open_tab = match plugin_cmd {
+                crate::commands::PluginCommand::List => Some(crate::tui::plugins::Tab::Discover),
+                crate::commands::PluginCommand::OpenTab(tab) => Some((*tab).into()),
+                _ => None,
+            };
+            if let Some(tab) = open_tab {
                 if matches!(self.state, State::Ready) && !self.has_pending() {
+                    self.pending_plugin_tab = Some(tab);
                     let cancellation = pp_core::cancellation::CancellationToken::new();
                     if self.send_submission(
                         WorkerCommand::Plugin {
@@ -460,7 +466,9 @@ impl App {
                         .plugins
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    self.plugin_panel = Some(crate::tui::plugins::Panel::list(&guard));
+                    let mut panel = crate::tui::plugins::Panel::list(&guard);
+                    panel.set_tab(tab);
+                    self.plugin_panel = Some(panel);
                     self.menu = None;
                 }
             } else if !matches!(self.state, State::Ready) || self.has_pending() {
@@ -830,10 +838,15 @@ impl App {
         }
     }
 
-    pub(in crate::tui) fn submit_plugin_panel_command(
-        &mut self,
-        command: crate::commands::PluginCommand,
-    ) {
+    pub(in crate::tui) fn close_plugin_panel(&mut self) {
+        if let Some(panel) = self.plugin_panel.take()
+            && let Some(batch_id) = panel.pending_install_batch_id()
+        {
+            self.submit_plugin_cancel_install(batch_id);
+        }
+    }
+
+    fn check_plugin_panel_ready(&mut self) -> bool {
         if !matches!(self.state, State::Ready) || self.has_pending() {
             let message = if matches!(self.state, State::Unavailable) {
                 self.unavailable
@@ -845,8 +858,26 @@ impl App {
             if let Some(panel) = &mut self.plugin_panel {
                 panel.set_error(message);
             }
+            return false;
+        }
+        true
+    }
+
+    pub(in crate::tui) fn submit_plugin_panel_command(
+        &mut self,
+        command: crate::commands::PluginCommand,
+    ) {
+        if !self.check_plugin_panel_ready() {
             return;
         }
+        let status = match &command {
+            crate::commands::PluginCommand::SyncOfficial { .. } => {
+                "Syncing official plugins marketplace…"
+            }
+            crate::commands::PluginCommand::MarketplaceAdd(_) => "Adding marketplace…",
+            crate::commands::PluginCommand::MarketplaceUpdate(_) => "Updating marketplace(s)…",
+            _ => "Managing plugins…",
+        };
         let cancellation = pp_core::cancellation::CancellationToken::new();
         if self.send(
             WorkerCommand::Plugin {
@@ -857,10 +888,56 @@ impl App {
             State::ManagingPlugins,
         ) {
             self.active_cancellation = Some(cancellation);
-            self.secondary_status = Some("Managing plugins…".into());
+            self.secondary_status = Some(status.into());
             if let Some(panel) = &mut self.plugin_panel {
                 panel.busy = true;
             }
+        }
+    }
+
+    pub(in crate::tui) fn submit_plugin_prepare_install(&mut self, targets: Vec<String>) {
+        if targets.is_empty() || !self.check_plugin_panel_ready() {
+            return;
+        }
+        let cancellation = pp_core::cancellation::CancellationToken::new();
+        if self.send(
+            WorkerCommand::PluginPrepareInstall {
+                targets,
+                cancellation: cancellation.clone(),
+            },
+            State::ManagingPlugins,
+        ) {
+            self.active_cancellation = Some(cancellation);
+            self.secondary_status = Some("Preparing plugin installation…".into());
+            if let Some(panel) = &mut self.plugin_panel {
+                panel.busy = true;
+            }
+        }
+    }
+
+    pub(in crate::tui) fn submit_plugin_commit_install(&mut self, batch_id: u64) {
+        if !self.check_plugin_panel_ready() {
+            return;
+        }
+        let cancellation = pp_core::cancellation::CancellationToken::new();
+        if self.send(
+            WorkerCommand::PluginCommitInstall {
+                batch_id,
+                cancellation: cancellation.clone(),
+            },
+            State::ManagingPlugins,
+        ) {
+            self.active_cancellation = Some(cancellation);
+            self.secondary_status = Some("Installing plugin(s)…".into());
+            if let Some(panel) = &mut self.plugin_panel {
+                panel.busy = true;
+            }
+        }
+    }
+
+    pub(in crate::tui) fn submit_plugin_cancel_install(&mut self, batch_id: u64) {
+        if let Some(sender) = &self.commands {
+            let _ = sender.send(WorkerCommand::PluginCancelInstall { batch_id });
         }
     }
 
@@ -956,6 +1033,21 @@ impl App {
                         .to_owned();
                     self.input = editor();
                     self.input.insert_str(format!("/plugins {action} {name}"));
+                    self.menu = None;
+                    self.menu_dismissed = true;
+                    return confirm && self.submit(PendingKind::Steering);
+                }
+            }
+            MenuAction::PluginInstallTarget(index) => {
+                let target = self.plugins.lock().ok().and_then(|guard| {
+                    guard
+                        .marketplace_plugins()
+                        .get(index)
+                        .map(|entry| format!("{}@{}", entry.name, entry.marketplace))
+                });
+                if let Some(target) = target {
+                    self.input = editor();
+                    self.input.insert_str(format!("/plugins install {target}"));
                     self.menu = None;
                     self.menu_dismissed = true;
                     return confirm && self.submit(PendingKind::Steering);

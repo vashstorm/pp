@@ -510,3 +510,123 @@ fn plugin_disable_no_plugins_no_hooks_and_line_mode_hot_reload() {
         String::from_utf8_lossy(&live_out.stderr)
     );
 }
+
+#[test]
+fn plugin_strict_false_renames_and_marketplace_auto_update_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let work = dir.path().join("workspace");
+    let mkt = dir.path().join("claude-compat-mkt");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(mkt.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(mkt.join("plugins/clangd-lsp")).unwrap();
+    std::fs::create_dir_all(mkt.join("plugins/my-skills/hello")).unwrap();
+    std::fs::write(
+        mkt.join("plugins/my-skills/hello/SKILL.md"),
+        "---\nname: hello\ndescription: Hello skill\n---\nBody\n",
+    )
+    .unwrap();
+    std::fs::write(
+        mkt.join(".claude-plugin/marketplace.json"),
+        json!({
+            "name": "claude-compat",
+            "renames": {
+                "legacy-lsp": "clangd-lsp",
+                "removed-pkg": null
+            },
+            "plugins": [
+                {
+                    "name": "clangd-lsp",
+                    "description": "C++ LSP",
+                    "version": "1.0.0",
+                    "source": "./plugins/clangd-lsp",
+                    "strict": false,
+                    "lspServers": {
+                        "clangd": { "command": "clangd" }
+                    }
+                },
+                {
+                    "name": "my-skills",
+                    "description": "Skill pack",
+                    "source": "./plugins/my-skills",
+                    "strict": false,
+                    "skills": ["./hello"]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let add = run_pp_cmd(
+        &work,
+        home,
+        &["plugins", "marketplace", "add", mkt.to_str().unwrap()],
+    );
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+
+    let auto = run_pp_cmd(
+        &work,
+        home,
+        &[
+            "plugins",
+            "marketplace",
+            "auto-update",
+            "claude-compat",
+            "on",
+        ],
+    );
+    assert!(
+        auto.status.success(),
+        "{}",
+        String::from_utf8_lossy(&auto.stderr)
+    );
+
+    let removed = run_pp_cmd(
+        &work,
+        home,
+        &["plugins", "install", "removed-pkg@claude-compat", "--yes"],
+    );
+    assert!(!removed.status.success());
+
+    let install_lsp = run_pp_cmd(
+        &work,
+        home,
+        &["plugins", "install", "legacy-lsp@claude-compat", "--yes"],
+    );
+    assert!(
+        install_lsp.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install_lsp.stderr)
+    );
+    let lsp_out = String::from_utf8_lossy(&install_lsp.stdout);
+    assert!(
+        lsp_out.contains("Installed and enabled plugin `clangd-lsp`")
+            && lsp_out.contains("lsp server (manifest declaration): clangd")
+            && lsp_out.contains("~/.pp/agent/lsp.json"),
+        "{lsp_out}"
+    );
+
+    let install_skills = run_pp_cmd(
+        &work,
+        home,
+        &["plugins", "install", "my-skills@claude-compat", "--yes"],
+    );
+    assert!(
+        install_skills.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install_skills.stderr)
+    );
+    let list = run_pp_cmd(&work, home, &["plugins", "list"]);
+    let list_out = String::from_utf8_lossy(&list.stdout);
+    assert!(
+        list_out.contains("[x] my-skills")
+            && list_out.contains("skills: hello")
+            && list_out.contains("auto-update: on"),
+        "{list_out}"
+    );
+}

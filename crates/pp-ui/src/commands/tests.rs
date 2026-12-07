@@ -459,7 +459,7 @@ fn slash_help_and_think_sandbox_dump_args() {
 
 #[test]
 fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
-    use crate::commands::{PluginCommand, expand_prompt_command, parse_with_skills};
+    use crate::commands::{PluginCommand, PluginTabArg, expand_prompt_command, parse_with_skills};
     use pp_config::plugins::PluginRegistry;
     use pp_config::skills::{InvocableSkill, Skills};
 
@@ -471,6 +471,25 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
     assert_eq!(
         parse("/plugin", &empty).unwrap(),
         Some(Command::Plugin(PluginCommand::List))
+    );
+    assert_eq!(
+        parse("/plugins discover", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::OpenTab(
+            PluginTabArg::Discover
+        )))
+    );
+    assert_eq!(
+        parse("/plugins marketplaces", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::OpenTab(
+            PluginTabArg::Marketplaces
+        )))
+    );
+    assert_eq!(
+        parse("/plugins marketplace auto-update official on", &empty).unwrap(),
+        Some(Command::Plugin(PluginCommand::MarketplaceAutoUpdate {
+            name: "official".into(),
+            enabled: true,
+        }))
     );
     assert_eq!(
         parse("/plugins install pbakaus/impeccable --yes", &empty).unwrap(),

@@ -5,7 +5,7 @@ mod permissions;
 mod plugin;
 mod templates;
 pub(crate) use permissions::PermissionCommand;
-pub(crate) use plugin::{PluginCommand, SUBCOMMANDS as PLUGIN_SUBCOMMANDS};
+pub(crate) use plugin::{PluginCommand, PluginTabArg, SUBCOMMANDS as PLUGIN_SUBCOMMANDS};
 pub use templates::{FileCommand, FileCommands};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -429,7 +429,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &["/plugin"],
         category: CommandCategory::Config,
-        usage: "/plugins [list|install TARGET|uninstall NAME|enable NAME|disable NAME|update [NAME]|reload|marketplace ...]",
+        usage: "/plugins [discover|list|install TARGET|uninstall NAME|enable NAME|disable NAME|update [NAME]|reload|marketplace ...]",
         description: "Manage installed plugins and marketplaces",
     },
     CommandSpec {

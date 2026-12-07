@@ -184,7 +184,7 @@ impl App {
             match panel.handle(&event) {
                 crate::tui::plugins::Action::None => {}
                 crate::tui::plugins::Action::Close => {
-                    self.plugin_panel = None;
+                    self.close_plugin_panel();
                     self.menu_dismissed = true;
                     self.refresh_candidates(false);
                 }
@@ -196,11 +196,49 @@ impl App {
                     };
                     self.submit_plugin_panel_command(cmd);
                 }
-                crate::tui::plugins::Action::Install { target } => {
-                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Install {
-                        target,
-                        yes: true,
-                    });
+                crate::tui::plugins::Action::PrepareInstall { targets } => {
+                    self.submit_plugin_prepare_install(targets);
+                }
+                crate::tui::plugins::Action::CommitInstall { batch_id } => {
+                    self.submit_plugin_commit_install(batch_id);
+                }
+                crate::tui::plugins::Action::CancelInstall { batch_id } => {
+                    self.submit_plugin_cancel_install(batch_id);
+                }
+                crate::tui::plugins::Action::UpdatePlugin { name } => {
+                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Update(Some(
+                        name,
+                    )));
+                }
+                crate::tui::plugins::Action::UninstallPlugin { name } => {
+                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Uninstall(
+                        name,
+                    ));
+                }
+                crate::tui::plugins::Action::MarketplaceAdd { spec } => {
+                    self.submit_plugin_panel_command(
+                        crate::commands::PluginCommand::MarketplaceAdd(spec),
+                    );
+                }
+                crate::tui::plugins::Action::MarketplaceUpdate { name } => {
+                    self.submit_plugin_panel_command(
+                        crate::commands::PluginCommand::MarketplaceUpdate(name),
+                    );
+                }
+                crate::tui::plugins::Action::MarketplaceAutoUpdate { name, enabled } => {
+                    self.submit_plugin_panel_command(
+                        crate::commands::PluginCommand::MarketplaceAutoUpdate { name, enabled },
+                    );
+                }
+                crate::tui::plugins::Action::MarketplaceRemove { name } => {
+                    self.submit_plugin_panel_command(
+                        crate::commands::PluginCommand::MarketplaceRemove(name),
+                    );
+                }
+                crate::tui::plugins::Action::SyncOfficial { force } => {
+                    self.submit_plugin_panel_command(
+                        crate::commands::PluginCommand::SyncOfficial { force },
+                    );
                 }
                 crate::tui::plugins::Action::Reload => {
                     self.submit_plugin_panel_command(crate::commands::PluginCommand::Reload);

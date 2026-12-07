@@ -18,17 +18,35 @@ use std::{
 use super::{
     LoadedPlugin, PluginInstallSummary, PluginOrigin, PluginRegistry,
     manifest::{
-        MarketplaceEntry, MarketplaceSource, inspect_plugin_dir, read_marketplace_manifest,
-        resolve_contained_path, summarize_plugin, validate_plugin_name,
+        MarketplaceEntry, MarketplaceManifest, MarketplaceSource, inspect_plugin_dir,
+        materialize_marketplace_manifest, parse_marketplace_manifest_str,
+        read_marketplace_manifest, resolve_contained_path, summarize_plugin, validate_plugin_name,
     },
+    remote,
     store::{
-        MarketplaceRecord, PluginRecord, PluginSourceRecord, installed_dir, marketplaces_dir,
-        now_ms, plugins_root, update_registry,
+        InstallCountsCache, MarketplaceRecord, MarketplaceSourceKind, PluginRecord,
+        PluginSourceRecord, installed_dir, marketplaces_dir, now_ms, plugins_root,
+        read_install_counts_cache, update_registry, write_install_counts_cache,
     },
 };
 
+pub const OFFICIAL_MARKETPLACE_NAME: &str = "claude-plugins-official";
+pub const OFFICIAL_MARKETPLACE_REPO: &str = "anthropics/claude-plugins-official";
+
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const INSTALL_COUNTS_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+
+pub(super) struct PendingMarketplace {
+    pub name: String,
+    pub source: String,
+    pub source_kind: MarketplaceSourceKind,
+    pub url: Option<String>,
+    pub description: Option<String>,
+    pub owner: Option<String>,
+    pub auto_update: bool,
+    pub repo_dir: PathBuf,
+}
 
 /// Prepared plugin install in a temporary directory awaiting confirmation and atomic commit.
 pub struct StagedInstall {
@@ -37,7 +55,7 @@ pub struct StagedInstall {
     pub(super) plugin_root: PathBuf,
     pub(super) loaded: LoadedPlugin,
     pub(super) source: PluginSourceRecord,
-    pub(super) pending_marketplace: Option<(String, String, Option<String>, PathBuf)>,
+    pub(super) pending_marketplace: Option<PendingMarketplace>,
 }
 
 struct ChildGuard {
@@ -260,6 +278,28 @@ fn ensure_tmp_root(plugins_dir: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
+fn is_http_url(spec: &str) -> bool {
+    spec.starts_with("https://") || spec.starts_with("http://")
+}
+
+fn looks_like_json_url(spec: &str) -> bool {
+    if !is_http_url(spec) {
+        return false;
+    }
+    let path_part = spec.split(['?', '#']).next().unwrap_or(spec);
+    path_part.ends_with(".json")
+}
+
+fn stage_json_marketplace(stage_repo: &Path, json_text: &str) -> Result<MarketplaceManifest> {
+    let manifest = parse_marketplace_manifest_str(json_text)?;
+    let manifest_dir = stage_repo.join(".claude-plugin");
+    fs::create_dir_all(&manifest_dir)
+        .with_context(|| format!("creating {}", manifest_dir.display()))?;
+    fs::write(manifest_dir.join("marketplace.json"), json_text)
+        .context("writing staged marketplace.json")?;
+    Ok(manifest)
+}
+
 fn clone_into(
     url: &str,
     dest: &Path,
@@ -269,8 +309,23 @@ fn clone_into(
 ) -> Result<()> {
     let dest_str = dest.to_str().context("non-UTF-8 staging path")?;
     if let Some(sha) = sha {
-        run_git(&["clone", "--no-checkout", url, dest_str], None, token)?;
-        run_git(&["checkout", sha], Some(dest), token)?;
+        // Fast path: shallow single-commit fetch avoids cloning entire monorepo histories.
+        let shallow_ok = (|| -> Result<()> {
+            fs::create_dir_all(dest).context("creating git staging dir")?;
+            run_git(&["init", "-q"], Some(dest), token)?;
+            run_git(&["remote", "add", "origin", url], Some(dest), token)?;
+            run_git(&["fetch", "--depth", "1", "origin", sha], Some(dest), token)?;
+            run_git(&["checkout", "-q", "FETCH_HEAD"], Some(dest), token)?;
+            Ok(())
+        })();
+        if shallow_ok.is_err() {
+            cancellation::check(token)?;
+            if dest.exists() {
+                let _ = fs::remove_dir_all(dest);
+            }
+            run_git(&["clone", "--no-checkout", url, dest_str], None, token)?;
+            run_git(&["checkout", "-q", sha], Some(dest), token)?;
+        }
     } else if let Some(git_ref) = git_ref {
         run_git(
             &["clone", "--depth", "1", "--branch", git_ref, url, dest_str],
@@ -281,6 +336,131 @@ fn clone_into(
         run_git(&["clone", "--depth", "1", url, dest_str], None, token)?;
     }
     Ok(())
+}
+
+fn clone_subdir_into(
+    url: &str,
+    subpath: &str,
+    dest: &Path,
+    git_ref: Option<&str>,
+    sha: Option<&str>,
+    token: &CancellationToken,
+) -> Result<()> {
+    let dest_str = dest.to_str().context("non-UTF-8 staging path")?;
+    let trimmed = subpath.trim_start_matches("./").trim_matches('/');
+    if sha.is_none() && !trimmed.is_empty() {
+        let mut args = vec!["clone", "--depth", "1", "--filter=blob:none", "--sparse"];
+        if let Some(git_ref) = git_ref {
+            args.push("--branch");
+            args.push(git_ref);
+        }
+        args.push(url);
+        args.push(dest_str);
+        if run_git(&args, None, token).is_ok()
+            && run_git(
+                &["sparse-checkout", "set", "--no-cone", trimmed],
+                Some(dest),
+                token,
+            )
+            .is_ok()
+        {
+            return Ok(());
+        }
+        cancellation::check(token)?;
+        if dest.exists() {
+            let _ = fs::remove_dir_all(dest);
+        }
+    }
+    clone_into(url, dest, git_ref, sha, token)
+}
+
+struct StagedMarketplace {
+    manifest: MarketplaceManifest,
+    source_text: String,
+    source_kind: MarketplaceSourceKind,
+    url: Option<String>,
+}
+
+fn stage_marketplace_source(
+    spec: &str,
+    stage_repo: &Path,
+    token: &CancellationToken,
+) -> Result<StagedMarketplace> {
+    let local_path = Path::new(spec);
+    if local_path.is_dir() {
+        copy_tree(local_path, stage_repo)?;
+        let manifest = read_marketplace_manifest(stage_repo)?;
+        return Ok(StagedMarketplace {
+            manifest,
+            source_text: fs::canonicalize(local_path)?.to_string_lossy().into_owned(),
+            source_kind: MarketplaceSourceKind::Local,
+            url: None,
+        });
+    }
+    if local_path.is_file() {
+        let text = fs::read_to_string(local_path)
+            .with_context(|| format!("reading {}", local_path.display()))?;
+        let manifest = stage_json_marketplace(stage_repo, &text)?;
+        return Ok(StagedMarketplace {
+            manifest,
+            source_text: fs::canonicalize(local_path)?.to_string_lossy().into_owned(),
+            source_kind: MarketplaceSourceKind::Local,
+            url: None,
+        });
+    }
+    if looks_like_json_url(spec) {
+        let text = remote::fetch_marketplace_json(spec, token)?;
+        let manifest = stage_json_marketplace(stage_repo, &text)?;
+        return Ok(StagedMarketplace {
+            manifest,
+            source_text: spec.to_owned(),
+            source_kind: MarketplaceSourceKind::Url,
+            url: Some(spec.to_owned()),
+        });
+    }
+    if looks_like_github_slug(spec) {
+        let git_url = resolve_git_url(spec).expect("valid github slug");
+        clone_into(&git_url, stage_repo, None, None, token)?;
+        let manifest = read_marketplace_manifest(stage_repo)?;
+        return Ok(StagedMarketplace {
+            manifest,
+            source_text: spec.to_owned(),
+            source_kind: MarketplaceSourceKind::Github,
+            url: Some(git_url),
+        });
+    }
+    if let Some(git_url) = resolve_git_url(spec) {
+        match clone_into(&git_url, stage_repo, None, None, token) {
+            Ok(()) => {
+                let manifest = read_marketplace_manifest(stage_repo)?;
+                return Ok(StagedMarketplace {
+                    manifest,
+                    source_text: spec.to_owned(),
+                    source_kind: MarketplaceSourceKind::Git,
+                    url: Some(git_url),
+                });
+            }
+            Err(clone_err) => {
+                cancellation::check(token)?;
+                if is_http_url(spec)
+                    && !spec.ends_with(".git")
+                    && let Ok(text) = remote::fetch_marketplace_json(spec, token)
+                    && let Ok(manifest) = stage_json_marketplace(stage_repo, &text)
+                {
+                    return Ok(StagedMarketplace {
+                        manifest,
+                        source_text: spec.to_owned(),
+                        source_kind: MarketplaceSourceKind::Url,
+                        url: Some(spec.to_owned()),
+                    });
+                }
+                return Err(clone_err);
+            }
+        }
+    }
+    bail!(
+        "invalid marketplace source `{spec}`: expected local directory, marketplace.json path/URL, owner/repo, or git URL"
+    );
 }
 
 pub(super) fn marketplace_add(
@@ -296,38 +476,35 @@ pub(super) fn marketplace_add(
     let stage = tempfile::tempdir_in(&tmp_root)?;
     let stage_repo = stage.path().join("repo");
 
-    let local_path = Path::new(spec);
-    let url = if local_path.is_dir() {
-        copy_tree(local_path, &stage_repo)?;
-        None
-    } else if let Some(git_url) = resolve_git_url(spec) {
-        clone_into(&git_url, &stage_repo, None, None, token)?;
-        Some(git_url)
-    } else {
-        bail!(
-            "invalid marketplace source `{spec}`: expected local directory, owner/repo, or git URL"
-        );
-    };
-
-    let manifest = read_marketplace_manifest(&stage_repo)?;
-    let name = manifest.name.clone();
+    let staged = stage_marketplace_source(spec, &stage_repo, token)?;
+    let name = staged.manifest.name.clone();
+    let description = staged.manifest.effective_description().map(str::to_owned);
+    let owner = staged.manifest.owner.as_ref().map(|o| o.name.clone());
     let dest = marketplaces_dir(&registry.plugins_dir).join(&name);
-    let source_text = if local_path.is_dir() {
-        fs::canonicalize(local_path)?.to_string_lossy().into_owned()
-    } else {
-        spec.to_owned()
-    };
 
     update_registry(&registry.plugins_dir, token, |data| {
         replace_dir(&stage_repo, &dest)?;
+        let auto_update = data
+            .marketplaces
+            .get(&name)
+            .map_or(name == OFFICIAL_MARKETPLACE_NAME, |prev| prev.auto_update);
+        if name == OFFICIAL_MARKETPLACE_NAME {
+            data.official_marketplace_removed = false;
+            data.official_marketplace_bootstrapped = true;
+        }
         data.marketplaces.insert(
             name.clone(),
             MarketplaceRecord {
                 name: name.clone(),
-                source: source_text,
-                url,
+                source: staged.source_text,
+                source_kind: staged.source_kind,
+                url: staged.url,
                 path: dest.clone(),
+                description,
+                owner,
+                auto_update,
                 updated_at_ms: now_ms(),
+                last_error: None,
             },
         );
         Ok(())
@@ -348,6 +525,9 @@ pub(super) fn marketplace_remove(
             .marketplaces
             .remove(name)
             .ok_or_else(|| anyhow::anyhow!("Unknown marketplace: {name}"))?;
+        if name == OFFICIAL_MARKETPLACE_NAME {
+            data.official_marketplace_removed = true;
+        }
         removed_path = Some(record.path);
         Ok(())
     })?;
@@ -357,6 +537,100 @@ pub(super) fn marketplace_remove(
         fs::remove_dir_all(&path).with_context(|| format!("removing {}", path.display()))?;
     }
     registry.reload()?;
+    Ok(())
+}
+
+pub(super) fn marketplace_set_auto_update(
+    registry: &mut PluginRegistry,
+    name: &str,
+    enabled: bool,
+    token: &CancellationToken,
+) -> Result<()> {
+    validate_plugin_name(name)?;
+    ensure!(
+        !registry.plugins_dir.as_os_str().is_empty(),
+        "plugin registry is unconfigured"
+    );
+    update_registry(&registry.plugins_dir, token, |data| {
+        let record = data
+            .marketplaces
+            .get_mut(name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown marketplace: {name}"))?;
+        record.auto_update = enabled;
+        Ok(())
+    })?;
+    registry.reload()?;
+    Ok(())
+}
+
+fn update_single_marketplace(
+    plugins_dir: &Path,
+    record: &MarketplaceRecord,
+    token: &CancellationToken,
+) -> Result<()> {
+    let tmp_root = ensure_tmp_root(plugins_dir)?;
+    let stage = tempfile::tempdir_in(&tmp_root)?;
+    let stage_repo = stage.path().join("repo");
+    let manifest = match record.source_kind {
+        MarketplaceSourceKind::Url => {
+            let url = record
+                .url
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("marketplace `{}` missing URL", record.name))?;
+            let text = remote::fetch_marketplace_json(url, token)?;
+            stage_json_marketplace(&stage_repo, &text)?
+        }
+        MarketplaceSourceKind::Local => {
+            let local = Path::new(&record.source);
+            if local.is_dir() {
+                copy_tree(local, &stage_repo)?;
+                read_marketplace_manifest(&stage_repo)?
+            } else if local.is_file() {
+                let text = fs::read_to_string(local)
+                    .with_context(|| format!("reading {}", local.display()))?;
+                stage_json_marketplace(&stage_repo, &text)?
+            } else {
+                bail!(
+                    "local marketplace `{}` no longer exists at {}",
+                    record.name,
+                    local.display()
+                );
+            }
+        }
+        MarketplaceSourceKind::Git | MarketplaceSourceKind::Github => {
+            if let Some(url) = &record.url {
+                clone_into(url, &stage_repo, None, None, token)?;
+            } else {
+                let local = Path::new(&record.source);
+                ensure!(
+                    local.is_dir(),
+                    "local marketplace `{}` no longer exists at {}",
+                    record.name,
+                    local.display()
+                );
+                copy_tree(local, &stage_repo)?;
+            }
+            read_marketplace_manifest(&stage_repo)?
+        }
+    };
+    ensure!(
+        manifest.name == record.name,
+        "marketplace manifest name `{}` changed from `{}`",
+        manifest.name,
+        record.name
+    );
+    let description = manifest.effective_description().map(str::to_owned);
+    let owner = manifest.owner.as_ref().map(|o| o.name.clone());
+    update_registry(plugins_dir, token, |data| {
+        replace_dir(&stage_repo, &record.path)?;
+        if let Some(entry) = data.marketplaces.get_mut(&record.name) {
+            entry.description = description;
+            entry.owner = owner;
+            entry.updated_at_ms = now_ms();
+            entry.last_error = None;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -382,62 +656,142 @@ pub(super) fn marketplace_update(
         None => registry.data.marketplaces.values().cloned().collect(),
     };
     let mut updated = Vec::new();
+    let mut errors = Vec::new();
     for record in targets {
         cancellation::check(token)?;
-        let tmp_root = ensure_tmp_root(&registry.plugins_dir)?;
-        let stage = tempfile::tempdir_in(&tmp_root)?;
-        let stage_repo = stage.path().join("repo");
-        if let Some(url) = &record.url {
-            clone_into(url, &stage_repo, None, None, token)?;
-        } else {
-            let local = Path::new(&record.source);
-            ensure!(
-                local.is_dir(),
-                "local marketplace `{}` no longer exists at {}",
-                record.name,
-                local.display()
-            );
-            copy_tree(local, &stage_repo)?;
-        }
-        let manifest = read_marketplace_manifest(&stage_repo)?;
-        ensure!(
-            manifest.name == record.name,
-            "marketplace manifest name `{}` changed from `{}`",
-            manifest.name,
-            record.name
-        );
-        update_registry(&registry.plugins_dir, token, |data| {
-            replace_dir(&stage_repo, &record.path)?;
-            if let Some(entry) = data.marketplaces.get_mut(&record.name) {
-                entry.updated_at_ms = now_ms();
+        match update_single_marketplace(&registry.plugins_dir, &record, token) {
+            Ok(()) => updated.push(record.name),
+            Err(error) => {
+                if error.is::<Cancelled>() {
+                    return Err(error);
+                }
+                let msg = bounded_message(&format!("{error:#}"));
+                let _ = update_registry(&registry.plugins_dir, token, |data| {
+                    if let Some(entry) = data.marketplaces.get_mut(&record.name) {
+                        entry.last_error = Some(msg.clone());
+                    }
+                    Ok(())
+                });
+                errors.push(format!("{}: {msg}", record.name));
             }
-            Ok(())
-        })?;
-        updated.push(record.name);
+        }
+    }
+    if registry
+        .data
+        .marketplaces
+        .contains_key(OFFICIAL_MARKETPLACE_NAME)
+        && (name.is_none() || name == Some(OFFICIAL_MARKETPLACE_NAME))
+    {
+        let _ = refresh_install_counts(registry, true, None, token);
     }
     registry.reload()?;
+    if !errors.is_empty() {
+        bail!("failed to update marketplace(s): {}", errors.join("; "));
+    }
     Ok(updated)
+}
+
+pub(super) fn refresh_install_counts(
+    registry: &mut PluginRegistry,
+    force: bool,
+    endpoint_override: Option<&str>,
+    token: &CancellationToken,
+) -> Result<bool> {
+    if registry.plugins_dir.as_os_str().is_empty() {
+        return Ok(false);
+    }
+    let existing = read_install_counts_cache(&registry.plugins_dir);
+    let now = now_ms();
+    if !force
+        && !existing.counts.is_empty()
+        && now.saturating_sub(existing.fetched_at_ms) < INSTALL_COUNTS_TTL_MS
+    {
+        return Ok(false);
+    }
+    let counts = remote::fetch_install_counts(endpoint_override, token)?;
+    let cache = InstallCountsCache {
+        version: 1,
+        fetched_at_ms: now,
+        counts,
+    };
+    write_install_counts_cache(&registry.plugins_dir, &cache)?;
+    registry.reload()?;
+    Ok(true)
+}
+
+pub(super) fn sync_official_marketplace(
+    registry: &mut PluginRegistry,
+    force: bool,
+    token: &CancellationToken,
+) -> Result<bool> {
+    ensure!(
+        !registry.plugins_dir.as_os_str().is_empty(),
+        "plugin registry is unconfigured"
+    );
+    registry.reload()?;
+    if !force && !registry.needs_official_bootstrap() {
+        let _ = refresh_install_counts(registry, false, None, token);
+        return Ok(false);
+    }
+    if registry
+        .data
+        .marketplaces
+        .contains_key(OFFICIAL_MARKETPLACE_NAME)
+    {
+        marketplace_update(registry, Some(OFFICIAL_MARKETPLACE_NAME), token)?;
+    } else {
+        marketplace_add(registry, OFFICIAL_MARKETPLACE_REPO, token)?;
+    }
+    let _ = refresh_install_counts(registry, force, None, token);
+    Ok(true)
+}
+
+fn resolve_marketplace_entry_path(
+    canonical_mkt: &Path,
+    plugin_root: Option<&str>,
+    rel: &str,
+) -> Result<PathBuf> {
+    if let Some(root_prefix) = plugin_root {
+        let trimmed_root = root_prefix.trim_matches('/');
+        let trimmed_rel = rel.trim_start_matches("./").trim_start_matches('/');
+        if !trimmed_root.is_empty()
+            && !trimmed_rel.is_empty()
+            && !trimmed_rel.starts_with(trimmed_root)
+        {
+            let combined = format!("{trimmed_root}/{trimmed_rel}");
+            if let Ok(path) = resolve_contained_path(canonical_mkt, &combined)
+                && path.is_dir()
+            {
+                return Ok(path);
+            }
+        }
+    }
+    resolve_contained_path(canonical_mkt, rel)
 }
 
 fn stage_from_marketplace_entry(
     marketplace_name: &str,
     marketplace_root: &Path,
+    plugin_root: Option<&str>,
     entry: &MarketplaceEntry,
     stage_dir: &Path,
     token: &CancellationToken,
 ) -> Result<(PathBuf, PluginSourceRecord)> {
+    if let Some(reason) = entry.source.unsupported_reason() {
+        bail!("plugin `{}` cannot be installed: {reason}", entry.name);
+    }
     let canonical_mkt = fs::canonicalize(marketplace_root)
         .with_context(|| format!("accessing marketplace {}", marketplace_root.display()))?;
-    match &entry.source {
+    let (plugin_dir, source_record) = match &entry.source {
         MarketplaceSource::RelativePath(rel) => {
-            let src = resolve_contained_path(&canonical_mkt, rel)?;
+            let src = resolve_marketplace_entry_path(&canonical_mkt, plugin_root, rel)?;
             ensure!(
                 src.is_dir(),
                 "marketplace plugin path `{rel}` does not exist"
             );
             let dst = stage_dir.join("plugin");
             copy_tree(&src, &dst)?;
-            Ok((
+            (
                 dst,
                 PluginSourceRecord::Marketplace {
                     marketplace: marketplace_name.to_owned(),
@@ -446,9 +800,38 @@ fn stage_from_marketplace_entry(
                     git_ref: None,
                     sha: None,
                 },
-            ))
+            )
         }
         MarketplaceSource::Descriptor(desc) => match desc.source.as_str() {
+            "directory" => {
+                let raw_path = desc
+                    .path
+                    .as_deref()
+                    .context("marketplace directory source missing `path`")?;
+                let candidate = Path::new(raw_path);
+                let src = if candidate.is_absolute() {
+                    fs::canonicalize(candidate)
+                        .with_context(|| format!("accessing directory `{raw_path}`"))?
+                } else {
+                    resolve_marketplace_entry_path(&canonical_mkt, plugin_root, raw_path)?
+                };
+                ensure!(
+                    src.is_dir(),
+                    "marketplace plugin directory `{raw_path}` does not exist"
+                );
+                let dst = stage_dir.join("plugin");
+                copy_tree(&src, &dst)?;
+                (
+                    dst,
+                    PluginSourceRecord::Marketplace {
+                        marketplace: marketplace_name.to_owned(),
+                        subpath: Some(raw_path.to_owned()),
+                        url: None,
+                        git_ref: None,
+                        sha: None,
+                    },
+                )
+            }
             "github" => {
                 let repo = desc
                     .repo
@@ -457,13 +840,24 @@ fn stage_from_marketplace_entry(
                 let url = resolve_git_url(repo)
                     .ok_or_else(|| anyhow::anyhow!("invalid github repo `{repo}`"))?;
                 let repo_dir = stage_dir.join("repo");
-                clone_into(
-                    &url,
-                    &repo_dir,
-                    desc.git_ref.as_deref(),
-                    desc.sha.as_deref(),
-                    token,
-                )?;
+                if let Some(subpath) = desc.path.as_deref() {
+                    clone_subdir_into(
+                        &url,
+                        subpath,
+                        &repo_dir,
+                        desc.git_ref.as_deref(),
+                        desc.sha.as_deref(),
+                        token,
+                    )?;
+                } else {
+                    clone_into(
+                        &url,
+                        &repo_dir,
+                        desc.git_ref.as_deref(),
+                        desc.sha.as_deref(),
+                        token,
+                    )?;
+                }
                 let plugin_dir = match desc.path.as_deref() {
                     Some(subpath) => {
                         let canonical_repo = fs::canonicalize(&repo_dir)?;
@@ -474,7 +868,7 @@ fn stage_from_marketplace_entry(
                     }
                     None => repo_dir,
                 };
-                Ok((
+                (
                     plugin_dir,
                     PluginSourceRecord::Marketplace {
                         marketplace: marketplace_name.to_owned(),
@@ -483,25 +877,35 @@ fn stage_from_marketplace_entry(
                         git_ref: desc.git_ref.clone(),
                         sha: desc.sha.clone(),
                     },
-                ))
+                )
             }
             "url" | "git-subdir" => {
-                let url = desc
+                let raw_url = desc
                     .url
                     .as_deref()
                     .context("marketplace git source missing `url`")?;
-                ensure!(
-                    looks_like_git_url(url),
-                    "unsupported marketplace git URL `{url}`"
-                );
+                let url = resolve_git_url(raw_url).ok_or_else(|| {
+                    anyhow::anyhow!("unsupported marketplace git URL `{raw_url}`")
+                })?;
                 let repo_dir = stage_dir.join("repo");
-                clone_into(
-                    url,
-                    &repo_dir,
-                    desc.git_ref.as_deref(),
-                    desc.sha.as_deref(),
-                    token,
-                )?;
+                if let Some(subpath) = desc.path.as_deref() {
+                    clone_subdir_into(
+                        &url,
+                        subpath,
+                        &repo_dir,
+                        desc.git_ref.as_deref(),
+                        desc.sha.as_deref(),
+                        token,
+                    )?;
+                } else {
+                    clone_into(
+                        &url,
+                        &repo_dir,
+                        desc.git_ref.as_deref(),
+                        desc.sha.as_deref(),
+                        token,
+                    )?;
+                }
                 let plugin_dir = match desc.path.as_deref() {
                     Some(subpath) => {
                         let canonical_repo = fs::canonicalize(&repo_dir)?;
@@ -512,20 +916,45 @@ fn stage_from_marketplace_entry(
                     }
                     None => repo_dir,
                 };
-                Ok((
+                (
                     plugin_dir,
                     PluginSourceRecord::Marketplace {
                         marketplace: marketplace_name.to_owned(),
                         subpath: desc.path.clone(),
-                        url: Some(url.to_owned()),
+                        url: Some(url),
                         git_ref: desc.git_ref.clone(),
                         sha: desc.sha.clone(),
                     },
-                ))
+                )
             }
             other => bail!("unsupported marketplace plugin source type `{other}`"),
         },
+    };
+    materialize_marketplace_manifest(&plugin_dir, entry)?;
+    Ok((plugin_dir, source_record))
+}
+
+fn lookup_marketplace_entry<'a>(
+    manifest: &'a MarketplaceManifest,
+    marketplace: &str,
+    plugin: &str,
+) -> Result<&'a MarketplaceEntry> {
+    if let Some(entry) = manifest.plugins.iter().find(|p| p.name == plugin) {
+        return Ok(entry);
     }
+    if let Some(mapped) = manifest.renames.get(plugin) {
+        match mapped {
+            Some(new_name) => {
+                if let Some(entry) = manifest.plugins.iter().find(|p| p.name == *new_name) {
+                    return Ok(entry);
+                }
+            }
+            None => {
+                bail!("Plugin `{plugin}` has been removed from marketplace `{marketplace}`");
+            }
+        }
+    }
+    bail!("Plugin `{plugin}` not found in marketplace `{marketplace}`")
 }
 
 pub(super) fn prepare_install(
@@ -547,18 +976,42 @@ pub(super) fn prepare_install(
     {
         validate_plugin_name(plugin)?;
         validate_plugin_name(mkt)?;
-        let record = registry.data.marketplaces.get(mkt).ok_or_else(|| {
-            anyhow::anyhow!("Unknown marketplace `{mkt}`; run `/plugins marketplace add` first")
-        })?;
-        let manifest = read_marketplace_manifest(&record.path)?;
-        let entry = manifest
-            .plugins
-            .iter()
-            .find(|p| p.name == plugin)
-            .ok_or_else(|| anyhow::anyhow!("Plugin `{plugin}` not found in marketplace `{mkt}`"))?;
-        let (dir, src) =
-            stage_from_marketplace_entry(&record.name, &record.path, entry, staging.path(), token)?;
-        (dir, src, Some(record.name.clone()))
+        let (mkt_name, mkt_root, manifest) =
+            if let Some(record) = registry.data.marketplaces.get(mkt) {
+                (
+                    record.name.clone(),
+                    record.path.clone(),
+                    read_marketplace_manifest(&record.path)?,
+                )
+            } else if mkt == OFFICIAL_MARKETPLACE_NAME {
+                let repo_dir = staging.path().join("official-mkt");
+                let staged = stage_marketplace_source(OFFICIAL_MARKETPLACE_REPO, &repo_dir, token)?;
+                let description = staged.manifest.effective_description().map(str::to_owned);
+                let owner = staged.manifest.owner.as_ref().map(|o| o.name.clone());
+                pending_marketplace = Some(PendingMarketplace {
+                    name: staged.manifest.name.clone(),
+                    source: staged.source_text,
+                    source_kind: staged.source_kind,
+                    url: staged.url,
+                    description,
+                    owner,
+                    auto_update: true,
+                    repo_dir: repo_dir.clone(),
+                });
+                (staged.manifest.name.clone(), repo_dir, staged.manifest)
+            } else {
+                bail!("Unknown marketplace `{mkt}`; run `/plugins marketplace add` first");
+            };
+        let entry = lookup_marketplace_entry(&manifest, &mkt_name, plugin)?;
+        let (dir, src) = stage_from_marketplace_entry(
+            &mkt_name,
+            &mkt_root,
+            manifest.plugin_root(),
+            entry,
+            staging.path(),
+            token,
+        )?;
+        (dir, src, Some(mkt_name))
     } else if Path::new(target).is_dir() {
         let local = fs::canonicalize(target)?;
         if local.join(".claude-plugin/plugin.json").is_file() {
@@ -575,8 +1028,14 @@ pub(super) fn prepare_install(
                 manifest.name
             );
             let entry = &manifest.plugins[0];
-            let (dir, src) =
-                stage_from_marketplace_entry(&manifest.name, &local, entry, staging.path(), token)?;
+            let (dir, src) = stage_from_marketplace_entry(
+                &manifest.name,
+                &local,
+                manifest.plugin_root(),
+                entry,
+                staging.path(),
+                token,
+            )?;
             (dir, src, Some(manifest.name))
         } else {
             bail!(
@@ -584,10 +1043,13 @@ pub(super) fn prepare_install(
                 target
             );
         }
-    } else if let Some((mkt_record, entry)) = find_in_marketplaces(registry, target)? {
+    } else if let Some((mkt_record, plugin_root_opt, entry)) =
+        find_in_marketplaces(registry, target)?
+    {
         let (dir, src) = stage_from_marketplace_entry(
             &mkt_record.name,
             &mkt_record.path,
+            plugin_root_opt.as_deref(),
             &entry,
             staging.path(),
             token,
@@ -631,10 +1093,31 @@ pub(super) fn prepare_install(
                     })?
             };
             let mkt_name = manifest.name.clone();
-            let (dir, src) =
-                stage_from_marketplace_entry(&mkt_name, &repo_dir, entry, staging.path(), token)?;
-            pending_marketplace =
-                Some((mkt_name.clone(), target.to_owned(), Some(git_url), repo_dir));
+            let description = manifest.effective_description().map(str::to_owned);
+            let owner = manifest.owner.as_ref().map(|o| o.name.clone());
+            let (dir, src) = stage_from_marketplace_entry(
+                &mkt_name,
+                &repo_dir,
+                manifest.plugin_root(),
+                entry,
+                staging.path(),
+                token,
+            )?;
+            let source_kind = if looks_like_github_slug(target) {
+                MarketplaceSourceKind::Github
+            } else {
+                MarketplaceSourceKind::Git
+            };
+            pending_marketplace = Some(PendingMarketplace {
+                name: mkt_name.clone(),
+                source: target.to_owned(),
+                source_kind,
+                url: Some(git_url),
+                description,
+                owner,
+                auto_update: mkt_name == OFFICIAL_MARKETPLACE_NAME,
+                repo_dir,
+            });
             (dir, src, Some(mkt_name))
         } else {
             bail!(
@@ -663,16 +1146,17 @@ pub(super) fn prepare_install(
 fn find_in_marketplaces<'a>(
     registry: &'a PluginRegistry,
     plugin_name: &str,
-) -> Result<Option<(&'a MarketplaceRecord, MarketplaceEntry)>> {
+) -> Result<Option<(&'a MarketplaceRecord, Option<String>, MarketplaceEntry)>> {
     if validate_plugin_name(plugin_name).is_err() {
         return Ok(None);
     }
     let mut matches = Vec::new();
     for record in registry.data.marketplaces.values() {
-        if let Ok(manifest) = read_marketplace_manifest(&record.path)
-            && let Some(entry) = manifest.plugins.into_iter().find(|p| p.name == plugin_name)
-        {
-            matches.push((record, entry));
+        if let Ok(manifest) = read_marketplace_manifest(&record.path) {
+            let root = manifest.plugin_root().map(str::to_owned);
+            if let Ok(entry) = lookup_marketplace_entry(&manifest, &record.name, plugin_name) {
+                matches.push((record, root, entry.clone()));
+            }
         }
     }
     match matches.len() {
@@ -681,7 +1165,7 @@ fn find_in_marketplaces<'a>(
         _ => {
             let names: Vec<_> = matches
                 .iter()
-                .map(|(r, _)| format!("{plugin_name}@{}", r.name))
+                .map(|(r, _, _)| format!("{plugin_name}@{}", r.name))
                 .collect();
             bail!(
                 "plugin `{plugin_name}` exists in multiple marketplaces; specify one of: {}",
@@ -708,17 +1192,26 @@ pub(super) fn commit_install(
     let dest = installed_dir(&registry.plugins_dir).join(&name);
 
     update_registry(&registry.plugins_dir, token, |data| {
-        if let Some((mkt_name, mkt_source, mkt_url, mkt_repo)) = pending_marketplace {
-            let mkt_dest = marketplaces_dir(&registry.plugins_dir).join(&mkt_name);
-            replace_dir(&mkt_repo, &mkt_dest)?;
+        if let Some(pending) = pending_marketplace {
+            let mkt_dest = marketplaces_dir(&registry.plugins_dir).join(&pending.name);
+            replace_dir(&pending.repo_dir, &mkt_dest)?;
+            if pending.name == OFFICIAL_MARKETPLACE_NAME {
+                data.official_marketplace_removed = false;
+                data.official_marketplace_bootstrapped = true;
+            }
             data.marketplaces.insert(
-                mkt_name.clone(),
+                pending.name.clone(),
                 MarketplaceRecord {
-                    name: mkt_name,
-                    source: mkt_source,
-                    url: mkt_url,
+                    name: pending.name,
+                    source: pending.source,
+                    source_kind: pending.source_kind,
+                    url: pending.url,
                     path: mkt_dest,
+                    description: pending.description,
+                    owner: pending.owner,
+                    auto_update: pending.auto_update,
                     updated_at_ms: now_ms(),
+                    last_error: None,
                 },
             );
         }
@@ -883,17 +1376,15 @@ pub(super) fn update(
                     .get(marketplace)
                     .ok_or_else(|| anyhow::anyhow!("Marketplace `{marketplace}` not found"))?;
                 let manifest = read_marketplace_manifest(&mkt.path)?;
-                let entry = manifest
-                    .plugins
-                    .iter()
-                    .find(|p| p.name == record.name)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "Plugin `{}` no longer exists in marketplace `{marketplace}`",
-                            record.name
-                        )
-                    })?;
-                stage_from_marketplace_entry(&mkt.name, &mkt.path, entry, staging.path(), token)?
+                let entry = lookup_marketplace_entry(&manifest, marketplace, &record.name)?;
+                stage_from_marketplace_entry(
+                    &mkt.name,
+                    &mkt.path,
+                    manifest.plugin_root(),
+                    entry,
+                    staging.path(),
+                    token,
+                )?
             }
         };
         let loaded = inspect_plugin_dir(&plugin_dir, record.marketplace.clone(), was_enabled)?;

@@ -2,15 +2,17 @@
 
 mod install;
 mod manifest;
+mod remote;
 mod store;
 
-pub use install::StagedInstall;
+pub use install::{OFFICIAL_MARKETPLACE_NAME, OFFICIAL_MARKETPLACE_REPO, StagedInstall};
 pub use manifest::{
-    MarketplaceEntry, MarketplaceManifest, MarketplaceSource, PluginComponents, PluginHookSource,
-    PluginInstallSummary, PluginManifest, PluginMcpSource, expand_plugin_vars, expand_skill_vars,
+    AuthorField, LspDeclaration, MarketplaceEntry, MarketplaceManifest, MarketplaceMetadata,
+    MarketplaceOwner, MarketplaceSource, PluginComponents, PluginHookSource, PluginInstallSummary,
+    PluginLspSource, PluginManifest, PluginMcpSource, expand_plugin_vars, expand_skill_vars,
     parse_plugin_hooks_value, read_plugin_hooks_json,
 };
-pub use store::{MarketplaceRecord, PluginRecord, PluginSourceRecord};
+pub use store::{MarketplaceRecord, MarketplaceSourceKind, PluginRecord, PluginSourceRecord};
 
 use anyhow::Result;
 use pp_core::cancellation::CancellationToken;
@@ -35,8 +37,11 @@ pub enum PluginOrigin {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedPlugin {
     pub name: String,
+    pub display_name: Option<String>,
     pub version: Option<String>,
     pub description: Option<String>,
+    pub author: Option<String>,
+    pub homepage: Option<String>,
     pub marketplace: Option<String>,
     pub origin: PluginOrigin,
     pub root: PathBuf,
@@ -46,6 +51,7 @@ pub struct LoadedPlugin {
     pub agent_paths: Vec<PathBuf>,
     pub hook_sources: Vec<PluginHookSource>,
     pub mcp_sources: Vec<PluginMcpSource>,
+    pub lsp_sources: Vec<PluginLspSource>,
     pub components: PluginComponents,
     pub diagnostics: Vec<String>,
 }
@@ -54,11 +60,48 @@ pub struct LoadedPlugin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarketplacePlugin {
     pub name: String,
+    pub display_name: Option<String>,
     pub marketplace: String,
     pub version: Option<String>,
     pub description: Option<String>,
+    pub author: Option<String>,
+    pub category: Option<String>,
+    pub homepage: Option<String>,
+    pub tags: Vec<String>,
     pub source: String,
+    pub unsupported_reason: Option<String>,
+    pub install_count: Option<u64>,
     pub installed: bool,
+    pub enabled: bool,
+}
+
+/// Structured plugin or marketplace diagnostic entry for the `Errors` tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginDiagnostic {
+    pub source: String,
+    pub message: String,
+}
+
+/// Formats an install count compactly (`482.5K installs`, `331K installs`, `1.2M installs`, `950 installs`).
+pub fn format_install_count(count: u64) -> String {
+    fn format_scaled(value: f64, suffix: &str) -> String {
+        let rounded = (value * 10.0).round() / 10.0;
+        let text = if (rounded.fract()).abs() < f64::EPSILON {
+            format!("{:.0}{suffix}", rounded)
+        } else {
+            format!("{rounded:.1}{suffix}")
+        };
+        format!("{text} installs")
+    }
+    if count >= 1_000_000 {
+        format_scaled(count as f64 / 1_000_000.0, "M")
+    } else if count >= 1_000 {
+        format_scaled(count as f64 / 1_000.0, "K")
+    } else if count == 1 {
+        "1 install".to_owned()
+    } else {
+        format!("{count} installs")
+    }
 }
 
 /// Process-level snapshot and manager for installed/local plugins and marketplaces.
@@ -69,6 +112,7 @@ pub struct PluginRegistry {
     entries: Vec<LoadedPlugin>,
     marketplace_plugins: Vec<MarketplacePlugin>,
     diagnostics: Vec<String>,
+    structured_diagnostics: Vec<PluginDiagnostic>,
 }
 
 impl PluginRegistry {
@@ -114,6 +158,24 @@ impl PluginRegistry {
 
     pub fn diagnostics(&self) -> &[String] {
         &self.diagnostics
+    }
+
+    pub fn structured_diagnostics(&self) -> &[PluginDiagnostic] {
+        &self.structured_diagnostics
+    }
+
+    pub fn needs_official_bootstrap(&self) -> bool {
+        !self.plugins_dir.as_os_str().is_empty()
+            && !self.data.official_marketplace_removed
+            && !self.data.official_marketplace_bootstrapped
+            && !self
+                .data
+                .marketplaces
+                .contains_key(OFFICIAL_MARKETPLACE_NAME)
+    }
+
+    pub fn official_marketplace_removed(&self) -> bool {
+        self.data.official_marketplace_removed
     }
 
     pub fn enabled_plugins(&self) -> impl Iterator<Item = &LoadedPlugin> {
@@ -210,12 +272,14 @@ impl PluginRegistry {
             self.entries.clear();
             self.marketplace_plugins.clear();
             self.diagnostics.clear();
+            self.structured_diagnostics.clear();
             return Ok(());
         }
         let registry_path = store::registry_path(&self.plugins_dir);
         let data = store::read_registry(&registry_path)?;
         let mut entries = Vec::with_capacity(data.plugins.len());
         let mut diagnostics = Vec::new();
+        let mut structured_diagnostics = Vec::new();
         let mut seen_names = BTreeSet::new();
         let mut seen_roots = BTreeSet::new();
         for (name, record) in &data.plugins {
@@ -225,17 +289,31 @@ impl PluginRegistry {
             }
             match manifest::load_installed_plugin(record) {
                 Ok(mut loaded) => {
-                    diagnostics.extend(loaded.diagnostics.iter().cloned());
+                    for msg in &loaded.diagnostics {
+                        diagnostics.push(msg.clone());
+                        structured_diagnostics.push(PluginDiagnostic {
+                            source: format!("plugin:{name}"),
+                            message: msg.clone(),
+                        });
+                    }
                     loaded.origin = PluginOrigin::Installed;
                     loaded.enabled = record.enabled;
                     entries.push(loaded);
                 }
                 Err(error) => {
-                    diagnostics.push(format!("plugin `{name}`: {error:#}"));
+                    let msg = format!("{error:#}");
+                    diagnostics.push(format!("plugin `{name}`: {msg}"));
+                    structured_diagnostics.push(PluginDiagnostic {
+                        source: format!("plugin:{name}"),
+                        message: msg.clone(),
+                    });
                     entries.push(LoadedPlugin {
                         name: record.name.clone(),
+                        display_name: None,
                         version: record.version.clone(),
                         description: None,
+                        author: None,
+                        homepage: None,
                         marketplace: record.marketplace.clone(),
                         origin: PluginOrigin::Installed,
                         root: record.install_path.clone(),
@@ -245,8 +323,9 @@ impl PluginRegistry {
                         agent_paths: Vec::new(),
                         hook_sources: Vec::new(),
                         mcp_sources: Vec::new(),
+                        lsp_sources: Vec::new(),
                         components: PluginComponents::default(),
-                        diagnostics: vec![format!("{error:#}")],
+                        diagnostics: vec![msg],
                     });
                 }
             }
@@ -277,55 +356,107 @@ impl PluginRegistry {
                                 if !seen_names.insert(loaded.name.clone())
                                     || !seen_roots.insert(loaded.root.clone())
                                 {
-                                    diagnostics.push(format!(
+                                    let msg = format!(
                                         "local plugin `{}` at {} skipped: duplicate plugin name or directory",
                                         loaded.name,
                                         candidate.display()
-                                    ));
+                                    );
+                                    diagnostics.push(msg.clone());
+                                    structured_diagnostics.push(PluginDiagnostic {
+                                        source: format!("local:{}", loaded.name),
+                                        message: msg,
+                                    });
                                     continue;
                                 }
-                                diagnostics.extend(loaded.diagnostics.iter().cloned());
+                                for msg in &loaded.diagnostics {
+                                    diagnostics.push(msg.clone());
+                                    structured_diagnostics.push(PluginDiagnostic {
+                                        source: format!("local:{}", loaded.name),
+                                        message: msg.clone(),
+                                    });
+                                }
                                 loaded.origin = PluginOrigin::LocalDirectory;
                                 loaded.enabled =
                                     !data.disabled_local_plugins.contains(&loaded.name);
                                 entries.push(loaded);
                             }
                             Err(error) => {
+                                let msg = format!("{error:#}");
                                 diagnostics.push(format!(
-                                    "local plugin at {}: {error:#}",
+                                    "local plugin at {}: {msg}",
                                     candidate.display()
                                 ));
+                                structured_diagnostics.push(PluginDiagnostic {
+                                    source: format!("local:{folder_name}"),
+                                    message: msg,
+                                });
                             }
                         }
                     }
                 }
                 Err(error) => {
-                    diagnostics.push(format!(
+                    let msg = format!(
                         "scanning plugins directory {}: {error}",
                         self.plugins_dir.display()
-                    ));
+                    );
+                    diagnostics.push(msg.clone());
+                    structured_diagnostics.push(PluginDiagnostic {
+                        source: "registry".to_owned(),
+                        message: msg,
+                    });
                 }
             }
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name));
+        let counts_cache = store::read_install_counts_cache(&self.plugins_dir);
         let mut marketplace_plugins = Vec::new();
         for (mkt_name, record) in &data.marketplaces {
+            if let Some(last_err) = &record.last_error {
+                diagnostics.push(format!("marketplace `{mkt_name}`: {last_err}"));
+                structured_diagnostics.push(PluginDiagnostic {
+                    source: format!("marketplace:{mkt_name}"),
+                    message: last_err.clone(),
+                });
+            }
             match manifest::read_marketplace_manifest(&record.path) {
                 Ok(manifest) => {
                     for entry in manifest.plugins {
-                        let installed = entries.iter().any(|plugin| plugin.name == entry.name);
+                        let installed_entry =
+                            entries.iter().find(|plugin| plugin.name == entry.name);
+                        let installed = installed_entry.is_some();
+                        let enabled = installed_entry.is_some_and(|plugin| plugin.enabled);
+                        let full_key = format!("{}@{mkt_name}", entry.name);
+                        let install_count = entry
+                            .install_count
+                            .or_else(|| counts_cache.counts.get(&full_key).copied())
+                            .or_else(|| counts_cache.counts.get(&entry.name).copied());
+                        let tags = entry.all_tags();
+                        let unsupported_reason = entry.source.unsupported_reason();
                         marketplace_plugins.push(MarketplacePlugin {
                             name: entry.name,
+                            display_name: entry.display_name,
                             marketplace: mkt_name.clone(),
                             version: entry.version,
                             description: entry.description,
+                            author: entry.author.map(|a| a.name().to_owned()),
+                            category: entry.category,
+                            homepage: entry.homepage,
+                            tags,
                             source: entry.source.display(),
+                            unsupported_reason,
+                            install_count,
                             installed,
+                            enabled,
                         });
                     }
                 }
                 Err(error) => {
-                    diagnostics.push(format!("marketplace `{mkt_name}`: {error:#}"));
+                    let msg = format!("{error:#}");
+                    diagnostics.push(format!("marketplace `{mkt_name}`: {msg}"));
+                    structured_diagnostics.push(PluginDiagnostic {
+                        source: format!("marketplace:{mkt_name}"),
+                        message: msg,
+                    });
                 }
             }
         }
@@ -333,6 +464,7 @@ impl PluginRegistry {
         self.entries = entries;
         self.marketplace_plugins = marketplace_plugins;
         self.diagnostics = diagnostics;
+        self.structured_diagnostics = structured_diagnostics;
         Ok(())
     }
 
@@ -350,6 +482,31 @@ impl PluginRegistry {
         token: &CancellationToken,
     ) -> Result<Vec<String>> {
         install::marketplace_update(self, name, token)
+    }
+
+    pub fn marketplace_set_auto_update(
+        &mut self,
+        name: &str,
+        enabled: bool,
+        token: &CancellationToken,
+    ) -> Result<()> {
+        install::marketplace_set_auto_update(self, name, enabled, token)
+    }
+
+    pub fn sync_official_marketplace(
+        &mut self,
+        force: bool,
+        token: &CancellationToken,
+    ) -> Result<bool> {
+        install::sync_official_marketplace(self, force, token)
+    }
+
+    pub fn refresh_install_counts(
+        &mut self,
+        force: bool,
+        token: &CancellationToken,
+    ) -> Result<bool> {
+        install::refresh_install_counts(self, force, None, token)
     }
 
     pub fn prepare_install(

@@ -4,6 +4,7 @@ use crate::commands::PluginCommand;
 use anyhow::{Context, Result, bail};
 use pp_config::plugins::{
     LoadedPlugin, PluginInstallSummary, PluginOrigin, PluginRegistry, StagedInstall,
+    format_install_count,
 };
 use pp_core::cancellation::CancellationToken;
 use std::{
@@ -43,23 +44,35 @@ pub(crate) fn sync_enabled_plugin_resources(
 pub fn format_install_summary(summary: &PluginInstallSummary) -> String {
     let mut lines = Vec::new();
     let version = summary.version.as_deref().unwrap_or("unversioned");
-    lines.push(format!("Plugin: {} ({version})", summary.name));
+    let origin = summary
+        .marketplace
+        .as_deref()
+        .map(|mkt| format!(" · @{mkt}"))
+        .unwrap_or_default();
+    lines.push(format!("Plugin: {} ({version}{origin})", summary.name));
     if let Some(desc) = &summary.description {
         lines.push(format!("Description: {desc}"));
     }
     lines.push(format!(
-        "Components: {} skill(s), {} command(s), {} agent(s), {} hook(s), {} MCP server(s)",
+        "Components: {} skill(s), {} command(s), {} agent(s), {} hook(s), {} MCP server(s), {} LSP declaration(s)",
         summary.skills_count,
         summary.commands_count,
         summary.agents_count,
         summary.hook_commands.len(),
         summary.mcp_servers.len(),
+        summary.lsp_servers.len(),
     ));
     for (event, cmd) in &summary.hook_commands {
         lines.push(format!("  hook [{event}]: {cmd}"));
     }
     for server in &summary.mcp_servers {
         lines.push(format!("  mcp server: {server}"));
+    }
+    for lsp in &summary.lsp_servers {
+        lines.push(format!("  lsp server (manifest declaration): {lsp}"));
+    }
+    if !summary.lsp_servers.is_empty() {
+        lines.push("  note: pp manages active LSP servers via ~/.pp/agent/lsp.json".to_owned());
     }
     lines.join("\n")
 }
@@ -128,7 +141,12 @@ pub fn format_registry_list(registry: &PluginRegistry) -> String {
     } else {
         let mkt_plugins = registry.marketplace_plugins();
         for (name, record) in registry.marketplaces() {
-            lines.push(format!("  {name} — {}", record.source));
+            let auto_tag = if record.auto_update {
+                "auto-update: on"
+            } else {
+                "auto-update: off"
+            };
+            lines.push(format!("  {name} — {} ({auto_tag})", record.source));
             for entry in mkt_plugins.iter().filter(|p| p.marketplace == *name) {
                 let ver = entry.version.as_deref().unwrap_or("-");
                 let status = if entry.installed {
@@ -136,7 +154,14 @@ pub fn format_registry_list(registry: &PluginRegistry) -> String {
                 } else {
                     "not installed"
                 };
-                lines.push(format!("    {}@{name} ({ver}) [{status}]", entry.name));
+                let count_tag = entry
+                    .install_count
+                    .map(|c| format!(" · {}", format_install_count(c)))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "    {}@{name} ({ver}{count_tag}) [{status}]",
+                    entry.name
+                ));
             }
         }
     }
@@ -183,7 +208,7 @@ pub(crate) fn execute_command(
     token: &CancellationToken,
 ) -> Result<ExecutionOutput> {
     match command {
-        PluginCommand::List => {
+        PluginCommand::List | PluginCommand::OpenTab(_) => {
             let mutated = registry.reload_if_changed()?;
             Ok(ExecutionOutput {
                 message: format_registry_list(registry),
@@ -195,6 +220,18 @@ pub(crate) fn execute_command(
             Ok(ExecutionOutput {
                 message: format!("Reloaded {} plugin(s).", registry.entries().len()),
                 mutated: true,
+            })
+        }
+        PluginCommand::SyncOfficial { force } => {
+            let synced = registry.sync_official_marketplace(*force, token)?;
+            let message = if synced {
+                "Synced official Claude plugins marketplace.".to_owned()
+            } else {
+                "Official marketplace is already synced.".to_owned()
+            };
+            Ok(ExecutionOutput {
+                message,
+                mutated: false,
             })
         }
         PluginCommand::Install { target, .. } => {
@@ -280,6 +317,16 @@ pub(crate) fn execute_command(
             };
             Ok(ExecutionOutput {
                 message,
+                mutated: false,
+            })
+        }
+        PluginCommand::MarketplaceAutoUpdate { name, enabled } => {
+            registry.marketplace_set_auto_update(name, *enabled, token)?;
+            Ok(ExecutionOutput {
+                message: format!(
+                    "Set auto-update for `{name}` to {}.",
+                    if *enabled { "on" } else { "off" }
+                ),
                 mutated: false,
             })
         }

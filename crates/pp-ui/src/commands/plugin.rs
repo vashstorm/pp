@@ -2,10 +2,18 @@
 
 use anyhow::{Result, bail, ensure};
 
-pub(crate) const PLUGIN_USAGE: &str = "usage: /plugins [list|install <target>|uninstall <name>|enable <name>|disable <name>|update [name]|reload|marketplace <add <source>|list [name]|update [name]|remove <name>>]";
+pub(crate) const PLUGIN_USAGE: &str = "usage: /plugins [discover|installed|marketplaces|errors|list|install <target>|uninstall <name>|enable <name>|disable <name>|update [name]|reload|marketplace <add <source>|list [name]|update [name]|auto-update <name> <on|off>|remove <name>>]";
 
 pub(crate) const SUBCOMMANDS: &[(&str, &str, bool)] = &[
+    (
+        "discover",
+        "Browse and install plugins from marketplaces",
+        false,
+    ),
     ("list", "Open interactive plugins manager", false),
+    ("installed", "Open installed plugins tab", false),
+    ("marketplaces", "Open marketplaces management tab", false),
+    ("errors", "Open plugin & marketplace errors tab", false),
     ("enable", "Enable a plugin and its components", true),
     ("disable", "Disable a plugin and its components", true),
     (
@@ -18,23 +26,34 @@ pub(crate) const SUBCOMMANDS: &[(&str, &str, bool)] = &[
     ("reload", "Reload plugins and marketplaces from disk", false),
     (
         "marketplace",
-        "Manage plugin marketplaces (add|list|update|remove)",
+        "Manage plugin marketplaces (add|list|update|auto-update|remove)",
         true,
     ),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PluginTabArg {
+    Discover,
+    Installed,
+    Marketplaces,
+    Errors,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PluginCommand {
     List,
+    OpenTab(PluginTabArg),
     Install { target: String, yes: bool },
     Uninstall(String),
     Enable(String),
     Disable(String),
     Update(Option<String>),
     Reload,
+    SyncOfficial { force: bool },
     MarketplaceAdd(String),
     MarketplaceList(Option<String>),
     MarketplaceUpdate(Option<String>),
+    MarketplaceAutoUpdate { name: String, enabled: bool },
     MarketplaceRemove(String),
 }
 
@@ -43,6 +62,10 @@ impl PluginCommand {
         let words: Vec<&str> = argument.split_whitespace().collect();
         match words.as_slice() {
             [] | ["list"] => Ok(Self::List),
+            ["discover"] => Ok(Self::OpenTab(PluginTabArg::Discover)),
+            ["installed"] => Ok(Self::OpenTab(PluginTabArg::Installed)),
+            ["marketplaces"] => Ok(Self::OpenTab(PluginTabArg::Marketplaces)),
+            ["errors"] => Ok(Self::OpenTab(PluginTabArg::Errors)),
             ["reload"] => Ok(Self::Reload),
             ["update"] => Ok(Self::Update(None)),
             ["update", name] => Ok(Self::Update(Some((*name).to_owned()))),
@@ -85,6 +108,18 @@ impl PluginCommand {
             ["marketplace", "update"] => Ok(Self::MarketplaceUpdate(None)),
             ["marketplace", "update", name] => {
                 Ok(Self::MarketplaceUpdate(Some((*name).to_owned())))
+            }
+            ["marketplace", "auto-update", name, flag] => {
+                ensure!(!name.starts_with('-'), "{PLUGIN_USAGE}");
+                let enabled = match flag.to_ascii_lowercase().as_str() {
+                    "on" | "enable" | "enabled" | "true" => true,
+                    "off" | "disable" | "disabled" | "false" => false,
+                    _ => bail!("{PLUGIN_USAGE}"),
+                };
+                Ok(Self::MarketplaceAutoUpdate {
+                    name: (*name).to_owned(),
+                    enabled,
+                })
             }
             ["marketplace", "remove" | "rm", name] => {
                 ensure!(!name.starts_with('-'), "{PLUGIN_USAGE}");
