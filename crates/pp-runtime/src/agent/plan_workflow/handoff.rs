@@ -128,7 +128,7 @@ impl Agent {
             // execution handoff. Recheck the token and queue afterwards to reject external
             // revisions and supplemental input that arrived during compaction.
             let mut attempted = false;
-            let outcome = self.compact(cancellation, &mut |event| {
+            let outcome = self.compact(None, cancellation, &mut |event| {
                 attempted |= matches!(
                     &event,
                     pp_core::events::AgentEvent::CompactionStarted { .. }

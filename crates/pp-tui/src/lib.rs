@@ -13,8 +13,8 @@ mod worker_bridge;
 
 pub(crate) use pp_cli::{cli, commands, plugin_cli, shortcuts, stats};
 pub(crate) use pp_tui_panels::{
-    auth, context_panel, dialog, files, help, mcp, model, permissions, plan, plan_leave, plan_list,
-    plugins, roles, sessions, settings, skills, subagents, themes, todo, tree, welcome,
+    auth, btw, context_panel, dialog, files, help, mcp, model, permissions, plan, plan_leave,
+    plan_list, plugins, roles, sessions, settings, skills, subagents, themes, todo, tree, welcome,
 };
 pub(crate) use pp_tui_render::{
     external_editor, frame_clock,
@@ -454,6 +454,7 @@ enum State {
     RunningWebSearch,
     Cancelling,
     Compacting,
+    AskingBtw,
     InspectingContext,
     Resetting,
     SwitchingModel,
@@ -493,6 +494,7 @@ enum MenuAction {
     Effort(ThinkLevel),
     SandboxMode(pp_config::config::SandboxMode),
     DumpMode(pp_runtime::agent::DumpMode),
+    CopyMode(commands::CopyMode),
     PermissionMode(pp_config::config::PermissionMode),
     SettingTab(settings::Tab),
     ThemeIcon(pp_config::config::IconMode),
@@ -714,6 +716,8 @@ struct App {
     lsp_cleanup: Option<pp_lsp::Cleanup>,
     mcp_view: pp_mcp::View,
     mcp_panel: Option<mcp::Panel>,
+    btw_panel: Option<btw::Panel>,
+    clipboard_copy_reply: Option<Receiver<Result<String>>>,
     background_cleanup: Option<pp_bash::BackgroundCleanup>,
     file_worker: files::Worker,
     file_paths: Vec<String>,

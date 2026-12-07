@@ -1,10 +1,12 @@
 #[cfg(debug_assertions)]
 use pp_mock_ai::MockTest;
+mod copy;
 pub mod hooks;
 mod permissions;
 mod plugin;
 mod simplify;
 mod templates;
+pub use copy::{CopyMode, extract_code_blocks, select_copy_payload};
 pub use permissions::PermissionCommand;
 pub use plugin::{PluginCommand, PluginTabArg, SUBCOMMANDS as PLUGIN_SUBCOMMANDS};
 pub use templates::{FileCommand, FileCommands};
@@ -188,8 +190,24 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
-        usage: "/compact",
-        description: "Summarize older context, preserving recent exchanges and visible history",
+        usage: "/compact [focus]",
+        description: "Summarize older context, preserving recent exchanges and optional focus details",
+    },
+    CommandSpec {
+        name: "/btw",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Session,
+        usage: "/btw <question>",
+        description: "Ask a side question without adding it to conversation history",
+    },
+    CommandSpec {
+        name: "/copy",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Session,
+        usage: "/copy [code]",
+        description: "Copy the latest assistant response or fenced code blocks to clipboard",
     },
     CommandSpec {
         name: "/context",
@@ -214,6 +232,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Session,
         usage: "/resume",
         description: "List saved sessions and resume a conversation",
+    },
+    CommandSpec {
+        name: "/rename",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Session,
+        usage: "/rename [name]",
+        description: "Show or set a custom name for the current session",
     },
     CommandSpec {
         name: "/effort",
@@ -504,7 +530,10 @@ pub enum Command<'a> {
     Hooks(hooks::Action),
     Stats(&'a str),
     New,
-    Compact,
+    Compact(Option<&'a str>),
+    Btw(&'a str),
+    Copy(CopyMode),
+    Rename(Option<&'a str>),
     Context,
     Dump(pp_runtime::agent::DumpMode),
     Resume,
@@ -560,7 +589,9 @@ pub fn parse_with_skills<'a>(
     let (name, argument) = input
         .split_once(char::is_whitespace)
         .map_or((input, ""), |(name, argument)| (name, argument.trim()));
-    if !matches!(name, "/plan" | simplify::NAME) && input.contains(['\n', '\r']) {
+    if !matches!(name, "/plan" | simplify::NAME | "/compact" | "/btw")
+        && input.contains(['\n', '\r'])
+    {
         return Ok(None);
     }
     #[cfg(debug_assertions)]
@@ -584,7 +615,21 @@ pub fn parse_with_skills<'a>(
         "/new" | "/clear" => Command::New,
         "/init" => Command::Prompt(pp_tools::project_instructions::INIT_PROMPT.to_owned()),
         simplify::NAME => return Ok(Some(Command::Prompt(simplify::prompt(argument)))),
-        "/compact" => Command::Compact,
+        "/compact" => {
+            return Ok(Some(Command::Compact(
+                (!argument.is_empty()).then_some(argument),
+            )));
+        }
+        "/btw" => {
+            ensure!(!argument.is_empty(), "usage: /btw <question>");
+            return Ok(Some(Command::Btw(argument)));
+        }
+        "/copy" => return Ok(Some(Command::Copy(CopyMode::parse(argument)?))),
+        "/rename" => {
+            return Ok(Some(Command::Rename(
+                (!argument.is_empty()).then_some(argument),
+            )));
+        }
         "/context" | "/ctx" => Command::Context,
         "/dump" => {
             let mode = match argument {

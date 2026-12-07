@@ -415,7 +415,10 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
         for (query, expected) in [
             ("/set", vec!["/setting (config)", "/setup"]),
             ("/con", vec!["/setting (config)", "/context"]),
-            ("/co", vec!["/setting (config)", "/compact", "/context"]),
+            (
+                "/co",
+                vec!["/setting (config)", "/compact", "/copy", "/context"],
+            ),
         ] {
             app.clear_input();
             app.insert_input(query.into());

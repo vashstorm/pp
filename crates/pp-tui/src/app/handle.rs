@@ -251,6 +251,37 @@ impl App {
             *dirty = true;
             return false;
         }
+        if let Some(panel) = &mut self.btw_panel {
+            if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
+            {
+                return true;
+            }
+            match panel.handle(&event) {
+                crate::btw::Action::None => {}
+                crate::btw::Action::Close => {
+                    if panel.is_loading() && matches!(self.state, State::AskingBtw) {
+                        if let Some(cancellation) = &self.active_cancellation {
+                            cancellation.cancel();
+                            self.secondary_status = Some("Cancelling side question...".into());
+                            self.state = State::Cancelling;
+                        }
+                    } else {
+                        self.btw_panel = None;
+                        self.menu_dismissed = true;
+                        self.refresh_candidates(false);
+                    }
+                }
+                crate::btw::Action::Copy => {
+                    let answer = panel.answer().to_owned();
+                    let chars = answer.chars().count();
+                    let summary =
+                        format!("Copied side-question answer to clipboard ({chars} chars).");
+                    self.start_clipboard_copy(answer, summary);
+                }
+            }
+            *dirty = true;
+            return false;
+        }
         if let Some(panel) = &mut self.mcp_panel
             && (input_focused || !panel.allows_input())
             && panel.captures(&event)

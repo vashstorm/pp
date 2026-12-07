@@ -286,7 +286,10 @@ chmod 600 ~/.pp/agent/models.yml
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | 查看或切换当前模型允许的思考档位，`/think` 为别名 | TUI / 行模式 |
 | `/new`、`/clear` | 开始新会话，保留模型和思考档位。TUI 菜单显示 `/new (clear)`，两个名称均可补全为 `/new` | TUI / 行模式 |
 | `/init` | 使用当前模型创建或更新项目 `AGENTS.md` | TUI / 行模式 |
-| `/compact` | 摘要较早上下文，保留近期交互和可见记录 | TUI / 行模式 |
+| `/compact [focus]` | 摘要较早上下文，保留近期交互和可见记录；可附带聚焦说明指定优先保留的内容 | TUI / 行模式 |
+| `/btw <question>` | 基于当前上下文发起只读旁路提问（禁用工具、不写入主历史与日志），TUI 在独立浮层展示并支持按 `c` 复制 | TUI / 行模式 |
+| `/copy [code]` | 复制最近一条助手回复（或加 `code` 提取其中的 fenced code blocks）到系统剪贴板 | 仅 TUI |
+| `/rename [name]` | 查看或为当前已持久化的会话设置自定义名称（在 `/resume` 列表展示并覆盖首条 prompt 摘要） | TUI / 行模式 |
 | `/skills` | 管理技能来源与逐项启停；另支持 `sources [enable\|disable claude\|codex]`、`enable 名称` / `disable 名称` | TUI / 行模式 |
 | `/hooks [list\|enable ID\|disable ID]` | 按事件查看生命周期 Hook，逐条启停用户级和项目级 Hook。`[Plugin]` 条目由 `/plugins` 管理 | TUI / 行模式 |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或查看、添加与撤销已保存的全局授权 | TUI / 行模式 |
@@ -918,7 +921,7 @@ cargo nextest run --locked --workspace lsp_
 - **恢复费用。** `/resume` 和启动时恢复会话按统计库为这些请求记录的费用快照汇总可关联到该会话的请求，包括各分支和子 Agent。状态栏在恢复完成后立即显示可用的历史小计，后续实时费用接着累计。修改模型配置不改变历史小计，历史范围取决于本地统计记录，`pp gc` 清理或旧请求缺少会话关联／缺少费用快照会减少可回算范围。
 - **估算不是 tokenizer。** 新建空会话及 `/new` 后显示零用量，未发送的输入草稿不计入用量。有对话历史后，`~N` 是整份当前原生请求序列化为 UTF-8 JSON 后的字节数向上除以 3，包括 system/instructions、工具 schema、参数、结果及原生／加密 reasoning 的 JSON 开销；不保证准确率或一定不会超限。CLI 百分比向下取整，TUI 保留一位小数，均允许超过 100%。最近请求的服务端 usage 独立显示，不累计为上下文占用，也不重复计算 cached/reasoning 明细；没有 usage 时 CLI 显示 `unavailable`，TUI 计数字段显示 `—`。初始化、恢复、`/new`、切模型／effort、会话树跳转和压缩成功后清空最近 usage，摘要请求不覆盖它；累计 `out` 只在初始化、恢复、`/new`、树跳转和 Plan 交接时归零。
 - **容量必须显式配置。** 每模型 `context_window` 为可选的正整数 token 数；省略表示未知，拒绝 null、0、负数、小数、字符串及溢出，未选中的模型也校验。不根据模型名猜容量；订阅模型仅采用模型目录明确返回的容量。`auto_compact` 默认 true，`auto_compact_threshold_percent` 默认 80 且必须为 1..=99 的整数；修改后重启生效，无运行时开关命令。当前模型没有容量时显示 `Auto compact: inactive (context_window not configured)`，不显示虚构的百分比；明确关闭则显示 `off`。切模型只用目标模型的容量，恢复只用当前模型目录配置，不继承旧模型或日志中的容量。
-- **主动 `/compact`，自动在每次普通请求前检查。** `/compact` 不接受参数，支持 TUI 和行模式；`-p '/compact'` 仍是普通提示词。自动检查包含刚接受的用户输入及同一任务内完整工具批次的增长；用量达到阈值时先摘要，再继续任务。手动压缩不要求已知容量；空历史、只有待回复用户输入或只有一个完整 exchange 时返回 `Nothing to compact.`，不发请求、不创建空日志。TUI 仅空闲时接受命令，运行中草稿可编辑，Esc 等待实际取消终态后恢复；自动压缩仍属于当前任务，手动压缩不产生虚假的任务 Completed 或 `You: /compact`。
+- **主动 `/compact [focus]`，自动在每次普通请求前检查。** `/compact` 支持可选聚焦说明（可多行），支持 TUI 和行模式；`-p '/compact'` 仍是普通提示词。自动检查包含刚接受的用户输入及同一任务内完整工具批次的增长；用量达到阈值时先摘要，再继续任务。手动压缩不要求已知容量；空历史、只有待回复用户输入或只有一个完整 exchange 时返回 `Nothing to compact.`，不发请求、不创建空日志。TUI 仅空闲时接受命令，运行中草稿可编辑，Esc 等待实际取消终态后恢复；自动压缩仍属于当前任务，手动压缩不产生虚假的任务 Completed 或 `You: /compact`。
 - **当前模型总结旧前缀，近期交互原生保留。** 完整 assistant 回复或 assistant calls 与该批全部 tool results 构成安全 exchange；Responses 的 reasoning 与输出／calls/results 不拆开。至少保留最后一个完整 exchange 和其后待回复用户输入；后缀预算为 `min(16384, context_window / 5)`，容量未知为 16384 tokens，最后一个 exchange 超预算也整体保留。旧摘要参与再次摘要，不叠加摘要链。摘要只发送当前 system/instructions、旧原生前缀和固定摘要请求，不发送近期后缀，不配置或执行工具，不改变当前 effort。摘要目标为 `min(2048, max(1, context_window / 16))` tokens（未知容量为 2048），输出上限为目标的两倍；候选为一个 `[Context summary]` 用户消息加原生后缀。可见对话和原始日志不删除，也不减少日志磁盘占用。
 - **有限失败，不裁掉最新 exchange。** 已知容量时，摘要请求的估算输入加输出上限必须不超过容量；不做分块摘要。空白、拒绝、工具调用或截断的摘要不能提交。手动候选未变小则保持原历史；自动候选还必须严格低于触发阈值，否则报 `cannot compact: retained context exceeds automatic threshold` 并停止当前任务。系统／工具 schema、当前输入或最新 exchange 太大而无可压前缀时同样有限失败。模型调用错误沿用统一有界重试及角色 fallback；主备均失败、取消或 state 写失败时恢复原生历史，不执行摘要工具，不继续普通请求，不重放已执行工具。手动取消不改写历史任务的 done/aborted 状态；自动失败／取消走当前任务的终态处理。
 

@@ -9,6 +9,7 @@ impl App {
     /// Completion follows main input box focus and is never gated on background task state.
     pub(crate) fn completion_input_focused(&self) -> bool {
         !self.has_input_modal()
+            && self.btw_panel.is_none()
             && self
                 .mcp_panel
                 .as_ref()
@@ -306,6 +307,24 @@ impl App {
                         .filter(|mode| mode.as_str().starts_with(&prefix))
                         .map(|mode| MenuItem {
                             value: MenuAction::DumpMode(mode),
+                            label: mode.as_str().into(),
+                            description: mode.description().into(),
+                            icon: None,
+                            current: false,
+                        })
+                        .collect()
+                }
+            }
+            Some(("/copy", argument)) => {
+                if argument.split_whitespace().count() > 1 {
+                    Vec::new()
+                } else {
+                    let prefix = argument.trim().to_ascii_lowercase();
+                    crate::commands::CopyMode::ALL
+                        .into_iter()
+                        .filter(|mode| mode.as_str().starts_with(&prefix))
+                        .map(|mode| MenuItem {
+                            value: MenuAction::CopyMode(mode),
                             label: mode.as_str().into(),
                             description: mode.description().into(),
                             icon: None,
@@ -968,6 +987,7 @@ impl App {
         if !matches!(self.state, State::Ready)
             || self.queue_paused
             || self.mcp_panel.is_some()
+            || self.btw_panel.is_some()
             || self.plugin_panel.is_some()
             || self.ask_panel.is_some()
             || self.active_settings_tab().is_some()
@@ -1095,10 +1115,11 @@ impl App {
     /// Manual compaction entry point: the command itself does not enter the conversation and
     /// never fakes a regular task; it reuses slash-command submission semantics (clearing the
     /// initial input on success), and drafts typed during compaction are unaffected.
-    pub(crate) fn send_compaction(&mut self) {
+    pub(crate) fn send_compaction(&mut self, focus: Option<String>) {
         let cancellation = CancellationToken::new();
         if self.send_submission(
             WorkerCommand::Compact {
+                focus,
                 cancellation: cancellation.clone(),
             },
             State::Compacting,
@@ -1107,6 +1128,29 @@ impl App {
             self.clear_input();
             self.secondary_status = Some("Compacting context...".into());
         }
+    }
+
+    /// Ephemeral `/btw` side-question entry point: opens the read-only BTW overlay and streams
+    /// the answer without touching the main conversation or session journal.
+    pub(crate) fn send_btw(&mut self, question: String) {
+        let cancellation = CancellationToken::new();
+        if self.send_submission(
+            WorkerCommand::Btw {
+                question: question.clone(),
+                cancellation: cancellation.clone(),
+            },
+            State::AskingBtw,
+        ) {
+            self.active_cancellation = Some(cancellation);
+            self.btw_panel = Some(crate::btw::Panel::loading(question));
+            self.menu = None;
+            self.clear_input();
+            self.secondary_status = Some("Asking side question...".into());
+        }
+    }
+
+    pub(crate) fn start_clipboard_copy(&mut self, text: String, summary: String) {
+        self.clipboard_copy_reply = Some(crate::resources::copy_text_async(text, summary));
     }
 }
 
@@ -1117,6 +1161,7 @@ fn completion_text(item: &MenuItem<MenuAction>) -> &str {
         MenuAction::Effort(level) => level.as_str(),
         MenuAction::SandboxMode(mode) => mode.as_str(),
         MenuAction::DumpMode(mode) => mode.as_str(),
+        MenuAction::CopyMode(mode) => mode.as_str(),
         MenuAction::PermissionMode(mode) => mode.as_str(),
         MenuAction::SettingTab(tab) => tab.slug(),
         MenuAction::ThemeIcon(mode) => mode.as_str(),

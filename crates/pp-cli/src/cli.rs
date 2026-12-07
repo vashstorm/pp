@@ -589,9 +589,67 @@ pub fn run_line_mode(
                 }
                 writeln!(stderr, "{}", agent.sandbox_status().summary())?;
             }
-            Some(commands::Command::Compact) => {
-                if let Err(error) = run_cli_compaction(agent, &mut stderr) {
+            Some(commands::Command::Compact(focus)) => {
+                if let Err(error) = run_cli_compaction(agent, focus, &mut stderr) {
                     writeln!(stderr, "error: {error:#}")?;
+                }
+            }
+            Some(commands::Command::Btw(question)) => {
+                let mut wrote_any = false;
+                let mut ended_with_newline = false;
+                let mut write_error: Option<std::io::Error> = None;
+                match agent.ask_side_question(
+                    question,
+                    &cancellation::CancellationToken::new(),
+                    &mut |delta| {
+                        if write_error.is_some() {
+                            return;
+                        }
+                        if let Err(error) = stdout
+                            .write_all(delta.as_bytes())
+                            .and_then(|()| stdout.flush())
+                        {
+                            write_error = Some(error);
+                            return;
+                        }
+                        wrote_any = true;
+                        ended_with_newline = delta.ends_with('\n');
+                    },
+                ) {
+                    Ok(agent::BtwOutcome::Answered(answer)) => {
+                        if let Some(error) = write_error {
+                            return stop_cli_lsp(Some(&*agent), Err(error.into()));
+                        }
+                        if !wrote_any {
+                            stdout.write_all(answer.as_bytes())?;
+                            ended_with_newline = answer.ends_with('\n');
+                        }
+                        if !ended_with_newline {
+                            writeln!(stdout)?;
+                        }
+                        stdout.flush()?;
+                    }
+                    Ok(agent::BtwOutcome::Cancelled) => {
+                        writeln!(stderr, "Side question cancelled.")?;
+                    }
+                    Err(error) => writeln!(stderr, "error: {error:#}")?,
+                }
+            }
+            Some(commands::Command::Copy(_)) => {
+                writeln!(
+                    stderr,
+                    "/copy requires an interactive terminal; use /dump result to save the latest response."
+                )?;
+            }
+            Some(commands::Command::Rename(Some(name))) => match agent.rename_session(name) {
+                Ok(title) => writeln!(stderr, "Session renamed to: {title}")?,
+                Err(error) => writeln!(stderr, "error: {error:#}")?,
+            },
+            Some(commands::Command::Rename(None)) => {
+                if let Some(title) = agent.session_title() {
+                    writeln!(stderr, "Session name: {title}")?;
+                } else {
+                    writeln!(stderr, "Session has no custom name. Usage: /rename <name>")?;
                 }
             }
             Some(commands::Command::Dump(mode)) => match agent.dump(mode) {

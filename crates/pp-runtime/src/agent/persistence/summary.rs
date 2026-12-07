@@ -48,6 +48,8 @@ struct SummaryEntry {
     #[serde(default, rename = "customType")]
     custom_type: String,
     #[serde(default)]
+    data: Option<serde_json::Value>,
+    #[serde(default)]
     message: Option<SummaryMessage>,
 }
 
@@ -100,6 +102,8 @@ pub(super) enum Classified {
     /// The content parts of a `type=message`, `role=assistant` record; used only for the
     /// first preview.
     Assistant(Vec<SummaryContent>, bool),
+    /// User-assigned custom session title from `pp.title`; latest wins over the first prompt.
+    Title(String),
     /// Remaining records (native state, events, tool results, ...) do not take part in the
     /// projection.
     Other(Option<bool>),
@@ -110,24 +114,33 @@ pub(super) enum Classified {
 pub(super) fn classify(line: &[u8]) -> Result<Classified> {
     let entry: SummaryEntry =
         serde_json::from_slice(line).map_err(|_| anyhow::anyhow!("invalid session record"))?;
-    Ok(classify_entry(entry))
+    classify_entry(entry)
 }
 
 /// Classify one already-expanded record value according to the listing summary rules.
 pub(super) fn classify_value(value: serde_json::Value) -> Result<Classified> {
     let entry: SummaryEntry =
         serde_json::from_value(value).map_err(|_| anyhow::anyhow!("invalid session record"))?;
-    Ok(classify_entry(entry))
+    classify_entry(entry)
 }
 
-fn classify_entry(entry: SummaryEntry) -> Classified {
+fn classify_entry(entry: SummaryEntry) -> Result<Classified> {
+    if entry.custom_type == "pp.title" {
+        let title = entry
+            .data
+            .as_ref()
+            .and_then(|data| data.get("title"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("invalid session title record"))?;
+        return Ok(Classified::Title(title.to_owned()));
+    }
     if matches!(entry.custom_type.as_str(), "pp.error" | "pp.cancelled") {
-        return Classified::Other(Some(false));
+        return Ok(Classified::Other(Some(false)));
     }
     if entry.kind != "message" {
-        return Classified::Other(None);
+        return Ok(Classified::Other(None));
     }
-    match entry.message {
+    Ok(match entry.message {
         Some(SummaryMessage::User { content }) => Classified::User(content),
         Some(SummaryMessage::Assistant { stop_reason, .. })
             if matches!(stop_reason.as_str(), "aborted" | "error") =>
@@ -159,7 +172,7 @@ fn classify_entry(entry: SummaryEntry) -> Classified {
             Classified::Assistant(content, stop_reason == "stop")
         }
         _ => Classified::Other(None),
-    }
+    })
 }
 
 impl Classified {
@@ -167,16 +180,19 @@ impl Classified {
         match self {
             Self::User(_) => Some(false),
             Self::Assistant(_, done) => Some(*done),
+            Self::Title(_) => None,
             Self::Other(status) => *status,
         }
     }
 }
 
-/// Accumulator for the first user summary (80 characters) and the first assistant text
-/// preview (200 characters), following the same rules as the legacy listing entry point.
+/// Accumulator for the first user summary (80 characters), optional custom session title
+/// (latest `pp.title` wins), and the first assistant text preview (200 characters), following
+/// the same rules as the legacy listing entry point.
 #[derive(Default)]
 pub(super) struct Head {
     summary: Option<String>,
+    title: Option<String>,
     preview: String,
 }
 
@@ -186,6 +202,12 @@ impl Head {
             Classified::User(content) => {
                 self.summary
                     .get_or_insert_with(|| compact_summary(&content, 80));
+            }
+            Classified::Title(title) => {
+                let compact = compact_summary(&title, 80);
+                if !compact.is_empty() {
+                    self.title = Some(compact);
+                }
             }
             Classified::Assistant(content, _) if self.preview.is_empty() => {
                 self.preview = compact_summary(
@@ -210,7 +232,8 @@ impl Head {
 
     /// A file without a user message returns None and is not listed.
     pub(super) fn finish(self) -> Option<(String, String)> {
-        self.summary.map(|summary| (summary, self.preview))
+        self.summary
+            .map(|summary| (self.title.unwrap_or(summary), self.preview))
     }
 }
 
@@ -280,5 +303,27 @@ mod tests {
                 Some(expected)
             );
         }
+
+        // Custom `pp.title` overrides the first user prompt without changing completion status
+        // or listing a session that has no user message.
+        let mut head = Head::default();
+        let first_title = "{\"type\":\"custom\",\"customType\":\"pp.title\",\"data\":{\"title\":\"first name\"}}\n";
+        let second_title = "{\"type\":\"custom\",\"customType\":\"pp.title\",\"data\":{\"title\":\"  final\\tname  \"}}\n";
+        head.feed(classify(first_title.as_bytes()).unwrap());
+        assert!(!head.has_summary());
+        assert!(head.finish().is_none());
+
+        let mut head = Head::default();
+        let title_record = classify(first_title.as_bytes()).unwrap();
+        assert_eq!(title_record.status(), None);
+        head.feed(classify(user.as_bytes()).unwrap());
+        head.feed(title_record);
+        head.feed(classify(second_title.as_bytes()).unwrap());
+        assert_eq!(head.finish().unwrap().0, "final name");
+
+        assert!(
+            classify("{\"type\":\"custom\",\"customType\":\"pp.title\",\"data\":{}}\n".as_bytes())
+                .is_err()
+        );
     }
 }

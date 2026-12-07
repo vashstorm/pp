@@ -208,6 +208,7 @@ impl Agent {
             max_turns: None,
             output_schema: None,
             auto_review: None,
+            custom_title: checkpoint.custom_title,
             ephemeral_subagent_dir: None,
         };
         if let Some(source) = &agent.prompt_source {
@@ -256,6 +257,26 @@ impl Agent {
 
     pub fn session_id(&self) -> Option<&str> {
         self.journal.id()
+    }
+
+    pub fn session_title(&self) -> Option<&str> {
+        self.custom_title.as_deref()
+    }
+
+    pub fn rename_session(&mut self, name: &str) -> Result<String> {
+        let normalized = persistence::compact_summary(name, 80);
+        anyhow::ensure!(!normalized.is_empty(), "Session name cannot be empty.");
+        anyhow::ensure!(
+            !self.journal.is_ephemeral(),
+            "Cannot rename an ephemeral session."
+        );
+        anyhow::ensure!(
+            self.journal.id().is_some(),
+            "Start a conversation before renaming the session."
+        );
+        self.journal.rename(&normalized)?;
+        self.custom_title = Some(normalized.clone());
+        Ok(normalized)
     }
 
     pub fn session_tree(&mut self) -> Result<persistence::tree::View> {
@@ -462,6 +483,7 @@ impl Agent {
                     debug.set_prompt_recorded(false);
                 }
                 self.replay.clear();
+                self.custom_title = None;
                 self.thinking_history.clear();
                 self.client.set_completion_reasoning(Default::default());
                 self.clear_session_usage();

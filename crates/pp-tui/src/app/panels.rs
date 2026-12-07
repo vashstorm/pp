@@ -221,6 +221,7 @@ impl App {
         // Submitting restores the conversation area so command results and later output are
         // visible.
         self.mcp_panel = None;
+        self.btw_panel = None;
         self.close_plugin_panel();
         self.help_panel = None;
         #[cfg(debug_assertions)]
@@ -400,6 +401,49 @@ impl App {
                 self.notify(Level::Error, message);
             } else if let Some(commands) = &self.commands {
                 if commands.send(WorkerCommand::Dump(*mode)).is_err() {
+                    self.fail_worker();
+                } else {
+                    self.remember_input();
+                    self.clear_input();
+                }
+            }
+            return false;
+        }
+        if let Some(Command::Copy(mode)) = &command {
+            if !matches!(self.state, State::Ready) || self.has_pending() {
+                let message = if matches!(self.state, State::Unavailable) {
+                    self.unavailable
+                        .clone()
+                        .unwrap_or_else(|| "Copy unavailable.".into())
+                } else {
+                    "Finish or cancel the current task before copying the response.".into()
+                };
+                self.notify(Level::Error, message);
+            } else if let Some(commands) = &self.commands {
+                if commands.send(WorkerCommand::Copy(*mode)).is_err() {
+                    self.fail_worker();
+                } else {
+                    self.remember_input();
+                    self.clear_input();
+                }
+            }
+            return false;
+        }
+        if let Some(Command::Rename(name)) = &command {
+            if !matches!(self.state, State::Ready) || self.has_pending() {
+                let message = if matches!(self.state, State::Unavailable) {
+                    self.unavailable
+                        .clone()
+                        .unwrap_or_else(|| "Session rename unavailable.".into())
+                } else {
+                    "Finish or cancel the current task before renaming the session.".into()
+                };
+                self.notify(Level::Error, message);
+            } else if let Some(commands) = &self.commands {
+                if commands
+                    .send(WorkerCommand::Rename(name.map(str::to_owned)))
+                    .is_err()
+                {
                     self.fail_worker();
                 } else {
                     self.remember_input();
@@ -632,6 +676,7 @@ impl App {
             | State::RunningWebSearch
             | State::Cancelling
             | State::Compacting
+            | State::AskingBtw
             | State::InspectingContext
             | State::Resetting
             | State::SwitchingModel
@@ -682,7 +727,10 @@ impl App {
                 Some(Command::New) => {
                     self.send_submission(WorkerCommand::Reset, State::Resetting);
                 }
-                Some(Command::Compact) => self.send_compaction(),
+                Some(Command::Compact(focus)) => {
+                    self.send_compaction(focus.map(str::to_owned));
+                }
+                Some(Command::Btw(question)) => self.send_btw(question.to_owned()),
                 Some(Command::Context) => unreachable!("handled before the state match"),
                 Some(Command::Tree) => {
                     self.remember_input();
@@ -755,6 +803,8 @@ impl App {
                     | Command::Plugin(_)
                     | Command::Sandbox(_)
                     | Command::Dump(_)
+                    | Command::Copy(_)
+                    | Command::Rename(_)
                     | Command::Permissions(_)
                     | Command::Login
                     | Command::Logout,
@@ -1095,6 +1145,12 @@ impl App {
             MenuAction::DumpMode(mode) => {
                 self.input = editor();
                 self.input.insert_str(format!("/dump {}", mode.as_str()));
+                self.refresh_candidates(true);
+                return confirm && self.submit(PendingKind::Steering);
+            }
+            MenuAction::CopyMode(mode) => {
+                self.input = editor();
+                self.input.insert_str(format!("/copy {}", mode.as_str()));
                 self.refresh_candidates(true);
                 return confirm && self.submit(PendingKind::Steering);
             }

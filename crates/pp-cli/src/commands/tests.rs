@@ -147,7 +147,31 @@ fn slash_builtin_commands_parse_and_validate_usage() {
             Command::Stats("--port 0 --no-open"),
         ),
         ("\t/new ", Command::New),
-        (" /compact ", Command::Compact),
+        (" /compact ", Command::Compact(None)),
+        (
+            "/compact keep the failing test details",
+            Command::Compact(Some("keep the failing test details")),
+        ),
+        (
+            "/compact keep:\n- auth bug\n- migration plan",
+            Command::Compact(Some("keep:\n- auth bug\n- migration plan")),
+        ),
+        (
+            "/btw what port does the server use?",
+            Command::Btw("what port does the server use?"),
+        ),
+        (
+            "/btw explain:\nline 1\nline 2",
+            Command::Btw("explain:\nline 1\nline 2"),
+        ),
+        (" /copy ", Command::Copy(CopyMode::Response)),
+        ("/copy response", Command::Copy(CopyMode::Response)),
+        ("/copy code", Command::Copy(CopyMode::Code)),
+        (" /rename ", Command::Rename(None)),
+        (
+            "/rename auth-refactor",
+            Command::Rename(Some("auth-refactor")),
+        ),
         ("/context", Command::Context),
         (" /ctx ", Command::Context),
         (
@@ -254,7 +278,6 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ("/new", "/new"),
         ("/clear", "/new"),
         ("/init", "/init"),
-        ("/compact", "/compact"),
         ("/resume", "/resume"),
         ("/tree", "/tree"),
         ("/quit", "/quit"),
@@ -270,6 +293,58 @@ fn slash_builtin_commands_parse_and_validate_usage() {
             format!("usage: {usage}")
         );
     }
+    for (bad, expected) in [
+        ("/btw", "usage: /btw <question>"),
+        ("/btw   ", "usage: /btw <question>"),
+        ("/copy invalid", "usage: /copy [code]"),
+        ("/copy code extra", "usage: /copy [code]"),
+    ] {
+        assert_eq!(parse(bad, &files).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
+fn copy_extract_code_blocks_and_payload_selection() {
+    let markdown = "\
+Here is the fix:
+
+```rust
+fn main() {
+    println!(\"hello\");
+}
+```
+
+And a nested fence example:
+
+````markdown
+```sh
+echo inner
+```
+````
+
+~~~python
+print(42)
+~~~
+";
+    let blocks = extract_code_blocks(markdown);
+    assert_eq!(
+        blocks,
+        vec![
+            "fn main() {\n    println!(\"hello\");\n}",
+            "```sh\necho inner\n```",
+            "print(42)",
+        ]
+    );
+    let (joined, count) = select_copy_payload(CopyMode::Code, markdown).unwrap();
+    assert_eq!(count, 3);
+    assert!(joined.contains("println!(\"hello\");"));
+    assert!(joined.contains("print(42)"));
+
+    let (full, full_count) = select_copy_payload(CopyMode::Response, markdown).unwrap();
+    assert_eq!(full_count, 0);
+    assert_eq!(full, markdown);
+
+    assert!(select_copy_payload(CopyMode::Code, "Plain answer with `inline` code only.").is_err());
 }
 
 /// The 16 embedded mock scenario command names: registered and parsed only in builds

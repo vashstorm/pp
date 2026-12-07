@@ -252,6 +252,9 @@ pub(super) fn apply_native(
         Payload::Custom {
             custom: Custom::State(state),
         } => {
+            let previous_title = checkpoint
+                .as_mut()
+                .and_then(|saved| saved.custom_title.take());
             let saved = Checkpoint {
                 role_route: state.role_route,
                 id: header.id.clone(),
@@ -268,6 +271,7 @@ pub(super) fn apply_native(
                     .or_else(|| checkpoint.take().map(|saved| saved.session))
                     .context("missing pp session baseline")?,
                 workflow: state.workflow,
+                custom_title: previous_title,
             };
             validate_checkpoint(&saved, &header.id)?;
             *checkpoint = Some(saved);
@@ -343,6 +347,16 @@ pub(super) fn apply_native(
                 "invalid saved model reference"
             );
             // Auditing only: a subsequent native state is the model switch commit point.
+        }
+        Payload::Custom {
+            custom: Custom::Title { title },
+        } => {
+            if let Some(saved) = checkpoint.as_mut() {
+                let compact = super::compact_summary(&title, 80);
+                if !compact.is_empty() {
+                    saved.custom_title = Some(compact);
+                }
+            }
         }
         Payload::Message { .. }
         | Payload::Custom {

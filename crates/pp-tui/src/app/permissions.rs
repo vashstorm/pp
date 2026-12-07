@@ -97,6 +97,7 @@ impl App {
         ) {
             Ok(Some(crate::commands::Command::Permissions(command))) => {
                 self.mcp_panel = None;
+                self.btw_panel = None;
                 self.plugin_panel = None;
                 self.help_panel = None;
                 self.apply_permission_command(command);

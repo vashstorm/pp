@@ -702,7 +702,7 @@ mod integration {
             assert_eq!(outcome, RunOutcome::Cancelled);
 
             let compact_outcome = agent
-                .compact(&CancellationToken::new(), &mut |_| {})
+                .compact(None, &CancellationToken::new(), &mut |_| {})
                 .unwrap();
             assert!(matches!(
                 compact_outcome,

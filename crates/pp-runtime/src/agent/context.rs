@@ -965,6 +965,7 @@ impl Agent {
     /// network, so an empty session never creates a journal.
     pub fn compact(
         &mut self,
+        focus: Option<&str>,
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<CompactionOutcome> {
@@ -974,7 +975,13 @@ impl Agent {
         let changed = self.refresh_instructions_changed()?;
         self.persist_pending_input(None)?;
         self.continue_task_status();
-        self.compact_impl_with_cutoff(false, (!changed).then_some(cutoff), cancellation, emit)
+        self.compact_impl_with_cutoff(
+            false,
+            focus,
+            (!changed).then_some(cutoff),
+            cancellation,
+            emit,
+        )
     }
 
     pub(super) fn compact_impl(
@@ -983,12 +990,13 @@ impl Agent {
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<CompactionOutcome> {
-        self.compact_impl_with_cutoff(automatic, None, cancellation, emit)
+        self.compact_impl_with_cutoff(automatic, None, None, cancellation, emit)
     }
 
     fn compact_impl_with_cutoff(
         &mut self,
         automatic: bool,
+        focus: Option<&str>,
         precomputed_cutoff: Option<usize>,
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
@@ -1022,6 +1030,12 @@ impl Agent {
         let before_tokens = self.context_usage()?.estimated_tokens;
         let budget = summary_budget(self.current_model.context_window);
         let mut instruction = summary_instruction(budget);
+        if let Some(focus) = focus.map(str::trim).filter(|text| !text.is_empty()) {
+            instruction.push_str(
+                "\n\n## Additional Focus Instructions\nPrioritize preserving the following details requested by the user in the summary:\n",
+            );
+            instruction.push_str(focus);
+        }
         // If new AGENTS.md changes were just refreshed before compaction (already appended at the end of the retained suffix), attach them to the end of
         // the summary instruction too, keeping system+old_prefix cache hits while ensuring the summary model follows the latest project rules.
         if let Some(extra_rules) = suffix_project_instructions(&self.session, cutoff) {

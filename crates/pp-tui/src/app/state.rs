@@ -95,6 +95,7 @@ impl App {
         self.model_panel = None;
         self.replace_settings_view(None);
         self.context_panel = None;
+        self.btw_panel = None;
         self.help_panel = None;
         self.file_paths.clear();
         self.file_directory.clear();
@@ -127,6 +128,7 @@ impl App {
         self.unavailable = Some(message.into());
         self.tree_panel = None;
         self.context_panel = None;
+        self.btw_panel = None;
         self.help_panel = None;
         self.replace_settings_view(None);
         self.plan_list_panel = None;
@@ -365,6 +367,7 @@ impl App {
             || self.model_panel.is_some()
             || self.menu.is_some()
             || self.mcp_panel.is_some()
+            || self.btw_panel.is_some()
             || self.plugin_panel.is_some()
             || self.help_panel.is_some()
     }
@@ -390,6 +393,7 @@ impl App {
             || self.session_panel.is_some()
             || self.tree_panel.is_some()
             || self.context_panel.is_some()
+            || self.btw_panel.is_some()
             || self.help_panel.is_some()
             || self.plan_list_panel.is_some()
             || self.model_panel.is_some()

@@ -190,6 +190,8 @@ impl App {
             lsp_cleanup: None,
             mcp_view: Default::default(),
             mcp_panel: None,
+            btw_panel: None,
+            clipboard_copy_reply: None,
             background_cleanup: None,
             subagent_panel: None,
             subagent_autowake: false,
@@ -691,14 +693,46 @@ impl App {
                             push_workflow_snapshot(&agent, &mut snapshots);
                             WorkerEvent::completed(started, outcome)
                         }
-                        WorkerCommand::Compact { cancellation } => {
-                            let result = agent.compact(&cancellation, &mut emit);
+                        WorkerCommand::Compact {
+                            focus,
+                            cancellation,
+                        } => {
+                            let result = agent.compact(focus.as_deref(), &cancellation, &mut emit);
                             // Publish the final usage snapshot before the terminal event;
                             // success, failure, cancellation and no-change all refresh the
                             // status line.
                             push_runtime_snapshot(&agent, &mut snapshots);
                             WorkerEvent::Compacted(result)
                         }
+                        WorkerCommand::Btw {
+                            question,
+                            cancellation,
+                        } => {
+                            let result =
+                                agent.ask_side_question(&question, &cancellation, &mut |delta| {
+                                    let _ = sender.send(WorkerEvent::BtwDelta(delta.to_owned()));
+                                });
+                            WorkerEvent::BtwCompleted(result)
+                        }
+                        WorkerCommand::Copy(mode) => {
+                            let result = agent.latest_assistant_text().and_then(|text| {
+                                let Some(text) = text else {
+                                    anyhow::bail!("No assistant response available to copy.");
+                                };
+                                let (payload, blocks) =
+                                    crate::commands::select_copy_payload(mode, &text)?;
+                                Ok((mode, payload, blocks))
+                            });
+                            WorkerEvent::CopiedText(result)
+                        }
+                        WorkerCommand::Rename(Some(name)) => WorkerEvent::SessionRenamed {
+                            requested: true,
+                            result: agent.rename_session(&name).map(Some),
+                        },
+                        WorkerCommand::Rename(None) => WorkerEvent::SessionRenamed {
+                            requested: false,
+                            result: Ok(agent.session_title().map(str::to_owned)),
+                        },
                         WorkerCommand::UpdateCompactionPolicy {
                             auto_compact,
                             threshold_percent,

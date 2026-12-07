@@ -24,6 +24,7 @@ impl App {
                     | State::RunningTools
                     | State::RunningWebSearch
                     | State::Compacting
+                    | State::AskingBtw
                     | State::ReviewingPlan
             )
         {
@@ -54,6 +55,7 @@ impl App {
                     | State::ManagingMcp
                     | State::ManagingPlugins
                     | State::Compacting
+                    | State::AskingBtw
                     | State::ReviewingPlan
             )
             && let Some(cancellation) = &self.active_cancellation
@@ -69,6 +71,9 @@ impl App {
                 }
                 State::Compacting => {
                     self.secondary_status = Some("Cancelling context...".into());
+                }
+                State::AskingBtw => {
+                    self.secondary_status = Some("Cancelling side question...".into());
                 }
                 State::RunningTools => {
                     self.secondary_status = Some("Cancelling mock test...".into());

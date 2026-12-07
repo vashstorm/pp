@@ -117,6 +117,36 @@ impl App {
                 }
                 changed = true;
             }
+            WorkerEvent::BtwDelta(delta) => {
+                if let Some(panel) = &mut self.btw_panel {
+                    panel.push_delta(&delta);
+                    changed = true;
+                }
+            }
+            WorkerEvent::BtwCompleted(result) => {
+                self.active_cancellation = None;
+                self.secondary_status = None;
+                self.state = State::Ready;
+                match result {
+                    Ok(pp_runtime::agent::BtwOutcome::Answered(answer)) => {
+                        if let Some(panel) = &mut self.btw_panel {
+                            panel.finish(answer);
+                        }
+                    }
+                    Ok(pp_runtime::agent::BtwOutcome::Cancelled) => {
+                        self.btw_panel = None;
+                        self.notify(Level::Normal, "Side question cancelled.".into());
+                    }
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        if let Some(panel) = &mut self.btw_panel {
+                            panel.fail(message.clone());
+                        }
+                        self.notify(Level::Error, message);
+                    }
+                }
+                changed = true;
+            }
 
             WorkerEvent::Reset => {
                 self.task_status = self.task_status_view.snapshot();

@@ -363,6 +363,7 @@ impl App {
         let conversation = if self.show_welcome
             && self.plan_panel.is_none()
             && self.mcp_panel.is_none()
+            && self.btw_panel.is_none()
             && self.plugin_panel.is_none()
             && (self.native_render || self.help_panel.is_none())
         {
@@ -384,6 +385,8 @@ impl App {
         if self.native_render {
             self.conversation.draw_native(frame, conversation);
         } else if let Some(panel) = &mut self.help_panel {
+            panel.draw(frame, panel_area);
+        } else if let Some(panel) = &mut self.btw_panel {
             panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.mcp_panel {
             panel.draw(frame, panel_area);

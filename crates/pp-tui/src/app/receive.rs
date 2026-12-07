@@ -72,6 +72,26 @@ impl App {
         changed |= self.receive_settings();
         changed |= self.receive_themes();
         changed |= self.receive_permissions();
+        if let Some(reply) = &self.clipboard_copy_reply {
+            match reply.try_recv() {
+                Ok(Ok(message)) => {
+                    self.clipboard_copy_reply = None;
+                    self.append("Copy", &message);
+                    changed = true;
+                }
+                Ok(Err(error)) => {
+                    self.clipboard_copy_reply = None;
+                    self.notify(Level::Error, format!("{error:#}"));
+                    changed = true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.clipboard_copy_reply = None;
+                    self.notify(Level::Error, "Clipboard copy failed.".into());
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         while let Some(reply) = self
             .stats_worker
             .as_ref()
@@ -250,7 +270,7 @@ impl App {
                 AgentEvent::ThinkingDelta { .. }
                     | AgentEvent::ReasoningSummaryDelta { .. }
                     | AgentEvent::AssistantDelta { .. }
-            )
+            ) | WorkerEvent::BtwDelta(_)
         )
     }
 
@@ -273,6 +293,8 @@ impl App {
             WorkerEvent::ShellCompleted(_)
             | WorkerEvent::Completed { .. }
             | WorkerEvent::Compacted(_)
+            | WorkerEvent::BtwDelta(_)
+            | WorkerEvent::BtwCompleted(_)
             | WorkerEvent::Reset => self.on_run_event(event),
             #[cfg(debug_assertions)]
             WorkerEvent::MockPrepared(_) => self.on_run_event(event),
@@ -294,6 +316,8 @@ impl App {
             | WorkerEvent::HookSaved(_)
             | WorkerEvent::SandboxStatus(_)
             | WorkerEvent::Dumped(_)
+            | WorkerEvent::CopiedText(_)
+            | WorkerEvent::SessionRenamed { .. }
             | WorkerEvent::LspWarmupFailed { .. }
             | WorkerEvent::LspPollFailed(_) => self.on_panel_event(event),
             WorkerEvent::PlansListed(_)

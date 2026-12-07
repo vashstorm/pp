@@ -327,6 +327,7 @@ impl Agent {
             max_turns: None,
             output_schema: None,
             auto_review: None,
+            custom_title: None,
             ephemeral_subagent_dir: None,
         };
         agent.init_auto_review();

@@ -97,6 +97,15 @@ impl Agent {
         self.dump_to(mode, Path::new(DEFAULT_DUMP_DIR))
     }
 
+    /// Return the latest assistant text in the active session (persisted journal first,
+    /// falling back to in-memory native history for ephemeral or unsaved sessions).
+    pub fn latest_assistant_text(&mut self) -> Result<Option<String>> {
+        if let Some(text) = self.journal.latest_conclusion()? {
+            return Ok(Some(text));
+        }
+        Ok(latest_assistant_text_in_session(&self.session))
+    }
+
     /// Export to the given directory (shared by production `/tmp` and isolated tests).
     pub fn dump_to(&mut self, mode: DumpMode, dir: &Path) -> Result<DumpOutput> {
         let id = match self.journal.id() {
@@ -251,6 +260,55 @@ impl Agent {
             )?;
         }
         Ok(out)
+    }
+}
+
+fn latest_assistant_text_in_session(session: &super::Session) -> Option<String> {
+    use async_openai::types::{
+        chat::{
+            ChatCompletionRequestAssistantMessageContent,
+            ChatCompletionRequestAssistantMessageContentPart, ChatCompletionRequestMessage,
+        },
+        responses::{InputItem, InputParam, Item, MessageItem, OutputMessageContent},
+    };
+    match session {
+        super::Session::Completion(request) => request.messages.iter().rev().find_map(|message| {
+            let ChatCompletionRequestMessage::Assistant(assistant) = message else {
+                return None;
+            };
+            let text = match assistant.content.as_ref()? {
+                ChatCompletionRequestAssistantMessageContent::Text(text) => text.clone(),
+                ChatCompletionRequestAssistantMessageContent::Array(parts) => parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        ChatCompletionRequestAssistantMessageContentPart::Text(text) => {
+                            Some(text.text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<String>(),
+            };
+            (!text.trim().is_empty()).then_some(text)
+        }),
+        super::Session::Response(request) => {
+            let InputParam::Items(items) = &request.input else {
+                return None;
+            };
+            items.iter().rev().find_map(|item| {
+                let InputItem::Item(Item::Message(MessageItem::Output(output))) = item else {
+                    return None;
+                };
+                let text = output
+                    .content
+                    .iter()
+                    .filter_map(|part| match part {
+                        OutputMessageContent::OutputText(text) => Some(text.text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>();
+                (!text.trim().is_empty()).then_some(text)
+            })
+        }
     }
 }
 

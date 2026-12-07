@@ -187,6 +187,45 @@ impl App {
                 }
                 changed = true;
             }
+            WorkerEvent::CopiedText(result) => {
+                match result {
+                    Ok((mode, payload, blocks)) => {
+                        let chars = payload.chars().count();
+                        let summary = match mode {
+                            crate::commands::CopyMode::Response => {
+                                format!("Copied latest response to clipboard ({chars} chars).")
+                            }
+                            crate::commands::CopyMode::Code => {
+                                let noun = if blocks == 1 { "block" } else { "blocks" };
+                                format!("Copied {blocks} code {noun} to clipboard ({chars} chars).")
+                            }
+                        };
+                        self.start_clipboard_copy(payload, summary);
+                    }
+                    Err(error) => self.notify(Level::Error, format!("{error:#}")),
+                }
+                changed = true;
+            }
+            WorkerEvent::SessionRenamed { requested, result } => {
+                match result {
+                    Ok(Some(title)) => {
+                        let message = if requested {
+                            format!("Session renamed to: {title}")
+                        } else {
+                            format!("Session name: {title}")
+                        };
+                        self.append("Session", &message);
+                    }
+                    Ok(None) => {
+                        self.append(
+                            "Session",
+                            "Session has no custom name. Usage: /rename <name>",
+                        );
+                    }
+                    Err(error) => self.notify(Level::Error, format!("{error:#}")),
+                }
+                changed = true;
+            }
             WorkerEvent::McpManaged { result, view, show } => {
                 self.mcp_view = view;
                 self.active_cancellation = None;

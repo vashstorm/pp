@@ -12,6 +12,7 @@ mod plan_model_cases;
 mod refresh_cases;
 mod runtime_model_cases;
 mod session_task_cases;
+mod slash_command_cases;
 mod tree_todo_cases;
 mod turn_input_cases;
 
