@@ -55,6 +55,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             tip("/roles", "role model/effort"),
             tip("/sandbox", "view/set sandbox"),
             tip("/setting", "settings (config)"),
+            tip("/simplify", "review & simplify"),
             tip("/skills", "toggle skills"),
             #[cfg(debug_assertions)]
             tip("/test-ask", "debug ask panel"),

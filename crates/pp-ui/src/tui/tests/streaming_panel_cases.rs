@@ -67,6 +67,31 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
     init_app.handle(key(KeyCode::Up), &mut dirty);
     assert_eq!(init_app.input.lines(), &["/init"]);
 
+    let (mut simplify_app, simplify_requests) =
+        file_commands_app(commands::FileCommands::default());
+    simplify_app.handle(Event::Paste("/SIMP".into()), &mut dirty);
+    assert!(draw(&mut simplify_app, 100, 30).contains("Review and simplify changed code"));
+    simplify_app.handle(key(KeyCode::Tab), &mut dirty);
+    assert_eq!(simplify_app.input.lines(), &["/simplify"]);
+    assert!(simplify_requests.try_recv().is_err());
+    simplify_app.handle(Event::Paste(" focus on allocations".into()), &mut dirty);
+    simplify_app.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(matches!(
+        simplify_requests.try_recv(),
+        Ok(WorkerCommand::Run { prompt, .. })
+            if prompt.contains("code-reuse-review") && prompt.contains("focus on allocations")
+    ));
+    let screen = draw(&mut simplify_app, 100, 30);
+    assert!(
+        screen.contains("/simplify focus on allocations") && !screen.contains("## Phase 1:"),
+        "{screen}"
+    );
+    simplify_app.handle(key(KeyCode::Up), &mut dirty);
+    assert_eq!(
+        simplify_app.input.lines(),
+        &["/simplify focus on allocations"]
+    );
+
     let mut files = review_files();
     files.entries.push(commands::FileCommand {
         name: "/re".into(),

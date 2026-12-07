@@ -154,6 +154,17 @@ fn slash_builtin_commands_parse_and_validate_usage() {
             " /init ",
             Command::Prompt(pp_tools::project_instructions::INIT_PROMPT.to_owned()),
         ),
+        (" /simplify \t", Command::Prompt(simplify::prompt(""))),
+        (
+            "/simplify  focus on memory efficiency ",
+            Command::Prompt(simplify::prompt("focus on memory efficiency")),
+        ),
+        (
+            "/simplify focus on:\n- allocations\n- error handling",
+            Command::Prompt(simplify::prompt(
+                "focus on:\n- allocations\n- error handling",
+            )),
+        ),
         ("/resume", Command::Resume),
         ("/tree", Command::Tree),
         ("/plan-list", Command::PlanList),
@@ -382,6 +393,7 @@ fn slash_help_and_think_sandbox_dump_args() {
         "/setting",
         "/roles",
         "/agents",
+        "/simplify",
         "/plan-list",
         "/quit",
         "!command",
@@ -600,7 +612,63 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
         None
     );
     assert_eq!(
+        expand_prompt_command("/simplify focus on reuse", &files, &invocable).unwrap(),
+        None
+    );
+    assert_eq!(
         expand_prompt_command("/tmp/some/file.rs", &files, &invocable).unwrap(),
         None
     );
+
+    // Built-in /simplify takes precedence over identically named file commands and skills,
+    // appends optional focus text, and echoes the user's raw input in the TUI.
+    let shadowed_files = FileCommands {
+        entries: vec![FileCommand {
+            name: "/simplify".into(),
+            description: "Shadowed".into(),
+            content: "Shadowed custom body".into(),
+            plugin_name: None,
+            plugin_root: None,
+        }],
+        diagnostics: Vec::new(),
+    };
+    let shadowed_simplify_skill = vec![InvocableSkill {
+        name: "simplify".into(),
+        description: "Shadowed skill".into(),
+        uri: "skill://simplify".into(),
+        base_dir: temp.path().to_path_buf(),
+        argument_hint: None,
+        plugin_name: None,
+        plugin_root: None,
+    }];
+    let bare = parse_with_skills("/simplify", &shadowed_files, &shadowed_simplify_skill).unwrap();
+    let focused = parse_with_skills(
+        "/simplify focus on crates/pp-ui",
+        &shadowed_files,
+        &shadowed_simplify_skill,
+    )
+    .unwrap();
+    match (bare, focused) {
+        (Some(Command::Prompt(bare)), Some(Command::Prompt(focused))) => {
+            assert!(!bare.contains("Shadowed"));
+            assert!(!bare.contains("Additional User Focus"));
+            assert!(focused.starts_with(&bare));
+            assert!(focused.contains("focus on crates/pp-ui"));
+            // Guard against accidental @-reference triggers inside the built-in prompt body.
+            assert!(pp_runtime::user_input::references(&bare).is_empty());
+        }
+        other => panic!("expected built-in /simplify prompts, got {other:?}"),
+    }
+    for (input, expected) in [
+        ("/init", true),
+        (" /init ", true),
+        ("/simplify", true),
+        (" /simplify focus on tests", true),
+        ("/simplify\nfocus line", true),
+        ("/simplifyx", false),
+        ("/audit", false),
+        ("simplify", false),
+    ] {
+        assert_eq!(echoes_source(input), expected, "{input}");
+    }
 }
