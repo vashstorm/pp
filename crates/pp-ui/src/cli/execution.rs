@@ -476,6 +476,7 @@ fn run_cli_execution(
                 reason,
                 attempt,
                 wait_ms,
+                ..
             } => {
                 cli_write(
                     stderr,

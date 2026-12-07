@@ -355,6 +355,7 @@ impl Projection {
                 reason,
                 attempt,
                 wait_ms,
+                ..
             } => {
                 let summary = format!(
                     "retrying {reason}, attempt {attempt}, wait {}",

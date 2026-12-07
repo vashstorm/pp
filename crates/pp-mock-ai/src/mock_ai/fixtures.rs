@@ -446,6 +446,7 @@ mod tests {
                         reason,
                         attempt,
                         wait_ms,
+                        ..
                     }) => retries.push((reason, attempt, wait_ms)),
                     MockTestEvent::Progress(AgentEvent::AssistantFinished { text }) => reply = text,
                     MockTestEvent::Progress(AgentEvent::ModelRequestFinished {

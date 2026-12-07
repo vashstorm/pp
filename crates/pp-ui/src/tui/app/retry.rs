@@ -2,17 +2,19 @@
 //! entering the conversation or history.
 use crate::tui::{App, Instant, transcript_style};
 use pp_core::events::RequestRetryReason;
+use pp_core::text::display_text;
 use ratatui::{
     Frame,
     layout::Rect,
     style::Style,
     text::Line,
-    widgets::{Block, Paragraph},
+    widgets::{Block, Paragraph, Wrap},
 };
 use std::time::Duration;
 
 pub(in crate::tui) struct Notice {
     reason: RequestRetryReason,
+    detail: Option<String>,
     /// Sequence number of the attempt that just failed (starting at 1).
     attempt: u32,
     deadline: Instant,
@@ -21,9 +23,16 @@ pub(in crate::tui) struct Notice {
 }
 
 impl Notice {
-    fn new(reason: RequestRetryReason, attempt: u32, wait: Duration, now: Instant) -> Self {
+    fn new(
+        reason: RequestRetryReason,
+        detail: Option<String>,
+        attempt: u32,
+        wait: Duration,
+        now: Instant,
+    ) -> Self {
         let mut notice = Self {
             reason,
+            detail,
             attempt,
             deadline: now + wait,
             shown_seconds: 0,
@@ -43,17 +52,28 @@ impl Notice {
             self.attempt, self.reason, self.shown_seconds
         )
     }
+
+    fn body(&self) -> Paragraph<'_> {
+        let style = Style::default().fg(transcript_style::text());
+        let mut lines = vec![Line::styled(format!(" {}", self.line()), style)];
+        if let Some(detail) = &self.detail {
+            lines.push(Line::styled(format!(" {}", display_text(detail)), style));
+        }
+        Paragraph::new(lines).wrap(Wrap { trim: false })
+    }
 }
 
 impl App {
     pub(in crate::tui) fn retry_started(
         &mut self,
         reason: RequestRetryReason,
+        detail: Option<String>,
         attempt: u32,
         wait_ms: u64,
     ) {
         self.retry_notice = Some(Notice::new(
             reason,
+            detail,
             attempt,
             Duration::from_millis(wait_ms),
             Instant::now(),
@@ -84,8 +104,13 @@ impl App {
         changed
     }
 
-    pub(in crate::tui) fn retry_visible(&self) -> bool {
-        self.retry_notice.is_some()
+    pub(in crate::tui) fn retry_height(&self, width: u16) -> u16 {
+        if width < 4 {
+            return 0;
+        }
+        self.retry_notice.as_ref().map_or(0, |notice| {
+            u16::try_from(notice.body().line_count(width - 2) + 2).unwrap_or(u16::MAX)
+        })
     }
 
     /// Fixed notice box: separate from the conversation area and never scrolled out of the
@@ -101,11 +126,7 @@ impl App {
         let block = Block::bordered()
             .border_style(accent)
             .title(Line::styled(" Retrying ", accent));
-        let text = Line::styled(
-            format!(" {}", notice.line()),
-            Style::default().fg(transcript_style::text()),
-        );
-        frame.render_widget(Paragraph::new(text).block(block), area);
+        frame.render_widget(notice.body().block(block), area);
     }
 }
 
@@ -116,7 +137,13 @@ mod tests {
     #[test]
     fn retry_countdown_uses_stable_whole_seconds_at_boundaries() {
         let now = Instant::now();
-        let notice = Notice::new(RequestRetryReason::Timeout, 1, Duration::from_secs(2), now);
+        let notice = Notice::new(
+            RequestRetryReason::Timeout,
+            None,
+            1,
+            Duration::from_secs(2),
+            now,
+        );
         assert!(notice.line().contains("retrying in 2s"));
         for (elapsed, seconds) in [
             (Duration::ZERO, 2),

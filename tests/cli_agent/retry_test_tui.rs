@@ -15,8 +15,9 @@ fn tui_run_test_fail_reports_retries_in_a_fixed_box_and_recovers() {
     });
     // The fixed info box does not enter the conversation: only one `Retrying` appears on screen.
     assert_eq!(pty.contents().matches("Retrying").count(), 1);
-    pty.wait_for("second attempt reports the rate limit", |screen| {
-        screen.contents().contains("attempt 2 failed: rate limited")
+    pty.wait_for("second attempt reports the rate limit and HTTP status", |screen| {
+        let text = screen.contents();
+        text.contains("attempt 2 failed: rate limited") && text.contains("Responses HTTP status 429")
     });
     pty.text("Fail fixture complete");
     pty.text("Mock test complete");

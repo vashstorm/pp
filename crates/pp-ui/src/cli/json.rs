@@ -279,6 +279,7 @@ fn process_event(
             reason,
             attempt,
             wait_ms,
+            ..
         } => Some(json!({
             "type": "request_retrying",
             "reason": reason,

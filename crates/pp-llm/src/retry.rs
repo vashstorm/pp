@@ -2,12 +2,14 @@
 
 use anyhow::Result;
 use async_openai::error::OpenAIError;
+use std::error::Error as _;
+use std::io::{self, ErrorKind};
 use std::time::{Duration, Instant};
 
 use pp_core::cancellation::Cancelled;
 use pp_core::events::{AgentEvent, RequestRetryReason};
 
-use super::{OpenAiClient, elapsed_millis};
+use super::{OpenAiClient, elapsed_duration, elapsed_millis};
 
 /// Model-boundary errors stay apart from local transaction errors so disk writes or tool side effects are never retried.
 #[derive(Debug)]
@@ -103,6 +105,35 @@ impl RequestAttempts {
                 Some(delay.min(self.budget - self.waited))
             });
     }
+
+    pub(super) fn emit_retry<T>(
+        &self,
+        outcome: &Result<T>,
+        delay: Duration,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) {
+        let failure = outcome
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<ModelFailure>())
+            .expect("retry requires a model failure");
+        let reason = failure.retry_reason.expect("retry requires a retry reason");
+        let detail = match reason {
+            RequestRetryReason::Connection
+            | RequestRetryReason::ModelError
+            | RequestRetryReason::RateLimited => Some(failure.message.clone()),
+            RequestRetryReason::HttpStatus(_) | RequestRetryReason::Timeout => None,
+        };
+        let attempt = self.attempt;
+        let wait_ms = elapsed_duration(delay);
+        tracing::warn!(event = "ai_request_retry", pid = std::process::id(), attempt, wait_ms, reason = %reason);
+        emit(AgentEvent::RequestRetrying {
+            reason,
+            detail,
+            attempt,
+            wait_ms,
+        });
+    }
 }
 
 impl OpenAiClient {
@@ -169,6 +200,10 @@ pub(super) fn redacted_error(error: OpenAIError, api: &str) -> anyhow::Error {
         OpenAIError::Reqwest(error) if error.is_timeout() => {
             anyhow::anyhow!("{api} request timed out")
         }
+        OpenAIError::Reqwest(error) if error.is_connect() || error.is_request() => {
+            let detail = transport_error_description(&error);
+            anyhow::anyhow!("{api}: {detail}")
+        }
         OpenAIError::ApiError(error) => {
             let status = error.status_code;
             if error.api_error.code.as_deref() == Some(OPENCODE_GO_REGION_CODE) {
@@ -196,6 +231,37 @@ pub(super) fn redacted_error(error: OpenAIError, api: &str) -> anyhow::Error {
         }
         OpenAIError::JSONDeserialize(error, raw) => response_decode_error(&error, &raw, api),
         _ => anyhow::anyhow!("{api} HTTP request failed"),
+    }
+}
+
+fn transport_error_description(error: &reqwest::Error) -> &'static str {
+    // Use fixed descriptions so URLs, proxy credentials and custom error messages stay out of the UI.
+    if error.is_dns() {
+        return "DNS lookup failed";
+    }
+    let connecting = error.is_connect();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        if let Some(io_error) = cause.downcast_ref::<io::Error>() {
+            match io_error.kind() {
+                ErrorKind::ConnectionRefused => return "connection refused",
+                ErrorKind::ConnectionReset => return "connection reset by peer",
+                ErrorKind::ConnectionAborted => return "connection aborted",
+                ErrorKind::NetworkUnreachable => return "network unreachable",
+                ErrorKind::HostUnreachable => return "host unreachable",
+                ErrorKind::UnexpectedEof => return "connection closed unexpectedly",
+                ErrorKind::InvalidData if connecting => {
+                    return "invalid data during connection setup";
+                }
+                _ => {}
+            }
+        }
+        source = cause.source();
+    }
+    if connecting {
+        "could not establish a connection"
+    } else {
+        "HTTP request failed"
     }
 }
 
