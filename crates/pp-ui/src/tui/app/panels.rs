@@ -173,9 +173,10 @@ impl App {
         }
     }
 
-    // /init echoes the user command itself; other expanding commands echo the expanded body.
+    // Built-in expanding commands (/init, /simplify) echo the user command itself; other
+    // expanding commands echo the expanded body.
     pub(in crate::tui) fn echoes_source(prompt: &str) -> bool {
-        matches!(prompt.trim(), "/init")
+        commands::echoes_source(prompt)
     }
 
     pub(in crate::tui) fn submit(&mut self, kind: PendingKind) -> bool {
@@ -719,8 +720,9 @@ impl App {
                 }
                 Some(Command::Prompt(expanded)) => {
                     self.queue_paused = false;
-                    // /init echoes the user command; file commands keep echoing the expanded
-                    // body, and the input history always keeps the original text.
+                    // Built-in expanding commands (/init, /simplify) echo the user command; file
+                    // commands keep echoing the expanded body, and the input history always keeps
+                    // the original text.
                     let display = self
                         .resources
                         .ready

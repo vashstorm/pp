@@ -471,6 +471,7 @@ const TIPS_COMMANDS: &[&str] = &[
     "/roles",
     "/sandbox",
     "/setting",
+    "/simplify",
     "/skills",
     "/stats",
     "/test-ask",

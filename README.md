@@ -201,6 +201,7 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 | `/themes [nerd\|unicode\|ascii] [THEME] [TOOL_STYLE]` | Open the Themes tab (independently select, preview, and save icon style `nerd` / `unicode` / `ascii`, one of 20 built-in color themes, or one of 7 tool card styles `classic` / `classic2` / `rail` / `slab` / `badge` / `hanging` / `ledger`), or apply directly and save to `settings.yml` (`/theme` alias). `classic` and `classic2` use distinct colors for different tools, with separate colors for each title icon and name. |
 | `/model` (`/models`), `/effort` | Switch models and reasoning levels while keeping history |
 | `/init` | Create or update the current project's `AGENTS.md` |
+| `/simplify [focus]` | Review changed code for reuse, quality, and efficiency (dispatching three parallel read-only subagents when `task` is available) and apply high-confidence fixes directly |
 | `/plan [prompt]` | Toggle Plan mode standby; view the plan (`Ctrl + G` opens the external editor) or send a planning task immediately; execute after approval (TUI only) |
 | `/plan-list` | Manage saved plans: preview, continue, execute, rename, delete (TUI only) |
 | `/test-task` | Dev/test only: run three real FAST/SLOW/REVIEW subagents against independent local mock lanes; no user roles or provider required |

@@ -3,6 +3,7 @@ use pp_mock_ai::MockTest;
 pub(crate) mod hooks;
 mod permissions;
 mod plugin;
+mod simplify;
 mod templates;
 pub(crate) use permissions::PermissionCommand;
 pub(crate) use plugin::{PluginCommand, PluginTabArg, SUBCOMMANDS as PLUGIN_SUBCOMMANDS};
@@ -245,6 +246,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workflow,
         usage: "/plan-list",
         description: "Manage saved plans: preview, continue, execute, rename, delete (TUI)",
+    },
+    CommandSpec {
+        name: simplify::NAME,
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Workflow,
+        usage: simplify::USAGE,
+        description: simplify::DESCRIPTION,
     },
     CommandSpec {
         name: "/themes",
@@ -551,7 +560,7 @@ pub(crate) fn parse_with_skills<'a>(
     let (name, argument) = input
         .split_once(char::is_whitespace)
         .map_or((input, ""), |(name, argument)| (name, argument.trim()));
-    if name != "/plan" && input.contains(['\n', '\r']) {
+    if !matches!(name, "/plan" | simplify::NAME) && input.contains(['\n', '\r']) {
         return Ok(None);
     }
     #[cfg(debug_assertions)]
@@ -574,6 +583,7 @@ pub(crate) fn parse_with_skills<'a>(
         "/stats" => return Ok(Some(Command::Stats(argument))),
         "/new" => Command::New,
         "/init" => Command::Prompt(pp_tools::project_instructions::INIT_PROMPT.to_owned()),
+        simplify::NAME => return Ok(Some(Command::Prompt(simplify::prompt(argument)))),
         "/compact" => Command::Compact,
         "/context" | "/ctx" => Command::Context,
         "/dump" => {
@@ -829,6 +839,12 @@ fn expand_skill_command(skill: &pp_config::skills::InvocableSkill, argument: &st
     prompt
 }
 
+/// Returns whether an expanding slash command should echo the user's original input in the TUI
+/// transcript instead of the expanded prompt body.
+pub(crate) fn echoes_source(input: &str) -> bool {
+    matches!(input.trim(), "/init") || simplify::matches_input(input)
+}
+
 pub(crate) const SHELL_COMMAND_USAGE: &str = "!command";
 pub(crate) const SHELL_COMMAND_DESCRIPTION: &str =
     "Run a local shell command without sending it to the model";
@@ -934,6 +950,8 @@ fn spec_order(name: &str) -> usize {
         "/plan" => 0,
         "/plan-list" => 1,
         "/agents" => 2,
+        simplify::NAME => 3,
+        "/permissions" => 4,
         "/setting" => 0,
         "/themes" => 1,
         "/skills" => 2,
