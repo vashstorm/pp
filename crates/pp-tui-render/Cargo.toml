@@ -1,0 +1,33 @@
+[package]
+name = "pp-tui-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+pp-core = { path = "../pp-core" }
+pp-config = { path = "../pp-config" }
+pp-workspace = { path = "../pp-workspace" }
+pp-tools = { path = "../pp-tools" }
+pp-runtime = { path = "../pp-runtime" }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+crossterm = { workspace = true }
+libc = { workspace = true }
+pulldown-cmark = { workspace = true }
+ratatui = { workspace = true }
+ratatui-textarea = { workspace = true }
+serde_json = { workspace = true }
+syntect = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+vt100 = { workspace = true }
+pp-runtime = { path = "../pp-runtime", features = ["test-support"] }
+pp-workspace = { path = "../pp-workspace", features = ["test-support"] }

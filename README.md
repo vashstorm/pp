@@ -320,7 +320,10 @@ The repository is a Cargo workspace with thirteen packages (plus `pp-test-suppor
 | `pp-tools` | Synchronous tool executor, built-in tools, layered project instructions, and port traits (`ToolHookCall`, `PlanSubmitGate`, `SubagentHost`) |
 | `pp-runtime` | Agent loop, subagents, hooks wiring, sessions and history, model control, and prompts |
 | `pp-mock-ai` | Debug-only local Responses mock server and built-in test scenarios (`/test-*`) |
-| `pp-ui` | TUI, CLI, commands, shortcuts, and tips |
+| `pp-cli` | Line-mode & non-interactive CLI, slash commands, templates, plugin CLI, shortcuts, and tips |
+| `pp-tui-render` | TUI rendering core: theme palettes, Markdown, tool cards, Transcript, scrollback, terminal surface, and status line |
+| `pp-tui-panels` | Interactive TUI panels and dialogs (`ask`, permissions, `/agents`, `/setting`, `/themes`, `/plan`, `/plugins`, `/context`, `/tree`, etc.) |
+| `pp-tui` | TUI application shell, `App` event loop, worker bridge, input history, images, and notifications |
 | `pp` (root) | Startup assembly and the root `cli_agent` integration tests |
 
 `cargo run`, `cargo build`, and tests without a package selector apply only to the root default member. Use `--workspace` for full verification across every crate, and `-p <package>` for one library.

@@ -3267,6 +3267,7 @@ dependencies = [
  "percent-encoding",
  "portable-pty",
  "pp-bash",
+ "pp-cli",
  "pp-config",
  "pp-core",
  "pp-lsp",
@@ -3278,7 +3279,7 @@ dependencies = [
  "pp-stats",
  "pp-test-support",
  "pp-tools",
- "pp-ui",
+ "pp-tui",
  "pp-workspace",
  "rusqlite",
  "rustix 1.1.5",
@@ -3307,6 +3308,30 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "pp-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "getrandom 0.4.3",
+ "libc",
+ "pp-config",
+ "pp-core",
+ "pp-lsp",
+ "pp-mcp",
+ "pp-mock-ai",
+ "pp-permission",
+ "pp-runtime",
+ "pp-sandbox",
+ "pp-tools",
+ "pp-workspace",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "unicode-width",
 ]
 
 [[package]]
@@ -3597,7 +3622,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pp-ui"
+name = "pp-tui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3606,10 +3631,10 @@ dependencies = [
  "chrono",
  "crossterm",
  "getrandom 0.4.3",
- "ignore",
  "image",
  "libc",
  "pp-bash",
+ "pp-cli",
  "pp-config",
  "pp-core",
  "pp-lsp",
@@ -3619,16 +3644,60 @@ dependencies = [
  "pp-runtime",
  "pp-sandbox",
  "pp-tools",
+ "pp-tui-panels",
+ "pp-tui-render",
  "pp-workspace",
- "pulldown-cmark",
  "ratatui",
  "ratatui-image",
  "ratatui-textarea",
  "serde_json",
- "serde_yaml",
- "syntect",
  "tempfile",
  "tracing",
+ "vt100",
+]
+
+[[package]]
+name = "pp-tui-panels"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "crossterm",
+ "ignore",
+ "pp-cli",
+ "pp-config",
+ "pp-core",
+ "pp-mcp",
+ "pp-permission",
+ "pp-runtime",
+ "pp-tui-render",
+ "ratatui",
+ "ratatui-textarea",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "pp-tui-render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "crossterm",
+ "libc",
+ "pp-config",
+ "pp-core",
+ "pp-runtime",
+ "pp-tools",
+ "pp-workspace",
+ "pulldown-cmark",
+ "ratatui",
+ "ratatui-textarea",
+ "serde_json",
+ "syntect",
+ "tempfile",
  "unicode-segmentation",
  "vt100",
 ]

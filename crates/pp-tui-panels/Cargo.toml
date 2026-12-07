@@ -1,0 +1,30 @@
+[package]
+name = "pp-tui-panels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+pp-cli = { path = "../pp-cli" }
+pp-tui-render = { path = "../pp-tui-render" }
+pp-permission = { path = "../pp-permission" }
+pp-core = { path = "../pp-core" }
+pp-config = { path = "../pp-config" }
+pp-mcp = { path = "../pp-mcp" }
+pp-runtime = { path = "../pp-runtime" }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+crossterm = { workspace = true }
+ignore = { workspace = true }
+ratatui = { workspace = true }
+ratatui-textarea = { workspace = true }
+serde_json = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+pp-runtime = { path = "../pp-runtime", features = ["test-support"] }
