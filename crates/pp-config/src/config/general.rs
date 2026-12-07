@@ -46,6 +46,7 @@ pub enum SettingPatch {
     CostExchangeRate(f64),
     StatsStyle(StatsStyle),
     Debug(bool),
+    LogRetentionDays(u32),
 }
 
 impl SettingPatch {
@@ -199,6 +200,7 @@ impl SettingPatch {
                 )
             }
             Self::Debug(value) => ("debug", Value::Bool(value)),
+            Self::LogRetentionDays(value) => ("log_retention_days", Value::Number(value.into())),
         };
         Ok(pair)
     }
@@ -302,6 +304,9 @@ mod tests {
         let saved = update_general_setting(&path, SettingPatch::Debug(true)).unwrap();
         assert!(saved.debug);
 
+        let saved = update_general_setting(&path, SettingPatch::LogRetentionDays(14)).unwrap();
+        assert_eq!(saved.log_retention_days, 14);
+
         let reloaded = read_settings(&path).unwrap();
         assert_eq!(reloaded, saved);
         let text = std::fs::read_to_string(&path).unwrap();
@@ -333,6 +338,8 @@ mod tests {
             SettingPatch::CostExchangeRate(0.0),
             SettingPatch::CostExchangeRate(-1.5),
             SettingPatch::CostExchangeRate(f64::NAN),
+            SettingPatch::LogRetentionDays(0),
+            SettingPatch::LogRetentionDays(pp_core::logging::MAX_RETENTION_DAYS + 1),
         ] {
             assert!(
                 update_general_setting(&path, patch.clone()).is_err(),

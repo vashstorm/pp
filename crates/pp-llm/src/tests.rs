@@ -141,6 +141,7 @@ pub(crate) fn test_client_at(base_url: &str, budget_seconds: u64, reference: &st
             web_search: Default::default(),
             cache_keepalive: Default::default(),
             debug: false,
+            log_retention_days: pp_core::logging::DEFAULT_RETENTION_DAYS,
             notification_show_countdown: true,
             notification_timeout_seconds: 10,
             skill_dirs: Vec::new(),

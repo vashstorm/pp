@@ -324,7 +324,7 @@ fn main() -> ExitCode {
             .map(|path| tracing::field::display(path.display()))
     );
     let mut error_ctx = ErrorContext::default();
-    let result = run(args, &mut error_ctx);
+    let result = run(args, logging.as_ref(), &mut error_ctx);
     let elapsed_ms = started.elapsed().as_millis() as u64;
     if result.is_ok() {
         tracing::info!(event = "app_stopped", pid, status = "ok", elapsed_ms);
@@ -499,7 +499,11 @@ fn usage_error(message: impl Into<String>) -> anyhow::Error {
     cancellation::UsageError(message.into()).into()
 }
 
-fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
+fn run(
+    args: Args,
+    logging: Option<&logging::LoggingGuard>,
+    error_ctx: &mut ErrorContext,
+) -> Result<()> {
     if let Some(subcommand) = args.subcommand {
         ensure!(
             args.mode == OutputModeCli::Text,
@@ -745,6 +749,10 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
         .as_ref()
         .map(|(_, settings)| (settings.tui.clone(), settings.cost.clone()))
         .unwrap_or_default();
+    if let (Some(guard), Ok((_, loaded_settings))) = (logging, &settings) {
+        guard.apply_retention_best_effort(loaded_settings.log_retention_days);
+    }
+    let logging_guard = logging.cloned();
     logging::perf::mark("settings_ready");
     let plugins = if args.no_plugins {
         plugins::PluginRegistry::empty()
@@ -1048,6 +1056,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 cost_display,
                 bootstrap,
                 initial_command,
+                logging_guard,
             );
         }
         if let Ok(agent) = &mut agent {

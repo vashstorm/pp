@@ -97,6 +97,7 @@ pub fn run(
     cost_display: pp_config::config::CostDisplay,
     bootstrap: Option<pp_runtime::agent::Bootstrap>,
     initial_command: Option<String>,
+    logging: Option<pp_core::logging::LoggingGuard>,
 ) -> Result<()> {
     let fallback_hooks = if agent.is_err() {
         bootstrap.as_ref().map(|bootstrap| bootstrap.hook_listing())
@@ -149,6 +150,7 @@ pub fn run(
     app.tool_style = options.tool_style;
     app.external_editor = options.editor.clone();
     app.settings_path = settings_path;
+    app.logging = logging;
     app.image_view.configure(picker);
     app.cost_display = cost_display;
     app.bootstrap = bootstrap;
@@ -656,6 +658,7 @@ struct App {
     tool_style: pp_config::config::ToolStyle,
     external_editor: Option<String>,
     settings_path: Option<std::path::PathBuf>,
+    logging: Option<pp_core::logging::LoggingGuard>,
     settings_worker: settings::Worker,
     settings_panel: Option<settings::Panel>,
     cached_settings: Option<pp_config::config::Settings>,

@@ -334,7 +334,9 @@ impl App {
             }
             settings::Action::Save(patch) => {
                 if let Some(path) = self.settings_path.clone() {
-                    if let Err(error) = self.settings_worker.save(&path, patch)
+                    if let Err(error) =
+                        self.settings_worker
+                            .save_with_logging(&path, patch, self.logging.clone())
                         && let Some(panel) = &mut self.settings_panel
                     {
                         panel.apply_saved(Err(error));

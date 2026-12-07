@@ -93,6 +93,7 @@ pub(super) enum SettingId {
     StatsStyle,
     TuiEditor,
     Debug,
+    LogRetentionDays,
 }
 
 pub(super) struct SettingItem {
@@ -156,6 +157,7 @@ impl SettingItem {
                 .clone()
                 .unwrap_or_else(|| "auto".to_owned()),
             SettingId::Debug => bool_label(settings.debug),
+            SettingId::LogRetentionDays => format!("{}d", settings.log_retention_days),
         }
     }
 
@@ -186,6 +188,7 @@ impl SettingItem {
             SettingId::TuiMaxFps => settings.tui.max_fps.to_string(),
             SettingId::TuiEditor => settings.tui.editor.clone().unwrap_or_default(),
             SettingId::CostExchangeRate => format!("{}", settings.cost.exchange_rate),
+            SettingId::LogRetentionDays => settings.log_retention_days.to_string(),
             _ => String::new(),
         }
     }
@@ -215,6 +218,7 @@ impl SettingItem {
             SettingId::TaskIdleTtlMs => settings.task.idle_ttl_ms as i128,
             SettingId::TaskRequestBudget => settings.task.request_budget as i128,
             SettingId::TuiMaxFps => i128::from(settings.tui.max_fps),
+            SettingId::LogRetentionDays => i128::from(settings.log_retention_days),
             _ => 0,
         }
     }
@@ -279,6 +283,9 @@ impl SettingItem {
             }
             SettingId::TuiMaxFps => {
                 SettingPatch::TuiMaxFps(u16::try_from(value).context("value out of range")?)
+            }
+            SettingId::LogRetentionDays => {
+                SettingPatch::LogRetentionDays(u32::try_from(value).context("value out of range")?)
             }
             _ => unreachable!("non-integer setting id"),
         })
@@ -780,5 +787,17 @@ pub(super) const ITEMS: &[SettingItem] = &[
         label: "Debug mode",
         description: "Enable verbose debug diagnostics in logs; next launch",
         kind: ValueKind::Bool,
+    },
+    SettingItem {
+        id: SettingId::LogRetentionDays,
+        category: Category::DisplaySystem,
+        key: "log_retention_days",
+        label: "Log retention (days)",
+        description: "Days to keep logs in ~/.pp/logs (1..=36500); applies immediately",
+        kind: ValueKind::Int {
+            step: 1,
+            min: 1,
+            max: Some(pp_core::logging::MAX_RETENTION_DAYS as i128),
+        },
     },
 ];

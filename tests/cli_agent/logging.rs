@@ -503,3 +503,106 @@ fn debug_text(home: &Path) -> String {
     }
     text
 }
+
+#[test]
+fn logging_auto_prunes_expired_logs_using_default_and_configured_retention() {
+    let today = chrono::Local::now().date_naive();
+    let day = |ago: u64| {
+        today
+            .checked_sub_days(chrono::Days::new(ago))
+            .expect("valid test date")
+    };
+    let prompt_file = |date: chrono::NaiveDate, fill: &str| {
+        format!("prompt-debug.{date}T12-00-00-{}", fill.repeat(16))
+    };
+
+    // 1. Default retention (7 days): removes 7-days-ago logs (outside the 7 calendar days ending
+    //    today) across all three namespaces while keeping 6-days-ago, today, and foreign files.
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let logs = log_dir(home.path());
+    fs::create_dir_all(&logs).unwrap();
+    let expired_default = day(7);
+    let kept_default = day(6);
+    let kept_custom = day(2);
+    let expired_custom = day(3);
+    for name in [
+        format!("pp.{expired_default}.1.log"),
+        format!("debug.{expired_default}.0001"),
+        prompt_file(expired_default, "11"),
+        format!("pp.{kept_default}.1.log"),
+        format!("debug.{kept_default}.0001"),
+        prompt_file(kept_default, "22"),
+        format!("pp.{expired_custom}.1.log"),
+        format!("pp.{kept_custom}.1.log"),
+        "foreign.log".to_owned(),
+    ] {
+        fs::write(logs.join(name), "fixture\n").unwrap();
+    }
+
+    let envs = [("HOME", home.path().to_str().unwrap())];
+    let output = Cli::spawn(cwd.path(), &[], &envs).finish();
+    assert!(output.status.success());
+    for removed in [
+        format!("pp.{expired_default}.1.log"),
+        format!("debug.{expired_default}.0001"),
+        prompt_file(expired_default, "11"),
+    ] {
+        assert!(!logs.join(&removed).exists(), "{removed} should be pruned");
+    }
+    for kept in [
+        format!("pp.{kept_default}.1.log"),
+        format!("debug.{kept_default}.0001"),
+        prompt_file(kept_default, "22"),
+        format!("pp.{expired_custom}.1.log"),
+        format!("pp.{kept_custom}.1.log"),
+        today_volume(1),
+        "foreign.log".to_owned(),
+    ] {
+        assert!(logs.join(&kept).is_file(), "{kept} should remain");
+    }
+
+    // 2. Configured retention (`log_retention_days: 3`): prunes 3-days-ago and older, keeps 2-days-ago.
+    fs::write(
+        config_path(home.path(), "settings.yml"),
+        "log_retention_days: 3\n",
+    )
+    .unwrap();
+    let output = Cli::spawn(cwd.path(), &[], &envs).finish();
+    assert!(output.status.success());
+    for removed in [
+        format!("pp.{kept_default}.1.log"),
+        format!("debug.{kept_default}.0001"),
+        prompt_file(kept_default, "22"),
+        format!("pp.{expired_custom}.1.log"),
+    ] {
+        assert!(!logs.join(&removed).exists(), "{removed} should be pruned");
+    }
+    for kept in [
+        format!("pp.{kept_custom}.1.log"),
+        today_volume(1),
+        "foreign.log".to_owned(),
+    ] {
+        assert!(logs.join(&kept).is_file(), "{kept} should remain");
+    }
+
+    // 3. Broken settings.yml must not prune older logs with the fallback default.
+    let broken_home = tempfile::tempdir().unwrap();
+    let broken_logs = log_dir(broken_home.path());
+    fs::create_dir_all(&broken_logs).unwrap();
+    let stale = broken_logs.join(format!("pp.{expired_default}.1.log"));
+    fs::write(&stale, "keep on broken settings\n").unwrap();
+    fs::write(
+        config_path(broken_home.path(), "settings.yml"),
+        "log_retention_days: [invalid\n",
+    )
+    .unwrap();
+    let output = Cli::spawn(
+        cwd.path(),
+        &[],
+        &[("HOME", broken_home.path().to_str().unwrap())],
+    )
+    .finish();
+    assert!(output.status.success());
+    assert!(stale.is_file(), "broken settings must not trigger pruning");
+}

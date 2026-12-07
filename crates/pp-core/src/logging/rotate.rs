@@ -45,6 +45,8 @@ pub(super) struct RotatingFile {
     pub(super) dir: PathBuf,
     pub(super) lock: Arc<File>,
     current: Option<(NaiveDate, u64)>,
+    retention_days: Option<u32>,
+    last_pruned: Option<NaiveDate>,
 }
 
 impl RotatingFile {
@@ -63,7 +65,22 @@ impl RotatingFile {
             lock: Arc::new(open_regular(&dir.join(".lock"), false, true)?),
             dir,
             current: None,
+            retention_days: None,
+            last_pruned: None,
         })
+    }
+
+    /// Record the retention window and immediately prune expired recognized log files under `.lock`.
+    pub(super) fn apply_retention(
+        &mut self,
+        retention_days: u32,
+        today: NaiveDate,
+    ) -> anyhow::Result<(u64, u64)> {
+        self.retention_days = Some(retention_days);
+        let _lock = FileLock::acquire(&self.lock)?;
+        let counts = super::gc_locked(&self.dir, super::retention_cutoff(today, retention_days))?;
+        self.last_pruned = Some(today);
+        Ok(counts)
     }
 
     pub(super) fn append_record(&mut self, record: &[u8]) -> io::Result<()> {
@@ -100,6 +117,12 @@ impl RotatingFile {
                 io::ErrorKind::InvalidInput,
                 "log event too large",
             ));
+        }
+        if let Some(retention_days) = self.retention_days
+            && self.last_pruned != Some(today)
+        {
+            self.last_pruned = Some(today);
+            let _ = super::gc_locked(&self.dir, super::retention_cutoff(today, retention_days));
         }
         let mut number = match self.current {
             Some((date, number)) if date == today => {

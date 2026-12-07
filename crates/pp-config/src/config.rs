@@ -203,6 +203,8 @@ pub struct Settings {
     pub cache_keepalive: CacheKeepaliveSettings,
     #[serde(default)]
     pub debug: bool,
+    #[serde(default = "default_log_retention_days")]
+    pub log_retention_days: u32,
     /// Deprecated: kept only for type validation of old configurations; no longer controls TUI display.
     #[allow(dead_code)]
     #[serde(default = "default_notification_show_countdown")]
@@ -305,6 +307,11 @@ impl Settings {
                 .iter()
                 .all(|name| !name.trim().is_empty()),
             "disabled_skills must contain non-blank names"
+        );
+        ensure!(
+            (1..=pp_core::logging::MAX_RETENTION_DAYS).contains(&self.log_retention_days),
+            "log_retention_days must be between 1 and {}",
+            pp_core::logging::MAX_RETENTION_DAYS
         );
         ensure!(
             self.request_timeout_seconds > 0,
@@ -414,6 +421,7 @@ fn default_settings() -> Settings {
         web_search: WebSearchSettings::default(),
         cache_keepalive: CacheKeepaliveSettings::default(),
         debug: false,
+        log_retention_days: default_log_retention_days(),
         notification_show_countdown: default_notification_show_countdown(),
         notification_timeout_seconds: default_notification_timeout_seconds(),
         skill_dirs: default_skill_dirs(),
@@ -432,6 +440,10 @@ fn default_settings() -> Settings {
         auto_prune: default_auto_prune(),
         auto_prune_threshold_percent: default_auto_prune_threshold_percent(),
     }
+}
+
+fn default_log_retention_days() -> u32 {
+    pp_core::logging::DEFAULT_RETENTION_DAYS
 }
 
 fn default_request_timeout_seconds() -> u64 {

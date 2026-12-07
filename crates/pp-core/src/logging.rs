@@ -22,7 +22,20 @@ use tracing_subscriber::{
 };
 
 pub(crate) const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
+pub const DEFAULT_RETENTION_DAYS: u32 = 7;
+pub const MAX_RETENTION_DAYS: u32 = 36_500;
 
+/// Compute the inclusive local-date cutoff for keeping `retention_days` calendar days through
+/// `today`. Recognized log files with a parsed date strictly earlier than the returned date are
+/// expired (for example, 7 days on `2026-12-07` returns `2026-12-01`, keeping `12-01`..=`12-07`).
+pub fn retention_cutoff(today: NaiveDate, retention_days: u32) -> NaiveDate {
+    let clamped = retention_days.clamp(1, MAX_RETENTION_DAYS);
+    today
+        .checked_sub_days(chrono::Days::new(u64::from(clamped - 1)))
+        .unwrap_or(NaiveDate::MIN)
+}
+
+#[derive(Clone)]
 pub struct LoggingGuard {
     state: Arc<Mutex<WriterState>>,
 }
@@ -34,6 +47,32 @@ impl LoggingGuard {
             .unwrap_or_else(|error| error.into_inner())
             .error
             .take()
+    }
+
+    /// Configure automatic log retention for this logger's directory and immediately prune expired
+    /// recognized log files (`pp.*.log`, `debug.*`, `prompt-debug.*`).
+    pub fn apply_retention(&self, retention_days: u32) -> anyhow::Result<(u64, u64)> {
+        ensure!(
+            (1..=MAX_RETENTION_DAYS).contains(&retention_days),
+            "log_retention_days must be between 1 and {MAX_RETENTION_DAYS}"
+        );
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .file
+            .apply_retention(retention_days, chrono::Local::now().date_naive())
+    }
+
+    /// Best-effort wrapper around [`Self::apply_retention`] that records a redacted warning on
+    /// failure without failing startup or settings persistence.
+    pub fn apply_retention_best_effort(&self, retention_days: u32) {
+        if let Err(error) = self.apply_retention(retention_days) {
+            tracing::warn!(
+                event = "log_retention_cleanup_failed",
+                pid = std::process::id(),
+                retention_days,
+                error = diagnostic_text(&format!("{error:#}")),
+            );
+        }
     }
 }
 
@@ -93,9 +132,18 @@ pub fn gc(cutoff: NaiveDate) -> anyhow::Result<(u64, u64)> {
     );
     let lock = Arc::new(open_regular(&dir.join(".lock"), false, true)?);
     let _lock = FileLock::acquire(&lock)?;
+    gc_locked(&dir, cutoff)
+}
+
+pub(super) fn gc_locked(dir: &Path, cutoff: NaiveDate) -> anyhow::Result<(u64, u64)> {
+    let metadata = fs::symlink_metadata(dir)?;
+    ensure!(
+        metadata.is_dir(),
+        "log directory must be a directory, not a symlink"
+    );
     let mut total = 0;
     let mut removed = 0;
-    for entry in fs::read_dir(&dir)? {
+    for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let date = name.to_str().and_then(|name| {
@@ -109,8 +157,11 @@ pub fn gc(cutoff: NaiveDate) -> anyhow::Result<(u64, u64)> {
         {
             total += 1;
             if date < cutoff {
-                fs::remove_file(entry.path())?;
-                removed += 1;
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => removed += 1,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
             }
         }
     }
@@ -543,5 +594,106 @@ mod tests {
         symlink(&target, logs.join(format!("prompt-debug.{symlink_id}"))).unwrap();
         assert!(log.record_prompt(&symlink_id, &"replacement").is_err());
         assert_eq!(fs::read_to_string(target).unwrap(), "untouched");
+    }
+
+    #[test]
+    fn log_retention_prunes_expired_files_on_apply_tightening_and_date_rollover() {
+        assert_eq!(
+            retention_cutoff(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap(), 1),
+            NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
+        );
+        assert_eq!(
+            retention_cutoff(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap(), 7),
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()
+        );
+        assert_eq!(
+            retention_cutoff(NaiveDate::from_ymd_opt(2026, 3, 2).unwrap(), 7),
+            NaiveDate::from_ymd_opt(2026, 2, 24).unwrap()
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        let mut file = RotatingFile::new(logs.clone()).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let prompt_name =
+            |d: NaiveDate, fill: &str| format!("prompt-debug.{d}T12-00-00-{}", fill.repeat(16));
+
+        let expired_day = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let cutoff_day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let mid_day = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        let future_day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+
+        let expired_files = [
+            format!("pp.{expired_day}.1.log"),
+            format!("debug.{expired_day}.0001"),
+            prompt_name(expired_day, "aa"),
+        ];
+        let cutoff_files = [
+            format!("pp.{cutoff_day}.1.log"),
+            format!("debug.{cutoff_day}.0001"),
+            prompt_name(cutoff_day, "bb"),
+        ];
+        let recent_files = [
+            format!("pp.{mid_day}.1.log"),
+            format!("pp.{today}.1.log"),
+            format!("pp.{future_day}.1.log"),
+            "foreign.log".to_owned(),
+        ];
+        for name in expired_files
+            .iter()
+            .chain(cutoff_files.iter())
+            .chain(recent_files.iter())
+        {
+            fs::write(logs.join(name), "data\n").unwrap();
+        }
+        // Symlink and directory matching expired log names must never be removed.
+        let outside = dir.path().join("outside");
+        fs::write(&outside, "keep").unwrap();
+        let expired_link = logs.join(format!("pp.{expired_day}.2.log"));
+        symlink(&outside, &expired_link).unwrap();
+        let expired_subdir = logs.join(format!("debug.{expired_day}.0002"));
+        fs::create_dir(&expired_subdir).unwrap();
+
+        let (total, removed) = file.apply_retention(DEFAULT_RETENTION_DAYS, today).unwrap();
+        assert_eq!((total, removed), (9, 3));
+        for name in &expired_files {
+            assert!(!logs.join(name).exists(), "{name} should be removed");
+        }
+        for name in cutoff_files.iter().chain(recent_files.iter()) {
+            assert!(logs.join(name).is_file(), "{name} should remain");
+        }
+        assert!(logs.join(".lock").is_file());
+        assert!(expired_link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+        assert!(expired_subdir.is_dir());
+
+        // Advancing to the next day automatically prunes what aged out (2026-12-01 under 7-day retention).
+        let tomorrow = today.succ_opt().unwrap();
+        append(&mut file, b"{\"next\":true}\n", tomorrow).unwrap();
+        for name in &cutoff_files {
+            assert!(
+                !logs.join(name).exists(),
+                "{name} should age out on rollover"
+            );
+        }
+        assert!(logs.join(format!("pp.{mid_day}.1.log")).is_file());
+
+        // Tightening retention on the same day immediately prunes older logs.
+        let (_total, removed) = file.apply_retention(1, tomorrow).unwrap();
+        assert_eq!(removed, 2); // 2026-12-04 and 2026-12-07; 2026-12-08 (tomorrow) remains.
+        assert!(!logs.join(format!("pp.{mid_day}.1.log")).exists());
+        assert!(!logs.join(format!("pp.{today}.1.log")).exists());
+        assert!(logs.join(format!("pp.{tomorrow}.1.log")).is_file());
+        assert!(logs.join("foreign.log").is_file());
+
+        let guard = LoggingGuard {
+            state: Arc::new(Mutex::new(WriterState {
+                file,
+                buffer: Vec::new(),
+                error: None,
+            })),
+        };
+        assert!(guard.apply_retention(0).is_err());
+        assert!(guard.apply_retention(MAX_RETENTION_DAYS + 1).is_err());
     }
 }
