@@ -200,7 +200,10 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 | `/hooks [list\|enable ID\|disable ID]` | 在 TUI 直达设置的 Hooks 页，在行模式列出 Hook。用 Enter、空格或带编号的命令启停用户级和项目级 Hook。插件 Hook 由 `/plugins` 管理。 |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或管理 Codex 风格 `~/.pp/agent/permission.toml` 中保存的全局授权 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看当前沙盒状态，或在本次会话内临时覆盖沙盒模式 |
-| `/compact`、`/new`（`/clear`） | 压缩上下文，或开始新会话 |
+| `/compact [focus]`、`/new`（`/clear`） | 压缩较早上下文（支持可选保留焦点说明），或开始新会话 |
+| `/btw <question>` | 基于当前上下文发起旁路提问，不写入主会话历史 |
+| `/copy [code]` | 将最近一条助手回复或其中的代码块复制到剪贴板（仅终端界面） |
+| `/rename [name]` | 查看或设置当前会话的自定义名称 |
 | `/context` | 在独立 TUI 面板中以 25×16 占比网格与 10 项分类（`System Prompt`、`Instruction Files`、`Skills`、`Built-in Tools`、`Custom Tools`、`User / Developer Messages`、`Assistant Messages`、`Assistant Thinking`、`Tool Calls`、`Tool Output`）加 `Auto-Compact Buffer`／`Free Space` 展示上下文占用，支持原地展开子项查看详情（别名 `/ctx`）；空会话及主任务运行中均可打开，按 `r` 刷新 |
 | `/resume`、`/tree` | 恢复会话，或回退当前历史（仅终端界面） |
 | `/skills`、`/quit`（`/exit`） | 管理技能，或退出 |

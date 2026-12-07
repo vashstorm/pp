@@ -78,8 +78,15 @@ pub(super) enum WorkerCommand {
         input: InputQueue,
     },
     Compact {
+        focus: Option<String>,
         cancellation: CancellationToken,
     },
+    Btw {
+        question: String,
+        cancellation: CancellationToken,
+    },
+    Copy(crate::commands::CopyMode),
+    Rename(Option<String>),
     UpdateCompactionPolicy {
         auto_compact: bool,
         threshold_percent: u8,
@@ -221,6 +228,13 @@ pub(super) enum WorkerEvent {
     SessionStarted(String),
     // Compaction terminal state: a different discriminant from an ordinary task Completed, so no task-final display is triggered.
     Compacted(Result<CompactionOutcome>),
+    BtwDelta(String),
+    BtwCompleted(Result<pp_runtime::agent::BtwOutcome>),
+    CopiedText(Result<(crate::commands::CopyMode, String, usize)>),
+    SessionRenamed {
+        requested: bool,
+        result: Result<Option<String>>,
+    },
     SandboxStatus(Result<(pp_sandbox::SandboxStatus, bool)>),
     ContextInspected(Result<pp_runtime::agent::context_diagnosis::ContextReport>),
     Dumped(Result<pp_runtime::agent::DumpOutput>),

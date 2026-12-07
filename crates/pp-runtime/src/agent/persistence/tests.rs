@@ -859,7 +859,7 @@ fn context_failed_history_replacement_restores_native_memory_and_disk() {
         });
         let mut finished = false;
         let error = agent
-            .compact(&CancellationToken::new(), &mut |event| {
+            .compact(None, &CancellationToken::new(), &mut |event| {
                 finished |= matches!(event, AgentEvent::CompactionFinished { .. });
             })
             .unwrap_err()

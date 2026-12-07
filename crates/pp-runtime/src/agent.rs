@@ -1,4 +1,5 @@
 mod auto_review;
+pub mod btw;
 pub mod context;
 pub mod context_diagnosis;
 mod debug;
@@ -31,6 +32,7 @@ mod session_lifecycle;
 mod task_entry;
 mod tool_access;
 pub use crate::hooks::{HookEntry, HookEventGroup, HookListing, NativeHook};
+pub use btw::BtwOutcome;
 pub use dump::{DumpFile, DumpMode, DumpOutput};
 #[cfg(debug_assertions)]
 pub use tool_access::run_web_search_standalone;
@@ -290,6 +292,8 @@ pub struct Agent {
     output_schema: Option<output_schema::OutputSchema>,
     /// Shared state of the independent safety reviewer in `auto_review` mode.
     auto_review: Option<std::sync::Arc<auto_review::AutoReviewState>>,
+    /// User-assigned custom session title from `/rename`; cleared on reset and restored on load.
+    custom_title: Option<String>,
     /// Declared after `tools`/`subagent` so subagents shut down before the temporary directory is cleaned up.
     ephemeral_subagent_dir: Option<tempfile::TempDir>,
 }

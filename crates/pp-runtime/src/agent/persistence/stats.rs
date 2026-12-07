@@ -35,20 +35,30 @@ impl SessionJournal {
         }
     }
 
-    pub(in crate::agent) fn keepalive_stats_context(
+    /// Build a stats context that records usage, cost, and latency without capturing a
+    /// first-request body snapshot or consuming the main session's `first_request` flag.
+    pub(in crate::agent) fn non_snapshot_stats_context(
         &self,
         metadata: &Metadata<'_>,
+        purpose: &'static str,
     ) -> pp_stats::RequestContext {
         pp_stats::RequestContext {
             database: self.stats_handle().clone(),
             model_reference: metadata.model_reference.to_owned(),
             cwd: metadata.cwd.to_owned(),
-            purpose: "cache_keepalive",
+            purpose,
             session_file: self.active_session_path(),
             unlinked_requests: self.unlinked_stats(),
             first_request: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             skills: Vec::new(),
         }
+    }
+
+    pub(in crate::agent) fn keepalive_stats_context(
+        &self,
+        metadata: &Metadata<'_>,
+    ) -> pp_stats::RequestContext {
+        self.non_snapshot_stats_context(metadata, "cache_keepalive")
     }
     /// Stats database path; read-only queries (`session_usage`/`session_cost`) and `pp gc`
     /// still use the path.

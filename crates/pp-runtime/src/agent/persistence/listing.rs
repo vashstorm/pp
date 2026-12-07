@@ -150,7 +150,7 @@ pub struct SessionListing {
     pub diagnostics: Vec<String>,
 }
 
-pub(super) fn compact_summary(text: &str, limit: usize) -> String {
+pub(in crate::agent) fn compact_summary(text: &str, limit: usize) -> String {
     let mut result = String::new();
     let mut count = 0;
     let mut whitespace = false;

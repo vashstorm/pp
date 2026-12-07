@@ -233,4 +233,8 @@ impl SessionJournal {
             true,
         )
     }
+
+    pub(in crate::agent) fn rename(&mut self, title: &str) -> Result<()> {
+        self.custom(CustomRef::Title { title }, true)
+    }
 }

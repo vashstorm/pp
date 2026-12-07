@@ -365,14 +365,22 @@ pub(crate) fn cli_context_event(
     }
 }
 
-pub(crate) fn run_cli_compaction(agent: &mut agent::Agent, stderr: &mut impl Write) -> Result<()> {
+pub(crate) fn run_cli_compaction(
+    agent: &mut agent::Agent,
+    focus: Option<&str>,
+    stderr: &mut impl Write,
+) -> Result<()> {
     use agent::context::CompactionOutcome;
     let mut usage = None;
     let mut broken = false;
     let mut first_error = None;
-    let result = agent.compact(&cancellation::CancellationToken::new(), &mut |event| {
-        cli_context_event(event, &mut usage, stderr, &mut broken, &mut first_error);
-    });
+    let result = agent.compact(
+        focus,
+        &cancellation::CancellationToken::new(),
+        &mut |event| {
+            cli_context_event(event, &mut usage, stderr, &mut broken, &mut first_error);
+        },
+    );
     match &result {
         Ok(CompactionOutcome::Unchanged) => cli_write(
             stderr,

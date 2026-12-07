@@ -15,6 +15,8 @@ use std::{
 mod auth;
 #[path = "cli_agent/shell_cli.rs"]
 mod shell_cli;
+#[path = "cli_agent/slash_commands.rs"]
+mod slash_commands;
 #[path = "cli_agent/stats.rs"]
 mod stats;
 #[path = "cli_agent/stats_hooks.rs"]

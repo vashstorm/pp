@@ -112,7 +112,7 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
         .iter()
         .map(|item| item.label.as_str())
         .collect();
-    assert_eq!(labels, ["/re", "/resume", "/review"]);
+    assert_eq!(labels, ["/re", "/resume", "/rename", "/review"]);
     rank_app.handle(key(KeyCode::Enter), &mut dirty);
     assert!(matches!(
         rank_req.try_recv(),

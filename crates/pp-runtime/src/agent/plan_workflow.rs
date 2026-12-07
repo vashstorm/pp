@@ -622,6 +622,7 @@ impl Agent {
             .map_or((&self.current_model, self.think_level), |model| {
                 (&model.choice, model.effort)
             });
+        let custom_title = checkpoint.custom_title.take();
         let reported_loads = super::turn::reported_project_load(&replay);
         let (mut session, workflow) = self.resumed_session_with_loads(
             checkpoint,
@@ -652,6 +653,7 @@ impl Agent {
         self.session = session;
         self.workflow = workflow;
         self.journal = journal;
+        self.custom_title = custom_title;
         self.apply_session_transition(super::session_lifecycle::SessionTransition::Resumed {
             replay,
             reported_loads,

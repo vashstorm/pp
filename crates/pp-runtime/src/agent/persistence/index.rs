@@ -360,7 +360,10 @@ fn project_contents(
             let Some(kind) = storage.object_str_field(root, "type") else {
                 return true;
             };
-            if kind == "message" || !storage.object_has_valid_opt_str_field(root, "customType") {
+            if kind == "message"
+                || !storage.object_has_valid_opt_str_field(root, "customType")
+                || storage.object_str_field(root, "customType") == Some("pp.title")
+            {
                 return true;
             }
             non_message_status = match storage.object_str_field(root, "customType") {

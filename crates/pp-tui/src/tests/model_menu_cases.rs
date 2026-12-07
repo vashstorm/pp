@@ -78,7 +78,9 @@ fn scenario_command_menu_lists_debug_only_and_prioritizes_prefixes() {
         ("/PLUG", "/plugins", "/plugins"),
         ("/LIST", "/plan-list", "/plan-list"),
         ("/PLAN", "/plan", "/PLAN"),
-        ("/RE", "/resume", "/resume"),
+        ("/RE", "/resume", "/RE"),
+        ("/RES", "/resume", "/resume"),
+        ("/REN", "/rename", "/rename"),
     ] {
         app.input = editor();
         app.handle(Event::Paste(query.into()), &mut dirty);

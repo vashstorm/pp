@@ -41,9 +41,10 @@ use std::{
 
 pub(in crate::agent::persistence) use anyhow::ensure;
 pub use gc::{GarbageCollection, GcProgress, gc};
+pub(in crate::agent) use listing::compact_summary;
 pub use listing::{SessionListing, SessionSummary, delete, validate_id};
 pub(in crate::agent::persistence) use listing::{
-    compact_summary, create, latest, now_ms, parse_timestamp, timestamp,
+    create, latest, now_ms, parse_timestamp, timestamp,
 };
 pub use load::{load, load_readonly};
 use stats::PendingToolStat;
@@ -86,6 +87,7 @@ pub(super) struct Checkpoint {
     pub(super) prompt_source: Option<crate::system_prompt::Snapshot>,
     pub(super) session: Session,
     pub(super) workflow: WorkflowState,
+    pub(super) custom_title: Option<String>,
 }
 
 #[derive(Clone, Copy, Serialize)]

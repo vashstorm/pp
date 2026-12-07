@@ -372,6 +372,29 @@ fn clipboard(cwd: &std::path::Path, token: &CancellationToken) -> Result<Output>
     read_clipboard(&mut clipboard, cwd, token)
 }
 
+/// Write text to the system clipboard on a background thread so the TUI event loop never blocks.
+pub(crate) fn copy_text_async(text: String, summary: String) -> Receiver<Result<String>> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let _ = thread::Builder::new()
+        .name("pp-clipboard-copy".into())
+        .spawn(move || {
+            let result = write_clipboard_text(&text).map(|()| summary);
+            let _ = tx.send(result);
+        });
+    rx
+}
+
+fn write_clipboard_text(text: &str) -> Result<()> {
+    ensure!(
+        std::env::var_os("SSH_CONNECTION").is_none() && std::env::var_os("SSH_TTY").is_none(),
+        "system clipboard unavailable in a remote SSH session"
+    );
+    let mut clipboard = arboard::Clipboard::new().context("system clipboard unavailable")?;
+    clipboard
+        .set_text(text.to_owned())
+        .context("failed to write text to clipboard")
+}
+
 trait ClipboardSource {
     fn files(&mut self) -> std::result::Result<Vec<PathBuf>, arboard::Error>;
     fn image(&mut self) -> std::result::Result<arboard::ImageData<'static>, arboard::Error>;

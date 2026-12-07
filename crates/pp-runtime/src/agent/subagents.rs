@@ -337,6 +337,7 @@ impl Agent {
                 max_turns: record.spec.max_turns,
                 output_schema: None,
                 auto_review: None,
+                custom_title: None,
                 ephemeral_subagent_dir: None,
             };
             #[cfg(debug_assertions)]

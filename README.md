@@ -215,7 +215,10 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 | `/hooks [list\|enable ID\|disable ID]` | Open Settings → Hooks in the TUI or list hooks in line mode. Toggle user and project hooks with Enter/Space or the numbered commands. Plugin hooks are managed through `/plugins`. |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | Inspect or switch the process permission mode, or manage global Codex-style rules saved in `~/.pp/agent/permission.toml` |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | Inspect the active sandbox, or override its mode for this session |
-| `/compact`, `/new` (`/clear`) | Compact context or start a new session |
+| `/compact [focus]`, `/new` (`/clear`) | Compact older context (with optional focus instructions) or start a new session |
+| `/btw <question>` | Ask a side question using current context without adding it to conversation history |
+| `/copy [code]` | Copy the latest assistant response or its fenced code blocks to the clipboard (TUI) |
+| `/rename [name]` | Show or set a custom display name for the current session |
 | `/context` | Inspect session context grid and 10-category breakdown (`System Prompt`, `Instruction Files`, `Skills`, `Built-in Tools`, `Custom Tools`, `User / Developer Messages`, `Assistant Messages`, `Assistant Thinking`, `Tool Calls`, `Tool Output`) with in-place item expansion, `Auto-Compact Buffer`, and `Free Space` (TUI, alias `/ctx`). Available even before the first message or during a running task; `r` refreshes |
 | `/resume`, `/tree` | Restore a session or navigate back through current history (TUI only) |
 | `/skills`, `/quit` (`/exit`) | Manage skills or exit |

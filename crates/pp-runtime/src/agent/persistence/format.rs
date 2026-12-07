@@ -99,6 +99,8 @@ pub(super) enum CustomRef<'a> {
     Error { message: &'a str },
     #[serde(rename = "pp.cancelled")]
     Cancelled {},
+    #[serde(rename = "pp.title")]
+    Title { title: &'a str },
 }
 
 #[derive(Serialize)]
@@ -228,6 +230,8 @@ pub(super) enum Custom {
     Error { message: String },
     #[serde(rename = "pp.cancelled")]
     Cancelled {},
+    #[serde(rename = "pp.title")]
+    Title { title: String },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
