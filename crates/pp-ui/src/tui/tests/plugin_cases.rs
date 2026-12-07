@@ -58,12 +58,30 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
     assert!(app.needs_alternate());
     let panel_screen = draw(&mut app, 100, 30);
     assert!(
-        panel_screen.contains("Plugins (1/1)")
-            && panel_screen.contains("demo-plug")
-            && panel_screen.contains("Commands: /audit"),
+        panel_screen.contains("Discover")
+            && panel_screen.contains("Installed")
+            && panel_screen.contains("Marketplaces")
+            && panel_screen.contains("Errors"),
         "{panel_screen}"
     );
     let mut dirty = false;
+    // Switch to Installed tab, inspect details, then toggle with Space.
+    app.handle(key(KeyCode::Tab), &mut dirty);
+    let installed_screen = draw(&mut app, 100, 30);
+    assert!(
+        installed_screen.contains("1/1 enabled")
+            && installed_screen.contains("demo-plug")
+            && installed_screen.contains("1 cmd"),
+        "{installed_screen}"
+    );
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    let detail_screen = draw(&mut app, 100, 30);
+    assert!(
+        detail_screen.contains("Commands: /audit"),
+        "{detail_screen}"
+    );
+    app.handle(key(KeyCode::Esc), &mut dirty);
+
     app.handle(key(KeyCode::Char(' ')), &mut dirty);
     assert!(matches!(
         requests.try_recv().unwrap(),
@@ -88,10 +106,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
     });
     assert!(app.plugin_panel.is_some());
     let disabled_screen = draw(&mut app, 100, 30);
-    assert!(
-        disabled_screen.contains("Plugins (0/1)"),
-        "{disabled_screen}"
-    );
+    assert!(disabled_screen.contains("0/1 enabled"), "{disabled_screen}");
 
     app.handle(key(KeyCode::Esc), &mut dirty);
     assert!(app.plugin_panel.is_none());

@@ -245,8 +245,22 @@ impl App {
                 match result {
                     Ok(message) => {
                         if show_panel {
-                            self.plugin_panel = Some(crate::tui::plugins::Panel::list(&registry));
+                            let tab = self
+                                .pending_plugin_tab
+                                .take()
+                                .unwrap_or(crate::tui::plugins::Tab::Discover);
+                            let mut panel = crate::tui::plugins::Panel::list(&registry);
+                            panel.set_tab(tab);
+                            self.plugin_panel = Some(panel);
                             self.menu = None;
+                            if self.auto_bootstrap_official
+                                && tab == crate::tui::plugins::Tab::Discover
+                                && registry.needs_official_bootstrap()
+                            {
+                                self.submit_plugin_panel_command(
+                                    crate::commands::PluginCommand::SyncOfficial { force: false },
+                                );
+                            }
                         } else if keep_panel {
                             self.notify(
                                 Level::Normal,
@@ -276,7 +290,12 @@ impl App {
                         }
                         let msg = format!("{error:#}");
                         if show_panel && !error.is::<pp_core::cancellation::Cancelled>() {
+                            let tab = self
+                                .pending_plugin_tab
+                                .take()
+                                .unwrap_or(crate::tui::plugins::Tab::Discover);
                             let mut panel = crate::tui::plugins::Panel::list(&registry);
+                            panel.set_tab(tab);
                             panel.set_error(msg.clone());
                             self.plugin_panel = Some(panel);
                             self.menu = None;
@@ -285,6 +304,23 @@ impl App {
                         }
                         self.notify(Level::Error, msg);
                     }
+                }
+                changed = true;
+            }
+            WorkerEvent::PluginInstallPrepared {
+                batch_id,
+                items,
+                failed,
+                registry,
+            } => {
+                self.active_cancellation = None;
+                self.secondary_status = None;
+                self.state = State::Ready;
+                if let Some(panel) = &mut self.plugin_panel {
+                    panel.apply_snapshot(&registry);
+                    panel.open_confirm_install(batch_id, items, failed);
+                } else if batch_id != 0 {
+                    self.submit_plugin_cancel_install(batch_id);
                 }
                 changed = true;
             }

@@ -151,6 +151,8 @@ impl App {
             cached_skills: None,
             plugins,
             plugin_panel: None,
+            pending_plugin_tab: None,
+            auto_bootstrap_official: !cfg!(test),
             hook_listing: Err("Hook configuration is unavailable.".into()),
             hook_panel: None,
             theme: super::super::themes::current_theme(),
@@ -347,6 +349,11 @@ impl App {
                 // only, never resume the model, never turn Ready into Running and never fake a
                 // tool call.
                 let mut last_poll_error: Option<String> = None;
+                let mut pending_plugin_installs: Option<(
+                    u64,
+                    Vec<(String, pp_config::plugins::StagedInstall)>,
+                )> = None;
+                let mut next_plugin_batch_id: u64 = 0;
                 loop {
                     let command = match receiver.recv_timeout(std::time::Duration::from_millis(50))
                     {
@@ -393,8 +400,11 @@ impl App {
                             keep_panel,
                             cancellation,
                         } => {
-                            let show_panel =
-                                matches!(command, crate::commands::PluginCommand::List);
+                            let show_panel = matches!(
+                                command,
+                                crate::commands::PluginCommand::List
+                                    | crate::commands::PluginCommand::OpenTab(_)
+                            );
                             let mut invocable_skills = None;
                             let mut file_commands = None;
                             let mut mcp_view = None;
@@ -411,28 +421,18 @@ impl App {
                                     &cancellation,
                                 )?;
                                 if output.mutated {
-                                    {
-                                        let mut skills_guard =
-                                            worker_skills.lock().map_err(|_| {
-                                                anyhow::anyhow!("skill registry unavailable")
-                                            })?;
-                                        skills_guard.reload_with_plugins(Some(&reg))?;
-                                        invocable_skills = Some(skills_guard.invocable_skills());
-                                    }
-                                    if let Some(agent_dir) = &worker_agent_dir {
-                                        file_commands =
-                                            Some(crate::commands::FileCommands::from_sources(
-                                                agent_dir,
-                                                Some(&worker_cwd),
-                                                Some(&reg),
-                                            ));
-                                    }
-                                    drop(reg);
-                                    let reloaded = agent.reload_plugins();
-                                    hook_listing = Some(agent.hook_listing());
-                                    reloaded?;
-                                    agent.manage_mcp(&pp_mcp::Action::Reload, &cancellation)?;
-                                    mcp_view = Some(agent.mcp_view());
+                                    reload_plugin_dependents(
+                                        reg,
+                                        &worker_skills,
+                                        worker_agent_dir.as_deref(),
+                                        &worker_cwd,
+                                        &mut agent,
+                                        &cancellation,
+                                        &mut invocable_skills,
+                                        &mut file_commands,
+                                        &mut mcp_view,
+                                        &mut hook_listing,
+                                    )?;
                                 }
                                 Ok(output.message)
                             })();
@@ -450,6 +450,155 @@ impl App {
                                 show_panel,
                                 keep_panel,
                             }
+                        }
+                        WorkerCommand::PluginPrepareInstall {
+                            targets,
+                            cancellation,
+                        } => {
+                            pending_plugin_installs = None;
+                            let mut staged_items = Vec::new();
+                            let mut prepared_items = Vec::new();
+                            let mut failed = Vec::new();
+                            let mut cancelled = false;
+                            if let Ok(mut reg) = worker_plugins.lock() {
+                                let _ = reg.reload();
+                                for target in targets {
+                                    if cancellation.is_cancelled() {
+                                        cancelled = true;
+                                        break;
+                                    }
+                                    match reg.prepare_install(&target, &cancellation) {
+                                        Ok(staged) => {
+                                            prepared_items.push(
+                                                crate::tui::worker_bridge::PreparedPluginItem {
+                                                    target: target.clone(),
+                                                    summary: staged.summary.clone(),
+                                                },
+                                            );
+                                            staged_items.push((target, staged));
+                                        }
+                                        Err(error) => {
+                                            if error.is::<pp_core::cancellation::Cancelled>() {
+                                                cancelled = true;
+                                                break;
+                                            }
+                                            failed.push((target, format!("{error:#}")));
+                                        }
+                                    }
+                                }
+                            } else {
+                                failed.push((
+                                    "registry".to_owned(),
+                                    "plugin registry unavailable".to_owned(),
+                                ));
+                            }
+                            let snapshot = worker_plugins
+                                .lock()
+                                .map(|guard| guard.clone())
+                                .unwrap_or_default();
+                            if cancelled {
+                                drop(staged_items);
+                                WorkerEvent::PluginManaged {
+                                    result: Err(pp_core::cancellation::Cancelled.into()),
+                                    registry: snapshot,
+                                    invocable_skills: None,
+                                    file_commands: None,
+                                    mcp_view: None,
+                                    hook_listing: None,
+                                    show_panel: false,
+                                    keep_panel: true,
+                                }
+                            } else {
+                                let batch_id = if staged_items.is_empty() {
+                                    0
+                                } else {
+                                    next_plugin_batch_id =
+                                        next_plugin_batch_id.wrapping_add(1).max(1);
+                                    pending_plugin_installs =
+                                        Some((next_plugin_batch_id, staged_items));
+                                    next_plugin_batch_id
+                                };
+                                WorkerEvent::PluginInstallPrepared {
+                                    batch_id,
+                                    items: prepared_items,
+                                    failed,
+                                    registry: snapshot,
+                                }
+                            }
+                        }
+                        WorkerCommand::PluginCommitInstall {
+                            batch_id,
+                            cancellation,
+                        } => {
+                            let mut invocable_skills = None;
+                            let mut file_commands = None;
+                            let mut mcp_view = None;
+                            let mut hook_listing = None;
+                            let staged_batch = pending_plugin_installs
+                                .take()
+                                .filter(|(id, _)| *id == batch_id)
+                                .map(|(_, items)| items)
+                                .unwrap_or_default();
+                            let result = (|| -> anyhow::Result<String> {
+                                anyhow::ensure!(
+                                    !staged_batch.is_empty(),
+                                    "No staged plugin installation pending"
+                                );
+                                let mut reg = worker_plugins
+                                    .lock()
+                                    .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
+                                let mut installed_names = Vec::new();
+                                for (_, staged) in staged_batch {
+                                    let installed = reg.commit_install(staged, &cancellation)?;
+                                    if let Some(dir) = worker_agent_dir.as_deref() {
+                                        crate::plugin_cli::sync_enabled_plugin_resources(
+                                            &installed,
+                                            dir,
+                                            &cancellation,
+                                        )?;
+                                    }
+                                    installed_names.push(installed.name);
+                                }
+                                reload_plugin_dependents(
+                                    reg,
+                                    &worker_skills,
+                                    worker_agent_dir.as_deref(),
+                                    &worker_cwd,
+                                    &mut agent,
+                                    &cancellation,
+                                    &mut invocable_skills,
+                                    &mut file_commands,
+                                    &mut mcp_view,
+                                    &mut hook_listing,
+                                )?;
+                                Ok(format!(
+                                    "Installed and enabled plugin(s): {}",
+                                    installed_names.join(", ")
+                                ))
+                            })();
+                            let snapshot = worker_plugins
+                                .lock()
+                                .map(|guard| guard.clone())
+                                .unwrap_or_default();
+                            WorkerEvent::PluginManaged {
+                                result,
+                                registry: snapshot,
+                                invocable_skills,
+                                file_commands,
+                                mcp_view,
+                                hook_listing,
+                                show_panel: false,
+                                keep_panel: true,
+                            }
+                        }
+                        WorkerCommand::PluginCancelInstall { batch_id } => {
+                            if pending_plugin_installs
+                                .as_ref()
+                                .is_some_and(|(id, _)| *id == batch_id)
+                            {
+                                pending_plugin_installs = None;
+                            }
+                            continue;
                         }
                         WorkerCommand::SetHookEnabled { id, enabled } => {
                             WorkerEvent::HookSaved(agent.set_hook_enabled(&id, enabled))
@@ -939,4 +1088,40 @@ fn prewarm_lsp(registry: Option<pp_lsp::Registry>, events: mpsc::SyncSender<Work
                 let _ = events.try_send(WorkerEvent::LspWarmupFailed { server, error });
             }
         });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reload_plugin_dependents(
+    reg: std::sync::MutexGuard<'_, pp_config::plugins::PluginRegistry>,
+    worker_skills: &pp_config::skills::SharedSkills,
+    worker_agent_dir: Option<&Path>,
+    worker_cwd: &Path,
+    agent: &mut Agent,
+    cancellation: &pp_core::cancellation::CancellationToken,
+    invocable_skills: &mut Option<Vec<pp_config::skills::InvocableSkill>>,
+    file_commands: &mut Option<commands::FileCommands>,
+    mcp_view: &mut Option<pp_mcp::View>,
+    hook_listing: &mut Option<pp_runtime::agent::HookListing>,
+) -> Result<()> {
+    {
+        let mut skills_guard = worker_skills
+            .lock()
+            .map_err(|_| anyhow::anyhow!("skill registry unavailable"))?;
+        skills_guard.reload_with_plugins(Some(&reg))?;
+        *invocable_skills = Some(skills_guard.invocable_skills());
+    }
+    if let Some(agent_dir) = worker_agent_dir {
+        *file_commands = Some(commands::FileCommands::from_sources(
+            agent_dir,
+            Some(worker_cwd),
+            Some(&reg),
+        ));
+    }
+    drop(reg);
+    let reloaded = agent.reload_plugins();
+    *hook_listing = Some(agent.hook_listing());
+    reloaded?;
+    agent.manage_mcp(&pp_mcp::Action::Reload, cancellation)?;
+    *mcp_view = Some(agent.mcp_view());
+    Ok(())
 }

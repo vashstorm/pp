@@ -35,6 +35,17 @@ pub(super) enum WorkerCommand {
         keep_panel: bool,
         cancellation: CancellationToken,
     },
+    PluginPrepareInstall {
+        targets: Vec<String>,
+        cancellation: CancellationToken,
+    },
+    PluginCommitInstall {
+        batch_id: u64,
+        cancellation: CancellationToken,
+    },
+    PluginCancelInstall {
+        batch_id: u64,
+    },
     SetHookEnabled {
         id: String,
         enabled: bool,
@@ -154,6 +165,12 @@ pub(super) enum DialogOrigin {
     #[cfg(debug_assertions)]
     Mock,
 }
+#[derive(Clone, Debug)]
+pub(super) struct PreparedPluginItem {
+    pub target: String,
+    pub summary: pp_config::plugins::PluginInstallSummary,
+}
+
 pub(super) enum WorkerEvent {
     McpManaged {
         result: Result<()>,
@@ -169,6 +186,12 @@ pub(super) enum WorkerEvent {
         hook_listing: Option<pp_runtime::agent::HookListing>,
         show_panel: bool,
         keep_panel: bool,
+    },
+    PluginInstallPrepared {
+        batch_id: u64,
+        items: Vec<PreparedPluginItem>,
+        failed: Vec<(String, String)>,
+        registry: pp_config::plugins::PluginRegistry,
     },
     HookSaved(Result<pp_runtime::agent::HookListing>),
     McpSnapshot(pp_mcp::View),

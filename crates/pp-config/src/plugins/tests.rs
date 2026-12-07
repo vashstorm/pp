@@ -408,3 +408,364 @@ fn expand_skill_and_plugin_vars_prefers_pp_and_keeps_compat_placeholders() {
         "/tmp/plug/skills/demo/a ${PP_PLUGIN_ROOT}/untouched"
     );
 }
+
+#[test]
+fn claude_marketplace_schema_strict_false_renames_and_install_counts() {
+    let home = tempfile::tempdir().unwrap();
+    let plugins_dir = home.path().join(".pp/plugins");
+    let mkt_src = home.path().join("claude-mkt");
+    fs::create_dir_all(mkt_src.join(".claude-plugin")).unwrap();
+
+    // 1. `strict: false` plugin without plugin.json (e.g. `clangd-lsp` pattern).
+    let lsp_dir = mkt_src.join("packs/clangd-lsp");
+    fs::create_dir_all(&lsp_dir).unwrap();
+    fs::write(lsp_dir.join("README.md"), "# clangd-lsp\n").unwrap();
+
+    // 2. Plugin with plugin.json + inline marketplace skills override (`amd-skills` pattern).
+    let skills_dir = mkt_src.join("packs/amd-skills");
+    fs::create_dir_all(skills_dir.join(".claude-plugin")).unwrap();
+    fs::create_dir_all(skills_dir.join("local-ai-use")).unwrap();
+    fs::write(
+        skills_dir.join(".claude-plugin/plugin.json"),
+        json!({"name": "amd-skills"}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        skills_dir.join("local-ai-use/SKILL.md"),
+        "---\nname: local-ai-use\ndescription: Local AI\n---\nBody\n",
+    )
+    .unwrap();
+
+    fs::write(
+        mkt_src.join(".claude-plugin/marketplace.json"),
+        json!({
+            "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+            "name": "custom-official",
+            "owner": { "name": "Anthropic", "email": "support@anthropic.com" },
+            "metadata": {
+                "description": "Official plugins",
+                "pluginRoot": "./packs"
+            },
+            "renames": {
+                "old-clangd": "clangd-lsp",
+                "retired-pack": null
+            },
+            "plugins": [
+                {
+                    "name": "clangd-lsp",
+                    "displayName": "Clangd LSP",
+                    "description": "C/C++ language server",
+                    "version": "1.0.0",
+                    "author": { "name": "Anthropic" },
+                    "category": "development",
+                    "tags": ["cpp", "lsp"],
+                    "source": "./clangd-lsp",
+                    "strict": false,
+                    "lspServers": {
+                        "clangd": {
+                            "command": "clangd",
+                            "args": ["--background-index"]
+                        }
+                    }
+                },
+                {
+                    "name": "amd-skills",
+                    "description": "AMD skills",
+                    "author": "AMD",
+                    "category": "development",
+                    "source": { "source": "directory", "path": "./amd-skills" },
+                    "skills": ["./local-ai-use"]
+                },
+                {
+                    "name": "xcode",
+                    "displayName": "Xcode",
+                    "description": "Xcode integration",
+                    "source": { "source": "command", "command": "xcrun agent plugin path", "mode": "link" }
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let token = CancellationToken::new();
+    let mut registry = PluginRegistry::from_dir(&plugins_dir);
+    let added = registry
+        .marketplace_add(mkt_src.to_str().unwrap(), &token)
+        .unwrap();
+    assert_eq!(added, "custom-official");
+
+    // Verify metadata, unsupported source annotation, and install count formatting.
+    let mkt_list = registry.marketplace_plugins();
+    assert_eq!(mkt_list.len(), 3);
+    let xcode = mkt_list.iter().find(|p| p.name == "xcode").unwrap();
+    assert!(xcode.unsupported_reason.is_some());
+    assert!(
+        registry
+            .prepare_install("xcode@custom-official", &token)
+            .is_err()
+    );
+
+    // Rename resolution (`old-clangd` -> `clangd-lsp`) and null deprecation rejection.
+    assert!(
+        registry
+            .prepare_install("retired-pack@custom-official", &token)
+            .is_err()
+    );
+    let installed_lsp = registry
+        .install("old-clangd@custom-official", &token)
+        .unwrap();
+    assert_eq!(installed_lsp.name, "clangd-lsp");
+    assert_eq!(installed_lsp.components.lsp_servers, vec!["clangd"]);
+    assert_eq!(installed_lsp.author.as_deref(), Some("Anthropic"));
+
+    // Directory source + inline skills merge.
+    let installed_amd = registry
+        .install("amd-skills@custom-official", &token)
+        .unwrap();
+    assert_eq!(installed_amd.components.skills, vec!["local-ai-use"]);
+    assert_eq!(installed_amd.author.as_deref(), Some("AMD"));
+
+    // Auto-update persistence and official marketplace removal tracking.
+    registry
+        .marketplace_set_auto_update("custom-official", true, &token)
+        .unwrap();
+    assert!(registry.marketplaces()["custom-official"].auto_update);
+
+    // Install counts parsing (object, array, flat) and formatting.
+    let parsed_details = remote::parse_install_counts_json(
+        r#"{"plugins":{"clangd-lsp@custom-official":{"unique_installs":482500}}}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed_details["clangd-lsp@custom-official"], 482500);
+    store::write_install_counts_cache(
+        &plugins_dir,
+        &store::InstallCountsCache {
+            version: 1,
+            fetched_at_ms: store::now_ms(),
+            counts: parsed_details,
+        },
+    )
+    .unwrap();
+    registry.reload().unwrap();
+    let lsp_entry = registry
+        .marketplace_plugins()
+        .iter()
+        .find(|p| p.name == "clangd-lsp")
+        .unwrap();
+    assert_eq!(lsp_entry.install_count, Some(482500));
+    assert!(lsp_entry.installed);
+    assert!(lsp_entry.enabled);
+
+    assert_eq!(format_install_count(482_500), "482.5K installs");
+    assert_eq!(format_install_count(331_000), "331K installs");
+    assert_eq!(format_install_count(1_200_000), "1.2M installs");
+    assert_eq!(format_install_count(950), "950 installs");
+}
+
+#[test]
+fn plugins_json_v1_backward_compat_and_official_removal_flag() {
+    let home = tempfile::tempdir().unwrap();
+    let plugins_dir = home.path().join(".pp/plugins");
+    fs::create_dir_all(&plugins_dir).unwrap();
+    // Legacy v1 plugins.json without new fields (`sourceKind`, `autoUpdate`, `officialMarketplaceRemoved`).
+    fs::write(
+        plugins_dir.join("plugins.json"),
+        json!({
+            "version": 1,
+            "marketplaces": {
+                "legacy-mkt": {
+                    "name": "legacy-mkt",
+                    "source": "/tmp/legacy-mkt",
+                    "url": null,
+                    "path": plugins_dir.join("marketplaces/legacy-mkt"),
+                    "updatedAtMs": 100
+                }
+            },
+            "plugins": {},
+            "disabledLocalPlugins": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut reg = PluginRegistry::from_dir(&plugins_dir);
+    assert!(reg.needs_official_bootstrap());
+    assert!(!reg.marketplaces()["legacy-mkt"].auto_update);
+
+    let mkt_dir = home.path().join("official-local");
+    fs::create_dir_all(mkt_dir.join(".claude-plugin")).unwrap();
+    fs::write(
+        mkt_dir.join(".claude-plugin/marketplace.json"),
+        json!({
+            "name": OFFICIAL_MARKETPLACE_NAME,
+            "plugins": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let token = CancellationToken::new();
+    reg.marketplace_add(mkt_dir.to_str().unwrap(), &token)
+        .unwrap();
+    assert!(!reg.needs_official_bootstrap());
+    assert!(reg.marketplaces()[OFFICIAL_MARKETPLACE_NAME].auto_update);
+
+    reg.marketplace_remove(OFFICIAL_MARKETPLACE_NAME, &token)
+        .unwrap();
+    assert!(reg.official_marketplace_removed());
+    assert!(!reg.needs_official_bootstrap());
+}
+
+mod integration {
+    use super::*;
+    use axum::{body::Body, response::Response};
+    use pp_test_support::TestServer;
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    fn git(cwd: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn remote_marketplace_url_and_install_counts_over_http() {
+        let server = Arc::new(TestServer::start().unwrap());
+        let base_url = format!("http://{}", server.addr());
+        let mkt_url = format!("{base_url}/marketplace.json");
+        let counts_url = format!("{base_url}/plugin-details.json");
+
+        let home = tempfile::tempdir().unwrap();
+        let plugins_dir = home.path().join(".pp/plugins");
+        let responder = Arc::clone(&server);
+        let mkt_json_v1 = json!({
+            "name": "remote-mkt",
+            "description": "Remote HTTP catalog",
+            "plugins": [{
+                "name": "remote-pack",
+                "description": "Remote pack",
+                "source": {"source": "url", "url": "https://example.invalid/repo.git"}
+            }]
+        })
+        .to_string();
+        let mkt_json_v2 = json!({
+            "name": "remote-mkt",
+            "description": "Remote HTTP catalog v2",
+            "plugins": [{
+                "name": "remote-pack",
+                "description": "Remote pack updated",
+                "source": {"source": "url", "url": "https://example.invalid/repo.git"}
+            }]
+        })
+        .to_string();
+        let counts_json = json!({
+            "plugins": {
+                "remote-pack@remote-mkt": {"unique_installs": 12345}
+            }
+        })
+        .to_string();
+
+        let handle = thread::spawn(move || {
+            for body in [mkt_json_v1, mkt_json_v2, counts_json] {
+                let req = responder
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                    .expect("http request");
+                req.respond(
+                    Response::builder()
+                        .status(200)
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+        });
+
+        let token = CancellationToken::new();
+        let mut reg = PluginRegistry::from_dir(&plugins_dir);
+        let added = reg.marketplace_add(&mkt_url, &token).unwrap();
+        assert_eq!(added, "remote-mkt");
+        assert_eq!(
+            reg.marketplaces()["remote-mkt"].source_kind,
+            MarketplaceSourceKind::Url
+        );
+
+        let updated = reg.marketplace_update(Some("remote-mkt"), &token).unwrap();
+        assert_eq!(updated, vec!["remote-mkt"]);
+        assert_eq!(
+            reg.marketplaces()["remote-mkt"].description.as_deref(),
+            Some("Remote HTTP catalog v2")
+        );
+
+        let refreshed =
+            install::refresh_install_counts(&mut reg, true, Some(&counts_url), &token).unwrap();
+        assert!(refreshed);
+        assert_eq!(reg.marketplace_plugins()[0].install_count, Some(12345));
+        // Within 24h TTL, non-forced refresh skips HTTP call.
+        assert!(
+            !install::refresh_install_counts(&mut reg, false, Some(&counts_url), &token).unwrap()
+        );
+
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn git_subdir_with_sha_installs_strict_false_plugin_from_git_repo() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("mono-repo");
+        fs::create_dir_all(repo.join("plugins/subpack/skills/demo")).unwrap();
+        fs::write(
+            repo.join("plugins/subpack/skills/demo/SKILL.md"),
+            "---\nname: demo\ndescription: Demo skill\n---\nHello\n",
+        )
+        .unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["config", "user.name", "Test"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let sha = git(&repo, &["rev-parse", "HEAD"]);
+
+        let mkt_dir = temp.path().join("mkt");
+        fs::create_dir_all(mkt_dir.join(".claude-plugin")).unwrap();
+        let repo_url = format!("file://{}", repo.display());
+        fs::write(
+            mkt_dir.join(".claude-plugin/marketplace.json"),
+            json!({
+                "name": "git-mkt",
+                "plugins": [{
+                    "name": "subpack",
+                    "strict": false,
+                    "source": {
+                        "source": "git-subdir",
+                        "url": repo_url,
+                        "path": "plugins/subpack",
+                        "sha": sha
+                    }
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let token = CancellationToken::new();
+        let mut reg = PluginRegistry::from_dir(&temp.path().join(".pp/plugins"));
+        reg.marketplace_add(mkt_dir.to_str().unwrap(), &token)
+            .unwrap();
+        let installed = reg.install("subpack@git-mkt", &token).unwrap();
+        assert_eq!(installed.name, "subpack");
+        assert_eq!(installed.components.skills, vec!["demo"]);
+    }
+}

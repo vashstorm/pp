@@ -97,6 +97,35 @@ impl App {
                     guard
                         .as_deref()
                         .map(|reg| {
+                            if action == "install" {
+                                return reg
+                                    .marketplace_plugins()
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, entry)| {
+                                        !entry.installed
+                                            && entry.unsupported_reason.is_none()
+                                            && (entry.name.starts_with(prefix)
+                                                || format!("{}@{}", entry.name, entry.marketplace)
+                                                    .starts_with(prefix))
+                                    })
+                                    .map(|(index, entry)| {
+                                        let detail = entry
+                                            .install_count
+                                            .map(pp_config::plugins::format_install_count)
+                                            .or_else(|| entry.category.clone())
+                                            .or_else(|| entry.version.clone())
+                                            .unwrap_or_else(|| "available".to_owned());
+                                        MenuItem {
+                                            value: MenuAction::PluginInstallTarget(index),
+                                            label: format!("{}@{}", entry.name, entry.marketplace),
+                                            description: detail,
+                                            icon: None,
+                                            current: false,
+                                        }
+                                    })
+                                    .collect();
+                            }
                             reg.entries()
                                 .iter()
                                 .enumerate()
@@ -535,6 +564,7 @@ impl App {
                         | MenuAction::McpServer(_)
                         | MenuAction::PluginSubcommand(_)
                         | MenuAction::PluginName(_)
+                        | MenuAction::PluginInstallTarget(_)
                 )
             ) {
                 menu.with_accent(super::super::themes::palette().menu_file_selected)
