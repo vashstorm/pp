@@ -266,4 +266,131 @@ mod integration {
             assert!(snapshots[2].phases.is_empty());
         }
     }
+
+    #[test]
+    fn todo_freshness_reminder_injects_on_stale_work_turns_and_resets_after_todo_update() {
+        for protocol in ["completion", "response"] {
+            let dir = tempfile::tempdir().unwrap();
+            let server = Arc::new(TestServer::start().unwrap());
+            let mut agent =
+                runtime_input_agent(dir.path(), protocol, &server.addr().to_string(), "");
+            agent
+                .tools
+                .permission
+                .select(Some(pp_config::config::PermissionMode::FullAccess))
+                .unwrap();
+            let serving = protocol.to_owned();
+            let worker = Arc::clone(&server);
+            let handle = std::thread::spawn(move || {
+                // Round 1: initialize checklist.
+                let req = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let _: Value = req.json().unwrap();
+                tool_call_for(
+                    &serving,
+                    req,
+                    "todo",
+                    &json!({"op":"init","items":["step A","step B"]}).to_string(),
+                );
+
+                // Rounds 2-4: three substantive `write` turns without touching `todo`.
+                for step in 1..=3 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    assert!(
+                        !body.to_string().contains("has not been updated recently"),
+                        "unexpected premature freshness nudge before round {step} ({serving})"
+                    );
+                    tool_call_for(
+                        &serving,
+                        req,
+                        "write",
+                        &json!({"path": format!("note-{step}.txt"), "content": "ok\n"}).to_string(),
+                    );
+                }
+
+                // Round 5: request must carry the freshness developer reminder; complete step A.
+                let req = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body = req.json().unwrap().to_string();
+                assert!(
+                    body.contains("has not been updated recently")
+                        && body.contains("step A")
+                        && body.contains("step B"),
+                    "expected freshness nudge on round 5 ({serving}): {body}"
+                );
+                let first_nudges = body.matches("has not been updated recently").count();
+                assert_eq!(first_nudges, 1);
+                tool_call_for(
+                    &serving,
+                    req,
+                    "todo",
+                    &json!({"op":"done","task":"step A"}).to_string(),
+                );
+
+                // Rounds 6-7: two exploration `read` turns after reset must not trigger a new nudge.
+                for step in 1..=2 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body = req.json().unwrap().to_string();
+                    assert_eq!(
+                        body.matches("has not been updated recently").count(),
+                        1,
+                        "exploration turn {step} should not emit a second nudge ({serving})"
+                    );
+                    tool_call_for(
+                        &serving,
+                        req,
+                        "read",
+                        &json!({"path": format!("note-{step}.txt")}).to_string(),
+                    );
+                }
+
+                // Round 8: finish remaining todo and return final response.
+                let req = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body = req.json().unwrap().to_string();
+                assert_eq!(
+                    body.matches("has not been updated recently").count(),
+                    1,
+                    "still below threshold after 2 exploration turns ({serving})"
+                );
+                tool_call_for(
+                    &serving,
+                    req,
+                    "todo",
+                    &json!({"op":"done","task":"step B"}).to_string(),
+                );
+
+                let req = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let _: Value = req.json().unwrap();
+                final_for(&serving, req, "All steps verified", true);
+            });
+
+            let outcome = agent
+                .run(
+                    "Run checklist workflow",
+                    &CancellationToken::new(),
+                    None,
+                    &mut |_| {},
+                )
+                .unwrap();
+            assert_eq!(outcome, RunOutcome::Completed);
+            handle.join().unwrap();
+        }
+    }
 }

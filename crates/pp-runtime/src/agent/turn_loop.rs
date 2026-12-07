@@ -31,6 +31,7 @@ impl Agent {
         let mut resource_budget_warned = false;
         let mut claim_boundary = true;
         let mut reminder = todo::TodoReminderState::default();
+        let mut freshness = todo::TodoFreshnessState::default();
         // Only the `hooks` field is borrowed; identity and eligibility are fixed on loop entry.
         let hooks = super::hooks::scope(
             &self.hooks,
@@ -91,7 +92,9 @@ impl Agent {
             claim_boundary = true;
             if !claimed.is_empty() {
                 cached_usage = None;
-                self.apply_pending(claimed, input, &mut user, cancellation, emit)?;
+                if self.apply_pending(claimed, input, &mut user, cancellation, emit)? > 0 {
+                    freshness.reset();
+                }
             }
             let usage = match cached_usage.take() {
                 Some(usage) => usage,
@@ -127,7 +130,12 @@ impl Agent {
                 // Save accepted input exactly once before cutoff, capacity, or
                 // quota checks can fail. Never journal the temporary summary.
                 self.persist_pending_input(user.take())?;
-                self.compact_impl(true, cancellation, emit)?;
+                if matches!(
+                    self.compact_impl(true, cancellation, emit)?,
+                    super::context::CompactionOutcome::Compacted { .. }
+                ) {
+                    self.anchor_todos_after_compaction(&mut freshness)?;
+                }
                 // Compaction replaces the whole history, so the next estimate must recompute fully.
                 estimate.invalidate();
                 cancellation::check(cancellation)?;
@@ -226,6 +234,7 @@ impl Agent {
                 input,
                 plan_dirty: &mut plan_dirty,
                 reminder: &mut reminder,
+                freshness: &mut freshness,
                 hooks: hooks.clone(),
                 cache_keepalive: self.catalog.cache_keepalive_settings(),
             };
@@ -292,6 +301,7 @@ impl Agent {
                             self.compact_impl(true, cancellation, emit),
                             Ok(super::context::CompactionOutcome::Compacted { .. })
                         ) {
+                            self.anchor_todos_after_compaction(&mut freshness)?;
                             recovered = true;
                         }
                     }
@@ -419,6 +429,7 @@ impl Agent {
                         && self.apply_pending(batch, input, &mut user, cancellation, emit)? > 0
                     {
                         // This boundary only consumes a fixed batch; messages arriving during confirmation wait for the next boundary.
+                        freshness.reset();
                         claim_boundary = false;
                         continue;
                     }
@@ -475,6 +486,7 @@ impl Agent {
                         if !batch.is_empty()
                             && self.apply_pending(batch, input, &mut user, cancellation, emit)? > 0
                         {
+                            freshness.reset();
                             claim_boundary = false;
                             continue;
                         }
@@ -499,6 +511,7 @@ impl Agent {
                     if !batch.is_empty()
                         && self.apply_pending(batch, input, &mut user, cancellation, emit)? > 0
                     {
+                        freshness.reset();
                         claim_boundary = false;
                         continue;
                     }
@@ -581,6 +594,24 @@ impl Agent {
             self.restore_pending(input, batch);
         }
         result
+    }
+
+    fn anchor_todos_after_compaction(
+        &mut self,
+        freshness: &mut todo::TodoFreshnessState,
+    ) -> Result<()> {
+        let is_root = self.subagent.as_ref().is_none_or(|b| b.depth == 0);
+        if is_root && todo::has_active_open_todos(&self.workflow) {
+            append_developer_to(
+                &mut self.session,
+                todo::compaction_anchor_text(&self.workflow.todos),
+            );
+            self.journal.commit((&self.session).into())?;
+            freshness.on_compacted();
+        } else {
+            freshness.reset();
+        }
+        Ok(())
     }
 
     fn restore_pending(&self, input: Option<&InputQueue>, batch: VecDeque<PendingInput>) {

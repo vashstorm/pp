@@ -30,6 +30,9 @@ Default to `eval` (persistent stateful REPL + `tool.*` bridge) whenever a step i
 Keep direct `read`/`rg`/`glob`/`lsp` for a single small lookup, `edit` for surgical source edits (use `write()`/`tool.edit()` when programmatically updating project text files from `eval`), and `bash` for builds, tests, lints, git, and native binaries.
 </eval-first>
 {{/if}}
+{{#if has_todo}}
+TODO discipline: when a checklist is active, update `todo` immediately after verifying an item or switching focus—batch `done`/`start`/`block` in parallel with your next work tool calls rather than deferring updates to the end.
+{{/if}}
 {{#if has_task_todo}}
 Subagent + TODO discipline: parent owns checklist updates. After dispatching `task` and before calling `wait`, mark every actually running item with `todo start` and reconcile verified `done` items and real external `block`ers. Multiple items may be in progress concurrently; NEVER mark delegation as `done` or mark a running child as `blocked`.
 {{/if}}
