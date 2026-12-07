@@ -169,11 +169,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "/new",
-        display_label: None,
-        aliases: &[],
+        display_label: Some("/new (clear)"),
+        aliases: &["/clear"],
         category: CommandCategory::Session,
         usage: "/new",
-        description: "Reset the session, keeping the current model",
+        description: "Reset the session, keeping the current model (/clear)",
     },
     CommandSpec {
         name: "/init",
@@ -451,11 +451,11 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "/quit",
-        display_label: None,
-        aliases: &[],
+        display_label: Some("/quit (exit)"),
+        aliases: &["/exit"],
         category: CommandCategory::Session,
         usage: "/quit",
-        description: "Exit pp",
+        description: "Exit pp (/exit)",
     },
 ];
 
@@ -581,7 +581,7 @@ pub(crate) fn parse_with_skills<'a>(
         "/tips" => Command::Tips,
         "/hooks" => return Ok(Some(Command::Hooks(hooks::Action::parse(argument)?))),
         "/stats" => return Ok(Some(Command::Stats(argument))),
-        "/new" => Command::New,
+        "/new" | "/clear" => Command::New,
         "/init" => Command::Prompt(pp_tools::project_instructions::INIT_PROMPT.to_owned()),
         simplify::NAME => return Ok(Some(Command::Prompt(simplify::prompt(argument)))),
         "/compact" => Command::Compact,
@@ -637,7 +637,7 @@ pub(crate) fn parse_with_skills<'a>(
                 prompt => PlanCommand::Prompt(prompt),
             })));
         }
-        "/quit" => Command::Quit,
+        "/quit" | "/exit" => Command::Quit,
         "/model" | "/models" => {
             return Ok(Some(Command::Model(
                 (!argument.is_empty()).then_some(argument),

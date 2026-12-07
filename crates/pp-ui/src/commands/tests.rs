@@ -170,7 +170,10 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ("/plan-list", Command::PlanList),
         (" /plan-list ", Command::PlanList),
         (" /resume ", Command::Resume),
+        ("/new", Command::New),
+        ("/clear", Command::New),
         ("/quit", Command::Quit),
+        ("/exit", Command::Quit),
         ("/model", Command::Model(None)),
         ("/models", Command::Model(None)),
         ("/models fixture/one", Command::Model(Some("fixture/one"))),
@@ -245,24 +248,26 @@ fn slash_builtin_commands_parse_and_validate_usage() {
     ] {
         assert_eq!(parse(non_cmd, &files).unwrap(), None, "{non_cmd}");
     }
-    for command in [
-        "/help",
-        "/tips",
-        "/new",
-        "/init",
-        "/compact",
-        "/resume",
-        "/tree",
-        "/quit",
-        "/plan-list",
+    for (command, usage) in [
+        ("/help", "/help"),
+        ("/tips", "/tips"),
+        ("/new", "/new"),
+        ("/clear", "/new"),
+        ("/init", "/init"),
+        ("/compact", "/compact"),
+        ("/resume", "/resume"),
+        ("/tree", "/tree"),
+        ("/quit", "/quit"),
+        ("/exit", "/quit"),
+        ("/plan-list", "/plan-list"),
         #[cfg(debug_assertions)]
-        "/test-permission",
+        ("/test-permission", "/test-permission"),
     ] {
         assert_eq!(
             parse(&format!("{command} extra"), &files)
                 .unwrap_err()
                 .to_string(),
-            format!("usage: {command}")
+            format!("usage: {usage}")
         );
     }
 }
