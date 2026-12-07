@@ -24,12 +24,13 @@ mod render;
 
 use self::render::{category_color, relative_path};
 
-pub(super) const HINT: &str = "↑/↓ select · y copy path · Enter open · ←/→ or Tab category · / search · F5 refresh · n new · c continue · e actions · r rename · d delete · Esc close";
+pub(super) const HINT: &str = " `↑/↓` select · `y` copy path · `Enter` open · `←/→` or `Tab` category · `/` search · `F5` refresh · `n` new · `c` continue · `e` actions · `r` rename · `d` delete · `Esc` close";
 /// Read-only Done detail shows a hint for returning to the list.
-pub(super) const DETAIL_HINT: &str = "Read-only completed plan · ↑/↓ scroll · Esc back to list";
-const SEARCH_HINT: &str = "search: Enter apply · Esc exit · Ctrl+U clear";
-const RENAME_HINT: &str = "rename: Enter submit · Esc cancel";
-const CONFIRM_HINT: &str = "Tab/arrows select · Enter confirm · Esc cancel";
+pub(super) const DETAIL_HINT: &str =
+    " Read-only completed plan · `↑/↓` scroll · `Esc` back to list";
+const SEARCH_HINT: &str = " search: `Enter` apply · `Esc` exit · `Ctrl+U` clear";
+const RENAME_HINT: &str = " rename: `Enter` submit · `Esc` cancel";
+const CONFIRM_HINT: &str = " `Tab`/arrows select · `Enter` confirm · `Esc` cancel";
 const DELETE_NOTICE: &str = "Delete the plan file only; code and sessions are not rolled back.";
 const DELETE_MISSING_NOTICE: &str = "Remove the plan from the list if its file is still missing.";
 /// An empty list still offers the create entry; other empty states describe the current category/filter.
@@ -519,6 +520,10 @@ mod tests {
         let t1 = draw(&mut p1, 70);
         assert!(row_text(t1.backend().buffer(), 2).starts_with("Search: Press / to search"));
         assert_eq!(t1.backend().buffer()[(8, 2)].fg, dim());
+        assert_eq!(
+            t1.backend().buffer()[(14, 2)].fg,
+            crate::tui::themes::palette().link
+        );
         p1.key(key(KeyCode::Char('/')));
         p1.paste("修复");
         let t1b = draw(&mut p1, 70);

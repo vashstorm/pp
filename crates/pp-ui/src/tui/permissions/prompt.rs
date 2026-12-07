@@ -297,7 +297,6 @@ impl Prompt {
             _ => (&[("↑/↓", ""), ("Enter", ""), ("Esc", "")], NARROW),
         };
         let palette = themes::palette();
-        let key_style = Style::new().fg(palette.accent).bold();
         let label_style = Style::new().fg(palette.muted);
         let separator_style = Style::new().fg(palette.dim);
         let mut spans = Vec::new();
@@ -305,7 +304,7 @@ impl Prompt {
             if index > 0 {
                 spans.push(Span::styled(separator, separator_style));
             }
-            spans.push(Span::styled(*key, key_style));
+            spans.push(crate::tui::key_hint::key(*key));
             if !label.is_empty() {
                 spans.push(Span::styled(format!(" {label}"), label_style));
             }

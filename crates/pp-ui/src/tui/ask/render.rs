@@ -100,7 +100,7 @@ impl Panel {
                 COMPACT_SINGLE_PAGE_HINT
             };
             frame.render_widget(
-                Line::styled(hint, Style::default().fg(dim())),
+                hint_line(hint),
                 Rect {
                     y: area.y + 2,
                     height: 1,

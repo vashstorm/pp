@@ -28,7 +28,7 @@ use ratatui_textarea::{CursorMove, TextArea};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Fixed editing hint shown when there is no notice; matches the newline semantics of the main input box.
-const HINT: &str = "Enter send · Shift+Enter newline · Ctrl+J newline · PgUp/PgDn scroll · Ctrl+O tools · Esc back";
+const HINT: &str = "`Enter` send · `Shift+Enter` newline · `Ctrl+J` newline · `PgUp/PgDn` scroll · `Ctrl+O` tools · `Esc` back";
 
 /// Anchor from an Activity row to a detail body line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -664,10 +664,10 @@ impl Detail {
         if hint_height > 0 {
             let notice = self.history_error.as_ref().or(self.notice.as_ref());
             frame.render_widget(
-                Paragraph::new(Line::from(Span::styled(
-                    display_text(notice.map_or(HINT, String::as_str)).into_owned(),
-                    Style::default().fg(if notice.is_some() { removed() } else { dim() }),
-                ))),
+                notice.map_or_else(
+                    || crate::tui::key_hint::line(HINT),
+                    |notice| Line::styled(display_text(notice), Style::default().fg(removed())),
+                ),
                 hint_area,
             );
         }

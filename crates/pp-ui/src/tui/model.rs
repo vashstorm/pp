@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use super::{
-    MenuAction, ModelChoice, ThinkLevel, editor,
+    MenuAction, ModelChoice, ThinkLevel, editor, key_hint,
     menu::{MenuEvent, MenuItem, SelectionMenu},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
@@ -18,8 +18,8 @@ use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 
 const MAX_HEIGHT: u16 = 15;
 const LIST_ROWS: usize = 11;
-const HINT: &str = "Enter select · Esc cancel · ↑↓/PgUp/PgDn/Wheel · Tab complete · Ctrl + F favorite · Ctrl + S default";
-const EFFORT_HINT: &str = "Enter select · Esc back · ↑↓/←→/Tab/Wheel";
+const HINT: &str = "`Enter` select · `Esc` cancel · `↑↓/PgUp/PgDn`/Wheel · `Tab` complete · `Ctrl + F` favorite · `Ctrl + S` default";
+const EFFORT_HINT: &str = "`Enter` select · `Esc` back · `↑↓/←→/Tab`/Wheel";
 
 fn legend_spans(icons: &[(&'static str, &'static str)]) -> Vec<Span<'static>> {
     let mut legend = Vec::new();
@@ -41,11 +41,11 @@ fn hint_line(
     let legend_width = legend.iter().map(Span::width).sum::<usize>();
     let actions = actions_list
         .iter()
-        .copied()
-        .find(|actions| Line::from(*actions).width() + 3 + legend_width <= usize::from(width));
+        .map(|actions| key_hint::line(actions))
+        .find(|actions| actions.width() + 3 + legend_width <= usize::from(width));
     let mut spans = Vec::new();
     if let Some(actions) = actions {
-        spans.push(Span::raw(actions));
+        spans.extend(actions.spans);
         spans.push(Span::raw(" · "));
     }
     spans.extend(legend);
@@ -62,8 +62,8 @@ fn hint(width: u16) -> Line<'static> {
         width,
         &[
             HINT,
-            "Enter/Esc · ↑↓/Pg/Wheel · Tab · Ctrl + F/Ctrl + S",
-            "Enter/Esc · Ctrl + F/Ctrl + S",
+            "`Enter/Esc` · `↑↓/Pg`/Wheel · `Tab` · `Ctrl + F/Ctrl + S`",
+            "`Enter/Esc` · `Ctrl + F/Ctrl + S`",
         ],
         legend_spans(&icons),
     )
@@ -77,7 +77,11 @@ fn effort_hint(width: u16) -> Line<'static> {
     };
     hint_line(
         width,
-        &[EFFORT_HINT, "Enter/Esc · ↑↓/←→/Tab/Wheel", "Enter/Esc"],
+        &[
+            EFFORT_HINT,
+            "`Enter/Esc` · `↑↓/←→/Tab`/Wheel",
+            "`Enter/Esc`",
+        ],
         legend_spans(&icons),
     )
 }
@@ -246,7 +250,7 @@ impl Panel {
             .with_label_suffixes(suffixes)
             .with_max_rows(LIST_ROWS)
             .with_scrollbar()
-            .with_hint(EFFORT_HINT);
+            .with_hint(key_hint::line(EFFORT_HINT));
         self.effort = Some(EffortPicker {
             reference: choice.reference.clone(),
             menu,
@@ -348,7 +352,7 @@ impl Panel {
                 .with_empty_message("No matching models")
                 .with_max_rows(LIST_ROWS)
                 .with_scrollbar()
-                .with_hint(HINT);
+                .with_hint(key_hint::line(HINT));
         }
         if let Some(effort) = &mut self.effort {
             let Some(choice) = choices
@@ -375,7 +379,7 @@ impl Panel {
                     .with_label_suffixes(effort_suffixes)
                     .with_max_rows(LIST_ROWS)
                     .with_scrollbar()
-                    .with_hint(EFFORT_HINT);
+                    .with_hint(key_hint::line(EFFORT_HINT));
             }
         }
     }

@@ -51,17 +51,15 @@ impl Panel {
             self.rows = Rect::default();
             return;
         }
-        let footer = if self.saving {
-            "Saving hook settings..."
-        } else if let Some(message) = &self.message {
-            message
-        } else {
-            "↑/↓ Select · Enter/Space Toggle · Esc Close"
-        };
-        frame.render_widget(
-            Line::styled(footer, Style::default().fg(palette.activity)),
-            Rect::new(body.x, body.bottom() - 1, body.width, 1),
+        let status = self
+            .saving
+            .then_some("Saving hook settings...")
+            .or(self.message.as_deref());
+        let footer = status.map_or_else(
+            || crate::tui::key_hint::line("`↑/↓` Select · `Enter/Space` Toggle · `Esc` Close"),
+            |message| Line::styled(message, Style::default().fg(palette.activity)),
         );
+        frame.render_widget(footer, Rect::new(body.x, body.bottom() - 1, body.width, 1));
         self.rows = Rect {
             height: body.height - 1,
             ..body

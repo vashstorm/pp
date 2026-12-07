@@ -235,17 +235,16 @@ impl Panel {
             width
         };
         let hint = [
-            "PgUp/PgDn or wheel scroll · Esc close",
-            "PgUp/PgDn scroll · Esc close",
-            "Esc close",
+            "`PgUp/PgDn` or wheel scroll · `Esc` close",
+            "`PgUp/PgDn` scroll · `Esc` close",
         ]
         .into_iter()
-        .find(|candidate| candidate.chars().count() <= hint_budget)
-        .map_or_else(|| truncate_chars("Esc close", hint_budget), str::to_owned);
-        frame.render_widget(
-            Line::styled(hint, Style::default().fg(p.muted)),
-            Rect::new(area.x, area.y, hint_budget as u16, 1),
-        );
+        .map(super::key_hint::line)
+        .find(|candidate| candidate.width() <= hint_budget)
+        .unwrap_or_else(|| {
+            super::key_hint::fit(super::key_hint::line("`Esc` close"), hint_budget as u16)
+        });
+        frame.render_widget(hint, Rect::new(area.x, area.y, hint_budget as u16, 1));
         if show_position && let Some(pos) = position {
             let pos_u16 = pos_width as u16;
             frame.render_widget(
@@ -424,17 +423,21 @@ fn description_spans(description: &str) -> Vec<Span<'static>> {
 }
 
 fn push_command_row(lines: &mut Vec<Line<'static>>, usage: &str, description: &str, width: u16) {
-    push_reference_row(lines, usage_spans(usage), description, width);
+    push_reference_row(
+        lines,
+        usage_spans(usage),
+        description_spans(description),
+        width,
+    );
 }
 
 fn push_reference_row(
     lines: &mut Vec<Line<'static>>,
     mut spans: Vec<Span<'static>>,
-    description: &str,
+    description: Vec<Span<'static>>,
     width: u16,
 ) {
     let label_width = spans.iter().map(Span::width).sum::<usize>();
-    let description = description_spans(description);
     let desc_width = description.iter().map(Span::width).sum::<usize>();
     if width >= 56 && label_width < HELP_USAGE_COLUMN {
         spans.push(Span::raw(" ".repeat(HELP_USAGE_COLUMN - label_width)));
@@ -460,8 +463,7 @@ fn push_keybinding_group(
 ) {
     const LABEL_WIDTH: usize = 10;
     let label_style = Style::default().fg(first()).add_modifier(Modifier::BOLD);
-    let key_style = Style::default().fg(second()).add_modifier(Modifier::BOLD);
-    let desc_style = Style::default().fg(body_color());
+    let desc_style = Style::default().fg(super::transcript_style::muted());
     let sep_style = Style::default().fg(separator());
     let budget = usize::from(width).max(LABEL_WIDTH + 16);
 
@@ -482,7 +484,7 @@ fn push_keybinding_group(
             current.push(Span::styled(" · ", sep_style));
             current_width += 3;
         }
-        current.push(Span::styled(key, key_style));
+        current.push(super::key_hint::key(key));
         current.push(Span::styled(format!(" {action}"), desc_style));
         current_width += item_width;
         first_in_row = false;
@@ -552,16 +554,22 @@ fn body_lines(width: u16, content: &Content) -> Vec<Line<'static>> {
     match content {
         Content::Help(block) => push_help_lines(&mut lines, width, block),
         Content::Tips => {
-            let shortcut_style = Style::default().fg(second()).add_modifier(Modifier::BOLD);
             for section in tips::SECTIONS {
                 push_section_header(&mut lines, section.title, first(), width);
                 for tip in tips::sorted(section) {
-                    let label = if tip.label.starts_with('/') {
-                        usage_spans(tip.label)
+                    if tip.label.starts_with('/') {
+                        push_command_row(&mut lines, tip.label, tip.description, width);
                     } else {
-                        vec![Span::styled(tip.label, shortcut_style)]
-                    };
-                    push_reference_row(&mut lines, label, tip.description, width);
+                        push_reference_row(
+                            &mut lines,
+                            vec![super::key_hint::key(tip.label)],
+                            vec![Span::styled(
+                                tip.description,
+                                Style::default().fg(super::transcript_style::muted()),
+                            )],
+                            width,
+                        );
+                    }
                 }
             }
         }
@@ -681,6 +689,23 @@ mod tests {
                 .iter()
                 .any(|line| line.starts_with("⇡ first 10 — | head -n 10 "))
         );
+    }
+
+    #[test]
+    fn footer_highlights_only_keys_at_full_and_compact_widths() {
+        let panel = Panel::help(&FileCommands::default());
+        let palette = super::super::themes::palette();
+        for (width, description_column, symbol) in [(40, 10, "o"), (12, 4, "c"), (3, 2, "…")] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 1)).unwrap();
+            terminal
+                .draw(|frame| panel.draw_footer(frame, frame.area(), palette))
+                .unwrap();
+            let row = terminal.backend().buffer();
+            assert_eq!(row[(0, 0)].fg, palette.link);
+            assert_eq!(row[(description_column, 0)].symbol(), symbol);
+            assert_eq!(row[(description_column, 0)].fg, palette.muted);
+        }
     }
 
     #[test]

@@ -16,6 +16,7 @@ mod history;
 mod image_terminal;
 mod images;
 mod input_shim;
+mod key_hint;
 mod lsp;
 mod markdown;
 mod mcp;
@@ -110,8 +111,8 @@ use std::{
 use transcript::Transcript;
 
 const EFFORT_HINT: &str = platform_text(
-    "Enter select · ⌥ + S set selected effort as default · Esc cancel",
-    "Enter select · Ctrl + S set selected effort as default · Esc cancel",
+    "`Enter` select · `⌥ + S` set selected effort as default · `Esc` cancel",
+    "`Enter` select · `Ctrl + S` set selected effort as default · `Esc` cancel",
 );
 const MOUSE_SCROLL_LINES: usize = 3;
 

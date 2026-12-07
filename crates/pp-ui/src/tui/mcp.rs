@@ -201,14 +201,11 @@ impl Panel {
         );
         if inner.height > 0 {
             frame.render_widget(
-                Line::styled(
-                    if self.allows_input {
-                        " Esc to close · PgUp/PgDn or wheel to scroll"
-                    } else {
-                        " Esc to close · ↑↓ / PgUp/PgDn scroll"
-                    },
-                    Style::default().fg(muted()),
-                ),
+                super::key_hint::line(if self.allows_input {
+                    " `Esc` to close · `PgUp/PgDn` or wheel to scroll"
+                } else {
+                    " `Esc` to close · `↑↓` / `PgUp/PgDn` scroll"
+                }),
                 Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
             );
         }

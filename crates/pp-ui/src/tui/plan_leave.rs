@@ -45,7 +45,9 @@ impl Panel {
             ],
             0,
         )
-        .with_hint("↑↓ Navigate · Enter Confirm · Esc Cancel");
+        .with_hint(super::key_hint::line(
+            "`↑↓` Navigate · `Enter` Confirm · `Esc` Cancel",
+        ));
         Self {
             plan_id,
             reenter,

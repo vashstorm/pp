@@ -157,24 +157,32 @@ impl Wizard {
         }
 
         let escape = if self.first_launch {
-            " · Esc skip"
+            " · `Esc` skip"
         } else {
             ""
         };
-        let (hint, color) = if let Some(error) = &self.choices.error {
-            (error.clone(), p.removed)
+        let hint = if let Some(error) = &self.choices.error {
+            frame.render_widget(
+                Line::styled(error.as_str(), Style::default().fg(p.removed)),
+                footer,
+            );
+            return;
         } else if self.choices.busy {
-            ("Saving setup...".to_owned(), p.muted)
+            frame.render_widget(
+                Line::styled("Saving setup...", Style::default().fg(p.muted)),
+                footer,
+            );
+            return;
         } else if self.review {
-            (format!("Enter save · ← back{escape}"), p.muted)
+            format!("`Enter` save · `←` back{escape}")
         } else {
             let back = if self.choices.category == Category::IconMode {
                 ""
             } else {
-                " · ← back"
+                " · `←` back"
             };
-            (format!("↑/↓ choose · Enter next{back}{escape}"), p.muted)
+            format!("`↑/↓` choose · `Enter` next{back}{escape}")
         };
-        frame.render_widget(Line::styled(hint, Style::default().fg(color)), footer);
+        frame.render_widget(crate::tui::key_hint::line(&hint), footer);
     }
 }

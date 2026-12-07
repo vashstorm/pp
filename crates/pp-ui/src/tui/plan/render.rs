@@ -41,14 +41,14 @@ fn fit_chars(text: &str, max_chars: usize) -> String {
 }
 
 impl Panel {
-    fn hint(&self, fallback: &str) -> Line<'static> {
+    fn hint(&self, fallback: &'static str) -> Line<'static> {
         if let Some(error) = &self.error {
             Line::styled(
                 error.rsplit(": ").next().unwrap_or(error).to_owned(),
                 Style::default().fg(error_border()),
             )
         } else {
-            Line::styled(format!(" {fallback}"), Style::default().fg(muted()))
+            crate::tui::key_hint::line(fallback)
         }
     }
 

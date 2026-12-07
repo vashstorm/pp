@@ -816,9 +816,8 @@ impl super::Panel {
                 lines.push(Line::raw(""));
                 lines.push(Line::styled(prompt, Style::default().fg(p.text)));
                 lines.push(Line::raw(""));
-                lines.push(Line::styled(
-                    " Press Enter / y to confirm, or Esc / n to cancel.",
-                    Style::default().fg(p.muted),
+                lines.push(crate::tui::key_hint::line(
+                    " Press `Enter` / `y` to confirm, or `Esc` / `n` to cancel.",
                 ));
             }
             Modal::ConfirmInstall {
@@ -1137,42 +1136,36 @@ impl super::Panel {
                 Style::default().fg(p.removed),
             )
         } else if self.busy {
-            Line::styled(
-                " Applying plugin changes… (Esc to cancel)",
-                Style::default().fg(p.accent),
-            )
+            crate::tui::key_hint::line(" Applying plugin changes… (`Esc` to cancel)")
         } else {
             let hint = match &self.modal {
                 Some(Modal::ConfirmInstall { .. }) => {
-                    " Enter/y confirm install · ↑↓ scroll · Esc/n cancel"
+                    " `Enter/y` confirm install · `↑↓` scroll · `Esc/n` cancel"
                 }
-                Some(Modal::ConfirmAction { .. }) => " Enter/y confirm · Esc/n cancel",
-                Some(Modal::AddMarketplace { .. }) => " Enter add marketplace · Esc cancel",
+                Some(Modal::ConfirmAction { .. }) => " `Enter/y` confirm · `Esc/n` cancel",
+                Some(Modal::AddMarketplace { .. }) => " `Enter` add marketplace · `Esc` cancel",
                 Some(
                     Modal::DiscoverDetail { .. }
                     | Modal::InstalledDetail { .. }
                     | Modal::MarketplaceDetail { .. },
-                ) => " ↑↓ select action · Enter activate · Esc back",
+                ) => " `↑↓` select action · `Enter` activate · `Esc` back",
                 None if self.searching => {
-                    " Type to filter · Backspace delete · Enter/↓ navigate · Esc clear"
+                    " Type to filter · `Backspace` delete · `Enter/↓` navigate · `Esc` clear"
                 }
                 None => match self.tab {
                     Tab::Discover => {
-                        " Space select · i install · Enter details · / search · Ctrl+S filter · u sync · Tab/←→ tab · Esc close"
+                        " `Space` select · `i` install · `Enter` details · `/` search · `Ctrl+S` filter · `u` sync · `Tab/←→` tab · `Esc` close"
                     }
                     Tab::Installed => {
-                        " Space toggle · Enter details · u update · x uninstall · / search · r reload · Tab/←→ tab · Esc close"
+                        " `Space` toggle · `Enter` details · `u` update · `x` uninstall · `/` search · `r` reload · `Tab/←→` tab · `Esc` close"
                     }
                     Tab::Marketplaces => {
-                        " a add · Enter details · u update · U update all · t auto-update · x remove · Tab/←→ tab · Esc close"
+                        " `a` add · `Enter` details · `u` update · `U` update all · `t` auto-update · `x` remove · `Tab/←→` tab · `Esc` close"
                     }
-                    Tab::Errors => " ↑↓ scroll · r reload · Tab/←→ tab · Esc close",
+                    Tab::Errors => " `↑↓` scroll · `r` reload · `Tab/←→` tab · `Esc` close",
                 },
             };
-            Line::styled(
-                truncate_display(hint, usize::from(area.width)),
-                Style::default().fg(p.muted),
-            )
+            crate::tui::key_hint::fit(crate::tui::key_hint::line(hint), area.width)
         };
         frame.render_widget(line, area);
     }

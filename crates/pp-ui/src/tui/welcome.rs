@@ -124,10 +124,21 @@ fn keyboard_icon(icons: IconMode) -> &'static str {
     }
 }
 
-fn tip_spans((key, description): (&str, &str), key_width: usize) -> Vec<Span<'static>> {
+fn tip_spans(
+    (key, description): (&str, &str),
+    key_width: usize,
+    shortcut: bool,
+) -> Vec<Span<'static>> {
+    let label = format!("{key:<key_width$}");
+    if shortcut {
+        return vec![
+            super::key_hint::key(label),
+            Span::styled(description.to_owned(), Style::default().fg(muted())),
+        ];
+    }
     vec![
         Span::styled(
-            format!("{key:<key_width$}"),
+            label,
             Style::default().fg(second()).add_modifier(Modifier::BOLD),
         ),
         Span::styled(description.to_owned(), Style::default().fg(body_text())),
@@ -205,12 +216,12 @@ fn two_column_card_lines(card_width: u16, inset: u16) -> Vec<Line<'static>> {
 
     for (session, keyboard) in SESSION_TIPS.into_iter().zip(KEYBOARD_TIPS) {
         let mut spans = vec![Span::raw(pad.clone())];
-        let left_spans = tip_spans(session, 10);
+        let left_spans = tip_spans(session, 10, false);
         let left_used = left_spans.iter().map(Span::width).sum::<usize>();
         spans.extend(left_spans);
         spans.push(Span::raw(" ".repeat(left_col.saturating_sub(left_used))));
         spans.push(Span::styled(" │ ", rule_style));
-        let right_spans = tip_spans(keyboard, 15);
+        let right_spans = tip_spans(keyboard, 15, true);
         let right_used = right_spans.iter().map(Span::width).sum::<usize>();
         spans.extend(right_spans);
         spans.push(Span::raw(" ".repeat(right_col.saturating_sub(right_used))));
@@ -258,7 +269,7 @@ fn single_column_card_lines(card_width: u16, inset: u16) -> Vec<Line<'static>> {
         ]));
         for tip in tips {
             let mut spans = vec![Span::raw(pad.clone())];
-            spans.extend(tip_spans(tip, key_width));
+            spans.extend(tip_spans(tip, key_width, idx > 0));
             lines.push(Line::from(spans));
         }
     }
@@ -272,8 +283,8 @@ fn single_column_card_lines(card_width: u16, inset: u16) -> Vec<Line<'static>> {
 fn compact_hint_lines(width: u16) -> Vec<Line<'static>> {
     let key_width = if width >= 34 { 15 } else { 14 };
     let mut compact = vec![
-        Line::from(tip_spans(("Enter", "send"), key_width)),
-        Line::from(tip_spans(("Shift + Enter", "newline"), key_width)),
+        Line::from(tip_spans(("Enter", "send"), key_width, true)),
+        Line::from(tip_spans(("Shift + Enter", "newline"), key_width, true)),
     ];
     compact.extend(footer_lines(width));
     compact

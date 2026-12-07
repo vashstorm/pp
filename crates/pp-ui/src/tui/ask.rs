@@ -33,19 +33,22 @@ mod render;
 mod review;
 
 pub(in crate::tui) use self::model::selection_icon;
-use self::model::{hint_line, insert_custom_text, menu_items, menu_text};
+use self::model::{insert_custom_text, menu_items, menu_text};
+use super::key_hint::line as hint_line;
 
 const OTHER_LABEL: &str = "Other (type your own)";
 const REQUIRED_MESSAGE: &str = "Answer this question before submitting.";
 const EMPTY_MULTI_MESSAGE: &str = "No options selected";
 const NOT_ANSWERED_MESSAGE: &str = "(not answered)";
-const EDITOR_HINT: &str = "Enter accept · Ctrl + J newline · Esc discard";
-const SINGLE_HINT: &str = "Space select · ↵ confirm · ↑/↓ move · Tab/←/→ question · Esc cancel";
-const SINGLE_PAGE_HINT: &str = "Space select · ↵ confirm · ↑/↓ move · Esc cancel";
-const MULTI_HINT: &str = "Space toggle · ↵ next · ↑/↓ move · Tab/←/→ question · Esc cancel";
-const REVIEW_HINT: &str = "Enter submit · Tab questions · Esc cancel";
-const COMPACT_HINT: &str = "Space select · Enter confirm · Tab next · Esc cancel";
-const COMPACT_SINGLE_PAGE_HINT: &str = "Space select · Enter confirm · Esc cancel";
+const EDITOR_HINT: &str = "`Enter` accept · `Ctrl + J` newline · `Esc` discard";
+const SINGLE_HINT: &str =
+    "`Space` select · `↵` confirm · `↑/↓` move · `Tab/←/→` question · `Esc` cancel";
+const SINGLE_PAGE_HINT: &str = "`Space` select · `↵` confirm · `↑/↓` move · `Esc` cancel";
+const MULTI_HINT: &str =
+    "`Space` toggle · `↵` next · `↑/↓` move · `Tab/←/→` question · `Esc` cancel";
+const REVIEW_HINT: &str = "`Enter` submit · `Tab` questions · `Esc` cancel";
+const COMPACT_HINT: &str = "`Space` select · `Enter` confirm · `Tab` next · `Esc` cancel";
+const COMPACT_SINGLE_PAGE_HINT: &str = "`Space` select · `Enter` confirm · `Esc` cancel";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {

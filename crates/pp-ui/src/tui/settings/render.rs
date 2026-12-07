@@ -360,17 +360,16 @@ impl Panel {
         } else if let Some(edit) = &self.editing {
             let hint = match edit.kind {
                 EditInputKind::Text => {
-                    "Type editor command (empty = auto) · Ctrl+U clear · Enter save · Esc cancel"
+                    "Type editor command (empty = auto) · `Ctrl+U` clear · `Enter` save · `Esc` cancel"
                 }
                 EditInputKind::Int | EditInputKind::Float => {
-                    "Type value · Enter save · Esc cancel edit"
+                    "Type value · `Enter` save · `Esc` cancel edit"
                 }
             };
-            Line::styled(hint, Style::default().fg(p.muted))
+            crate::tui::key_hint::line(hint)
         } else {
-            Line::styled(
-                "←/→ tabs · Tab focus · ↑↓ move · -/+/Space adjust · Enter edit · r reload · Esc close",
-                Style::default().fg(p.muted),
+            crate::tui::key_hint::line(
+                "`←/→` tabs · `Tab` focus · `↑↓` move · `-/+/Space` adjust · `Enter` edit · `r` reload · `Esc` close",
             )
         };
         frame.render_widget(line, area);

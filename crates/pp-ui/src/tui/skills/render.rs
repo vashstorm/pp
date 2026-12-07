@@ -386,7 +386,6 @@ impl Panel {
         if area.is_empty() {
             return;
         }
-        let muted = Style::default().fg(p.muted);
         let line = if let Some(error) = &self.error {
             Line::styled(error.as_str(), Style::default().fg(p.removed))
         } else if self.saving {
@@ -395,52 +394,54 @@ impl Panel {
             Line::styled("Loading skills...", Style::default().fg(p.accent))
         } else {
             let view = if self.sidebar_area.is_empty() {
-                "Tab switch view"
+                "`Tab` switch view"
             } else {
-                "Tab switch focus"
+                "`Tab` switch focus"
             };
             let warnings = if self.detail.is_none() && !self.diagnostics.is_empty() {
-                " · d scan warnings"
+                " · `d` scan warnings"
             } else {
                 ""
             };
             let hints = if self.detail.is_some() {
                 [
-                    "Esc back · ↑↓ scroll · PgUp/PgDn page".into(),
-                    "Esc back".into(),
+                    "`Esc` back · `↑↓` scroll · `PgUp/PgDn` page".into(),
+                    "`Esc` back".into(),
                 ]
             } else if self.sidebar_focus {
                 [
-                    format!("Enter focus list · ↑↓ view · Esc cancel{warnings}"),
-                    format!("Enter focus list{warnings}"),
+                    format!("`Enter` focus list · `↑↓` view · `Esc` cancel{warnings}"),
+                    format!("`Enter` focus list{warnings}"),
                 ]
             } else if self.sources_tab {
                 [
-                    format!("Enter save · Space toggle · {view} · r rescan · Esc cancel{warnings}"),
-                    format!("Enter save · {view}{warnings}"),
+                    format!(
+                        "`Enter` save · `Space` toggle · {view} · `r` rescan · `Esc` cancel{warnings}"
+                    ),
+                    format!("`Enter` save · {view}{warnings}"),
                 ]
             } else if self.searching {
                 [
-                    "Enter details · ↑↓ move to list · Esc clear search".into(),
-                    "Enter details · Esc clear".into(),
+                    "`Enter` details · `↑↓` move to list · `Esc` clear search".into(),
+                    "`Enter` details · `Esc` clear".into(),
                 ]
             } else {
                 [
                     format!(
-                        "Enter details · {SAVE_KEY} save · / search · Space toggle · {view} · r rescan{warnings}"
+                        "`Enter` details · `{SAVE_KEY}` save · `/` search · `Space` toggle · {view} · `r` rescan{warnings}"
                     ),
-                    format!("Enter details · {SAVE_KEY} save · / search{warnings}"),
+                    format!("`Enter` details · `{SAVE_KEY}` save · `/` search{warnings}"),
                 ]
             };
             let [full, compact] = hints;
-            Line::styled(
-                if Span::raw(full.as_str()).width() <= usize::from(area.width) {
-                    full
-                } else {
-                    compact
-                },
-                muted,
-            )
+            let full = crate::tui::key_hint::line(&full);
+            let hint = if full.width() <= usize::from(area.width) {
+                full
+            } else {
+                crate::tui::key_hint::line(&compact)
+            };
+            frame.render_widget(hint, area);
+            return;
         };
         frame.render_widget(line, area);
     }
