@@ -42,24 +42,7 @@ fn glob_path(path: &str) -> bool {
     path.contains(['*', '?', '[', '{'])
 }
 
-/// Traversal pruning: regular entries pass directly under a traversal root disjoint from every denied root, otherwise
-/// they take the lexical fast path; symlinks and entries without a file type use the resolved result so a link into a
-/// denied root is not wrongly allowed by a lexical prefix (`follow_links(false)` already guarantees directory links are not crossed).
-fn sandbox_denied_entry(
-    policy: Option<&pp_sandbox::Policy>,
-    can_contain_denied: bool,
-    entry: &ignore::DirEntry,
-) -> bool {
-    let Some(policy) = policy else {
-        return false;
-    };
-    match entry.file_type() {
-        Some(kind) if !kind.is_symlink() => {
-            can_contain_denied && policy.is_read_denied(entry.path())
-        }
-        _ => policy.is_read_denied_resolved(entry.path()),
-    }
-}
+use super::super::sandbox_denied_entry;
 
 pub(super) struct LazyWalk {
     walk: ignore::Walk,

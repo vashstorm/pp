@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
+    widgets::{Block, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 
 pub(super) const MAX_LIST_ROWS: u16 = 8;
@@ -43,70 +43,51 @@ impl Panel {
     }
 
     fn draw_sidebar(&self, frame: &mut Frame, area: Rect, p: &Palette, selected_icons: IconMode) {
-        if area.is_empty() {
-            return;
-        }
-        let items = [
-            (
-                self.category == Category::IconMode,
-                match selected_icons {
-                    IconMode::Nerd => "\u{f0279}",
-                    IconMode::Unicode => "◈",
-                    IconMode::Ascii => "I",
-                },
-                "Icon Style",
-                selected_icons.as_str().to_owned(),
-            ),
-            (
-                self.category == Category::Theme,
-                match selected_icons {
-                    IconMode::Nerd => "\u{f09a9}",
-                    IconMode::Unicode => "✦",
-                    IconMode::Ascii => "T",
-                },
-                "Color Theme",
-                Theme::ALL.len().to_string(),
-            ),
-            (
-                self.category == Category::Tools,
-                match selected_icons {
-                    IconMode::Nerd => "\u{f0ad}",
-                    IconMode::Unicode => "⌘",
-                    IconMode::Ascii => "C",
-                },
-                "Tools",
-                ToolStyle::ALL.len().to_string(),
-            ),
-        ];
-        let mut lines = Vec::with_capacity(items.len());
-        for (active, icon, name, count) in items {
-            let label_style = if active {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(p.activity)
-            };
-            let used = Line::from(format!("  {icon} {name}{count}")).width();
-            let gap = usize::from(area.width.saturating_sub(1))
-                .saturating_sub(used)
-                .max(1);
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if active && self.sidebar_focus {
-                        "❯ "
-                    } else {
-                        "  "
+        let icon_style_badge = selected_icons.as_str().to_owned();
+        let theme_count = Theme::ALL.len().to_string();
+        let tools_count = ToolStyle::ALL.len().to_string();
+        let entries = [
+            settings_render::SidebarEntry {
+                active: self.category == Category::IconMode,
+                icon: Some((
+                    match selected_icons {
+                        IconMode::Nerd => "\u{f0279}",
+                        IconMode::Unicode => "◈",
+                        IconMode::Ascii => "I",
                     },
-                    label_style,
-                ),
-                Span::styled(format!("{icon} "), label_style),
-                Span::styled(name, label_style),
-                Span::styled(
-                    format!("{}{count}", " ".repeat(gap)),
-                    Style::default().fg(p.muted),
-                ),
-            ]));
-        }
-        frame.render_widget(Paragraph::new(lines), area);
+                    p.activity,
+                )),
+                label: "Icon Style",
+                count: Some(icon_style_badge.as_str()),
+            },
+            settings_render::SidebarEntry {
+                active: self.category == Category::Theme,
+                icon: Some((
+                    match selected_icons {
+                        IconMode::Nerd => "\u{f09a9}",
+                        IconMode::Unicode => "✦",
+                        IconMode::Ascii => "T",
+                    },
+                    p.activity,
+                )),
+                label: "Color Theme",
+                count: Some(theme_count.as_str()),
+            },
+            settings_render::SidebarEntry {
+                active: self.category == Category::Tools,
+                icon: Some((
+                    match selected_icons {
+                        IconMode::Nerd => "\u{f0ad}",
+                        IconMode::Unicode => "⌘",
+                        IconMode::Ascii => "C",
+                    },
+                    p.activity,
+                )),
+                label: "Tools",
+                count: Some(tools_count.as_str()),
+            },
+        ];
+        settings_render::draw_sidebar(frame, area, self.sidebar_focus, &entries, p);
     }
 
     pub(super) fn draw_right(
@@ -174,12 +155,8 @@ impl Panel {
         let total = self.list_len();
         let visible = usize::from(area.height).max(1);
         let selected_idx = self.selected_index();
-        self.list_scroll = self.list_scroll.min(total.saturating_sub(visible));
-        if selected_idx < self.list_scroll {
-            self.list_scroll = selected_idx;
-        } else if selected_idx >= self.list_scroll + visible {
-            self.list_scroll = selected_idx + 1 - visible;
-        }
+        self.list_scroll =
+            crate::viewport::offset_for(self.list_scroll, selected_idx, visible, total);
         let has_scrollbar = total > visible && area.width > 1;
         let rows_area = if has_scrollbar {
             Rect::new(area.x, area.y, area.width - 1, area.height)
@@ -189,16 +166,8 @@ impl Panel {
         let scrollbar_area =
             has_scrollbar.then(|| Rect::new(area.right() - 1, area.y, 1, area.height));
         self.list_area = rows_area;
-        let saved_dot = match icons {
-            IconMode::Nerd => "\u{f0765}",
-            IconMode::Unicode => "●",
-            IconMode::Ascii => "*",
-        };
-        let other_dot = match icons {
-            IconMode::Nerd => "\u{f0766}",
-            IconMode::Unicode => "○",
-            IconMode::Ascii => "o",
-        };
+        let saved_dot = pp_tui_render::transcript_style::status_dot_for(true, icons);
+        let other_dot = pp_tui_render::transcript_style::status_dot_for(false, icons);
 
         match self.category {
             Category::IconMode => {
@@ -213,40 +182,12 @@ impl Panel {
                     let selected = idx == self.icon_index && !self.sidebar_focus;
                     let is_saved = mode == self.saved.icons;
                     let row_bg = if selected { p.panel_alt_bg } else { p.panel_bg };
-                    let marker = if selected { "❯ " } else { "  " };
-                    let dot = if is_saved { saved_dot } else { other_dot };
-                    let dot_color = if is_saved { p.added } else { p.muted };
                     let sample = match mode {
                         IconMode::Nerd => "\u{f1d9} \u{ec19} \u{f07c} \u{f00c}",
                         IconMode::Unicode => "➤ ◈ ⌂ ✓",
                         IconMode::Ascii => "> @ / * +",
                     };
-                    let row_rect =
-                        Rect::new(rows_area.x, rows_area.y + row as u16, rows_area.width, 1);
-                    frame.render_widget(
-                        Block::default().style(Style::default().bg(row_bg)),
-                        row_rect,
-                    );
-                    let line = Line::from(vec![
-                        Span::styled(
-                            marker,
-                            Style::default()
-                                .fg(p.accent)
-                                .bg(row_bg)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(format!("{dot} "), Style::default().fg(dot_color).bg(row_bg)),
-                        Span::styled(
-                            format!("{:<10}", mode.label()),
-                            Style::default()
-                                .fg(if selected { p.accent } else { p.text })
-                                .bg(row_bg)
-                                .add_modifier(if selected {
-                                    Modifier::BOLD
-                                } else {
-                                    Modifier::empty()
-                                }),
-                        ),
+                    let middle = vec![
                         Span::styled(
                             format!(" ({})", mode.as_str()),
                             Style::default().fg(p.muted).bg(row_bg),
@@ -255,12 +196,21 @@ impl Panel {
                             format!("  {sample}"),
                             Style::default().fg(p.status_model).bg(row_bg),
                         ),
-                        Span::styled(
-                            format!("  {}", mode.description()),
-                            Style::default().fg(p.muted).bg(row_bg),
-                        ),
-                    ]);
-                    frame.render_widget(line, row_rect);
+                    ];
+                    let row_rect =
+                        Rect::new(rows_area.x, rows_area.y + row as u16, rows_area.width, 1);
+                    draw_option_row(
+                        frame,
+                        row_rect,
+                        selected,
+                        is_saved,
+                        saved_dot,
+                        other_dot,
+                        &format!("{:<10}", mode.label()),
+                        middle,
+                        &format!("  {}", mode.description()),
+                        p,
+                    );
                 }
             }
             Category::Theme => {
@@ -275,45 +225,24 @@ impl Panel {
                     let selected = idx == self.theme_index && !self.sidebar_focus;
                     let is_saved = theme == self.saved.theme;
                     let row_bg = if selected { p.panel_alt_bg } else { p.panel_bg };
-                    let marker = if selected { "❯ " } else { "  " };
-                    let dot = if is_saved { saved_dot } else { other_dot };
-                    let dot_color = if is_saved { p.added } else { p.muted };
+                    let mut middle = vec![Span::styled(" ", Style::default().bg(row_bg))];
+                    for color in palette_for(theme).swatch() {
+                        middle.push(Span::styled("██", Style::default().fg(color).bg(row_bg)));
+                    }
                     let row_rect =
                         Rect::new(rows_area.x, rows_area.y + row as u16, rows_area.width, 1);
-                    frame.render_widget(
-                        Block::default().style(Style::default().bg(row_bg)),
+                    draw_option_row(
+                        frame,
                         row_rect,
+                        selected,
+                        is_saved,
+                        saved_dot,
+                        other_dot,
+                        &format!("{:<16}", theme.label()),
+                        middle,
+                        &format!("  {}", theme.description()),
+                        p,
                     );
-                    let mut spans = vec![
-                        Span::styled(
-                            marker,
-                            Style::default()
-                                .fg(p.accent)
-                                .bg(row_bg)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(format!("{dot} "), Style::default().fg(dot_color).bg(row_bg)),
-                        Span::styled(
-                            format!("{:<16}", theme.label()),
-                            Style::default()
-                                .fg(if selected { p.accent } else { p.text })
-                                .bg(row_bg)
-                                .add_modifier(if selected {
-                                    Modifier::BOLD
-                                } else {
-                                    Modifier::empty()
-                                }),
-                        ),
-                        Span::styled(" ", Style::default().bg(row_bg)),
-                    ];
-                    for color in palette_for(theme).swatch() {
-                        spans.push(Span::styled("██", Style::default().fg(color).bg(row_bg)));
-                    }
-                    spans.push(Span::styled(
-                        format!("  {}", theme.description()),
-                        Style::default().fg(p.muted).bg(row_bg),
-                    ));
-                    frame.render_widget(Line::from(spans), row_rect);
                 }
             }
             Category::Tools => {
@@ -328,46 +257,25 @@ impl Panel {
                     let selected = idx == self.tools_index && !self.sidebar_focus;
                     let is_saved = style == self.saved.tools;
                     let row_bg = if selected { p.panel_alt_bg } else { p.panel_bg };
-                    let marker = if selected { "❯ " } else { "  " };
-                    let dot = if is_saved { saved_dot } else { other_dot };
-                    let dot_color = if is_saved { p.added } else { p.muted };
                     let motif = tool_style_motif(style, icons == IconMode::Ascii);
+                    let middle = vec![Span::styled(
+                        format!(" {motif:<5}"),
+                        Style::default().fg(p.status_model).bg(row_bg),
+                    )];
                     let row_rect =
                         Rect::new(rows_area.x, rows_area.y + row as u16, rows_area.width, 1);
-                    frame.render_widget(
-                        Block::default().style(Style::default().bg(row_bg)),
+                    draw_option_row(
+                        frame,
                         row_rect,
+                        selected,
+                        is_saved,
+                        saved_dot,
+                        other_dot,
+                        &format!("{:<10}", style.label()),
+                        middle,
+                        &format!(" {}", style.description()),
+                        p,
                     );
-                    let line = Line::from(vec![
-                        Span::styled(
-                            marker,
-                            Style::default()
-                                .fg(p.accent)
-                                .bg(row_bg)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(format!("{dot} "), Style::default().fg(dot_color).bg(row_bg)),
-                        Span::styled(
-                            format!("{:<10}", style.label()),
-                            Style::default()
-                                .fg(if selected { p.accent } else { p.text })
-                                .bg(row_bg)
-                                .add_modifier(if selected {
-                                    Modifier::BOLD
-                                } else {
-                                    Modifier::empty()
-                                }),
-                        ),
-                        Span::styled(
-                            format!(" {motif:<5}"),
-                            Style::default().fg(p.status_model).bg(row_bg),
-                        ),
-                        Span::styled(
-                            format!(" {}", style.description()),
-                            Style::default().fg(p.muted).bg(row_bg),
-                        ),
-                    ]);
-                    frame.render_widget(line, row_rect);
                 }
             }
         }
@@ -391,14 +299,7 @@ impl Panel {
         if area.is_empty() {
             return;
         }
-        if let Some(error) = &self.error {
-            frame.render_widget(
-                Line::styled(error.as_str(), Style::default().fg(p.removed)),
-                area,
-            );
-            return;
-        }
-        if self.busy {
+        if self.error.is_none() && self.busy {
             frame.render_widget(
                 Line::styled(
                     match self.category {
@@ -419,8 +320,68 @@ impl Panel {
         } else {
             "`←/→` tabs · `Tab` next setting · `↑↓` preview · `J/K/Ctrl+U/D` scroll · `Enter` save · `Esc` cancel"
         };
-        frame.render_widget(pp_tui_render::key_hint::line(hint), area);
+        crate::chrome::draw_footer(
+            frame,
+            area,
+            self.error.as_deref(),
+            None,
+            &[
+                hint,
+                "`Tab` focus · `↑↓` select · `Enter` save · `Esc` cancel",
+            ],
+            p,
+        );
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_option_row(
+    frame: &mut Frame,
+    row_rect: Rect,
+    selected: bool,
+    is_saved: bool,
+    saved_dot: &str,
+    other_dot: &str,
+    padded_label: &str,
+    middle: Vec<Span<'static>>,
+    description: &str,
+    p: &Palette,
+) {
+    let row_bg = if selected { p.panel_alt_bg } else { p.panel_bg };
+    let marker = if selected { "❯ " } else { "  " };
+    let dot = if is_saved { saved_dot } else { other_dot };
+    let dot_color = if is_saved { p.added } else { p.muted };
+    frame.render_widget(
+        Block::default().style(Style::default().bg(row_bg)),
+        row_rect,
+    );
+    let mut spans = vec![
+        Span::styled(
+            marker,
+            Style::default()
+                .fg(p.accent)
+                .bg(row_bg)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("{dot} "), Style::default().fg(dot_color).bg(row_bg)),
+        Span::styled(
+            padded_label.to_owned(),
+            Style::default()
+                .fg(if selected { p.accent } else { p.text })
+                .bg(row_bg)
+                .add_modifier(if selected {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+        ),
+    ];
+    spans.extend(middle);
+    spans.push(Span::styled(
+        description.to_owned(),
+        Style::default().fg(p.muted).bg(row_bg),
+    ));
+    frame.render_widget(Line::from(spans), row_rect);
 }
 
 fn tool_style_motif(style: ToolStyle, ascii: bool) -> &'static str {

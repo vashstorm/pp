@@ -34,20 +34,15 @@ impl App {
         if let Some(panel) = &mut self.context_panel {
             panel.set_error(message.clone());
         }
-        if let Some(panel) = &mut self.settings_panel {
-            panel.set_error(message.clone());
-        }
-        if let Some(panel) = &mut self.roles_panel {
-            panel.runtime_status(message.clone());
-        }
         if let Some(panel) = &mut self.plan_panel {
             panel.set_error(message.clone());
         }
-        if let Some(panel) = &mut self.themes_panel {
-            panel.set_error(message.clone());
-        }
-        if let Some(panel) = &mut self.skill_panel {
-            panel.set_error(message);
+        match &mut self.settings_view {
+            Some(super::settings::SettingsView::General(panel)) => panel.set_error(message),
+            Some(super::settings::SettingsView::Roles(panel)) => panel.runtime_status(message),
+            Some(super::settings::SettingsView::Themes(panel)) => panel.set_error(message),
+            Some(super::settings::SettingsView::Skills(panel)) => panel.set_error(message),
+            Some(super::settings::SettingsView::Hooks(_)) | None => {}
         }
     }
 
@@ -98,16 +93,12 @@ impl App {
         self.history_waiting_up = false;
         self.model_picker_draft = None;
         self.model_panel = None;
-        self.settings_panel = None;
-        self.hook_panel = None;
-        self.roles_panel = None;
+        self.replace_settings_view(None);
         self.context_panel = None;
         self.help_panel = None;
         self.file_paths.clear();
         self.file_directory.clear();
-        self.file_query = None;
-        self.menu = None;
-        self.menu_dismissed = true;
+        self.dismiss_completion();
         self.show_welcome = false;
         self.refresh_candidates(false);
         // Unbind the old observation epoch after a root/history switch; drafts and control
@@ -137,8 +128,7 @@ impl App {
         self.tree_panel = None;
         self.context_panel = None;
         self.help_panel = None;
-        self.roles_panel = None;
-        self.hook_panel = None;
+        self.replace_settings_view(None);
         self.plan_list_panel = None;
         self.plan_list_pending = None;
         self.plan_reenter_standby = false;
@@ -347,9 +337,55 @@ impl App {
         self.append("You", &text);
     }
 
+    pub(crate) fn dismiss_completion(&mut self) {
+        self.menu = None;
+        self.file_query = None;
+        self.menu_dismissed = true;
+    }
+
+    pub(crate) fn has_exclusive_fullscreen(&self) -> bool {
+        self.first_setting.is_some()
+            || self.settings_view.is_some()
+            || self.skills_pending
+            || self.subagent_panel.is_some()
+            || self.auth_panel.is_some()
+            || self.context_panel.is_some()
+            || self.plan_leave_confirmation.is_some()
+            || self.session_panel.is_some()
+            || self
+                .tree_panel
+                .as_ref()
+                .is_some_and(|panel| !panel.is_loading())
+            || self.plan_list_panel.is_some()
+            || self.plan_panel.is_some()
+    }
+
+    pub(crate) fn has_inline_panel(&self) -> bool {
+        self.ask_panel.is_some()
+            || self.model_panel.is_some()
+            || self.menu.is_some()
+            || self.mcp_panel.is_some()
+            || self.plugin_panel.is_some()
+            || self.help_panel.is_some()
+    }
+
+    pub(crate) fn has_input_modal(&self) -> bool {
+        self.auth_panel.is_some()
+            || self.settings_view.is_some()
+            || self.first_setting.is_some()
+            || self.ask_panel.is_some()
+            || self.subagent_panel.is_some()
+            || self.model_panel.is_some()
+            || self.session_panel.is_some()
+            || self.tree_panel.is_some()
+            || self.context_panel.is_some()
+            || self.plan_leave_confirmation.is_some()
+            || (self.plan_list_panel.is_some() && self.plan_panel.is_none())
+    }
+
     pub(crate) fn has_blocking_plan_panel(&self) -> bool {
         self.ask_panel.is_some()
-            || self.skill_panel.is_some()
+            || self.settings_view.is_some()
             || self.skills_pending
             || self.session_panel.is_some()
             || self.tree_panel.is_some()
@@ -357,10 +393,6 @@ impl App {
             || self.help_panel.is_some()
             || self.plan_list_panel.is_some()
             || self.model_panel.is_some()
-            || self.settings_panel.is_some()
-            || self.hook_panel.is_some()
-            || self.roles_panel.is_some()
-            || self.themes_panel.is_some()
             || self.first_setting.is_some()
             || self.queue_menu
             || self.plan_leave_confirmation.is_some()
@@ -676,31 +708,10 @@ impl App {
     /// The currently displayed transcript: the standalone review tab wins over the main
     /// conversation.
     pub(crate) fn needs_alternate(&self) -> bool {
-        self.mcp_panel.is_some()
-            || self.plugin_panel.is_some()
-            || self.auth_panel.is_some()
-            || self.settings_panel.is_some()
-            || self.hook_panel.is_some()
-            || self.roles_panel.is_some()
-            || self.subagent_panel.is_some()
+        self.has_exclusive_fullscreen()
+            || self.has_inline_panel()
             || self.history_browser
-            || self.themes_panel.is_some()
-            || self.first_setting.is_some()
-            || self.skill_panel.is_some()
-            || self.skills_pending
-            || self.session_panel.is_some()
-            || self.context_panel.is_some()
-            || self.help_panel.is_some()
-            // Keep the main screen before the read completes; no screen switch is needed when
-            // the history is empty or the read failed.
-            || self.tree_panel.as_ref().is_some_and(|panel| !panel.is_loading())
-            || self.plan_list_panel.is_some()
-            || self.plan_leave_confirmation.is_some()
-            || self.plan_panel.is_some()
             || self.review_transcript.is_some()
-            || self.ask_panel.is_some()
-            || self.menu.is_some()
-            || self.model_panel.is_some()
     }
 
     pub(crate) fn active_transcript(&mut self) -> &mut Transcript {

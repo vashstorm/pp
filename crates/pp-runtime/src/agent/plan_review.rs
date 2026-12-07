@@ -172,23 +172,13 @@ impl Agent {
                             if pp_llm::retry::model_request_failed(&error)
                                 && models.fallback.is_some() =>
                         {
-                            cancellation::check(cancellation)?;
-                            let target = models.fallback.take().expect("fallback model confirmed");
-                            models.window = super::fallback::switch_scratch_model(
+                            self.switch_review_fallback(
                                 client,
                                 session,
-                                &self.catalog,
-                                &target,
-                                self.tools.edit_mode(),
+                                models,
+                                cancellation,
+                                emit,
                             )?;
-                            session.set_tools(self.tools.review_definitions());
-                            models.reference = target.model.clone();
-                            emit(AgentEvent::ModelRouteChanged {
-                                model: target.model,
-                                effort: target.effort,
-                                source: pp_core::model::ModelSource::Fallback,
-                                temporary: true,
-                            });
                             continue;
                         }
                         Err(error) => return Err(error),
@@ -205,23 +195,13 @@ impl Agent {
                             if pp_llm::retry::model_request_failed(&error)
                                 && models.fallback.is_some() =>
                         {
-                            cancellation::check(cancellation)?;
-                            let target = models.fallback.take().expect("fallback model confirmed");
-                            models.window = super::fallback::switch_scratch_model(
+                            self.switch_review_fallback(
                                 client,
                                 session,
-                                &self.catalog,
-                                &target,
-                                self.tools.edit_mode(),
+                                models,
+                                cancellation,
+                                emit,
                             )?;
-                            session.set_tools(self.tools.review_definitions());
-                            models.reference = target.model.clone();
-                            emit(AgentEvent::ModelRouteChanged {
-                                model: target.model,
-                                effort: target.effort,
-                                source: pp_core::model::ModelSource::Fallback,
-                                temporary: true,
-                            });
                             continue;
                         }
                         Err(error) => return Err(error),
@@ -239,6 +219,34 @@ impl Agent {
     /// One Chat Completions round: append the assistant turn, run every tool
     /// call under the Review policy with complete call-ID pairing, and return
     /// the final report text only when the model produced no tool calls.
+    fn switch_review_fallback(
+        &self,
+        client: &mut OpenAiClient,
+        session: &mut Session,
+        models: &mut ReviewModels,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<()> {
+        cancellation::check(cancellation)?;
+        let target = models.fallback.take().expect("fallback model confirmed");
+        models.window = super::fallback::switch_scratch_model(
+            client,
+            session,
+            &self.catalog,
+            &target,
+            self.tools.edit_mode(),
+        )?;
+        session.set_tools(self.tools.review_definitions());
+        models.reference = target.model.clone();
+        emit(AgentEvent::ModelRouteChanged {
+            model: target.model,
+            effort: target.effort,
+            source: pp_core::model::ModelSource::Fallback,
+            temporary: true,
+        });
+        Ok(())
+    }
+
     fn completion_review_round(
         &self,
         client: &mut OpenAiClient,

@@ -319,38 +319,28 @@ fn slice_placeholder(text: &str) -> Option<(usize, usize, usize)> {
 }
 
 fn metadata(text: &str) -> Result<(&str, Option<String>)> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.split_inclusive('\n');
-    let first = lines.next().unwrap_or("");
-    if first.trim() != "---" {
-        return Ok((text, None));
-    }
-    let mut offset = first.len();
-    for line in lines {
-        if line.trim() == "---" {
-            let yaml = &text[first.len()..offset];
-            let value: serde_yaml::Value = serde_yaml::from_str(yaml)
-                .map_err(|_| anyhow::anyhow!("Invalid command metadata"))?;
-            let description = match value {
-                serde_yaml::Value::Null
-                    if yaml.lines().all(|line| {
-                        line.trim().is_empty() || line.trim_start().starts_with('#')
-                    }) =>
-                {
-                    None
-                }
-                serde_yaml::Value::Mapping(mapping) => match mapping.get("description") {
-                    None | Some(serde_yaml::Value::Null) => None,
-                    Some(serde_yaml::Value::String(value)) => Some(value.clone()),
-                    _ => anyhow::bail!("Invalid command metadata"),
-                },
-                _ => anyhow::bail!("Invalid command metadata"),
-            };
-            return Ok((&text[offset + line.len()..], description));
+    let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some((yaml, body)) = pp_config::yaml::split_frontmatter(stripped)? else {
+        return Ok((stripped, None));
+    };
+    let value: serde_yaml::Value =
+        serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("Invalid command metadata"))?;
+    let description = match value {
+        serde_yaml::Value::Null
+            if yaml
+                .lines()
+                .all(|line| line.trim().is_empty() || line.trim_start().starts_with('#')) =>
+        {
+            None
         }
-        offset += line.len();
-    }
-    anyhow::bail!("YAML frontmatter is not closed")
+        serde_yaml::Value::Mapping(mapping) => match mapping.get("description") {
+            None | Some(serde_yaml::Value::Null) => None,
+            Some(serde_yaml::Value::String(value)) => Some(value.clone()),
+            _ => anyhow::bail!("Invalid command metadata"),
+        },
+        _ => anyhow::bail!("Invalid command metadata"),
+    };
+    Ok((body, description))
 }
 
 #[cfg(test)]

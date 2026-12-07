@@ -561,11 +561,12 @@ impl<T: Copy> SelectionMenu<T> {
     }
 }
 
-// Reserve display columns for the suffix and truncate the name on UTF-8 character boundaries.
+// Reserve display columns for the suffix and truncate the name on grapheme boundaries.
 fn fit_label(text: &str, width: usize) -> &str {
+    use unicode_segmentation::UnicodeSegmentation;
     let mut used = 0;
-    for (index, ch) in text.char_indices() {
-        used += Span::raw(ch.to_string()).width();
+    for (index, grapheme) in text.grapheme_indices(true) {
+        used += Span::raw(grapheme).width();
         if used > width {
             return &text[..index];
         }

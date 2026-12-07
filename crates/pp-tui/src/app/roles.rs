@@ -20,7 +20,6 @@ impl App {
         if !allowed {
             return;
         }
-        self.clear_other_settings_tabs(Some(super::super::settings::Tab::Roles));
         let mut panel = roles::Panel::new(
             self.choices.clone(),
             self.favorite_models.clone(),
@@ -37,7 +36,7 @@ impl App {
         {
             panel.runtime_status(error.clone());
         }
-        self.roles_panel = Some(panel);
+        self.replace_settings_view(Some(super::settings::SettingsView::Roles(panel)));
         self.menu = None;
         self.menu_dismissed = true;
 
@@ -50,7 +49,7 @@ impl App {
         match action {
             roles::Action::None => {}
             roles::Action::Close => {
-                self.roles_panel = None;
+                self.replace_settings_view(None);
                 self.menu_dismissed = true;
             }
             roles::Action::Favorite(reference) => {
@@ -65,7 +64,7 @@ impl App {
                     WorkerCommand::ToggleFavoriteModel(reference),
                     State::SavingModelSettings,
                 ) {
-                    if let Some(panel) = &mut self.roles_panel {
+                    if let Some(panel) = self.roles_panel_mut() {
                         panel.busy = true;
                         panel.runtime_status(String::new());
                     }
@@ -76,7 +75,7 @@ impl App {
             roles::Action::Save(role, assignment) => {
                 if let Some(control) = &self.model_control {
                     if control.submit(pp_runtime::model_control::Change::Role(role, assignment)) {
-                        if let Some(panel) = &mut self.roles_panel {
+                        if let Some(panel) = self.roles_panel_mut() {
                             panel.busy = true;
                         }
                     } else {
@@ -88,7 +87,7 @@ impl App {
                     WorkerCommand::SaveModelRole(role, assignment),
                     State::SavingModelSettings,
                 ) {
-                    if let Some(panel) = &mut self.roles_panel {
+                    if let Some(panel) = self.roles_panel_mut() {
                         panel.busy = true;
                     }
                 } else {
@@ -237,7 +236,7 @@ impl App {
                         self.pending_model = None;
                         self.current_source = None;
                         self.override_selection = None;
-                        if let Some(panel) = &mut self.roles_panel {
+                        if let Some(panel) = self.roles_panel_mut() {
                             panel.update_override(None);
                         }
                     }
@@ -269,11 +268,12 @@ impl App {
                         // registered, and the source switches once it is actually applied.
                         self.override_selection =
                             (source == ModelSource::Override).then(|| selection.clone());
-                        if let Some(panel) = &mut self.roles_panel {
-                            panel.update_override(self.override_selection.clone());
+                        let override_sel = self.override_selection.clone();
+                        if let Some(panel) = self.roles_panel_mut() {
+                            panel.update_override(override_sel);
                         }
                     }
-                    if let Some(panel) = &mut self.roles_panel {
+                    if let Some(panel) = self.roles_panel_mut() {
                         panel.runtime_status(format!(
                             "{} → {} · pending safe boundary",
                             role.name(),
@@ -311,9 +311,10 @@ impl App {
                     if cleared_override {
                         self.override_selection = None;
                     }
-                    if let Some(panel) = &mut self.roles_panel {
+                    let override_sel = self.override_selection.clone();
+                    if let Some(panel) = self.roles_panel_mut() {
                         panel.saved();
-                        panel.update_override(self.override_selection.clone());
+                        panel.update_override(override_sel);
                     }
                     if roles_changed {
                         self.notify(
@@ -334,7 +335,7 @@ impl App {
                     effort,
                     source,
                 } => {
-                    if let Some(panel) = &mut self.roles_panel {
+                    if let Some(panel) = self.roles_panel_mut() {
                         panel.runtime_status(format!(
                             "{}current: {}",
                             agent
@@ -356,7 +357,7 @@ impl App {
                         self.current_source = Some(source);
                         if source == ModelSource::Default {
                             self.override_selection = None;
-                            if let Some(panel) = &mut self.roles_panel {
+                            if let Some(panel) = self.roles_panel_mut() {
                                 panel.update_override(None);
                             }
                         }
@@ -392,7 +393,7 @@ impl App {
                         self.pending_model = None;
                         self.secondary_status = None;
                     }
-                    if let Some(panel) = &mut self.roles_panel {
+                    if let Some(panel) = self.roles_panel_mut() {
                         panel.busy = false;
                         panel.runtime_status(format!("Model change failed: {message}"));
                     }
@@ -438,8 +439,9 @@ impl App {
                         } else if let Some(selection) = &mut self.override_selection {
                             selection.effort = effort;
                         }
-                        if let Some(panel) = &mut self.roles_panel {
-                            panel.update_override(self.override_selection.clone());
+                        let override_sel = self.override_selection.clone();
+                        if let Some(panel) = self.roles_panel_mut() {
+                            panel.update_override(override_sel);
                         }
                         // Hit rates are not comparable across boundaries, so old usage snapshots
                         // are stale too.

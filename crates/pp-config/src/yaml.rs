@@ -300,6 +300,31 @@ pub(crate) fn update_field(text: &str, name: &str, value: Value) -> Result<Strin
     serde_yaml::to_string(&expected).context("Failed to serialize YAML settings")
 }
 
+/// Zero-copy YAML frontmatter splitter supporting optional UTF-8 BOM and `\r\n` / `\n` line endings.
+///
+/// Returns `Ok(None)` when `text` does not start with a `---` fence line, `Err` when the opening
+/// fence is never closed, or `Ok(Some((yaml, body)))` on success.
+pub fn split_frontmatter(text: &str) -> Result<Option<(&str, &str)>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return Ok(None);
+    };
+    if first.trim() != "---" {
+        return Ok(None);
+    }
+    let mut offset = first.len();
+    for line in lines {
+        if line.trim() == "---" {
+            let yaml = &text[first.len()..offset];
+            let body = &text[offset + line.len()..];
+            return Ok(Some((yaml, body)));
+        }
+        offset += line.len();
+    }
+    Err(anyhow!("YAML frontmatter is not closed"))
+}
+
 /// Deletes only the named top-level fields; every partial candidate is compared against the full expected mapping.
 pub(crate) fn remove_fields(text: &str, names: &[&str]) -> Result<String> {
     let mut result = text.to_owned();
@@ -435,5 +460,19 @@ mod tests {
         assert_eq!(parsed["default_model"], "a/b # literal");
         assert_eq!(parsed["think_level"], "low");
         assert!(!updated.starts_with('{'));
+    }
+
+    #[test]
+    fn split_frontmatter_handles_bom_crlf_missing_and_unclosed() {
+        assert!(split_frontmatter("plain markdown").unwrap().is_none());
+        assert!(split_frontmatter("").unwrap().is_none());
+        assert!(split_frontmatter("---\nname: x\n---not-a-fence\n").is_err());
+        assert!(split_frontmatter("---\nname: x\n").is_err());
+
+        let (yaml, body) = split_frontmatter("\u{feff}---\r\nname: demo\r\n---\r\nhello")
+            .unwrap()
+            .unwrap();
+        assert_eq!(yaml, "name: demo\r\n");
+        assert_eq!(body, "hello");
     }
 }

@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use pp_config::config::PermissionPolicy;
 use std::{
     fs,
-    io::{ErrorKind, Read, Write},
+    io::{ErrorKind, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -450,12 +450,7 @@ impl Store {
             text.len() as u64 <= MAX_BYTES,
             "permission file is too large"
         );
-        let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        temporary.write_all(text.as_bytes())?;
-        temporary.as_file().sync_all()?;
-        let persisted = temporary
-            .persist(&self.path)
-            .map_err(|error| error.error)
+        let persisted = pp_config::atomic::atomic_write_private(&self.path, text.as_bytes())
             .with_context(|| format!("committing permission rules to {}", self.path.display()))?;
         let new_fp = persisted
             .metadata()

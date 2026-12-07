@@ -243,14 +243,7 @@ struct RawReadArgs {
     ranges: Option<String>,
 }
 
-fn coerce_positive_int(value: Value) -> Value {
-    match &value {
-        Value::String(text) => serde_json::from_str::<serde_json::Number>(text.trim())
-            .map(Value::Number)
-            .unwrap_or(value),
-        _ => value,
-    }
-}
+use super::super::coerce_json_number as coerce_positive_int;
 
 /// Parse and normalize `read` tool arguments (shared by the permission pre-check and the actual read):
 /// accepts the `offset`/`limit`/`ranges` the model habitually sends (plus the `path_ranges` alias, including numeric strings and `null`)

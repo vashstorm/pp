@@ -87,19 +87,6 @@ impl crate::Gate {
             }
         }
 
-        let format_paths = |paths: &[PathBuf]| -> String {
-            paths
-                .iter()
-                .map(|p| {
-                    pp_core::text::display_text(&pp_core::logging::diagnostic_text(
-                        &p.display().to_string(),
-                    ))
-                    .into_owned()
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-
         let unapproved_session_reads = if mode == PermissionMode::FullAccess {
             Vec::new()
         } else {
@@ -121,13 +108,13 @@ impl crate::Gate {
         if !unapproved_session_reads.is_empty() {
             reasons.push(format!(
                 "Read protected session path(s): {}",
-                format_paths(&unapproved_session_reads)
+                display_paths(&unapproved_session_reads)
             ));
         }
         if !unapproved_outside.is_empty() {
             reasons.push(format!(
                 "Read outside workspace requires approval: {}",
-                format_paths(&unapproved_outside)
+                display_paths(&unapproved_outside)
             ));
         }
         if let Some(hook_reason) = hook_ask {
@@ -138,15 +125,9 @@ impl crate::Gate {
         let trigger = reasons.join("\n");
 
         if forced_prompt {
-            return self.prompt_user(
-                PermissionRequest {
-                    tool: tool.to_owned(),
-                    agent: None,
-                    reason: append_load_error(&trigger, load_error.as_deref()),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
+            return self.prompt_once(
+                tool,
+                append_load_error(&trigger, load_error.as_deref()),
                 load_error.as_deref(),
                 cancellation,
             );
@@ -168,7 +149,7 @@ impl crate::Gate {
         let persistent_grant = self.store.is_some()
             && load_error.is_none()
             && unapproved_outside.iter().all(|p| p.to_str().is_some());
-        let summary = format!("{tool} read={}", format_paths(&unapproved_outside));
+        let summary = format!("{tool} read={}", display_paths(&unapproved_outside));
         self.decide_with_optional_review(
             mode,
             PermissionRequest {
@@ -333,23 +314,7 @@ impl crate::Gate {
         let tier = access.tier;
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(name, doc.as_deref());
-        if let Some(reason) = hook_ask {
-            if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny))
-            {
-                bail!("{name} is blocked by permission policy.")
-            }
-            self.prompt_user(
-                PermissionRequest {
-                    tool: name.to_owned(),
-                    agent: None,
-                    reason: reason.to_owned(),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
-                None,
-                cancellation,
-            )?;
+        if self.handle_hook_ask(mode, name, policy, hook_ask, cancellation)? {
             return Ok(ApprovedBashScope::default());
         }
         if mode == PermissionMode::FullAccess {
@@ -366,30 +331,13 @@ impl crate::Gate {
             .then(|| crate::bash_ast::analyze_bash_arguments(arguments))
             .flatten();
         if let Some(reason) = bash_analysis.as_ref().and_then(|a| a.critical_reason) {
-            self.prompt_user(
-                PermissionRequest {
-                    tool: name.to_owned(),
-                    agent: None,
-                    reason: reason.to_owned(),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
-                None,
-                cancellation,
-            )?;
+            self.prompt_once(name, reason.to_owned(), None, cancellation)?;
             return Ok(ApprovedBashScope::default());
         }
         if matches!(policy, Some(PermissionPolicy::Prompt)) {
-            self.prompt_user(
-                PermissionRequest {
-                    tool: name.to_owned(),
-                    agent: None,
-                    reason: "required by the permission policy for this tool.".to_owned(),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
+            self.prompt_once(
+                name,
+                "required by the permission policy for this tool.".to_owned(),
                 None,
                 cancellation,
             )?;
@@ -491,23 +439,8 @@ impl crate::Gate {
         pp_core::cancellation::check(cancellation)?;
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(tool, doc.as_deref());
-        if let Some(reason) = hook_ask {
-            if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny))
-            {
-                bail!("{tool} is blocked by permission policy.");
-            }
-            return self.prompt_user(
-                PermissionRequest {
-                    tool: tool.to_owned(),
-                    agent: None,
-                    reason: reason.to_owned(),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
-                None,
-                cancellation,
-            );
+        if self.handle_hook_ask(mode, tool, policy, hook_ask, cancellation)? {
+            return Ok(());
         }
         if mode == PermissionMode::FullAccess {
             return Ok(());
@@ -518,15 +451,9 @@ impl crate::Gate {
         match policy {
             Some(PermissionPolicy::Deny) => bail!("{tool} is blocked by permission policy."),
             Some(PermissionPolicy::Prompt) => {
-                return self.prompt_user(
-                    PermissionRequest {
-                        tool: tool.to_owned(),
-                        agent: None,
-                        reason: "required by the permission policy for this tool.".to_owned(),
-                        session_grant: false,
-                        persistent_grant: false,
-                    },
-                    None,
+                return self.prompt_once(
+                    tool,
+                    "required by the permission policy for this tool.".to_owned(),
                     None,
                     cancellation,
                 );
@@ -580,10 +507,7 @@ impl crate::Gate {
             return Ok(());
         }
 
-        let display_target = pp_core::text::display_text(&pp_core::logging::diagnostic_text(
-            &target_path.display().to_string(),
-        ))
-        .into_owned();
+        let display_target = sanitize_display(&target_path.display().to_string());
         let (trigger, req_writable, req_protected, grant_target, persistent_grant) = match kind {
             PathWriteKind::Protected(root) => {
                 let rel_root = root.strip_prefix(cwd).unwrap_or(root);
@@ -674,23 +598,8 @@ impl crate::Gate {
         pp_core::cancellation::check(cancellation)?;
         let (doc, load_error) = self.load_store();
         let policy = self.effective_tool_policy(tool, doc.as_deref());
-        if let Some(reason) = hook_ask {
-            if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny))
-            {
-                bail!("{tool} is blocked by permission policy.");
-            }
-            return self.prompt_user(
-                PermissionRequest {
-                    tool: tool.to_owned(),
-                    agent: None,
-                    reason: reason.to_owned(),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
-                None,
-                cancellation,
-            );
+        if self.handle_hook_ask(mode, tool, policy, hook_ask, cancellation)? {
+            return Ok(());
         }
         if mode == PermissionMode::FullAccess {
             return Ok(());
@@ -698,15 +607,9 @@ impl crate::Gate {
         match policy {
             Some(PermissionPolicy::Deny) => bail!("{tool} is blocked by permission policy."),
             Some(PermissionPolicy::Prompt) => {
-                return self.prompt_user(
-                    PermissionRequest {
-                        tool: tool.to_owned(),
-                        agent: None,
-                        reason: "required by the permission policy for this tool.".to_owned(),
-                        session_grant: false,
-                        persistent_grant: false,
-                    },
-                    None,
+                return self.prompt_once(
+                    tool,
+                    "required by the permission policy for this tool.".to_owned(),
                     None,
                     cancellation,
                 );
@@ -732,9 +635,7 @@ impl crate::Gate {
         {
             return Ok(());
         }
-        let clean_target =
-            pp_core::text::display_text(&pp_core::logging::diagnostic_text(target_summary))
-                .into_owned();
+        let clean_target = sanitize_display(target_summary);
         let trigger = format!(
             "Internet access ({tool}) is blocked by sandbox policy (outbound network is disabled) and requires approval: {clean_target}"
         );
@@ -873,6 +774,57 @@ impl crate::Gate {
         }
         best.map(|(_, access)| access)
     }
+
+    pub(super) fn prompt_once(
+        &self,
+        tool: &str,
+        reason: String,
+        load_error: Option<&str>,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        self.prompt_user(
+            PermissionRequest {
+                tool: tool.to_owned(),
+                agent: None,
+                reason,
+                session_grant: false,
+                persistent_grant: false,
+            },
+            None,
+            load_error,
+            cancellation,
+        )
+    }
+
+    fn handle_hook_ask(
+        &self,
+        mode: PermissionMode,
+        tool: &str,
+        policy: Option<PermissionPolicy>,
+        hook_ask: Option<&str>,
+        cancellation: &CancellationToken,
+    ) -> Result<bool> {
+        let Some(reason) = hook_ask else {
+            return Ok(false);
+        };
+        if mode != PermissionMode::FullAccess && matches!(policy, Some(PermissionPolicy::Deny)) {
+            bail!("{tool} is blocked by permission policy.");
+        }
+        self.prompt_once(tool, reason.to_owned(), None, cancellation)?;
+        Ok(true)
+    }
+}
+
+pub(super) fn sanitize_display(text: &str) -> String {
+    pp_core::text::display_text(&pp_core::logging::diagnostic_text(text)).into_owned()
+}
+
+pub(super) fn display_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|path| sanitize_display(&path.display().to_string()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(super) fn append_load_error(reason: &str, load_error: Option<&str>) -> String {

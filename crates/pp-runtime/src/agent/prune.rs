@@ -526,23 +526,9 @@ impl Agent {
         self.last_request = None;
         self.last_request_raw_tokens = None;
         self.tools.invalidate_read_dedup();
-        let retained_turns = match &self.session {
-            Session::Completion(request) => request
-                .messages
-                .iter()
-                .filter(|m| matches!(m, c::ChatCompletionRequestMessage::Assistant(_)))
-                .count(),
-            Session::Response(request) => match &request.input {
-                r::InputParam::Items(items) => items
-                    .iter()
-                    .filter(|i| matches!(i, r::InputItem::Item(r::Item::Reasoning(_))))
-                    .count(),
-                _ => 0,
-            },
-        };
         super::context_diagnosis::trim_for_retained_turns(
             &mut self.thinking_history,
-            retained_turns,
+            self.session.retained_thinking_turns(),
         );
         tracing::info!(
             event = "context_pruned",

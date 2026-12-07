@@ -217,31 +217,13 @@ impl Agent {
         self.install_execution_model(model);
         let _ = self.refresh_instructions_changed();
         if let Some(journal) = fork {
-            self.reset_lsp_diagnostics();
-            self.tools.permission.clear_session();
             self.journal = journal;
-            self.tools.artifacts = Default::default();
-            if let Some(id) = self.journal.id() {
-                let _ = self.tools.artifacts.bind(self.journal.directory(), id);
-            }
-            self.tools.clear_caches();
-            self.clear_session_usage();
-            self.thinking_history.clear();
-            self.client.set_completion_reasoning(Default::default());
-            self.clear_session_cost();
-            self.pending_project_load.clear();
-            self.reported_project_load.clear();
-            self.static_project_prompt = None;
-            self.delivered_project_docs.clear();
-            self.invalidate_instruction_refresh();
-            self.session_date = super::super::current_session_date();
-            self.session.clear_prompt_cache_key();
-            self.session.apply_cache_policy(
-                self.prompt_cache_key_enabled,
-                self.prompt_cache_retention,
-                || super::super::generate_prompt_cache_key(self.journal.id()),
+            self.apply_session_transition(
+                super::super::session_lifecycle::SessionTransition::Fresh {
+                    bind_artifacts: true,
+                    reset_session_start: false,
+                },
             );
-            self.tools.reset_project_instructions([]);
         }
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),

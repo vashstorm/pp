@@ -14,6 +14,7 @@ pub mod scrollback;
 pub mod statusline;
 pub mod stream_buffer;
 pub mod surface;
+pub mod text;
 pub mod theme;
 pub mod tool_display;
 pub mod transcript;

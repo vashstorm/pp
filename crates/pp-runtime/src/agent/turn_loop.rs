@@ -4,10 +4,7 @@ use super::{
     input::{InputQueue, PendingInput},
     persistence::Metadata,
     plan_sync, todo,
-    turn::{
-        self, RequestUpdate, TurnOutcome, TurnResources, append_developer_to, completion_turn,
-        response_input, response_turn,
-    },
+    turn::{self, RequestUpdate, TurnOutcome, TurnResources, append_developer_to, response_input},
     usage::SessionEstimate,
 };
 use anyhow::{Result, bail};
@@ -233,14 +230,14 @@ impl Agent {
                 cache_keepalive: self.catalog.cache_keepalive_settings(),
             };
             let pre_request_raw_tokens = usage.estimated_tokens;
-            let finished = match &mut self.session {
-                Session::Completion(request) => {
-                    completion_turn(resources, request, &metadata, update, cancellation, emit)
-                }
-                Session::Response(request) => {
-                    response_turn(resources, request, &metadata, update, cancellation, emit)
-                }
-            };
+            let finished = turn::run_turn(
+                resources,
+                &mut self.session,
+                &metadata,
+                update,
+                cancellation,
+                emit,
+            );
             let finished = match finished {
                 Ok(finished) => {
                     self.last_request_raw_tokens =

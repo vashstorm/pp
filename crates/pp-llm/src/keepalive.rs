@@ -120,7 +120,52 @@ fn finish_reason_label(reason: FinishReason) -> &'static str {
     }
 }
 
+fn keepalive_open_failure(error: OpenAIError, api: &str) -> StreamState {
+    StreamState::Failed {
+        outcome: classify_provider_error(&error),
+        error: redacted_error(error, api).to_string(),
+        usage: None,
+        stop_reason: None,
+        ttft_ms: None,
+    }
+}
+
 impl OpenAiClient {
+    fn prepare_keepalive_auth<'a, Req: serde::Serialize>(
+        &mut self,
+        request: &'a Req,
+        cancellation: &CancellationToken,
+        is_settled: &mut dyn FnMut() -> bool,
+        adjust_wire: impl FnOnce(&Self, &mut auth::WireRequest<'a, Req>, Option<Provider>) -> Result<()>,
+    ) -> std::result::Result<(auth::WireRequest<'a, Req>, Option<Provider>), KeepaliveOutcome> {
+        #[cfg(debug_assertions)]
+        if self.mock_scripts.is_some() {
+            return Err(KeepaliveOutcome::Aborted);
+        }
+        if cancellation.is_cancelled() || is_settled() {
+            return Err(KeepaliveOutcome::Aborted);
+        }
+        if self.ensure_ready().is_err() {
+            return Err(KeepaliveOutcome::TransientFailure);
+        }
+        let provider = self.auth_provider();
+        let Ok(mut wire) = auth::wire_request(request, provider) else {
+            return Err(KeepaliveOutcome::FatalFailure);
+        };
+        if adjust_wire(self, &mut wire, provider).is_err() {
+            return Err(KeepaliveOutcome::FatalFailure);
+        }
+        let (_, has_images) = auth::request_metadata(&wire);
+        if let Err(error) = self.prepare_auth(cancellation, "agent", has_images) {
+            return Err(if error.is::<Cancelled>() || cancellation.is_cancelled() {
+                KeepaliveOutcome::Aborted
+            } else {
+                KeepaliveOutcome::TransientFailure
+            });
+        }
+        Ok((wire, provider))
+    }
+
     /// Send a single silent Chat Completions keep-alive request using an already-closed prefix.
     ///
     /// Never retries, never emits `AgentEvent`, and never modifies `stats_key` or model usage counters.
@@ -131,33 +176,21 @@ impl OpenAiClient {
         cancellation: &CancellationToken,
         is_settled: &mut dyn FnMut() -> bool,
     ) -> KeepaliveOutcome {
-        #[cfg(debug_assertions)]
-        if self.mock_scripts.is_some() {
-            return KeepaliveOutcome::Aborted;
-        }
-        if cancellation.is_cancelled() || is_settled() {
-            return KeepaliveOutcome::Aborted;
-        }
-        if self.ensure_ready().is_err() {
-            return KeepaliveOutcome::TransientFailure;
-        }
-        let provider = self.auth_provider();
-        let Ok(mut wire) = auth::wire_request(request, provider) else {
-            return KeepaliveOutcome::FatalFailure;
+        let (wire, _) = match self.prepare_keepalive_auth(
+            request,
+            cancellation,
+            is_settled,
+            |client_self, wire, provider| {
+                super::chat::inject_completion_reasoning(
+                    wire,
+                    &client_self.completion_reasoning,
+                    provider,
+                )
+            },
+        ) {
+            Ok(ready) => ready,
+            Err(outcome) => return outcome,
         };
-        if super::chat::inject_completion_reasoning(&mut wire, &self.completion_reasoning, provider)
-            .is_err()
-        {
-            return KeepaliveOutcome::FatalFailure;
-        }
-        let (_, has_images) = auth::request_metadata(&wire);
-        if let Err(error) = self.prepare_auth(cancellation, "agent", has_images) {
-            return if error.is::<Cancelled>() || cancellation.is_cancelled() {
-                KeepaliveOutcome::Aborted
-            } else {
-                KeepaliveOutcome::TransientFailure
-            };
-        }
         let started_at = Instant::now();
         let mut attempted = false;
         let state = {
@@ -191,15 +224,7 @@ impl OpenAiClient {
                 let mut stream = match opened {
                     Ok(stream) => stream,
                     Err(error) => {
-                        let outcome = classify_provider_error(&error);
-                        let message = redacted_error(error, "Chat Completions").to_string();
-                        return StreamState::Failed {
-                            outcome,
-                            error: message,
-                            usage: None,
-                            stop_reason: None,
-                            ttft_ms: None,
-                        };
+                        return keepalive_open_failure(error, "Chat Completions");
                     }
                 };
                 let mut ttft_ms = None;
@@ -309,29 +334,16 @@ impl OpenAiClient {
         cancellation: &CancellationToken,
         is_settled: &mut dyn FnMut() -> bool,
     ) -> KeepaliveOutcome {
-        #[cfg(debug_assertions)]
-        if self.mock_scripts.is_some() {
-            return KeepaliveOutcome::Aborted;
-        }
-        if cancellation.is_cancelled() || is_settled() {
-            return KeepaliveOutcome::Aborted;
-        }
-        if self.ensure_ready().is_err() {
-            return KeepaliveOutcome::TransientFailure;
-        }
-        let provider = self.auth_provider();
-        let codex_early_stop = provider == Some(Provider::OpenaiCodex);
-        let Ok(wire) = auth::wire_request(request, provider) else {
-            return KeepaliveOutcome::FatalFailure;
+        let (wire, provider) = match self.prepare_keepalive_auth(
+            request,
+            cancellation,
+            is_settled,
+            |_, _, _| Ok(()),
+        ) {
+            Ok(ready) => ready,
+            Err(outcome) => return outcome,
         };
-        let (_, has_images) = auth::request_metadata(&wire);
-        if let Err(error) = self.prepare_auth(cancellation, "agent", has_images) {
-            return if error.is::<Cancelled>() || cancellation.is_cancelled() {
-                KeepaliveOutcome::Aborted
-            } else {
-                KeepaliveOutcome::TransientFailure
-            };
-        }
+        let codex_early_stop = provider == Some(Provider::OpenaiCodex);
         self.keepalive_response_wire(
             &wire,
             request.model.as_deref().unwrap_or_default(),
@@ -384,15 +396,7 @@ impl OpenAiClient {
                 let mut stream = match opened {
                     Ok(stream) => stream,
                     Err(error) => {
-                        let outcome = classify_provider_error(&error);
-                        let message = redacted_error(error, "Responses").to_string();
-                        return StreamState::Failed {
-                            outcome,
-                            error: message,
-                            usage: None,
-                            stop_reason: None,
-                            ttft_ms: None,
-                        };
+                        return keepalive_open_failure(error, "Responses");
                     }
                 };
                 let mut ttft_ms = None;
@@ -410,15 +414,7 @@ impl OpenAiClient {
                             };
                         }
                         Guarded::Ready(Some(Err(error))) => {
-                            let outcome = classify_provider_error(&error);
-                            let message = redacted_error(error, "Responses").to_string();
-                            return StreamState::Failed {
-                                outcome,
-                                error: message,
-                                usage: None,
-                                stop_reason: None,
-                                ttft_ms,
-                            };
+                            return keepalive_open_failure(error, "Responses");
                         }
                         Guarded::Ready(Some(Ok(ResponseEvent(event, usage, _)))) => {
                             match parse_response_keepalive_event(

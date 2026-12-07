@@ -1,22 +1,13 @@
+use crate::filter::pop_grapheme;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use pp_config::plugins::PluginOrigin;
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     Action, Tab,
     state::{ConfirmKind, Modal, marketplace_plugin_key},
 };
-
-fn pop_grapheme(text: &mut String) -> bool {
-    if let Some((idx, _)) = text.grapheme_indices(true).next_back() {
-        text.truncate(idx);
-        true
-    } else {
-        false
-    }
-}
 
 impl super::Panel {
     pub fn allows_input(&self) -> bool {

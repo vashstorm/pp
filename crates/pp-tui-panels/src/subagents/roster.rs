@@ -71,10 +71,7 @@ impl Panel {
             &mut self.activity.query
         };
         match key.code {
-            KeyCode::Backspace => {
-                buffer.pop();
-                true
-            }
+            KeyCode::Backspace => crate::filter::pop_grapheme(buffer),
             KeyCode::Char(character)
                 if !key
                     .modifiers

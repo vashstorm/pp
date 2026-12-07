@@ -383,41 +383,8 @@ impl Agent {
             }
             return Err(error);
         }
-        self.tools.permission.clear_session();
         self.session = session;
-        self.invalidate_instruction_refresh();
-        self.reset_lsp_diagnostics();
-        self.tools.clear_caches();
-        if let Err(error) = self.tools.stop_eval() {
-            tracing::warn!(error = %error, "stopping Python eval kernel on tree navigation failed");
-        }
-        self.clear_session_usage();
-        self.thinking_history = super::context_diagnosis::extract_thinking_from_replay(&replay);
-        if matches!(self.session, Session::Completion(_)) {
-            self.client.set_completion_reasoning(
-                super::context_diagnosis::extract_completion_reasoning_from_replay(&replay),
-            );
-        } else {
-            self.client.set_completion_reasoning(Default::default());
-        }
-        if let Some(view) = &self.task_status.view {
-            view.clear_title();
-        }
-        self.pending_instructions = None;
-        self.pending_project_load.clear();
-        self.reported_project_load = reported_project_load(&replay);
-        self.static_project_prompt = None;
-        self.delivered_project_docs = self
-            .reported_project_load
-            .iter()
-            .map(|(path, content)| (PathBuf::from(path), content.clone()))
-            .collect();
-        self.tools
-            .reset_project_instructions(self.reported_project_load.keys().map(PathBuf::from));
-        if let Some(state) = &self.auto_review {
-            state.clear_user_intent();
-        }
-        self.sync_auto_review();
+        self.apply_session_transition(SessionTransition::TreeNavigated { replay: &replay });
         Ok(TreeNavigation { replay, draft })
     }
     pub fn take_session_notice(&mut self) -> Option<String> {
@@ -433,45 +400,15 @@ impl Agent {
             return;
         }
         self.plan_lease = None;
-        self.reset_lsp_diagnostics();
-        self.tools.clear_caches();
-        if let Err(error) = self.tools.stop_eval() {
-            tracing::warn!(error = %error, "stopping Python eval kernel on reset failed");
-        }
         self.workflow = pp_core::plan::WorkflowState {
             mode: self.workflow.mode,
             ..Default::default()
         };
-        self.tools.permission.clear_session();
-        if let Some(state) = &self.auto_review {
-            state.clear_user_intent();
-        }
         self.journal.reset();
-        self.sync_auto_review();
-        self.tools.artifacts = Default::default();
-        if let Some(debug) = &mut self.debug {
-            debug.set_prompt_recorded(false);
-        }
-        self.replay.clear();
-        self.thinking_history.clear();
-        self.client.set_completion_reasoning(Default::default());
-        self.clear_session_usage();
-        self.clear_session_cost();
-        self.pending_project_load.clear();
-        self.reported_project_load.clear();
-        self.static_project_prompt = None;
-        self.delivered_project_docs.clear();
-        self.invalidate_instruction_refresh();
-        self.session_date = super::current_session_date();
-        self.session_start_fired = false;
-        self.session_start_source = "clear";
-        self.tools.reset_project_instructions([]);
-        self.session.clear_prompt_cache_key();
-        self.session.apply_cache_policy(
-            self.prompt_cache_key_enabled,
-            self.prompt_cache_retention,
-            || super::generate_prompt_cache_key(None),
-        );
+        self.apply_session_transition(SessionTransition::Fresh {
+            bind_artifacts: false,
+            reset_session_start: true,
+        });
         match &mut self.session {
             Session::Completion(request) => request.messages.truncate(1),
             Session::Response(request) => response_input(request).clear(),
@@ -491,5 +428,160 @@ impl Agent {
             &history_path,
             id,
         )
+    }
+
+    /// Authoritative session boundary transition: keeps LSP diagnostics, permissions, tool caches,
+    /// eval kernel, completion reasoning, project instructions, replay/thinking, and `auto_review`
+    /// synchronized across `/new`, `/resume`, tree navigation, plan handoff, and plan opening.
+    pub(super) fn apply_session_transition(&mut self, transition: SessionTransition<'_>) {
+        self.reset_lsp_diagnostics();
+        self.tools.permission.clear_session();
+        self.tools.clear_caches();
+        if let Err(error) = self.tools.stop_eval() {
+            tracing::warn!(error = %error, "stopping Python eval kernel on session transition failed");
+        }
+        self.pending_instructions = None;
+        self.pending_project_load.clear();
+        self.static_project_prompt = None;
+        self.invalidate_instruction_refresh();
+        if let Some(state) = &self.auto_review {
+            state.clear_user_intent();
+        }
+        self.sync_auto_review();
+
+        match transition {
+            SessionTransition::Fresh {
+                bind_artifacts,
+                reset_session_start,
+            } => {
+                self.tools.artifacts = Default::default();
+                if bind_artifacts && let Some(id) = self.journal.id() {
+                    let _ = self.tools.artifacts.bind(self.journal.directory(), id);
+                }
+                if let Some(debug) = &mut self.debug {
+                    debug.set_prompt_recorded(false);
+                }
+                self.replay.clear();
+                self.thinking_history.clear();
+                self.client.set_completion_reasoning(Default::default());
+                self.clear_session_usage();
+                self.clear_session_cost();
+                self.reported_project_load.clear();
+                self.delivered_project_docs.clear();
+                self.tools.reset_project_instructions([]);
+                self.session_date = super::current_session_date();
+                if reset_session_start {
+                    self.session_start_fired = false;
+                    self.session_start_source = "clear";
+                }
+                self.session.clear_prompt_cache_key();
+                self.session.apply_cache_policy(
+                    self.prompt_cache_key_enabled,
+                    self.prompt_cache_retention,
+                    || super::generate_prompt_cache_key(self.journal.id()),
+                );
+            }
+            SessionTransition::Resumed {
+                replay,
+                reported_loads,
+            } => {
+                self.tools.artifacts = Default::default();
+                if let Some(id) = self.journal.id() {
+                    let _ = self.tools.artifacts.bind(self.journal.directory(), id);
+                }
+                self.apply_restored_replay_state(&replay, reported_loads);
+                self.replay = replay;
+                if let Some(debug) = &mut self.debug {
+                    debug.set_prompt_recorded(true);
+                }
+                self.restore_session_usage();
+                self.restore_session_cost();
+            }
+            SessionTransition::TreeNavigated { replay } => {
+                let reported_loads = reported_project_load(replay);
+                self.apply_restored_replay_state(replay, reported_loads);
+                self.clear_session_usage();
+                if let Some(view) = &self.task_status.view {
+                    view.clear_title();
+                }
+            }
+        }
+    }
+
+    fn apply_restored_replay_state(
+        &mut self,
+        replay: &[persistence::ReplayRecord],
+        reported_loads: super::turn::ReportedProjectLoads,
+    ) {
+        self.reported_project_load = reported_loads;
+        self.delivered_project_docs = self
+            .reported_project_load
+            .iter()
+            .map(|(path, content)| (PathBuf::from(path), content.clone()))
+            .collect();
+        self.tools
+            .reset_project_instructions(self.reported_project_load.keys().map(PathBuf::from));
+        self.thinking_history = super::context_diagnosis::extract_thinking_from_replay(replay);
+        if matches!(self.session, Session::Completion(_)) {
+            self.client.set_completion_reasoning(
+                super::context_diagnosis::extract_completion_reasoning_from_replay(replay),
+            );
+        } else {
+            self.client.set_completion_reasoning(Default::default());
+        }
+    }
+}
+
+pub(super) enum SessionTransition<'a> {
+    Fresh {
+        bind_artifacts: bool,
+        reset_session_start: bool,
+    },
+    Resumed {
+        replay: Vec<persistence::ReplayRecord>,
+        reported_loads: super::turn::ReportedProjectLoads,
+    },
+    TreeNavigated {
+        replay: &'a [persistence::ReplayRecord],
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn session_transition_clears_stale_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut agent = super::super::tests::runtime_agent(
+            temp.path(),
+            "completion",
+            "http://127.0.0.1:1/v1",
+            "",
+            None,
+        );
+        agent.pending_instructions = Some("stale".into());
+        agent.static_project_prompt = Some("stale prompt".into());
+        agent
+            .reported_project_load
+            .insert("AGENTS.md".into(), "rules".into());
+        agent
+            .delivered_project_docs
+            .insert(PathBuf::from("AGENTS.md"), "rules".into());
+        agent
+            .client
+            .set_completion_reasoning(BTreeMap::from([("call_1".into(), "reasoning".into())]));
+
+        agent.apply_session_transition(SessionTransition::Fresh {
+            bind_artifacts: false,
+            reset_session_start: false,
+        });
+
+        assert!(agent.pending_instructions.is_none());
+        assert!(agent.static_project_prompt.is_none());
+        assert!(agent.reported_project_load.is_empty());
+        assert!(agent.delivered_project_docs.is_empty());
+        assert!(agent.client.completion_reasoning().is_empty());
     }
 }

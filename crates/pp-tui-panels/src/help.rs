@@ -24,9 +24,7 @@ pub enum Action {
 
 pub struct Panel {
     content: Content,
-    scroll: usize,
-    visible: usize,
-    total: usize,
+    viewport: crate::viewport::ScrollViewport,
     cached_width: u16,
     cached_theme: Option<pp_config::config::Theme>,
     wrapped: Vec<Line<'static>>,
@@ -65,9 +63,7 @@ impl Panel {
     fn new(content: Content) -> Self {
         Self {
             content,
-            scroll: 0,
-            visible: 0,
-            total: 0,
+            viewport: crate::viewport::ScrollViewport::default(),
             cached_width: 0,
             cached_theme: None,
             wrapped: Vec::new(),
@@ -80,38 +76,23 @@ impl Panel {
                 if key.modifiers == KeyModifiers::NONE
                     && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
             {
-                let page = self.visible.max(1);
                 match key.code {
                     KeyCode::Esc => return Action::Close,
                     KeyCode::F(1) if key.kind == KeyEventKind::Press => return Action::Close,
-                    KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(page),
-                    KeyCode::PageDown => self.scroll = self.scroll.saturating_add(page),
+                    KeyCode::PageUp => self.viewport.scroll_page_up(),
+                    KeyCode::PageDown => self.viewport.scroll_page_down(),
                     _ => return Action::Ignored,
                 }
             }
             Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::ScrollUp => {
-                    self.scroll = self.scroll.saturating_sub(MOUSE_SCROLL_LINES);
-                }
-                MouseEventKind::ScrollDown => {
-                    self.scroll = self.scroll.saturating_add(MOUSE_SCROLL_LINES);
-                }
+                MouseEventKind::ScrollUp => self.viewport.scroll_up(MOUSE_SCROLL_LINES),
+                MouseEventKind::ScrollDown => self.viewport.scroll_down(MOUSE_SCROLL_LINES),
                 _ => return Action::Ignored,
             },
             _ => return Action::Ignored,
         }
-        self.clamp_scroll();
+        self.viewport.clamp();
         Action::Scrolled
-    }
-
-    fn max_scroll(&self) -> usize {
-        self.total.saturating_sub(self.visible)
-    }
-
-    fn clamp_scroll(&mut self) {
-        if self.total > 0 {
-            self.scroll = self.scroll.min(self.max_scroll());
-        }
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
@@ -169,13 +150,7 @@ impl Panel {
                 Line::styled(subtitle, Style::default().fg(p.muted)),
                 sections[0],
             );
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[1].width)),
-                    Style::default().fg(p.panel_border),
-                ),
-                sections[1],
-            );
+            crate::chrome::draw_border_rule(frame, sections[1], p.panel_border);
             (sections[2], Some(sections[3]))
         } else if inner.height >= 2 {
             let sections = Layout::default()
@@ -196,16 +171,15 @@ impl Panel {
             self.cached_width = body.width;
             self.cached_theme = Some(theme);
         }
-        self.total = self.wrapped.len();
-        self.visible = usize::from(body.height);
-        self.scroll = self.scroll.min(self.max_scroll());
+        self.viewport
+            .set_bounds(self.wrapped.len(), usize::from(body.height));
 
         frame.render_widget(
             Paragraph::new(
                 self.wrapped
                     .iter()
-                    .skip(self.scroll)
-                    .take(self.visible)
+                    .skip(self.viewport.offset)
+                    .take(self.viewport.visible)
                     .cloned()
                     .collect::<Vec<_>>(),
             ),
@@ -222,11 +196,12 @@ impl Panel {
             return;
         }
         let width = usize::from(area.width);
-        let position = (self.total > self.visible && self.visible > 0).then(|| {
-            let start = self.scroll + 1;
-            let end = (self.scroll + self.visible).min(self.total);
-            format!("{start}-{end}/{}", self.total)
-        });
+        let position = (self.viewport.total > self.viewport.visible && self.viewport.visible > 0)
+            .then(|| {
+                let start = self.viewport.offset + 1;
+                let end = (self.viewport.offset + self.viewport.visible).min(self.viewport.total);
+                format!("{start}-{end}/{}", self.viewport.total)
+            });
         let pos_width = position.as_ref().map_or(0, |text| text.chars().count());
         let show_position = pos_width > 0 && width >= pos_width + 12;
         let hint_budget = if show_position {
@@ -234,19 +209,14 @@ impl Panel {
         } else {
             width
         };
-        let hint = [
-            "`PgUp/PgDn` or wheel scroll · `Esc` close",
-            "`PgUp/PgDn` scroll · `Esc` close",
-        ]
-        .into_iter()
-        .map(pp_tui_render::key_hint::line)
-        .find(|candidate| candidate.width() <= hint_budget)
-        .unwrap_or_else(|| {
-            pp_tui_render::key_hint::fit(
-                pp_tui_render::key_hint::line("`Esc` close"),
-                hint_budget as u16,
-            )
-        });
+        let hint = pp_tui_render::key_hint::fit_best(
+            &[
+                "`PgUp/PgDn` or wheel scroll · `Esc` close",
+                "`PgUp/PgDn` scroll · `Esc` close",
+                "`Esc` close",
+            ],
+            hint_budget as u16,
+        );
         frame.render_widget(hint, Rect::new(area.x, area.y, hint_budget as u16, 1));
         if show_position && let Some(pos) = position {
             let pos_u16 = pos_width as u16;
@@ -307,17 +277,7 @@ fn error_color() -> Color {
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for ch in text.chars().take(max_chars.saturating_sub(1)) {
-        out.push(ch);
-    }
-    if max_chars > 0 {
-        out.push('…');
-    }
-    out
+    pp_tui_render::text::clip(text, max_chars, true)
 }
 
 const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
@@ -745,13 +705,13 @@ mod tests {
         assert!(top.contains("Help"));
         assert!(top.contains("Session & History"));
         assert!(top.contains("Esc close"));
-        assert!(panel.total > panel.visible);
+        assert!(panel.viewport.total > panel.viewport.visible);
 
         let key_event = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
         let page_up = key_event(KeyCode::PageUp, KeyModifiers::NONE);
         let page_down = key_event(KeyCode::PageDown, KeyModifiers::NONE);
         assert!(matches!(panel.handle(&page_down), Action::Scrolled));
-        assert_eq!(panel.scroll, panel.visible);
+        assert_eq!(panel.viewport.offset, panel.viewport.visible);
         assert!(matches!(
             panel.handle(&Event::Mouse(crossterm::event::MouseEvent {
                 kind: MouseEventKind::ScrollUp,
@@ -761,8 +721,8 @@ mod tests {
             })),
             Action::Scrolled
         ));
-        assert!(panel.scroll < panel.visible);
-        let pages = panel.total.div_ceil(panel.visible);
+        assert!(panel.viewport.offset < panel.viewport.visible);
+        let pages = panel.viewport.total.div_ceil(panel.viewport.visible);
         for _ in 0..pages {
             panel.handle(&page_down);
         }
@@ -776,7 +736,7 @@ mod tests {
         for _ in 0..pages {
             panel.handle(&page_up);
         }
-        assert_eq!(panel.scroll, 0);
+        assert_eq!(panel.viewport.offset, 0);
 
         // Repeat F1 is ignored; Press F1 and Esc close the panel.
         let mut repeat_f1 = KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE);

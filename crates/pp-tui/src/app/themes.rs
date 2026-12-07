@@ -26,15 +26,14 @@ impl App {
     }
 
     pub(crate) fn open_themes(&mut self) {
-        self.clear_other_settings_tabs(Some(super::super::settings::Tab::Themes));
-        self.themes_panel = Some(themes::Panel::new(themes::Appearance {
-            theme: self.theme,
-            icons: self.icons,
-            tools: self.tool_style,
-        }));
-        self.menu = None;
-        self.file_query = None;
-        self.menu_dismissed = true;
+        self.dismiss_completion();
+        self.replace_settings_view(Some(super::settings::SettingsView::Themes(
+            themes::Panel::new(themes::Appearance {
+                theme: self.theme,
+                icons: self.icons,
+                tools: self.tool_style,
+            }),
+        )));
     }
 
     pub(crate) fn open_first_setting(&mut self, first_launch: bool) {
@@ -44,9 +43,7 @@ impl App {
             tools: self.tool_style,
         };
         self.first_setting = Some(themes::Wizard::new(appearance, first_launch));
-        self.menu = None;
-        self.file_query = None;
-        self.menu_dismissed = true;
+        self.dismiss_completion();
     }
 
     pub(crate) fn apply_first_setting_action(&mut self, action: themes::WizardAction) {
@@ -110,15 +107,14 @@ impl App {
             themes::Action::Preview(appearance) => {
                 self.apply_appearance(appearance);
             }
-            themes::Action::Cancel(appearance) => {
-                self.apply_appearance(appearance);
-                self.themes_panel = None;
+            themes::Action::Cancel(_appearance) => {
+                self.replace_settings_view(None);
                 self.menu_dismissed = true;
             }
             themes::Action::Save(appearance) => {
                 if let Some(path) = self.settings_path.clone() {
                     if let Err(error) = self.themes_worker.save(path, appearance) {
-                        if let Some(panel) = &mut self.themes_panel {
+                        if let Some(panel) = self.themes_panel_mut() {
                             panel.set_error(format!("{error:#}"));
                         } else {
                             self.notify(Level::Error, format!("{error:#}"));
@@ -129,7 +125,7 @@ impl App {
                     self.icons = appearance.icons;
                     self.tool_style = appearance.tools;
                     self.apply_appearance(appearance);
-                    self.themes_panel = None;
+                    self.clear_themes_saved();
                     self.menu_dismissed = true;
                 }
             }
@@ -157,14 +153,14 @@ impl App {
             match (reply.change, reply.result) {
                 (themes::Change::Appearance(appearance), Ok(())) => {
                     self.commit_appearance(appearance);
-                    if self.themes_panel.is_some() {
-                        self.themes_panel = None;
+                    if self.themes_panel().is_some() {
+                        self.clear_themes_saved();
                         self.menu_dismissed = true;
                     }
                 }
                 (themes::Change::Appearance(_), Err(error)) => {
                     let message = format!("{error:#}");
-                    if let Some(panel) = &mut self.themes_panel {
+                    if let Some(panel) = self.themes_panel_mut() {
                         panel.set_error(message);
                     } else {
                         self.notify(Level::Error, message);

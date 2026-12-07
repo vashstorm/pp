@@ -25,12 +25,9 @@ struct ReplaceArgs {
 }
 
 fn coerce_bool_field(obj: &mut serde_json::Map<String, serde_json::Value>, key: &str) {
-    if let Some(serde_json::Value::String(raw)) = obj.get(key) {
-        if raw.trim().eq_ignore_ascii_case("true") {
-            obj.insert(key.into(), serde_json::Value::Bool(true));
-        } else if raw.trim().eq_ignore_ascii_case("false") {
-            obj.insert(key.into(), serde_json::Value::Bool(false));
-        }
+    if let Some(value) = obj.get_mut(key) {
+        let taken = std::mem::replace(value, serde_json::Value::Null);
+        *value = super::coerce_json_bool(taken);
     }
 }
 

@@ -285,36 +285,26 @@ impl Policy {
     /// Precisely classifies a read path's sandbox permission, separating hard credential denial, protected sessions and outside-workspace `$HOME` read approval.
     pub fn classify_read(&self, path: &Path) -> ReadAccessCheck {
         let abs = self.absolutize(path);
-        if self
-            .allow_read
-            .iter()
-            .any(|allowed| guard::path_starts_with(&abs, allowed))
-        {
-            return ReadAccessCheck::Allowed;
-        }
-        if self
-            .deny_read
-            .iter()
-            .any(|denied| guard::path_starts_with(&abs, denied))
-        {
-            if let Some(target) = self.session_read_target(&abs) {
-                return ReadAccessCheck::NeedsSessionApproval(target);
+        match guard::eval_read_path(
+            &abs,
+            &self.deny_read,
+            &self.allow_read,
+            self.home_deny_root.as_deref(),
+            &self.home_allow_read,
+        ) {
+            guard::ReadVerdict::Allowed => ReadAccessCheck::Allowed,
+            guard::ReadVerdict::DeniedCredential => {
+                if let Some(target) = self.session_read_target(&abs) {
+                    ReadAccessCheck::NeedsSessionApproval(target)
+                } else {
+                    ReadAccessCheck::ImmutableDenied(format!(
+                        "blocked by sandbox policy (credential or protected path read denied): {}",
+                        abs.display()
+                    ))
+                }
             }
-            return ReadAccessCheck::ImmutableDenied(format!(
-                "blocked by sandbox policy (credential or protected path read denied): {}",
-                abs.display()
-            ));
+            guard::ReadVerdict::DeniedHomeBoundary => ReadAccessCheck::NeedsOutsideApproval(abs),
         }
-        if let Some(home) = self.home_deny_root.as_deref()
-            && guard::path_starts_with(&abs, home)
-            && !self
-                .home_allow_read
-                .iter()
-                .any(|allowed| guard::path_starts_with(&abs, allowed))
-        {
-            return ReadAccessCheck::NeedsOutsideApproval(abs);
-        }
-        ReadAccessCheck::Allowed
     }
 
     /// Resolves `bash`'s `sandbox_permissions.read` request list, returning the `(session_reads, outside_reads)` awaiting approval.
@@ -496,58 +486,35 @@ impl Policy {
     /// Precisely classifies why the sandbox blocks a write path, so the permission gate can choose between a hard denial and an approval prompt.
     pub fn classify_write(&self, path: &Path) -> WriteAccessCheck {
         let abs = self.absolutize(path);
-        if guard::is_safe_device_write(&abs) {
-            return WriteAccessCheck::Allowed;
+        guard::classify_write_path(
+            &abs,
+            self.mode,
+            &self.cwd,
+            &self.writable,
+            &self.allow_write_files,
+            &self.protect,
+            &self.immutable_protect,
+            &self.deny_read,
+            &self.allow_read,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn bwrap_spec(&self) -> bwrap::BwrapSpec<'_> {
+        bwrap::BwrapSpec {
+            mode: self.mode,
+            cwd: &self.cwd,
+            writable: &self.writable,
+            allow_write_files: &self.allow_write_files,
+            protect: &self.protect,
+            immutable_protect: &self.immutable_protect,
+            home_deny_root: self.home_deny_root.as_ref(),
+            home_allow_read: &self.home_allow_read,
+            deny_read: &self.deny_read,
+            allow_read: &self.allow_read,
+            docker_sockets: &self.docker_sockets,
+            network: self.network,
         }
-        if self
-            .immutable_protect
-            .iter()
-            .any(|prot| guard::path_starts_with(&abs, prot))
-        {
-            return WriteAccessCheck::ImmutableDenied(format!(
-                "blocked by sandbox policy (immutable protected path is read-only): {}",
-                abs.display()
-            ));
-        }
-        if guard::is_read_denied_path(&abs, &self.deny_read, &self.allow_read, None, &[]) {
-            return WriteAccessCheck::ImmutableDenied(format!(
-                "blocked by sandbox policy (credential or protected path write denied): {}",
-                abs.display()
-            ));
-        }
-        if self
-            .allow_write_files
-            .iter()
-            .any(|allowed| guard::path_eq_platform(&abs, allowed))
-        {
-            return WriteAccessCheck::Allowed;
-        }
-        if let Some(prot) = self
-            .protect
-            .iter()
-            .find(|prot| guard::path_starts_with(&abs, prot))
-        {
-            return WriteAccessCheck::NeedsProtectedApproval(prot.clone());
-        }
-        if self.mode == EffectiveMode::ReadOnly && guard::path_starts_with(&abs, &self.cwd) {
-            if self.writable.iter().any(|root| {
-                guard::path_starts_with(root, &self.cwd)
-                    && !guard::path_eq_platform(root, &self.cwd)
-                    && guard::path_starts_with(&abs, root)
-            }) {
-                return WriteAccessCheck::Allowed;
-            }
-            return WriteAccessCheck::NeedsReadOnlyApproval(abs);
-        }
-        if guard::is_macos_var_folder_temp(&abs)
-            || self
-                .writable
-                .iter()
-                .any(|root| guard::path_starts_with(&abs, root))
-        {
-            return WriteAccessCheck::Allowed;
-        }
-        WriteAccessCheck::NeedsOutsideApproval(abs)
     }
 
     pub fn command_wrapper_prefix(&self) -> Result<(String, Vec<OsString>)> {
@@ -572,21 +539,7 @@ impl Policy {
         }
         #[cfg(target_os = "linux")]
         {
-            let spec = bwrap::BwrapSpec {
-                mode: self.mode,
-                cwd: &self.cwd,
-                writable: &self.writable,
-                allow_write_files: &self.allow_write_files,
-                protect: &self.protect,
-                immutable_protect: &self.immutable_protect,
-                home_deny_root: self.home_deny_root.as_ref(),
-                home_allow_read: &self.home_allow_read,
-                deny_read: &self.deny_read,
-                allow_read: &self.allow_read,
-                docker_sockets: &self.docker_sockets,
-                network: self.network,
-            };
-            bwrap::build_wrapper_prefix(&spec)
+            bwrap::build_wrapper_prefix(&self.bwrap_spec())
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {

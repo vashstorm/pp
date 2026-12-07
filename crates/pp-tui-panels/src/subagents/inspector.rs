@@ -216,11 +216,10 @@ pub(super) fn status_icon(status: AgentStatus, clock: u64) -> &'static str {
         AgentStatus::Queued => waiting_clock(u128::from(clock)),
         AgentStatus::Completed => done_icon(icons),
         // Solid Material Design circle in Nerd mode; standard filled dot in Unicode mode.
-        AgentStatus::Idle | AgentStatus::Parked => match icons {
-            pp_config::config::IconMode::Nerd => "\u{f0765}",
-            pp_config::config::IconMode::Unicode => "●",
-            pp_config::config::IconMode::Ascii => "*",
-        },
+        AgentStatus::Idle | AgentStatus::Parked => {
+            let _ = icons;
+            pp_tui_render::transcript_style::status_dot(true)
+        }
         AgentStatus::Aborted => fail_icon(icons),
     }
 }

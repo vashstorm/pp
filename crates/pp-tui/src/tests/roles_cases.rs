@@ -23,7 +23,7 @@ fn scenario_roles_command_favorites_and_saved_preferences() {
     assert!(
         matches!(requests.try_recv(), Ok(WorkerCommand::ToggleFavoriteModel(reference)) if reference == selected)
     );
-    assert!(app.favorite_models.len() == 1 && app.roles_panel.as_ref().unwrap().busy);
+    assert!(app.favorite_models.len() == 1 && app.roles_panel().unwrap().busy);
     for event in [control('f'), key(KeyCode::Enter)] {
         app.handle(event, &mut dirty);
     }
@@ -35,7 +35,7 @@ fn scenario_roles_command_favorites_and_saved_preferences() {
         ])))
         .unwrap();
     app.receive();
-    assert!(!app.roles_panel.as_ref().unwrap().busy);
+    assert!(!app.roles_panel().unwrap().busy);
     let text = draw(&mut app, 140, 30);
     assert!(text.contains(&format!("❯ {selected} ")));
     assert!(text.find(&selected).unwrap() < text.find(&app.choices[3].reference).unwrap());
@@ -50,7 +50,7 @@ fn scenario_roles_command_favorites_and_saved_preferences() {
         .unwrap();
     app.receive();
     assert_eq!(app.favorite_models.len(), 2);
-    assert!(!app.roles_panel.as_ref().unwrap().busy);
+    assert!(!app.roles_panel().unwrap().busy);
     let text = draw(&mut app, 140, 30);
     assert!(text.contains(&format!("❯ {selected} ")) && text.contains("favorite-save-failed"));
     assert_eq!(app.current_model.as_ref().unwrap().reference, selected);
@@ -62,16 +62,16 @@ fn scenario_roles_command_favorites_and_saved_preferences() {
     hub.input = editor();
     hub.input.insert_str("/Roles");
     hub.submit(PendingKind::Steering);
-    assert!(hub.roles_panel.is_none());
+    assert!(hub.roles_panel().is_none());
     hub.input = editor();
     hub.input.insert_str("/roles");
     hub.submit(PendingKind::Steering);
-    assert!(hub.roles_panel.is_some() && hub.model_panel.is_none() && hub.needs_alternate());
+    assert!(hub.roles_panel().is_some() && hub.model_panel.is_none() && hub.needs_alternate());
     assert!(draw(&mut hub, 130, 30).contains("DEFAULT"));
     hub.handle(key(KeyCode::Esc), &mut false);
-    assert!(hub.roles_panel.is_none() && hub_req.try_recv().is_err());
+    assert!(hub.roles_panel().is_none() && hub_req.try_recv().is_err());
     hub.open_model_picker();
-    assert!(hub.model_panel.is_some() && hub.roles_panel.is_none());
+    assert!(hub.model_panel.is_some() && hub.roles_panel().is_none());
 
     let (mut saved, saved_req, saved_events) = plan_app();
     saved.choices = favorite_model_choices();
@@ -114,7 +114,7 @@ fn scenario_roles_command_favorites_and_saved_preferences() {
         .unwrap();
     saved.receive();
     assert_eq!(saved.model_roles[&ModelRole::Fast], assignment);
-    assert!(!saved.roles_panel.as_ref().unwrap().busy);
+    assert!(!saved.roles_panel().unwrap().busy);
     assert!(draw(&mut saved, 130, 30).contains("role-save-failed"));
 }
 

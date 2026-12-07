@@ -20,10 +20,13 @@ impl App {
                         self.default_think_level = listing.default_effort;
                         self.current_source = Some(listing.source);
                         self.override_selection = listing.override_selection;
-                        if let Some(panel) = &mut self.roles_panel {
-                            panel.update_choices(self.choices.clone());
-                            panel.update_favorites(self.favorite_models.clone());
-                            panel.update_override(self.override_selection.clone());
+                        let choices = self.choices.clone();
+                        let favorites = self.favorite_models.clone();
+                        let override_sel = self.override_selection.clone();
+                        if let Some(panel) = self.roles_panel_mut() {
+                            panel.update_choices(choices);
+                            panel.update_favorites(favorites);
+                            panel.update_override(override_sel);
                         }
                         self.refresh_candidates(false);
                     }
@@ -72,15 +75,16 @@ impl App {
                         pp_core::model::ModelSource::Role
                         | pp_core::model::ModelSource::Fallback => self.override_selection.clone(),
                     };
-                    if let Some(panel) = &mut self.roles_panel {
-                        panel.update_override(self.override_selection.clone());
+                    let override_sel = self.override_selection.clone();
+                    if let Some(panel) = self.roles_panel_mut() {
+                        panel.update_override(override_sel);
                     }
                     changed = true;
                 }
             }
 
             WorkerEvent::ModelRolesSaved(result) => {
-                if let Some(panel) = &mut self.roles_panel {
+                if let Some(panel) = self.roles_panel_mut() {
                     panel.busy = false;
                 }
                 match result {
@@ -88,7 +92,7 @@ impl App {
                         self.model_roles = roles;
                         self.default_model_reference = Some(default);
                         self.default_think_level = effort;
-                        if let Some(panel) = &mut self.roles_panel {
+                        if let Some(panel) = self.roles_panel_mut() {
                             panel.saved();
                         }
                         self.notify(Level::Normal, "Role configuration saved".into());
@@ -123,14 +127,15 @@ impl App {
             }
 
             WorkerEvent::FavoriteModelsSaved(result) => {
-                if let Some(panel) = &mut self.roles_panel {
+                if let Some(panel) = self.roles_panel_mut() {
                     panel.busy = false;
                 }
                 match result {
                     Ok(favorites) => {
                         self.favorite_models = favorites;
-                        if let Some(panel) = &mut self.roles_panel {
-                            panel.update_favorites(self.favorite_models.clone());
+                        let favorites = self.favorite_models.clone();
+                        if let Some(panel) = self.roles_panel_mut() {
+                            panel.update_favorites(favorites);
                         }
                     }
                     Err(error) => self.notify(

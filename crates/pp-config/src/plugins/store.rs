@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -218,19 +217,9 @@ pub(super) fn update_registry<T>(
     let _lock = StoreLock::acquire_plugins(&path, token)?;
     let mut data = read_registry(&path)?;
     let outcome = mutator(&mut data)?;
-    let encoded = serde_json::to_vec_pretty(&data).context("serializing plugins.json")?;
-    let mut temp =
-        tempfile::NamedTempFile::new_in(parent).context("creating temporary plugins.json")?;
-    temp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .context("setting plugins.json permissions")?;
-    temp.write_all(&encoded)
-        .and_then(|()| temp.write_all(b"\n"))
-        .and_then(|()| temp.as_file().sync_all())
-        .context("writing plugins.json")?;
-    temp.persist(&path)
-        .map_err(|error| error.error)
-        .context("committing plugins.json")?;
+    let mut encoded = serde_json::to_vec_pretty(&data).context("serializing plugins.json")?;
+    encoded.push(b'\n');
+    crate::atomic::atomic_write_private(&path, &encoded).context("committing plugins.json")?;
     Ok((data, outcome))
 }
 
@@ -274,18 +263,10 @@ pub(super) fn write_install_counts_cache(
 ) -> Result<()> {
     fs::create_dir_all(plugins_dir).context("creating plugins directory")?;
     let path = install_counts_cache_path(plugins_dir);
-    let encoded = serde_json::to_vec_pretty(cache).context("serializing install-counts-cache")?;
-    let mut temp = tempfile::NamedTempFile::new_in(plugins_dir)
-        .context("creating temporary install-counts-cache.json")?;
-    temp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .context("setting install-counts-cache.json permissions")?;
-    temp.write_all(&encoded)
-        .and_then(|()| temp.write_all(b"\n"))
-        .and_then(|()| temp.as_file().sync_all())
-        .context("writing install-counts-cache.json")?;
-    temp.persist(&path)
-        .map_err(|error| error.error)
+    let mut encoded =
+        serde_json::to_vec_pretty(cache).context("serializing install-counts-cache")?;
+    encoded.push(b'\n');
+    crate::atomic::atomic_write_private(&path, &encoded)
         .context("committing install-counts-cache.json")?;
     Ok(())
 }

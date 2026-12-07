@@ -94,7 +94,7 @@ impl App {
             changed = true;
         }
         while let Ok(reply) = self.skill_worker.replies.try_recv() {
-            let still_skills = self.skills_pending || self.skill_panel.is_some();
+            let still_skills = self.skills_pending || self.skill_panel().is_some();
             self.skills_pending = false;
             match reply.result {
                 Ok(snapshot) if !reply.saved => {
@@ -103,34 +103,36 @@ impl App {
                         self.cached_skills = Some(snapshot.clone());
                     }
                     if reply.preview
-                        && let Some(panel) = &mut self.skill_panel
+                        && let Some(panel) = self.skill_panel_mut()
                     {
                         panel.apply_preview(snapshot);
                     } else if still_skills
-                        && self.settings_panel.is_none()
-                        && self.roles_panel.is_none()
-                        && self.themes_panel.is_none()
+                        && (self.settings_view.is_none() || self.skill_panel().is_some())
                     {
-                        if let Some(panel) = &mut self.skill_panel {
+                        if let Some(panel) = self.skill_panel_mut() {
                             panel.apply_snapshot(snapshot, reply.open_sources);
                         } else {
                             let mut panel = skills::Panel::new(snapshot);
                             if reply.open_sources {
                                 panel.show_sources();
                             }
-                            self.skill_panel = Some(panel);
+                            self.replace_settings_view(Some(
+                                super::settings::SettingsView::Skills(panel),
+                            ));
                         }
                     }
                 }
                 Ok(snapshot) => {
                     self.invocable_skills = snapshot.invocable_skills();
                     self.cached_skills = Some(snapshot);
-                    self.skill_panel = None;
+                    if self.skill_panel().is_some() {
+                        self.replace_settings_view(None);
+                    }
                     self.menu = None;
                     self.menu_dismissed = true;
                 }
                 Err(error) => {
-                    if let Some(panel) = &mut self.skill_panel {
+                    if let Some(panel) = self.skill_panel_mut() {
                         panel.busy = false;
                         panel.loading = false;
                         panel.saving = false;

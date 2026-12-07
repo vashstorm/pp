@@ -182,7 +182,6 @@ impl Agent {
         self.catalog = catalog;
         self.role_route = role_route;
         self.session = session;
-        self.reset_lsp_diagnostics();
         self.client = client;
         self.model_source = model_source;
         self.current_model = pp_config::config::ModelChoice {
@@ -198,21 +197,14 @@ impl Agent {
         self.tools.permission.enter_plan_mode();
         self.tools.sandbox().set_mode_override(None);
         self.tools.invalidate_definitions();
-        self.tools.permission.clear_session();
         self.journal = journal;
-        self.tools.artifacts = Default::default();
-        if let Some(id) = self.journal.id() {
-            let _ = self.tools.artifacts.bind(self.journal.directory(), id);
-        }
         self.workflow = candidate_workflow;
         self.session
             .set_tools(self.tools.all_definitions(self.workflow.mode));
-        self.tools.clear_caches();
-        self.clear_session_usage();
-        self.thinking_history.clear();
-        self.clear_session_cost();
-        self.pending_instructions = None;
-        self.invalidate_instruction_refresh();
+        self.apply_session_transition(super::session_lifecycle::SessionTransition::Fresh {
+            bind_artifacts: true,
+            reset_session_start: false,
+        });
         let _ = self.refresh_instructions_changed();
         drop(verified);
         Ok(ExecutionPreparation {

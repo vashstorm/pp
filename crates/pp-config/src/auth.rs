@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -262,13 +262,9 @@ pub(super) fn save_yaml(path: &Path, value: &impl Serialize) -> Result<()> {
         );
     }
     let parent = path.parent().context("invalid auth file directory")?;
-    // tempfile creates at 0600 by default; sync before the atomic replace, and old credentials survive any failure.
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|_| anyhow::anyhow!("failed to create auth temp file"))?;
-    serde_yaml::to_writer(&mut temp, value)
+    let yaml = serde_yaml::to_string(value)
         .map_err(|_| anyhow::anyhow!("failed to serialize auth file"))?;
-    temp.flush()
-        .and_then(|_| temp.as_file().sync_all())
+    let temp = crate::atomic::write_private_temp(parent, yaml.as_bytes())
         .map_err(|_| anyhow::anyhow!("failed to sync auth file"))?;
     temp.persist(path)
         .map_err(|_| anyhow::anyhow!("failed to save auth file"))?;
@@ -321,6 +317,26 @@ impl StoreLock {
     /// Acquires the sibling `plugins.lock`, serializing cross-process plugin registry writes.
     pub(crate) fn acquire_plugins(path: &Path, cancellation: &CancellationToken) -> Result<Self> {
         Self::acquire_domain(path, cancellation, LockDomain::PLUGINS)
+    }
+
+    /// Acquires a named sibling `<file_name>` lock under `path`'s parent directory, sharing the
+    /// `0o600`, `O_NOFOLLOW`, 30s bounded non-blocking `flock` loop and redacted error wording.
+    pub fn acquire_named(
+        path: &Path,
+        file_name: &'static str,
+        label: &'static str,
+        directory_error: &'static str,
+        cancellation: &CancellationToken,
+    ) -> Result<Self> {
+        Self::acquire_domain(
+            path,
+            cancellation,
+            LockDomain {
+                file_name,
+                label,
+                directory_error,
+            },
+        )
     }
 
     fn acquire_domain(

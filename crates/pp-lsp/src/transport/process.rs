@@ -1,20 +1,17 @@
 //! Startup, stderr aggregation and process-group reaping for managed stdio processes.
 
 use anyhow::{Context, Result, bail};
-use rustix::io::Errno;
-use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
-};
+use pp_core::process_group::{TerminateOptions, terminate_child_group};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, Read};
+use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::io::{reader_loop, writer_loop};
 use super::{
@@ -169,125 +166,18 @@ pub(crate) fn terminate_slot(process: &Arc<Mutex<ProcessSlot>>, grace: Duration)
     let Some(child) = slot.child.as_mut() else {
         return Ok(());
     };
-    let group = child.id();
-    // Within the grace period, first let the root exit by itself (it usually does once stdin is closed).
-    let _ = wait_child(child, grace)?;
-    // The root exiting does not mean its descendants closed the pipes: signal for reaping as long as the group is still there.
-    // Probe "still present" first (EPERM counts as present) before deciding to signal, so no signal is sent to a
-    // pgid that is already gone (the pgid may have been reused).
-    if group_present(group)? {
-        signal_group(group, Signal::TERM)?;
-        let _ = wait_group(child, group, TERM_GRACE)?;
-    }
-    if !group_settled(group)? {
-        signal_group(group, Signal::KILL)?;
-        let _ = wait_group(child, group, KILL_GRACE)?;
-    }
-    if !group_settled(group)? {
-        bail!("LSP server process group {group} did not exit");
-    }
-    // A gone group or one with only zombies means the root has exited too; confirm and reap at the end so no
-    // zombie process is left behind.
-    if !wait_child(child, KILL_GRACE)? {
-        bail!("LSP server process {group} did not exit");
-    }
+    terminate_child_group(
+        child,
+        TerminateOptions {
+            grace,
+            term_grace: Some(TERM_GRACE),
+            kill_grace: KILL_GRACE,
+            poll: POLL,
+            label: "LSP server",
+        },
+    )?;
     slot.child = None;
     Ok(())
-}
-
-/// Wait for the root to exit within the window; returns whether it was reaped.
-fn wait_child(child: &mut Child, window: Duration) -> Result<bool> {
-    let deadline = Instant::now() + window;
-    loop {
-        if child
-            .try_wait()
-            .context("checking LSP server process")?
-            .is_some()
-        {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-/// Wait for the whole process group to settle within the window while continuing to reap the root.
-fn wait_group(child: &mut Child, group: u32, window: Duration) -> Result<bool> {
-    let deadline = Instant::now() + window;
-    loop {
-        let _ = child.try_wait().context("checking LSP server process")?;
-        if group_settled(group)? {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-fn signal_group(id: u32, signal: Signal) -> Result<()> {
-    let Some(group) = Pid::from_raw(id as i32) else {
-        return Ok(());
-    };
-    match kill_process_group(group, signal) {
-        Ok(()) | Err(Errno::SRCH) => Ok(()),
-        // macOS returns EPERM for a group with only zombies left; once the leader has exited/been reaped, cleanup is
-        // considered complete (zombie members cannot run and cannot answer signals).
-        Err(Errno::PERM) if cfg!(target_os = "macos") => {
-            if group_leader_gone(group)? {
-                Ok(())
-            } else {
-                bail!("cannot signal the LSP server process group {id}");
-            }
-        }
-        Err(error) => Err(error).context("terminating LSP process group"),
-    }
-}
-
-/// Whether the process group still exists: EPERM also counts as present, so a signal must be sent before deciding it settled, avoiding mistaking
-/// "only zombies plus live descendants" for empty.
-fn group_present(id: u32) -> Result<bool> {
-    let Some(group) = Pid::from_raw(id as i32) else {
-        return Ok(false);
-    };
-    match test_kill_process_group(group) {
-        Ok(()) => Ok(true),
-        Err(Errno::SRCH) => Ok(false),
-        Err(Errno::PERM) if cfg!(target_os = "macos") => Ok(true),
-        Err(error) => Err(error).context("checking LSP server process group"),
-    }
-}
-
-/// Whether the process group has no runnable members left: ESRCH, or a rejected signal on macOS (only zombies).
-/// This does not equal "clean success" — the caller must still confirm the root was reaped.
-fn group_settled(id: u32) -> Result<bool> {
-    let Some(group) = Pid::from_raw(id as i32) else {
-        return Ok(true);
-    };
-    match test_kill_process_group(group) {
-        Ok(()) => Ok(false),
-        Err(Errno::SRCH) => Ok(true),
-        Err(Errno::PERM) if cfg!(target_os = "macos") => Ok(true),
-        Err(error) => Err(error).context("checking LSP server process group"),
-    }
-}
-
-/// The leader has exited (not yet reaped) or was already reaped; ECHILD means it was already waited for.
-fn group_leader_gone(group: Pid) -> io::Result<bool> {
-    loop {
-        match waitid(
-            WaitId::Pid(group),
-            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-        ) {
-            Ok(status) => return Ok(status.is_some()),
-            Err(Errno::INTR) => continue,
-            Err(Errno::CHILD) => return Ok(true),
-            Err(error) => return Err(error.into()),
-        }
-    }
 }
 
 fn drain_stderr(mut stderr: impl Read, shared: Arc<Shared>) {
@@ -311,6 +201,8 @@ fn drain_stderr(mut stderr: impl Read, shared: Arc<Shared>) {
 mod integration {
     use super::super::fixtures::*;
     use super::*;
+    use pp_core::process_group::{Pid, group_present, group_settled, wait_leader_exited};
+    use std::process::Child;
 
     fn child_in_own_group(script: &str) -> Child {
         Command::new("/bin/sh")
@@ -326,20 +218,11 @@ mod integration {
     /// Observe the leader exit with WNOWAIT without reaping it, simulating "the root has exited while the slot still holds its handle".
     fn wait_leader_exit(group: u32) {
         let pid = Pid::from_raw(group as i32).expect("valid group id");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match waitid(
-                WaitId::Pid(pid),
-                WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-            ) {
-                Ok(Some(_)) => return,
-                Ok(None) => {}
-                Err(Errno::INTR) => {}
-                Err(error) => panic!("waitid failed: {error}"),
-            }
-            assert!(Instant::now() < deadline, "shell did not exit in time");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert!(
+            wait_leader_exited(pid, Duration::from_secs(5), Duration::from_millis(10))
+                .expect("waitid failed"),
+            "shell did not exit in time"
+        );
     }
 
     #[test]
@@ -355,7 +238,7 @@ mod integration {
             // The root has exited but is still a zombie; the background sleep still holds the same process group.
             terminate_slot(&process, Duration::ZERO).expect("terminate");
             assert!(process.lock().unwrap().child.is_none());
-            assert!(group_settled(group).expect("probe group"));
+            assert!(group_settled(Pid::from_raw(group as i32).unwrap()).expect("probe group"));
         }
 
         {
@@ -364,14 +247,14 @@ mod integration {
             wait_leader_exit(group);
             // The caller reaps the root first: Child still keeps the id and the cached exit status.
             assert!(child.try_wait().expect("reap root").is_some());
-            assert!(group_present(group).expect("probe group"));
+            assert!(group_present(Pid::from_raw(group as i32).unwrap()).expect("probe group"));
             let process = Arc::new(Mutex::new(ProcessSlot {
                 child: Some(child),
                 closing: false,
             }));
             terminate_slot(&process, Duration::ZERO).expect("terminate");
             assert!(process.lock().unwrap().child.is_none());
-            assert!(group_settled(group).expect("probe group"));
+            assert!(group_settled(Pid::from_raw(group as i32).unwrap()).expect("probe group"));
         }
     }
 
@@ -419,6 +302,6 @@ mod integration {
             .expect("terminate server");
         assert!(process.lock().unwrap().child.is_none());
         assert!(transport.is_closed());
-        assert!(group_settled(group).expect("probe group"));
+        assert!(group_settled(Pid::from_raw(group as i32).unwrap()).expect("probe group"));
     }
 }

@@ -13,7 +13,6 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 mod render;
 
@@ -389,8 +388,7 @@ impl Panel {
                     return Action::None;
                 }
                 KeyCode::Backspace => {
-                    if let Some((index, _)) = self.query.grapheme_indices(true).next_back() {
-                        self.query.truncate(index);
+                    if crate::filter::pop_grapheme(&mut self.query) {
                         self.update_query();
                     }
                     return Action::None;

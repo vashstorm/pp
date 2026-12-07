@@ -350,20 +350,14 @@ fn content_type(response: &Response) -> &str {
         .unwrap_or("")
         .trim()
 }
-async fn read_body(mut response: Response) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| anyhow::anyhow!("reading MCP HTTP response failed"))?
-    {
-        ensure!(
-            bytes.len() + chunk.len() < MESSAGE_LIMIT,
-            "MCP message exceeds size limit"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+async fn read_body(response: Response) -> Result<Vec<u8>> {
+    pp_config::http::read_response_bytes_bounded(
+        response,
+        MESSAGE_LIMIT - 1,
+        "reading MCP HTTP response failed",
+        "MCP message exceeds size limit",
+    )
+    .await
 }
 
 struct Event {

@@ -274,45 +274,68 @@ fn try_candidates(
     found
 }
 
-fn probe_candidate(runtime: &PythonRuntime, cwd: &Path) -> Result<()> {
-    let mut cmd = Command::new(&runtime.python_path);
-    cmd.args([
-        "-S",
-        "-c",
-        "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)",
-    ])
-    .current_dir(cwd)
-    .env_clear()
-    .envs(&runtime.env)
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+pub(crate) fn run_probe(
+    executable: &Path,
+    args: &[&str],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    capture_stdout: bool,
+) -> Result<std::process::Output> {
+    let mut cmd = Command::new(executable);
+    cmd.args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(if capture_stdout {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stderr(Stdio::piped());
 
     let mut child = cmd
         .spawn()
-        .with_context(|| format!("spawning {}", runtime.python_path.display()))?;
+        .with_context(|| format!("spawning {}", executable.display()))?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let mut poll = Duration::from_micros(250);
     loop {
-        if let Some(status) = child.try_wait()? {
-            if status.success() {
-                return Ok(());
-            }
-            bail!(
-                "{} exited with status {} (Python >= 3.9 required)",
-                runtime.python_path.display(),
-                status
-            );
+        if child.try_wait()?.is_some() {
+            return child
+                .wait_with_output()
+                .with_context(|| format!("reading probe output for {}", executable.display()));
         }
         let now = Instant::now();
         if now >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("{} probe timed out", runtime.python_path.display());
+            bail!("{} probe timed out", executable.display());
         }
         thread::sleep(poll.min(deadline - now));
         poll = (poll * 2).min(Duration::from_millis(5));
     }
+}
+
+fn probe_candidate(runtime: &PythonRuntime, cwd: &Path) -> Result<()> {
+    let output = run_probe(
+        &runtime.python_path,
+        &[
+            "-S",
+            "-c",
+            "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)",
+        ],
+        cwd,
+        &runtime.env,
+        false,
+    )?;
+    if output.status.success() {
+        return Ok(());
+    }
+    bail!(
+        "{} exited with status {} (Python >= 3.9 required)",
+        runtime.python_path.display(),
+        output.status
+    );
 }
 
 /// Probe for an available Python 3.9+ runtime; successful results are cached per environment key.

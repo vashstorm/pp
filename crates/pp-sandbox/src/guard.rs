@@ -224,30 +224,30 @@ pub(crate) fn is_macos_var_folder_temp(path: &Path) -> bool {
         && next_normal(&mut comps).is_some_and(|s| s == "T" || s == "C")
 }
 
-pub(crate) fn check_read_path(
+pub(crate) enum ReadVerdict {
+    Allowed,
+    DeniedCredential,
+    DeniedHomeBoundary,
+}
+
+pub(crate) fn eval_read_path(
     target: &Path,
     deny_read: &[PathBuf],
     allow_read: &[PathBuf],
     home_deny_root: Option<&Path>,
     home_allow_read: &[PathBuf],
-) -> io::Result<()> {
+) -> ReadVerdict {
     if allow_read
         .iter()
         .any(|allowed| path_starts_with(target, allowed))
     {
-        return Ok(());
+        return ReadVerdict::Allowed;
     }
     if deny_read
         .iter()
         .any(|denied| path_starts_with(target, denied))
     {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "blocked by sandbox policy (credential or protected path read denied): {}",
-                target.display()
-            ),
-        ));
+        return ReadVerdict::DeniedCredential;
     }
     if let Some(home) = home_deny_root
         && path_starts_with(target, home)
@@ -255,15 +255,41 @@ pub(crate) fn check_read_path(
             .iter()
             .any(|allowed| path_starts_with(target, allowed))
     {
-        return Err(io::Error::new(
+        return ReadVerdict::DeniedHomeBoundary;
+    }
+    ReadVerdict::Allowed
+}
+
+pub(crate) fn check_read_path(
+    target: &Path,
+    deny_read: &[PathBuf],
+    allow_read: &[PathBuf],
+    home_deny_root: Option<&Path>,
+    home_allow_read: &[PathBuf],
+) -> io::Result<()> {
+    match eval_read_path(
+        target,
+        deny_read,
+        allow_read,
+        home_deny_root,
+        home_allow_read,
+    ) {
+        ReadVerdict::Allowed => Ok(()),
+        ReadVerdict::DeniedCredential => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "blocked by sandbox policy (credential or protected path read denied): {}",
+                target.display()
+            ),
+        )),
+        ReadVerdict::DeniedHomeBoundary => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
                 "blocked by sandbox policy (read outside workspace home boundary): {}",
                 target.display()
             ),
-        ));
+        )),
     }
-    Ok(())
 }
 
 pub(crate) fn is_read_denied_path(
@@ -273,27 +299,75 @@ pub(crate) fn is_read_denied_path(
     home_deny_root: Option<&Path>,
     home_allow_read: &[PathBuf],
 ) -> bool {
-    if allow_read
+    !matches!(
+        eval_read_path(
+            target,
+            deny_read,
+            allow_read,
+            home_deny_root,
+            home_allow_read
+        ),
+        ReadVerdict::Allowed
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn classify_write_path(
+    target: &Path,
+    mode: crate::EffectiveMode,
+    cwd: &Path,
+    writable: &[PathBuf],
+    allow_write_files: &[PathBuf],
+    protect: &[PathBuf],
+    immutable_protect: &[PathBuf],
+    deny_read: &[PathBuf],
+    allow_read: &[PathBuf],
+) -> crate::WriteAccessCheck {
+    if is_safe_device_write(target) {
+        return crate::WriteAccessCheck::Allowed;
+    }
+    if immutable_protect
         .iter()
-        .any(|allowed| path_starts_with(target, allowed))
+        .any(|prot| path_starts_with(target, prot))
     {
-        return false;
+        return crate::WriteAccessCheck::ImmutableDenied(format!(
+            "blocked by sandbox policy (immutable protected path is read-only): {}",
+            target.display()
+        ));
     }
-    if deny_read
+    if is_read_denied_path(target, deny_read, allow_read, None, &[]) {
+        return crate::WriteAccessCheck::ImmutableDenied(format!(
+            "blocked by sandbox policy (credential or protected path write denied): {}",
+            target.display()
+        ));
+    }
+    if allow_write_files
         .iter()
-        .any(|denied| path_starts_with(target, denied))
+        .any(|allowed| path_eq_platform(target, allowed))
     {
-        return true;
+        return crate::WriteAccessCheck::Allowed;
     }
-    if let Some(home) = home_deny_root
-        && path_starts_with(target, home)
-        && !home_allow_read
-            .iter()
-            .any(|allowed| path_starts_with(target, allowed))
+    if let Some(prot) = protect.iter().find(|prot| path_starts_with(target, prot)) {
+        return crate::WriteAccessCheck::NeedsProtectedApproval(prot.clone());
+    }
+    // In ReadOnly mode, even when cwd itself sits under /tmp or /var/folders/.../T,
+    // only the explicitly listed sub-roots (e.g. this run's scratch) are writable; the rest of cwd is read-only.
+    if mode == crate::EffectiveMode::ReadOnly && path_starts_with(target, cwd) {
+        if writable.iter().any(|root| {
+            path_starts_with(root, cwd)
+                && !path_eq_platform(root, cwd)
+                && path_starts_with(target, root)
+        }) {
+            return crate::WriteAccessCheck::Allowed;
+        }
+        return crate::WriteAccessCheck::NeedsReadOnlyApproval(target.to_path_buf());
+    }
+    if is_macos_var_folder_temp(target)
+        || writable.iter().any(|root| path_starts_with(target, root))
     {
-        return true;
+        return crate::WriteAccessCheck::Allowed;
     }
-    false
+    crate::WriteAccessCheck::NeedsOutsideApproval(target.to_path_buf())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -308,75 +382,33 @@ pub(crate) fn check_write_path(
     deny_read: &[PathBuf],
     allow_read: &[PathBuf],
 ) -> io::Result<()> {
-    if is_safe_device_write(target) {
-        return Ok(());
-    }
-    if immutable_protect
-        .iter()
-        .any(|prot| path_starts_with(target, prot))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "blocked by sandbox policy (immutable protected path is read-only): {}",
-                target.display()
-            ),
-        ));
-    }
-    if is_read_denied_path(target, deny_read, allow_read, None, &[]) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "blocked by sandbox policy (credential or protected path write denied): {}",
-                target.display()
-            ),
-        ));
-    }
-    if allow_write_files
-        .iter()
-        .any(|allowed| path_eq_platform(target, allowed))
-    {
-        return Ok(());
-    }
-    if protect.iter().any(|prot| path_starts_with(target, prot)) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "blocked by sandbox policy (protected path is read-only): {}",
-                target.display()
-            ),
-        ));
-    }
-    // In ReadOnly mode, even when cwd itself sits under /tmp or /var/folders/.../T,
-    // only the explicitly listed sub-roots (e.g. this run's scratch) are writable; the rest of cwd is read-only.
-    if mode == crate::EffectiveMode::ReadOnly && path_starts_with(target, cwd) {
-        if writable.iter().any(|root| {
-            path_starts_with(root, cwd)
-                && !path_eq_platform(root, cwd)
-                && path_starts_with(target, root)
-        }) {
-            return Ok(());
-        }
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "blocked by sandbox policy (read-only mode forbids writing in workspace): {}",
-                target.display()
-            ),
-        ));
-    }
-    if is_macos_var_folder_temp(target)
-        || writable.iter().any(|root| path_starts_with(target, root))
-    {
-        return Ok(());
-    }
-    Err(io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!(
+    let reason = match classify_write_path(
+        target,
+        mode,
+        cwd,
+        writable,
+        allow_write_files,
+        protect,
+        immutable_protect,
+        deny_read,
+        allow_read,
+    ) {
+        crate::WriteAccessCheck::Allowed => return Ok(()),
+        crate::WriteAccessCheck::ImmutableDenied(msg) => msg,
+        crate::WriteAccessCheck::NeedsProtectedApproval(_) => format!(
+            "blocked by sandbox policy (protected path is read-only): {}",
+            target.display()
+        ),
+        crate::WriteAccessCheck::NeedsReadOnlyApproval(_) => format!(
+            "blocked by sandbox policy (read-only mode forbids writing in workspace): {}",
+            target.display()
+        ),
+        crate::WriteAccessCheck::NeedsOutsideApproval(_) => format!(
             "blocked by sandbox policy (write outside writable roots): {}",
             target.display()
         ),
-    ))
+    };
+    Err(io::Error::new(io::ErrorKind::PermissionDenied, reason))
 }
 
 #[cfg(test)]

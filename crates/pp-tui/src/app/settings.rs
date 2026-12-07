@@ -2,112 +2,213 @@
 //! interaction, preview rollback and command/completion wiring.
 use crate::{
     App, Event, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind, State, WorkerCommand,
-    commands::hooks, editor, roles, settings, skills,
+    commands::hooks, editor, roles, settings, skills, themes,
 };
 use crossterm::event::{MouseButton, MouseEventKind};
 use pp_config::config::Settings;
 use ratatui::layout::Rect;
 
-impl App {
-    pub(crate) fn active_settings_tab(&self) -> Option<settings::Tab> {
-        if self.settings_panel.is_some() {
-            Some(settings::Tab::General)
-        } else if self.roles_panel.is_some() {
-            Some(settings::Tab::Roles)
-        } else if self.themes_panel.is_some() {
-            Some(settings::Tab::Themes)
-        } else if self.skill_panel.is_some() {
-            Some(settings::Tab::Skills)
-        } else if self.hook_panel.is_some() {
-            Some(settings::Tab::Hooks)
-        } else {
-            None
+pub(crate) enum SettingsView {
+    General(Box<settings::Panel>),
+    Roles(roles::Panel),
+    Themes(themes::Panel),
+    Skills(skills::Panel),
+    Hooks(settings::hooks::Panel),
+}
+
+impl SettingsView {
+    pub(crate) fn tab(&self) -> settings::Tab {
+        match self {
+            Self::General(_) => settings::Tab::General,
+            Self::Roles(_) => settings::Tab::Roles,
+            Self::Themes(_) => settings::Tab::Themes,
+            Self::Skills(_) => settings::Tab::Skills,
+            Self::Hooks(_) => settings::Tab::Hooks,
         }
     }
 
+    fn is_saving(&self) -> bool {
+        match self {
+            Self::General(panel) => panel.is_saving(),
+            Self::Roles(panel) => panel.busy,
+            Self::Themes(panel) => panel.busy,
+            Self::Skills(panel) => panel.is_saving(),
+            Self::Hooks(panel) => panel.saving,
+        }
+    }
+
+    #[cfg(test)]
+    fn general(&self) -> Option<&settings::Panel> {
+        match self {
+            Self::General(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn general_mut(&mut self) -> Option<&mut settings::Panel> {
+        match self {
+            Self::General(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn roles(&self) -> Option<&roles::Panel> {
+        match self {
+            Self::Roles(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn roles_mut(&mut self) -> Option<&mut roles::Panel> {
+        match self {
+            Self::Roles(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn themes(&self) -> Option<&themes::Panel> {
+        match self {
+            Self::Themes(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn themes_mut(&mut self) -> Option<&mut themes::Panel> {
+        match self {
+            Self::Themes(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn skills(&self) -> Option<&skills::Panel> {
+        match self {
+            Self::Skills(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn skills_mut(&mut self) -> Option<&mut skills::Panel> {
+        match self {
+            Self::Skills(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    fn hooks_mut(&mut self) -> Option<&mut settings::hooks::Panel> {
+        match self {
+            Self::Hooks(panel) => Some(panel),
+            _ => None,
+        }
+    }
+}
+
+impl App {
+    #[cfg(test)]
+    pub(crate) fn settings_panel(&self) -> Option<&settings::Panel> {
+        self.settings_view.as_ref().and_then(SettingsView::general)
+    }
+
+    pub(crate) fn settings_panel_mut(&mut self) -> Option<&mut settings::Panel> {
+        self.settings_view
+            .as_mut()
+            .and_then(SettingsView::general_mut)
+    }
+
+    pub(crate) fn roles_panel(&self) -> Option<&roles::Panel> {
+        self.settings_view.as_ref().and_then(SettingsView::roles)
+    }
+
+    pub(crate) fn roles_panel_mut(&mut self) -> Option<&mut roles::Panel> {
+        self.settings_view
+            .as_mut()
+            .and_then(SettingsView::roles_mut)
+    }
+
+    pub(crate) fn themes_panel(&self) -> Option<&themes::Panel> {
+        self.settings_view.as_ref().and_then(SettingsView::themes)
+    }
+
+    pub(crate) fn themes_panel_mut(&mut self) -> Option<&mut themes::Panel> {
+        self.settings_view
+            .as_mut()
+            .and_then(SettingsView::themes_mut)
+    }
+
+    pub(crate) fn skill_panel(&self) -> Option<&skills::Panel> {
+        self.settings_view.as_ref().and_then(SettingsView::skills)
+    }
+
+    pub(crate) fn skill_panel_mut(&mut self) -> Option<&mut skills::Panel> {
+        self.settings_view
+            .as_mut()
+            .and_then(SettingsView::skills_mut)
+    }
+
+    pub(crate) fn hooks_panel_mut(&mut self) -> Option<&mut settings::hooks::Panel> {
+        self.settings_view
+            .as_mut()
+            .and_then(SettingsView::hooks_mut)
+    }
+
+    pub(crate) fn active_settings_tab(&self) -> Option<settings::Tab> {
+        self.settings_view.as_ref().map(SettingsView::tab)
+    }
+
     fn settings_tab_busy(&self) -> bool {
-        self.settings_panel
+        self.settings_view
             .as_ref()
-            .is_some_and(settings::Panel::is_saving)
-            || self.roles_panel.as_ref().is_some_and(|panel| panel.busy)
-            || self.themes_panel.as_ref().is_some_and(|panel| panel.busy)
-            || self
-                .skill_panel
-                .as_ref()
-                .is_some_and(skills::Panel::is_saving)
-            || self.hook_panel.as_ref().is_some_and(|panel| panel.saving)
+            .is_some_and(SettingsView::is_saving)
     }
 
     fn roles_picker_open(&self) -> bool {
-        self.roles_panel
-            .as_ref()
-            .is_some_and(roles::Panel::is_picking)
+        self.roles_panel().is_some_and(roles::Panel::is_picking)
     }
 
     fn settings_typing_input(&self) -> bool {
-        match self.active_settings_tab() {
-            Some(settings::Tab::General) => self
-                .settings_panel
-                .as_ref()
-                .is_some_and(settings::Panel::is_typing_input),
-            Some(settings::Tab::Roles) => self
-                .roles_panel
-                .as_ref()
-                .is_some_and(|panel| panel.is_typing_input()),
-            Some(settings::Tab::Skills) => self
-                .skill_panel
-                .as_ref()
-                .is_some_and(skills::Panel::is_searching),
+        match &self.settings_view {
+            Some(SettingsView::General(panel)) => panel.is_typing_input(),
+            Some(SettingsView::Roles(panel)) => panel.is_typing_input(),
+            Some(SettingsView::Skills(panel)) => panel.is_searching(),
             _ => false,
         }
     }
 
     fn active_settings_bar(&self) -> Option<(settings::Tab, Rect)> {
-        if let Some(panel) = &self.settings_panel {
-            Some((settings::Tab::General, panel.area))
-        } else if let Some(panel) = &self.roles_panel {
-            Some((settings::Tab::Roles, panel.area))
-        } else if let Some(panel) = &self.themes_panel {
-            Some((settings::Tab::Themes, panel.area))
-        } else if let Some(panel) = &self.hook_panel {
-            Some((settings::Tab::Hooks, panel.area))
-        } else {
-            self.skill_panel
-                .as_ref()
-                .map(|panel| (settings::Tab::Skills, panel.area))
+        match &self.settings_view {
+            Some(SettingsView::General(panel)) => Some((settings::Tab::General, panel.area)),
+            Some(SettingsView::Roles(panel)) => Some((settings::Tab::Roles, panel.area)),
+            Some(SettingsView::Themes(panel)) => Some((settings::Tab::Themes, panel.area)),
+            Some(SettingsView::Hooks(panel)) => Some((settings::Tab::Hooks, panel.area)),
+            Some(SettingsView::Skills(panel)) => Some((settings::Tab::Skills, panel.area)),
+            None => None,
         }
     }
 
-    pub(crate) fn clear_other_settings_tabs(&mut self, keep: Option<settings::Tab>) {
-        if keep != Some(settings::Tab::General) {
-            self.settings_panel = None;
-        }
-        if keep != Some(settings::Tab::Roles) {
-            self.roles_panel = None;
-        }
-        if keep != Some(settings::Tab::Themes)
-            && let Some(panel) = self.themes_panel.take()
+    pub(crate) fn replace_settings_view(&mut self, next: Option<SettingsView>) {
+        let next_tab = next.as_ref().map(SettingsView::tab);
+        if let Some(SettingsView::Themes(panel)) = self.settings_view.take()
+            && next_tab != Some(settings::Tab::Themes)
         {
             // Leaving Themes without saving restores the appearance persisted before entry, so
             // hover previews never leak out.
             self.apply_appearance(panel.saved_appearance());
         }
-        if keep != Some(settings::Tab::Skills) {
-            self.skill_panel = None;
+        if next_tab != Some(settings::Tab::Skills) {
             self.skills_pending = false;
         }
-        if keep != Some(settings::Tab::Hooks) {
-            self.hook_panel = None;
+        self.settings_view = next;
+    }
+
+    pub(crate) fn clear_themes_saved(&mut self) {
+        if matches!(self.settings_view, Some(SettingsView::Themes(_))) {
+            self.settings_view = None;
         }
     }
 
     pub(crate) fn open_settings(&mut self, tab: settings::Tab) {
         match tab {
             settings::Tab::General => {
-                self.clear_other_settings_tabs(Some(settings::Tab::General));
-                self.menu = None;
-                self.file_query = None;
-                self.menu_dismissed = true;
+                self.dismiss_completion();
                 if let Some(path) = self.settings_path.clone() {
                     let mut panel = settings::Panel::loading(
                         path.display().to_string(),
@@ -116,35 +217,34 @@ impl App {
                     if let Err(error) = self.settings_worker.load(&path) {
                         panel.apply_loaded(Err(error));
                     }
-                    self.settings_panel = Some(panel);
+                    self.replace_settings_view(Some(SettingsView::General(Box::new(panel))));
                 } else {
                     let mut panel = settings::Panel::loading(
                         "(memory only)".to_owned(),
                         self.cached_settings.clone(),
                     );
                     panel.apply_loaded(Ok(Settings::default()));
-                    self.settings_panel = Some(panel);
+                    self.replace_settings_view(Some(SettingsView::General(Box::new(panel))));
                 }
             }
             settings::Tab::Roles => self.open_roles(),
             settings::Tab::Themes => {
                 self.open_themes();
-                if let Some(panel) = &mut self.themes_panel {
+                if let Some(panel) = self.themes_panel_mut() {
                     panel.focus_sidebar();
                 }
             }
             settings::Tab::Skills => {
                 self.request_skills(skills::Request::Open);
-                if let Some(panel) = &mut self.skill_panel {
+                if let Some(panel) = self.skill_panel_mut() {
                     panel.focus_sidebar();
                 }
             }
             settings::Tab::Hooks => {
-                self.clear_other_settings_tabs(Some(settings::Tab::Hooks));
-                self.menu = None;
-                self.file_query = None;
-                self.menu_dismissed = true;
-                self.hook_panel = Some(settings::hooks::Panel::default());
+                self.dismiss_completion();
+                self.replace_settings_view(Some(SettingsView::Hooks(
+                    settings::hooks::Panel::default(),
+                )));
             }
         }
     }
@@ -192,7 +292,7 @@ impl App {
         };
         match result {
             Ok(()) => {
-                if let Some(panel) = &mut self.hook_panel {
+                if let Some(panel) = self.hooks_panel_mut() {
                     panel.begin_save();
                 }
             }
@@ -205,7 +305,7 @@ impl App {
         result: anyhow::Result<pp_runtime::agent::HookListing>,
     ) {
         let result = result.map(|listing| self.hook_listing = Ok(listing));
-        if let Some(panel) = &mut self.hook_panel {
+        if let Some(panel) = self.hooks_panel_mut() {
             panel.finish_save(result);
         } else if let Err(error) = result {
             self.notify(Level::Error, hooks::single_line(&format!("{error:#}")));
@@ -229,9 +329,8 @@ impl App {
 
     pub(crate) fn handle_settings_event(&mut self, event: Event, dirty: &mut bool) -> bool {
         self.escape_tap.reset();
-        if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
-        {
-            return matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press);
+        if let Some(quit) = super::handle::filter_fullscreen_modal_event(&event) {
+            return quit;
         }
         if let Some(target) = self.handle_settings_tab_shortcut(&event) {
             if Some(target) != self.active_settings_tab() {
@@ -240,42 +339,49 @@ impl App {
             *dirty = true;
             return false;
         }
-        if let Some(panel) = &mut self.settings_panel {
-            let action = panel.handle(event);
-            self.apply_settings_action(action);
-        } else if let Some(panel) = &mut self.roles_panel {
-            let action = panel.handle(event);
-            self.apply_roles_action(action);
-        } else if let Some(panel) = &mut self.themes_panel {
-            let action = panel.handle(event);
-            self.apply_themes_action(action);
-        } else if let Some(panel) = &mut self.hook_panel {
-            match panel.handle(event, self.hook_listing.as_ref().ok()) {
-                settings::hooks::Action::None => {}
-                settings::hooks::Action::Close => {
-                    self.hook_panel = None;
-                    self.menu_dismissed = true;
-                }
-                settings::hooks::Action::Toggle { id, enabled } => {
-                    self.request_hook_change(id, enabled)
+        match self.settings_view.as_mut() {
+            Some(SettingsView::General(panel)) => {
+                let action = panel.handle(event);
+                self.apply_settings_action(action);
+            }
+            Some(SettingsView::Roles(panel)) => {
+                let action = panel.handle(event);
+                self.apply_roles_action(action);
+            }
+            Some(SettingsView::Themes(panel)) => {
+                let action = panel.handle(event);
+                self.apply_themes_action(action);
+            }
+            Some(SettingsView::Hooks(panel)) => {
+                match panel.handle(event, self.hook_listing.as_ref().ok()) {
+                    settings::hooks::Action::None => {}
+                    settings::hooks::Action::Close => {
+                        self.replace_settings_view(None);
+                        self.dismiss_completion();
+                    }
+                    settings::hooks::Action::Toggle { id, enabled } => {
+                        self.request_hook_change(id, enabled)
+                    }
                 }
             }
-        } else if let Some(panel) = &mut self.skill_panel {
-            self.escape_tap.reset();
-            match panel.handle(event) {
-                skills::Action::None => {}
-                skills::Action::Cancel => {
-                    self.skill_panel = None;
-                    self.menu_dismissed = true;
-                }
-                skills::Action::Save(selection) => {
-                    self.request_skills(skills::Request::Save(selection))
-                }
-                skills::Action::Reload => self.request_skills(skills::Request::Reload),
-                skills::Action::Preview(selection) => {
-                    self.request_skills(skills::Request::Preview(selection))
+            Some(SettingsView::Skills(panel)) => {
+                self.escape_tap.reset();
+                match panel.handle(event) {
+                    skills::Action::None => {}
+                    skills::Action::Cancel => {
+                        self.replace_settings_view(None);
+                        self.dismiss_completion();
+                    }
+                    skills::Action::Save(selection) => {
+                        self.request_skills(skills::Request::Save(selection))
+                    }
+                    skills::Action::Reload => self.request_skills(skills::Request::Reload),
+                    skills::Action::Preview(selection) => {
+                        self.request_skills(skills::Request::Preview(selection))
+                    }
                 }
             }
+            None => {}
         }
         *dirty = true;
         false
@@ -318,17 +424,17 @@ impl App {
         match action {
             settings::Action::None => {}
             settings::Action::Close => {
-                self.settings_panel = None;
-                self.menu_dismissed = true;
+                self.replace_settings_view(None);
+                self.dismiss_completion();
             }
             settings::Action::Reload => {
                 if let Some(path) = self.settings_path.clone() {
                     if let Err(error) = self.settings_worker.load(&path)
-                        && let Some(panel) = &mut self.settings_panel
+                        && let Some(panel) = self.settings_panel_mut()
                     {
                         panel.apply_loaded(Err(error));
                     }
-                } else if let Some(panel) = &mut self.settings_panel {
+                } else if let Some(panel) = self.settings_panel_mut() {
                     panel.apply_loaded(Ok(Settings::default()));
                 }
             }
@@ -337,11 +443,11 @@ impl App {
                     if let Err(error) =
                         self.settings_worker
                             .save_with_logging(&path, patch, self.logging.clone())
-                        && let Some(panel) = &mut self.settings_panel
+                        && let Some(panel) = self.settings_panel_mut()
                     {
                         panel.apply_saved(Err(error));
                     }
-                } else if let Some(panel) = &mut self.settings_panel {
+                } else if let Some(panel) = self.settings_panel_mut() {
                     panel.apply_saved(Err(anyhow::anyhow!("settings.yml path is unavailable")));
                 }
             }
@@ -358,7 +464,7 @@ impl App {
                         self.cached_settings = Some(settings.clone());
                         self.external_editor = settings.tui.editor.clone();
                     }
-                    if let Some(panel) = &mut self.settings_panel {
+                    if let Some(panel) = self.settings_panel_mut() {
                         panel.apply_loaded(result);
                     }
                 }
@@ -405,13 +511,13 @@ impl App {
                         {
                             self.fail_worker();
                         }
-                        if let Some(panel) = &mut self.settings_panel {
+                        if let Some(panel) = self.settings_panel_mut() {
                             panel.apply_saved(Ok(saved));
                         }
                     }
                     Err(error) => {
                         let message = settings::display_error(&error);
-                        if let Some(panel) = &mut self.settings_panel {
+                        if let Some(panel) = self.settings_panel_mut() {
                             panel.apply_saved(Err(error));
                         } else {
                             self.notify(Level::Error, message);

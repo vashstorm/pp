@@ -156,37 +156,43 @@ impl App {
             wizard.draw(frame, area);
             return;
         }
-        if !self.native_render
-            && let Some(panel) = &mut self.settings_panel
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.hook_panel
-        {
-            panel.draw(
-                frame,
-                area,
-                self.hook_listing.as_ref().map_err(String::as_str),
-            );
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.roles_panel
-        {
-            panel.update_roles(
-                self.model_roles.clone(),
-                self.current_model
-                    .as_ref()
-                    .map(|model| model.reference.clone())
-                    .unwrap_or_default(),
-                self.think_level,
-            );
-            panel.update_override(self.override_selection.clone());
-            panel.draw(frame, area);
-
-            return;
+        if !self.native_render {
+            match &mut self.settings_view {
+                Some(super::settings::SettingsView::General(panel)) => {
+                    panel.draw(frame, area);
+                    return;
+                }
+                Some(super::settings::SettingsView::Hooks(panel)) => {
+                    panel.draw(
+                        frame,
+                        area,
+                        self.hook_listing.as_ref().map_err(String::as_str),
+                    );
+                    return;
+                }
+                Some(super::settings::SettingsView::Roles(panel)) => {
+                    panel.update_roles(
+                        self.model_roles.clone(),
+                        self.current_model
+                            .as_ref()
+                            .map(|model| model.reference.clone())
+                            .unwrap_or_default(),
+                        self.think_level,
+                    );
+                    panel.update_override(self.override_selection.clone());
+                    panel.draw(frame, area);
+                    return;
+                }
+                Some(super::settings::SettingsView::Themes(panel)) => {
+                    panel.draw(frame, area);
+                    return;
+                }
+                Some(super::settings::SettingsView::Skills(panel)) => {
+                    panel.draw(frame, area);
+                    return;
+                }
+                None => {}
+            }
         }
         if !self.native_render && self.ask_panel.is_none() && self.subagent_panel.is_some() {
             if let Some(panel) = &mut self.subagent_panel {
@@ -202,22 +208,9 @@ impl App {
             return;
         }
         if !self.native_render
-            && let Some(panel) = &mut self.themes_panel
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
             && let Some(panel) = &mut self.plan_leave_confirmation
         {
             panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.skill_panel
-        {
-            panel.draw(frame, area);
-
             return;
         }
         if !self.native_render
@@ -246,16 +239,10 @@ impl App {
                     Rect::new(area.x, area.y + height, area.width, 1),
                 );
             }
-            frame.render_widget(
-                statusline::primary(
-                    self.current_model.as_ref(),
-                    self.think_level,
-                    self.workflow.mode,
-                    self.permission_mode,
-                    context,
-                    area.width,
-                ),
+            self.draw_primary_statusline(
+                frame,
                 Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                context,
             );
 
             return;
@@ -282,16 +269,10 @@ impl App {
                     Rect::new(area.x, area.y + panel_height, area.width, 1),
                 );
             }
-            frame.render_widget(
-                statusline::primary(
-                    self.current_model.as_ref(),
-                    self.think_level,
-                    self.workflow.mode,
-                    self.permission_mode,
-                    context,
-                    area.width,
-                ),
+            self.draw_primary_statusline(
+                frame,
                 Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                context,
             );
 
             return;
@@ -304,16 +285,10 @@ impl App {
             // handled by the panel and only closes it.
             let available = area.height.saturating_sub(1);
             panel.draw(frame, Rect::new(area.x, area.y, area.width, available));
-            frame.render_widget(
-                statusline::primary(
-                    self.current_model.as_ref(),
-                    self.think_level,
-                    self.workflow.mode,
-                    self.permission_mode,
-                    context,
-                    area.width,
-                ),
+            self.draw_primary_statusline(
+                frame,
                 Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                context,
             );
 
             return;
@@ -514,17 +489,7 @@ impl App {
             menu.draw(frame, menu_area);
         }
         if status.height > 0 {
-            frame.render_widget(
-                statusline::primary(
-                    self.current_model.as_ref(),
-                    self.think_level,
-                    self.workflow.mode,
-                    self.permission_mode,
-                    context,
-                    status.width,
-                ),
-                status,
-            );
+            self.draw_primary_statusline(frame, status, context);
         }
         if self.native_render && exiting {
             self.normal_snapshot = Some(std::sync::Arc::new(frame.buffer_mut().clone()));
@@ -546,6 +511,25 @@ impl App {
         {
             panel.draw(frame, ask_area);
         }
+    }
+
+    fn draw_primary_statusline(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        context: &statusline::StatusContext,
+    ) {
+        frame.render_widget(
+            statusline::primary(
+                self.current_model.as_ref(),
+                self.think_level,
+                self.workflow.mode,
+                self.permission_mode,
+                context,
+                area.width,
+            ),
+            area,
+        );
     }
 
     pub(crate) fn draw_input_status(&self, frame: &mut Frame, area: Rect) {

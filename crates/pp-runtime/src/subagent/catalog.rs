@@ -109,18 +109,8 @@ pub struct Definition {
 
 impl Definition {
     fn parse(markdown: &str) -> Result<Self> {
-        let markdown = if markdown.contains("\r\n") {
-            std::borrow::Cow::Owned(markdown.replace("\r\n", "\n"))
-        } else {
-            std::borrow::Cow::Borrowed(markdown)
-        };
-        let text = markdown
-            .strip_prefix("---\n")
-            .context("missing frontmatter")?;
-        let (meta, body) = text
-            .split_once("\n---\n")
-            .or_else(|| text.strip_suffix("\n---").map(|meta| (meta, "")))
-            .context("unterminated frontmatter")?;
+        let (meta, body) =
+            pp_config::yaml::split_frontmatter(markdown)?.context("missing frontmatter")?;
         let mut definition: Self = pp_config::yaml::parse(meta, "agent definition")?;
         ensure!(
             !definition.name.is_empty()
@@ -137,7 +127,12 @@ impl Definition {
         if let Some(max_turns) = definition.max_turns {
             ensure!(max_turns > 0, "maxTurns must be at least 1");
         }
-        definition.prompt = body.trim().to_owned();
+        let trimmed = body.trim();
+        definition.prompt = if trimmed.contains("\r\n") {
+            trimmed.replace("\r\n", "\n")
+        } else {
+            trimmed.to_owned()
+        };
         Ok(definition)
     }
 }

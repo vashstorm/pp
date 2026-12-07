@@ -1,8 +1,8 @@
 //! Context and operation lock for a single high-level operation.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde_json::Value;
-use std::sync::{MutexGuard, TryLockError};
+use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
 use crate::transport::{Failure, ServerRequest};
@@ -116,23 +116,11 @@ impl Client {
         deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<MutexGuard<'_, ()>> {
-        loop {
-            match self.op_lock.try_lock() {
-                Ok(guard) => return Ok(guard),
-                Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
-                Err(TryLockError::WouldBlock) => {
-                    if cancellation.is_cancelled() {
-                        return Err(pp_core::cancellation::Cancelled.into());
-                    }
-                    if Instant::now() >= deadline {
-                        bail!(
-                            "LSP operation on {} timed out waiting for the previous operation",
-                            self.name
-                        );
-                    }
-                    std::thread::sleep(POLL);
-                }
-            }
-        }
+        crate::acquire_mutex(&self.op_lock, deadline, POLL, false, cancellation, || {
+            format!(
+                "LSP operation on {} timed out waiting for the previous operation",
+                self.name
+            )
+        })
     }
 }

@@ -7,6 +7,22 @@ use crate::{
     KeyModifiers, Level, MenuAction, MenuEvent, PendingKind, State, WorkerCommand, sessions, tree,
 };
 
+pub(super) fn filter_fullscreen_modal_event(event: &Event) -> Option<bool> {
+    if matches!(
+        event,
+        Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved)
+    ) {
+        return Some(false);
+    }
+    if let Event::Key(key) = event
+        && key.code == KeyCode::Char('c')
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+    {
+        return Some(key.kind == KeyEventKind::Press);
+    }
+    None
+}
+
 impl App {
     pub(crate) fn handle(&mut self, event: Event, dirty: &mut bool) -> bool {
         if self.desktop_notifications.update_focus(&event) {
@@ -139,13 +155,8 @@ impl App {
             self.escape_tap.reset();
         }
         if let Some(wizard) = &mut self.first_setting {
-            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
-            {
-                return false;
-            }
-            if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
-            {
-                return matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press);
+            if let Some(quit) = filter_fullscreen_modal_event(&event) {
+                return quit;
             }
             let action = wizard.handle(event);
             self.apply_first_setting_action(action);
@@ -257,15 +268,8 @@ impl App {
             return false;
         }
         if self.ask_panel.is_none() && self.subagent_panel.is_some() {
-            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
-            {
-                return false;
-            }
-            if let Event::Key(key) = &event
-                && key.code == KeyCode::Char('c')
-                && key.modifiers.contains(KeyModifiers::CONTROL)
-            {
-                return true;
+            if let Some(quit) = filter_fullscreen_modal_event(&event) {
+                return quit;
             }
             if crate::app::hub::is_hub_toggle(&event) {
                 self.close_hub();
@@ -301,15 +305,10 @@ impl App {
             return self.handle_settings_event(event, dirty);
         }
         if let Some(panel) = &mut self.context_panel {
-            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
-            {
-                return false;
+            if let Some(quit) = filter_fullscreen_modal_event(&event) {
+                return quit;
             }
             self.escape_tap.reset();
-            if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
-            {
-                return matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press);
-            }
             let action = panel.handle(event);
             self.apply_context_action(action);
             *dirty = true;
@@ -318,14 +317,10 @@ impl App {
         // The abandon confirmation owns the input; paste, mouse and global shortcuts cannot
         // bypass it.
         if let Some(panel) = &mut self.plan_leave_confirmation {
-            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
-            {
-                return false;
+            if let Some(quit) = filter_fullscreen_modal_event(&event) {
+                return quit;
             }
             if let Event::Key(key) = event {
-                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    return key.kind == KeyEventKind::Press;
-                }
                 let action = panel.key(key);
                 self.apply_plan_leave_action(action);
             }

@@ -64,19 +64,14 @@ impl Panel {
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        let width = area.width.min(76);
-        let height = area.height.min(9);
-        let dialog = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
-            width,
-            height,
-        );
+        let dialog = crate::chrome::centered_rect(area, 76, 9);
         let block = Block::default()
             .borders(Borders::ALL)
             .title(" Discard unsaved changes? ");
-        let inner = block.inner(dialog);
-        frame.render_widget(block, dialog);
+        let inner = crate::chrome::draw_panel_box(frame, dialog, block);
+        if inner.is_empty() {
+            return;
+        }
         let menu_height = self.menu.height(inner.height);
         let message_height = inner.height.saturating_sub(menu_height);
         frame.render_widget(
@@ -91,6 +86,36 @@ impl Panel {
         self.menu.draw(
             frame,
             Rect::new(inner.x, inner.y + message_height, inner.width, menu_height),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn draw_clears_background_before_rendering_dialog() {
+        let mut panel = Panel::new("plan-1".into(), false);
+        let mut terminal = Terminal::new(TestBackend::new(80, 14)).unwrap();
+        terminal
+            .draw(|frame| {
+                let fill = "X".repeat(80);
+                for row in 0..14 {
+                    frame.render_widget(Paragraph::new(fill.as_str()), Rect::new(0, row, 80, 1));
+                }
+                panel.draw(frame, frame.area());
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let dialog = crate::chrome::centered_rect(Rect::new(0, 0, 80, 14), 76, 9);
+        let leaked = (dialog.y + 1..dialog.bottom() - 1)
+            .flat_map(|y| (dialog.x + 1..dialog.right() - 1).map(move |x| (x, y)))
+            .any(|(x, y)| buffer[(x, y)].symbol() == "X");
+        assert!(
+            !leaked,
+            "plan_leave dialog left underlying background characters un-cleared"
         );
     }
 }

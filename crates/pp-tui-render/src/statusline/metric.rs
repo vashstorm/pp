@@ -70,22 +70,7 @@ pub(super) fn pair_field(
 }
 
 fn title_field(text: &str, width: usize) -> Line<'static> {
-    let truncated = Line::from(text).width() > width;
-    let budget = width.saturating_sub(usize::from(truncated));
-    let mut title = String::new();
-    // Accumulate the column width grapheme by grapheme instead of remeasuring the whole string for every prefix.
-    let mut columns = 0;
-    for grapheme in text.graphemes(true) {
-        let size = Span::raw(grapheme).width();
-        if columns + size > budget {
-            break;
-        }
-        title.push_str(grapheme);
-        columns += size;
-    }
-    if truncated {
-        title.push('…');
-    }
+    let title = crate::text::clip(text, width, true);
     field(title_icon(theme::current_icons()), title, plan_mode())
 }
 

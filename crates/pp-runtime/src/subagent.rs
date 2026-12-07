@@ -250,20 +250,13 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 pub(crate) fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    use std::io::{BufWriter, Write};
     use std::os::unix::fs::PermissionsExt;
     let parent = path.parent().context("missing persist directory")?;
     fs::create_dir_all(parent)?;
     fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    {
-        // The Registry is saved inside the shared scheduling lock, buffering small JSON writes so permits and result settlement are not blocked.
-        let mut writer = BufWriter::new(&mut tmp);
-        serde_json::to_writer(&mut writer, value)?;
-        writer.flush()?;
-    }
-    tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    // The Registry is saved inside the shared scheduling lock, serializing small JSON writes in memory before atomic persist.
+    let bytes = serde_json::to_vec(value)?;
+    pp_config::atomic::atomic_write_private(path, &bytes)?;
     fs::File::open(parent)?.sync_all()?;
     Ok(())
 }

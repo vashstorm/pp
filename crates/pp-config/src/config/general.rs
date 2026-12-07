@@ -58,11 +58,7 @@ impl SettingPatch {
             ),
             Self::SandboxMode(value) => {
                 settings.tools.sandbox.mode = value;
-                (
-                    "tools",
-                    serde_yaml::to_value(&settings.tools)
-                        .context("Failed to serialize tools settings")?,
-                )
+                serialize_section("tools", &settings.tools)?
             }
             Self::ReadMaxLines(value) => ("read_max_lines", Value::Number(value.into())),
             Self::ReadMaxBytes(value) => ("read_max_bytes", Value::Number(value.into())),
@@ -71,17 +67,11 @@ impl SettingPatch {
             }
             Self::RgContextBefore(value) => {
                 settings.rg.context_before = value;
-                (
-                    "rg",
-                    serde_yaml::to_value(settings.rg).context("Failed to serialize rg settings")?,
-                )
+                serialize_section("rg", &settings.rg)?
             }
             Self::RgContextAfter(value) => {
                 settings.rg.context_after = value;
-                (
-                    "rg",
-                    serde_yaml::to_value(settings.rg).context("Failed to serialize rg settings")?,
-                )
+                serialize_section("rg", &settings.rg)?
             }
             Self::AutoCompact(value) => ("auto_compact", Value::Bool(value)),
             Self::AutoCompactThresholdPercent(value) => (
@@ -97,107 +87,95 @@ impl SettingPatch {
             ),
             Self::CacheKeepaliveEnabled(value) => {
                 settings.cache_keepalive.enabled = value;
-                serialize_cache_keepalive(settings.cache_keepalive)?
+                serialize_section("cache_keepalive", &settings.cache_keepalive)?
             }
             Self::CacheKeepaliveIntervalSeconds(value) => {
                 settings.cache_keepalive.interval_seconds = value;
-                serialize_cache_keepalive(settings.cache_keepalive)?
+                serialize_section("cache_keepalive", &settings.cache_keepalive)?
             }
             Self::CacheKeepaliveMinTokens(value) => {
                 settings.cache_keepalive.min_tokens = value;
-                serialize_cache_keepalive(settings.cache_keepalive)?
+                serialize_section("cache_keepalive", &settings.cache_keepalive)?
             }
             Self::CacheKeepaliveMaxPings(value) => {
                 settings.cache_keepalive.max_pings = value;
-                serialize_cache_keepalive(settings.cache_keepalive)?
+                serialize_section("cache_keepalive", &settings.cache_keepalive)?
             }
             Self::LspEnabled(value) => {
                 settings.lsp.enabled = value;
-                serialize_lsp(settings.lsp)?
+                serialize_section("lsp", &settings.lsp)?
             }
             Self::LspLazy(value) => {
                 settings.lsp.lazy = value;
-                serialize_lsp(settings.lsp)?
+                serialize_section("lsp", &settings.lsp)?
             }
             Self::LspDiagnosticsOnWrite(value) => {
                 settings.lsp.diagnostics_on_write = value;
-                serialize_lsp(settings.lsp)?
+                serialize_section("lsp", &settings.lsp)?
             }
             Self::LspDiagnosticsOnEdit(value) => {
                 settings.lsp.diagnostics_on_edit = value;
-                serialize_lsp(settings.lsp)?
+                serialize_section("lsp", &settings.lsp)?
             }
             Self::LspDiagnosticsDeduplicate(value) => {
                 settings.lsp.diagnostics_deduplicate = value;
-                serialize_lsp(settings.lsp)?
+                serialize_section("lsp", &settings.lsp)?
             }
             Self::LspRequestTimeout(value) => {
                 settings.lsp.request_timeout = value;
-                serialize_lsp(settings.lsp)?
+                serialize_section("lsp", &settings.lsp)?
             }
             Self::WebSearchEnabled(value) => {
                 settings.web_search.enabled = value;
-                serialize_web_search(&settings.web_search)?
+                serialize_section("webSearch", &settings.web_search)?
             }
             Self::WebSearchProvider(value) => {
                 settings.web_search.provider = value;
-                serialize_web_search(&settings.web_search)?
+                serialize_section("webSearch", &settings.web_search)?
             }
             Self::WebSearchKeyless(value) => {
                 settings.web_search.keyless = value;
-                serialize_web_search(&settings.web_search)?
+                serialize_section("webSearch", &settings.web_search)?
             }
             Self::WebSearchTimeoutSeconds(value) => {
                 settings.web_search.timeout_seconds = value;
-                serialize_web_search(&settings.web_search)?
+                serialize_section("webSearch", &settings.web_search)?
             }
             Self::TaskMaxConcurrency(value) => {
                 settings.task.max_concurrency = value;
-                serialize_task(&settings.task)?
+                serialize_section("task", &settings.task)?
             }
             Self::TaskMaxRecursionDepth(value) => {
                 settings.task.max_recursion_depth = value;
-                serialize_task(&settings.task)?
+                serialize_section("task", &settings.task)?
             }
             Self::TaskIdleTtlMs(value) => {
                 settings.task.idle_ttl_ms = value;
-                serialize_task(&settings.task)?
+                serialize_section("task", &settings.task)?
             }
             Self::TaskRequestBudget(value) => {
                 settings.task.request_budget = value;
-                serialize_task(&settings.task)?
+                serialize_section("task", &settings.task)?
             }
             Self::TuiMaxFps(value) => {
                 settings.tui.max_fps = value;
-                (
-                    "tui",
-                    serde_yaml::to_value(settings.tui)
-                        .context("Failed to serialize tui settings")?,
-                )
+                serialize_section("tui", &settings.tui)?
             }
             Self::TuiEditor(value) => {
                 settings.tui.editor = value;
-                (
-                    "tui",
-                    serde_yaml::to_value(settings.tui)
-                        .context("Failed to serialize tui settings")?,
-                )
+                serialize_section("tui", &settings.tui)?
             }
             Self::CostCurrency(value) => {
                 settings.cost.currency = value;
-                serialize_cost(&settings.cost)?
+                serialize_section("cost", &settings.cost)?
             }
             Self::CostExchangeRate(value) => {
                 settings.cost.exchange_rate = value;
-                serialize_cost(&settings.cost)?
+                serialize_section("cost", &settings.cost)?
             }
             Self::StatsStyle(value) => {
                 settings.stats.style = value;
-                (
-                    "stats",
-                    serde_yaml::to_value(settings.stats)
-                        .context("Failed to serialize stats settings")?,
-                )
+                serialize_section("stats", &settings.stats)?
             }
             Self::Debug(value) => ("debug", Value::Bool(value)),
             Self::LogRetentionDays(value) => ("log_retention_days", Value::Number(value.into())),
@@ -206,40 +184,14 @@ impl SettingPatch {
     }
 }
 
-fn serialize_cache_keepalive(
-    settings: super::CacheKeepaliveSettings,
+fn serialize_section<T: serde::Serialize>(
+    name: &'static str,
+    value: &T,
 ) -> Result<(&'static str, Value)> {
     Ok((
-        "cache_keepalive",
-        serde_yaml::to_value(settings).context("Failed to serialize cache_keepalive settings")?,
-    ))
-}
-
-fn serialize_lsp(lsp: super::LspSettings) -> Result<(&'static str, Value)> {
-    Ok((
-        "lsp",
-        serde_yaml::to_value(lsp).context("Failed to serialize lsp settings")?,
-    ))
-}
-
-fn serialize_web_search(web_search: &super::WebSearchSettings) -> Result<(&'static str, Value)> {
-    Ok((
-        "webSearch",
-        serde_yaml::to_value(web_search).context("Failed to serialize webSearch settings")?,
-    ))
-}
-
-fn serialize_task(task: &super::TaskSettings) -> Result<(&'static str, Value)> {
-    Ok((
-        "task",
-        serde_yaml::to_value(task).context("Failed to serialize task settings")?,
-    ))
-}
-
-fn serialize_cost(cost: &super::CostDisplay) -> Result<(&'static str, Value)> {
-    Ok((
-        "cost",
-        serde_yaml::to_value(cost).context("Failed to serialize cost settings")?,
+        name,
+        serde_yaml::to_value(value)
+            .with_context(|| format!("Failed to serialize {name} settings"))?,
     ))
 }
 

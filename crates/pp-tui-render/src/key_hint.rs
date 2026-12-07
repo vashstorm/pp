@@ -4,7 +4,7 @@ use ratatui::{
 };
 use std::borrow::Cow;
 
-use crate::{tool_display::clip, transcript_style};
+use crate::transcript_style;
 
 pub fn key<'a>(label: impl Into<Cow<'a, str>>) -> Span<'a> {
     Span::styled(label, Style::default().fg(transcript_style::link()))
@@ -29,31 +29,19 @@ pub fn line(text: &str) -> Line<'_> {
     Line::from(spans).style(Style::default().fg(transcript_style::muted()))
 }
 
-pub fn fit(mut line: Line<'_>, width: u16) -> Line<'_> {
-    let width = usize::from(width);
-    if line.width() <= width {
-        return line;
-    }
-    let mut available = width.saturating_sub(1);
-    let mut spans = Vec::new();
-    for span in line.spans {
-        if available == 0 {
-            break;
+pub fn fit(line: Line<'_>, width: u16) -> Line<'_> {
+    crate::text::fit_line(line, usize::from(width), true)
+}
+
+/// Select the first key-hint template that fits within `width`, falling back to clipping the
+/// shortest candidate with an ellipsis.
+pub fn fit_best<'a>(candidates: &[&'a str], width: u16) -> Line<'a> {
+    let limit = usize::from(width);
+    for (idx, candidate) in candidates.iter().enumerate() {
+        let rendered = line(candidate);
+        if rendered.width() <= limit || idx + 1 == candidates.len() {
+            return fit(rendered, width);
         }
-        let span_width = span.width();
-        if span_width > available {
-            spans.push(Span::styled(
-                clip(&span.content, available, false),
-                span.style,
-            ));
-            break;
-        }
-        available -= span_width;
-        spans.push(span);
     }
-    if width > 0 {
-        spans.push(Span::raw("…"));
-    }
-    line.spans = spans;
-    line
+    Line::default()
 }

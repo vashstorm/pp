@@ -189,7 +189,7 @@ impl App {
             return false;
         }
         if self.skills_pending
-            || self.skill_panel.is_some()
+            || self.skill_panel().is_some()
             || self.context_panel.is_some()
             || self.model_panel.is_some()
         {
@@ -690,7 +690,7 @@ impl App {
                     self.open_tree();
                 }
                 Some(Command::Resume) => {
-                    if self.skill_panel.is_some() || self.skills_pending {
+                    if self.skill_panel().is_some() || self.skills_pending {
                         return false;
                     }
                     // Recorded in the input history and cleared from the input; the current
@@ -802,35 +802,32 @@ impl App {
         let open_request = matches!(request, skills::Request::Open | skills::Request::Sources);
         let open_sources = matches!(request, skills::Request::Sources);
         let save_request = matches!(request, skills::Request::Save(_));
-        if open_request {
-            self.clear_other_settings_tabs(Some(super::super::settings::Tab::Skills));
-            if self.skill_panel.is_none() {
-                let mut panel = match &self.cached_skills {
-                    Some(cached) => {
-                        let mut panel = skills::Panel::new(cached.clone());
-                        if open_sources {
-                            panel.show_sources();
-                        }
-                        panel
+        if open_request && self.skill_panel().is_none() {
+            let mut panel = match &self.cached_skills {
+                Some(cached) => {
+                    let mut panel = skills::Panel::new(cached.clone());
+                    if open_sources {
+                        panel.show_sources();
                     }
-                    None => skills::Panel::loading(open_sources),
-                };
-                panel.busy = true;
-                self.skill_panel = Some(panel);
-            }
+                    panel
+                }
+                None => skills::Panel::loading(open_sources),
+            };
+            panel.busy = true;
+            self.replace_settings_view(Some(super::settings::SettingsView::Skills(panel)));
         }
         match self.skill_worker.requests.send(request) {
             Ok(()) => {
                 self.skills_pending = true;
                 self.file_query = None;
                 self.menu = None;
-                if let Some(panel) = &mut self.skill_panel {
+                if let Some(panel) = self.skill_panel_mut() {
                     panel.busy = true;
                     panel.saving = save_request;
                 }
             }
             Err(_) => {
-                if let Some(panel) = &mut self.skill_panel {
+                if let Some(panel) = self.skill_panel_mut() {
                     panel.busy = false;
                     panel.loading = false;
                     panel.saving = false;

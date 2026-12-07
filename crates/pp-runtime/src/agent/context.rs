@@ -467,352 +467,440 @@ fn summarize_fallback(
     Ok(text)
 }
 
-fn summarize_completion_request(
-    client: &mut OpenAiClient,
-    request: &CreateChatCompletionRequest,
-    journal: &mut SessionJournal,
-    spec: &SummarySpec<'_>,
+fn ensure_summary_within_window<R: serde::Serialize>(
+    request: &R,
+    context_window: Option<u64>,
+    output_limit: u32,
     pre_estimated: Option<u64>,
-    cancellation: &CancellationToken,
-) -> Result<String> {
-    if let Some(window) = spec.context_window {
+) -> Result<()> {
+    if let Some(window) = context_window {
         let estimated = match pre_estimated {
             Some(tokens) => tokens,
             None => estimate_tokens(request)?,
         };
         ensure!(
-            u128::from(estimated) + u128::from(spec.output_limit) <= u128::from(window),
+            u128::from(estimated) + u128::from(output_limit) <= u128::from(window),
             "cannot compact: summary request exceeds context window"
         );
     }
-    tracing::info!(
-        event = "model_request_started",
-        pid = std::process::id(),
-        protocol = "completion"
-    );
-    let started = std::time::Instant::now();
-    let mut on_request_sent = || journal.check();
-    let outcome = client.complete_summary(request, cancellation, &mut on_request_sent, &mut |_| {});
-    journal.track_stats(client.take_stats_key(), false);
-    log_model_request_finished("completion", started, &outcome);
-    let result = outcome.and_then(completion_summary_text);
-    summarize_fallback(
-        result,
-        || Session::Completion(Box::new(request.clone())),
-        client,
-        journal,
-        spec,
-        cancellation,
-    )
+    Ok(())
 }
 
-fn summarize_response_request(
-    client: &mut OpenAiClient,
-    request: &CreateResponse,
-    journal: &mut SessionJournal,
-    spec: &SummarySpec<'_>,
-    pre_estimated: Option<u64>,
-    cancellation: &CancellationToken,
-) -> Result<String> {
-    if let Some(window) = spec.context_window {
-        let estimated = match pre_estimated {
-            Some(tokens) => tokens,
-            None => estimate_tokens(request)?,
-        };
-        ensure!(
-            u128::from(estimated) + u128::from(spec.output_limit) <= u128::from(window),
-            "cannot compact: summary request exceeds context window"
-        );
+trait CompactableRequest: Sized + Clone + serde::Serialize {
+    const LOG_LABEL: &'static str;
+    type Item;
+    type Stash;
+
+    fn as_session_ref(&self) -> SessionRef<'_>;
+    fn wrap_session(self) -> Session;
+    fn send_summary(
+        &self,
+        client: &mut OpenAiClient,
+        cancellation: &CancellationToken,
+        on_sent: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<String>;
+    fn split_off_suffix(&mut self, cutoff: usize) -> Vec<Self::Item>;
+    fn stash_and_configure(
+        &mut self,
+        think_level: ThinkLevel,
+        output_limit: u32,
+        instruction: &str,
+        window: Option<u64>,
+        fallback_system: Option<&str>,
+    ) -> (Self::Stash, Option<u64>);
+    fn restore_controls(&mut self, stash: Self::Stash);
+    fn pop_tail_and_append(&mut self, suffix: &mut Vec<Self::Item>);
+    fn take_prefix_and_install_summary(&mut self, wrapped_summary: String) -> Vec<Self::Item>;
+    fn is_dynamic_rule(item: &Self::Item) -> bool;
+    fn append_items(&mut self, items: &mut Vec<Self::Item>);
+    fn rollback(&mut self, prefix: Vec<Self::Item>);
+    fn restore_removed_instructions(&mut self, cutoff: usize, removed: Vec<(usize, Self::Item)>);
+}
+
+struct CompletionStash {
+    tool_choice: Option<ChatCompletionToolChoiceOption>,
+    reasoning_effort: Option<async_openai::types::chat::ReasoningEffort>,
+    max_completion_tokens: Option<u32>,
+    max_tokens: Option<u32>,
+    dropped_tools: Option<Vec<async_openai::types::chat::ChatCompletionTools>>,
+    original_system: Option<async_openai::types::chat::ChatCompletionRequestSystemMessageContent>,
+}
+
+impl CompactableRequest for CreateChatCompletionRequest {
+    const LOG_LABEL: &'static str = "completion";
+    type Item = ChatCompletionRequestMessage;
+    type Stash = CompletionStash;
+
+    fn as_session_ref(&self) -> SessionRef<'_> {
+        SessionRef::Completion(self)
     }
-    tracing::info!(
-        event = "model_request_started",
-        pid = std::process::id(),
-        protocol = "response"
-    );
-    let started = std::time::Instant::now();
-    let mut on_request_sent = || journal.check();
-    let outcome = client.respond_summary(request, cancellation, &mut on_request_sent, &mut |_| {});
-    journal.track_stats(client.take_stats_key(), false);
-    log_model_request_finished("response", started, &outcome);
-    let result = outcome.and_then(response_summary_text);
-    summarize_fallback(
-        result,
-        || Session::Response(Box::new(request.clone())),
-        client,
-        journal,
-        spec,
-        cancellation,
-    )
-}
 
-/// Restores the saved old prefix around the rejected candidate:
-/// `[system, prefix..., suffix...]` without cloning any native item.
-fn rollback_completion(
-    request: &mut CreateChatCompletionRequest,
-    prefix: Vec<ChatCompletionRequestMessage>,
-) {
-    // Candidate layout: [system, summary, suffix...].
-    let suffix = request.messages.split_off(2);
-    request.messages.pop();
-    request.messages.extend(prefix);
-    request.messages.extend(suffix);
-}
+    fn wrap_session(self) -> Session {
+        Session::Completion(Box::new(self))
+    }
 
-/// Restores the saved old prefix around the rejected candidate:
-/// `[prefix..., suffix...]` without cloning any native item.
-fn rollback_response(request: &mut CreateResponse, prefix: Vec<InputItem>) {
-    // Candidate layout: [summary, suffix...].
-    let input = response_input(request);
-    let suffix = input.split_off(1);
-    input.clear();
-    input.extend(prefix);
-    input.extend(suffix);
-}
+    fn send_summary(
+        &self,
+        client: &mut OpenAiClient,
+        cancellation: &CancellationToken,
+        on_sent: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<String> {
+        client
+            .complete_summary(self, cancellation, on_sent, &mut |_| {})
+            .and_then(completion_summary_text)
+    }
 
-/// Runs the transactional compaction for a Chat Completions session. The
-/// summary request is assembled by moving the retained suffix out of the
-/// request and stashing tools, tool choice and the output cap; the original
-/// history and controls are restored on every failure path before the error
-/// is propagated.
-#[allow(deprecated)] // Preserve a restored legacy cap without sending two caps for summaries.
-fn compact_completion(
-    client: &mut OpenAiClient,
-    request: &mut CreateChatCompletionRequest,
-    journal: &mut SessionJournal,
-    workflow: &WorkflowState,
-    metadata: &Metadata<'_>,
-    spec: &SummarySpec<'_>,
-    cancellation: &CancellationToken,
-) -> Result<CompactionOutcome> {
-    let mut suffix = request.messages.split_off(spec.cutoff);
-    // Keep the main session's system and tools definitions as is to reuse the prefix cache, forbid tool calls only via tool_choice=none,
-    // and temporarily drop the reasoning level to the lowest allowed to save summary thinking output tokens.
-    let tool_choice = if request.tools.is_some() {
-        request
-            .tool_choice
-            .replace(ChatCompletionToolChoiceOption::Mode(
-                ToolChoiceOptions::None,
-            ))
-    } else {
-        request.tool_choice.take()
-    };
-    let reasoning_effort = request
-        .reasoning_effort
-        .replace(spec.summary_think_level.effort());
-    let max_completion_tokens = request.max_completion_tokens.take();
-    let max_tokens = request.max_tokens.take();
-    request.max_completion_tokens = Some(spec.output_limit);
-    request.messages.push(ChatCompletionRequestMessage::User(
-        ChatCompletionRequestUserMessage {
-            content: spec.instruction.into(),
-            ..Default::default()
-        },
-    ));
-    let mut dropped_tools = None;
-    let mut original_system = None;
-    let mut pre_estimated = None;
-    if let Some(window) = spec.context_window
-        && request.tools.is_some()
-        && let Ok(estimated) = estimate_tokens(&*request)
-    {
-        if u128::from(estimated) + u128::from(spec.output_limit) > u128::from(window) {
-            dropped_tools = request.tools.take();
-            request.tool_choice = None;
-            if let Some(system) = spec.fallback_system_without_tools
-                && let Some(ChatCompletionRequestMessage::System(message)) =
-                    request.messages.first_mut()
-            {
-                original_system = Some(std::mem::replace(&mut message.content, system.into()));
-            }
+    fn split_off_suffix(&mut self, cutoff: usize) -> Vec<Self::Item> {
+        self.messages.split_off(cutoff)
+    }
+
+    #[allow(deprecated)] // Preserve a restored legacy cap without sending two caps for summaries.
+    fn stash_and_configure(
+        &mut self,
+        think_level: ThinkLevel,
+        output_limit: u32,
+        instruction: &str,
+        window: Option<u64>,
+        fallback_system: Option<&str>,
+    ) -> (Self::Stash, Option<u64>) {
+        // Keep the main session's system and tools definitions as is to reuse the prefix cache,
+        // forbid tool calls only via tool_choice=none, and temporarily drop reasoning to the lowest allowed.
+        let tool_choice = if self.tools.is_some() {
+            self.tool_choice
+                .replace(ChatCompletionToolChoiceOption::Mode(
+                    ToolChoiceOptions::None,
+                ))
         } else {
-            pre_estimated = Some(estimated);
-        }
-    }
-    let result = summarize_completion_request(
-        client,
-        &*request,
-        journal,
-        spec,
-        pre_estimated,
-        cancellation,
-    );
-    // Restore the stashed controls before judging the outcome.
-    if let Some(tools) = dropped_tools {
-        request.tools = Some(tools);
-    }
-    if let Some(content) = original_system
-        && let Some(ChatCompletionRequestMessage::System(message)) = request.messages.first_mut()
-    {
-        message.content = content;
-    }
-    request.tool_choice = tool_choice;
-    request.reasoning_effort = reasoning_effort;
-    request.max_completion_tokens = max_completion_tokens;
-    request.max_tokens = max_tokens;
-    let summary = match result {
-        Ok(summary) => summary,
-        Err(error) => {
-            request.messages.pop();
-            request.messages.append(&mut suffix);
-            if error.is::<Cancelled>() && !spec.automatic {
-                client.cancel_pending_io();
-                return Ok(CompactionOutcome::Cancelled);
+            self.tool_choice.take()
+        };
+        let reasoning_effort = self.reasoning_effort.replace(think_level.effort());
+        let max_completion_tokens = self.max_completion_tokens.take();
+        let max_tokens = self.max_tokens.take();
+        self.max_completion_tokens = Some(output_limit);
+        self.messages.push(ChatCompletionRequestMessage::User(
+            ChatCompletionRequestUserMessage {
+                content: instruction.into(),
+                ..Default::default()
+            },
+        ));
+        let mut dropped_tools = None;
+        let mut original_system = None;
+        let mut pre_estimated = None;
+        if let Some(window) = window
+            && self.tools.is_some()
+            && let Ok(estimated) = estimate_tokens(&*self)
+        {
+            if u128::from(estimated) + u128::from(output_limit) > u128::from(window) {
+                dropped_tools = self.tools.take();
+                self.tool_choice = None;
+                if let Some(system) = fallback_system
+                    && let Some(ChatCompletionRequestMessage::System(message)) =
+                        self.messages.first_mut()
+                {
+                    original_system = Some(std::mem::replace(&mut message.content, system.into()));
+                }
+            } else {
+                pre_estimated = Some(estimated);
             }
-            return Err(error);
         }
-    };
-    // Candidate: original system, one wrapped summary user message, then the
-    // untouched native suffix (dropping superseded dynamic AGENTS.md notices,
-    // which will be consolidated into the fresh static prefix on next turn).
-    request.messages.pop();
-    let prefix = request.messages.split_off(1);
-    let dropped_suffix_instructions: Vec<(usize, ChatCompletionRequestMessage)> = {
-        let mut kept = Vec::with_capacity(suffix.len());
-        let mut removed = Vec::new();
-        for (idx, msg) in suffix.into_iter().enumerate() {
-            let is_dynamic_rules = matches!(
-                &msg,
-                ChatCompletionRequestMessage::Developer(dev)
-                    if matches!(
-                        &dev.content,
-                        async_openai::types::chat::ChatCompletionRequestDeveloperMessageContent::Text(t)
+        (
+            CompletionStash {
+                tool_choice,
+                reasoning_effort,
+                max_completion_tokens,
+                max_tokens,
+                dropped_tools,
+                original_system,
+            },
+            pre_estimated,
+        )
+    }
+
+    #[allow(deprecated)]
+    fn restore_controls(&mut self, stash: Self::Stash) {
+        if let Some(tools) = stash.dropped_tools {
+            self.tools = Some(tools);
+        }
+        if let Some(content) = stash.original_system
+            && let Some(ChatCompletionRequestMessage::System(message)) = self.messages.first_mut()
+        {
+            message.content = content;
+        }
+        self.tool_choice = stash.tool_choice;
+        self.reasoning_effort = stash.reasoning_effort;
+        self.max_completion_tokens = stash.max_completion_tokens;
+        self.max_tokens = stash.max_tokens;
+    }
+
+    fn pop_tail_and_append(&mut self, suffix: &mut Vec<Self::Item>) {
+        self.messages.pop();
+        self.messages.append(suffix);
+    }
+
+    fn take_prefix_and_install_summary(&mut self, wrapped_summary: String) -> Vec<Self::Item> {
+        self.messages.pop();
+        let prefix = self.messages.split_off(1);
+        self.messages.push(ChatCompletionRequestMessage::User(
+            ChatCompletionRequestUserMessage {
+                content: wrapped_summary.into(),
+                ..Default::default()
+            },
+        ));
+        prefix
+    }
+
+    fn is_dynamic_rule(item: &Self::Item) -> bool {
+        matches!(
+            item,
+            ChatCompletionRequestMessage::Developer(dev)
+                if matches!(
+                    &dev.content,
+                    async_openai::types::chat::ChatCompletionRequestDeveloperMessageContent::Text(t)
+                        if t.starts_with(super::PROJECT_INSTRUCTIONS_PREFIX)
+                )
+        )
+    }
+
+    fn append_items(&mut self, items: &mut Vec<Self::Item>) {
+        self.messages.append(items);
+    }
+
+    fn rollback(&mut self, prefix: Vec<Self::Item>) {
+        // Candidate layout: [system, summary, suffix...].
+        let suffix = self.messages.split_off(2);
+        self.messages.pop();
+        self.messages.extend(prefix);
+        self.messages.extend(suffix);
+    }
+
+    fn restore_removed_instructions(&mut self, cutoff: usize, removed: Vec<(usize, Self::Item)>) {
+        let base = cutoff.min(self.messages.len());
+        let mut tail = self.messages.split_off(base);
+        for (idx, msg) in removed {
+            tail.insert(idx.min(tail.len()), msg);
+        }
+        self.messages.append(&mut tail);
+    }
+}
+
+struct ResponseStash {
+    tool_choice: Option<ToolChoiceParam>,
+    reasoning: Option<Reasoning>,
+    max_output_tokens: Option<u32>,
+    dropped_tools: Option<Vec<async_openai::types::responses::Tool>>,
+    original_system: Option<Option<String>>,
+}
+
+impl CompactableRequest for CreateResponse {
+    const LOG_LABEL: &'static str = "response";
+    type Item = InputItem;
+    type Stash = ResponseStash;
+
+    fn as_session_ref(&self) -> SessionRef<'_> {
+        SessionRef::Response(self)
+    }
+
+    fn wrap_session(self) -> Session {
+        Session::Response(Box::new(self))
+    }
+
+    fn send_summary(
+        &self,
+        client: &mut OpenAiClient,
+        cancellation: &CancellationToken,
+        on_sent: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<String> {
+        client
+            .respond_summary(self, cancellation, on_sent, &mut |_| {})
+            .and_then(response_summary_text)
+    }
+
+    fn split_off_suffix(&mut self, cutoff: usize) -> Vec<Self::Item> {
+        response_input(self).split_off(cutoff)
+    }
+
+    fn stash_and_configure(
+        &mut self,
+        think_level: ThinkLevel,
+        output_limit: u32,
+        instruction: &str,
+        window: Option<u64>,
+        fallback_system: Option<&str>,
+    ) -> (Self::Stash, Option<u64>) {
+        let tool_choice = if self.tools.is_some() {
+            self.tool_choice
+                .replace(ToolChoiceParam::Option(ResponseToolChoiceOptions::None))
+        } else {
+            self.tool_choice.take()
+        };
+        let reasoning = self.reasoning.replace(Reasoning {
+            effort: Some(think_level.effort()),
+            summary: (think_level != ThinkLevel::None).then_some(ReasoningSummary::Concise),
+            ..Default::default()
+        });
+        let max_output_tokens = self.max_output_tokens.take();
+        self.max_output_tokens = Some(output_limit);
+        response_input(self).push(InputItem::EasyMessage(EasyInputMessage {
+            role: Role::User,
+            content: instruction.into(),
+            ..Default::default()
+        }));
+        let mut dropped_tools = None;
+        let mut original_system = None;
+        let mut pre_estimated = None;
+        if let Some(window) = window
+            && self.tools.is_some()
+            && let Ok(estimated) = estimate_tokens(&*self)
+        {
+            if u128::from(estimated) + u128::from(output_limit) > u128::from(window) {
+                dropped_tools = self.tools.take();
+                self.tool_choice = None;
+                if let Some(system) = fallback_system {
+                    original_system = Some(self.instructions.replace(system.to_owned()));
+                }
+            } else {
+                pre_estimated = Some(estimated);
+            }
+        }
+        (
+            ResponseStash {
+                tool_choice,
+                reasoning,
+                max_output_tokens,
+                dropped_tools,
+                original_system,
+            },
+            pre_estimated,
+        )
+    }
+
+    fn restore_controls(&mut self, stash: Self::Stash) {
+        if let Some(tools) = stash.dropped_tools {
+            self.tools = Some(tools);
+        }
+        if let Some(instructions) = stash.original_system {
+            self.instructions = instructions;
+        }
+        self.tool_choice = stash.tool_choice;
+        self.reasoning = stash.reasoning;
+        self.max_output_tokens = stash.max_output_tokens;
+    }
+
+    fn pop_tail_and_append(&mut self, suffix: &mut Vec<Self::Item>) {
+        let input = response_input(self);
+        input.pop();
+        input.append(suffix);
+    }
+
+    fn take_prefix_and_install_summary(&mut self, wrapped_summary: String) -> Vec<Self::Item> {
+        let input = response_input(self);
+        input.pop();
+        let prefix = input.split_off(0);
+        input.push(InputItem::EasyMessage(EasyInputMessage {
+            role: Role::User,
+            content: wrapped_summary.into(),
+            ..Default::default()
+        }));
+        prefix
+    }
+
+    fn is_dynamic_rule(item: &Self::Item) -> bool {
+        matches!(
+            item,
+            InputItem::EasyMessage(msg)
+                if msg.role == Role::Developer
+                    && matches!(
+                        &msg.content,
+                        async_openai::types::responses::EasyInputContent::Text(t)
                             if t.starts_with(super::PROJECT_INSTRUCTIONS_PREFIX)
                     )
-            );
-            if is_dynamic_rules {
-                removed.push((idx, msg));
-            } else {
-                kept.push(msg);
-            }
-        }
-        suffix = kept;
-        removed
-    };
-    request.messages.push(ChatCompletionRequestMessage::User(
-        ChatCompletionRequestUserMessage {
-            content: wrap_summary(&summary).into(),
-            ..Default::default()
-        },
-    ));
-    request.messages.append(&mut suffix);
-    let restore_removed =
-        |req: &mut CreateChatCompletionRequest,
-         prefix: Vec<ChatCompletionRequestMessage>,
-         removed: Vec<(usize, ChatCompletionRequestMessage)>| {
-            rollback_completion(req, prefix);
-            if !removed.is_empty() {
-                let base = req.messages.len() - (req.messages.len() - spec.cutoff);
-                let mut tail = req.messages.split_off(base);
-                for (idx, msg) in removed {
-                    tail.insert(idx.min(tail.len()), msg);
-                }
-                req.messages.append(&mut tail);
-            }
-        };
-    let after_tokens = match estimate_tokens(&*request) {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            restore_removed(request, prefix, dropped_suffix_instructions);
-            return Err(error);
-        }
-    };
-    if !candidate_accepted(spec, after_tokens) {
-        restore_removed(request, prefix, dropped_suffix_instructions);
-        if spec.automatic {
-            bail!("cannot compact: retained context exceeds automatic threshold");
-        }
-        return Ok(CompactionOutcome::Unchanged);
+        )
     }
-    if let Err(error) =
-        journal.replace_history(metadata, SessionRef::Completion(&*request), workflow)
-    {
-        restore_removed(request, prefix, dropped_suffix_instructions);
-        return Err(error);
+
+    fn append_items(&mut self, items: &mut Vec<Self::Item>) {
+        response_input(self).append(items);
     }
-    Ok(CompactionOutcome::Compacted {
-        before_tokens: spec.before_tokens,
-        after_tokens,
-    })
+
+    fn rollback(&mut self, prefix: Vec<Self::Item>) {
+        // Candidate layout: [summary, suffix...].
+        let input = response_input(self);
+        let suffix = input.split_off(1);
+        input.clear();
+        input.extend(prefix);
+        input.extend(suffix);
+    }
+
+    fn restore_removed_instructions(&mut self, cutoff: usize, removed: Vec<(usize, Self::Item)>) {
+        let items = response_input(self);
+        let mut tail = items.split_off(cutoff.min(items.len()));
+        for (idx, item) in removed {
+            tail.insert(idx.min(tail.len()), item);
+        }
+        items.append(&mut tail);
+    }
 }
 
-/// Runs the transactional compaction for a Responses session; instructions
-/// stay untouched and the candidate is `[summary, suffix...]` in native
-/// items. Same restore-before-error guarantees as the Chat variant.
-fn compact_response(
+fn summarize_request<R: CompactableRequest>(
     client: &mut OpenAiClient,
-    request: &mut CreateResponse,
+    request: &R,
+    journal: &mut SessionJournal,
+    spec: &SummarySpec<'_>,
+    pre_estimated: Option<u64>,
+    cancellation: &CancellationToken,
+) -> Result<String> {
+    ensure_summary_within_window(
+        request,
+        spec.context_window,
+        spec.output_limit,
+        pre_estimated,
+    )?;
+    tracing::info!(
+        event = "model_request_started",
+        pid = std::process::id(),
+        protocol = R::LOG_LABEL
+    );
+    let started = std::time::Instant::now();
+    let mut on_request_sent = || journal.check();
+    let result = request.send_summary(client, cancellation, &mut on_request_sent);
+    journal.track_stats(client.take_stats_key(), false);
+    log_model_request_finished(R::LOG_LABEL, started, &result);
+    summarize_fallback(
+        result,
+        || request.clone().wrap_session(),
+        client,
+        journal,
+        spec,
+        cancellation,
+    )
+}
+
+/// Runs transactional compaction: moves the retained suffix out of the request, stashes tools,
+/// `tool_choice`, reasoning, and output caps, and restores the original history and controls on
+/// every failure path before propagating any error.
+fn compact_request<R: CompactableRequest>(
+    client: &mut OpenAiClient,
+    request: &mut R,
     journal: &mut SessionJournal,
     workflow: &WorkflowState,
     metadata: &Metadata<'_>,
     spec: &SummarySpec<'_>,
     cancellation: &CancellationToken,
 ) -> Result<CompactionOutcome> {
-    let mut suffix = response_input(request).split_off(spec.cutoff);
-    // Keep the main session's instructions and tools as is to reuse the prefix cache, forbid tool calls only via tool_choice=none,
-    // and temporarily drop the reasoning level to the lowest the target model allows; if carrying tools would overflow a very narrow window, remove them automatically.
-    let tool_choice = if request.tools.is_some() {
-        request
-            .tool_choice
-            .replace(ToolChoiceParam::Option(ResponseToolChoiceOptions::None))
-    } else {
-        request.tool_choice.take()
-    };
-    let reasoning = request.reasoning.replace(Reasoning {
-        effort: Some(spec.summary_think_level.effort()),
-        summary: (spec.summary_think_level != ThinkLevel::None)
-            .then_some(ReasoningSummary::Concise),
-        ..Default::default()
-    });
-    let max_output_tokens = request.max_output_tokens.take();
-    request.max_output_tokens = Some(spec.output_limit);
-    response_input(request).push(InputItem::EasyMessage(EasyInputMessage {
-        role: Role::User,
-        content: spec.instruction.into(),
-        ..Default::default()
-    }));
-    let mut dropped_tools = None;
-    let mut dropped_choice = None;
-    let mut original_system = None;
-    let mut pre_estimated = None;
-    if let Some(window) = spec.context_window
-        && request.tools.is_some()
-        && let Ok(estimated) = estimate_tokens(&*request)
-    {
-        if u128::from(estimated) + u128::from(spec.output_limit) > u128::from(window) {
-            dropped_tools = request.tools.take();
-            dropped_choice = request.tool_choice.take();
-            if let Some(system) = spec.fallback_system_without_tools {
-                original_system = Some(request.instructions.replace(system.to_owned()));
-            }
-        } else {
-            pre_estimated = Some(estimated);
-        }
-    }
-    let result = summarize_response_request(
-        client,
-        &*request,
-        journal,
-        spec,
-        pre_estimated,
-        cancellation,
+    let mut suffix = request.split_off_suffix(spec.cutoff);
+    let (stash, pre_estimated) = request.stash_and_configure(
+        spec.summary_think_level,
+        spec.output_limit,
+        spec.instruction,
+        spec.context_window,
+        spec.fallback_system_without_tools,
     );
+    let result = summarize_request(client, request, journal, spec, pre_estimated, cancellation);
     // Restore the stashed controls before judging the outcome.
-    if let Some(tools) = dropped_tools {
-        request.tools = Some(tools);
-    }
-    if let Some(instructions) = original_system {
-        request.instructions = instructions;
-    }
-    let _ = dropped_choice;
-    request.tool_choice = tool_choice;
-    request.reasoning = reasoning;
-    request.max_output_tokens = max_output_tokens;
+    request.restore_controls(stash);
     let summary = match result {
         Ok(summary) => summary,
         Err(error) => {
-            let input = response_input(request);
-            input.pop();
-            input.append(&mut suffix);
+            request.pop_tail_and_append(&mut suffix);
             if error.is::<Cancelled>() && !spec.automatic {
                 client.cancel_pending_io();
                 return Ok(CompactionOutcome::Cancelled);
@@ -820,69 +908,39 @@ fn compact_response(
             return Err(error);
         }
     };
-    // Candidate: one wrapped summary user item, then the untouched native
-    // suffix (dropping superseded dynamic AGENTS.md notices).
-    let input = response_input(request);
-    input.pop();
-    let prefix = input.split_off(0);
-    let dropped_suffix_instructions: Vec<(usize, InputItem)> = {
-        let mut kept = Vec::with_capacity(suffix.len());
-        let mut removed = Vec::new();
-        for (idx, item) in suffix.into_iter().enumerate() {
-            let is_dynamic_rules = matches!(
-                &item,
-                InputItem::EasyMessage(msg)
-                    if msg.role == Role::Developer
-                        && matches!(
-                            &msg.content,
-                            async_openai::types::responses::EasyInputContent::Text(t)
-                                if t.starts_with(super::PROJECT_INSTRUCTIONS_PREFIX)
-                        )
-            );
-            if is_dynamic_rules {
-                removed.push((idx, item));
-            } else {
-                kept.push(item);
-            }
+    let prefix = request.take_prefix_and_install_summary(wrap_summary(&summary));
+    let mut kept = Vec::with_capacity(suffix.len());
+    let mut removed = Vec::new();
+    for (idx, item) in suffix.into_iter().enumerate() {
+        if R::is_dynamic_rule(&item) {
+            removed.push((idx, item));
+        } else {
+            kept.push(item);
         }
-        suffix = kept;
-        removed
+    }
+    request.append_items(&mut kept);
+    let restore_removed = |req: &mut R, prefix: Vec<R::Item>, removed: Vec<(usize, R::Item)>| {
+        req.rollback(prefix);
+        if !removed.is_empty() {
+            req.restore_removed_instructions(spec.cutoff, removed);
+        }
     };
-    input.push(InputItem::EasyMessage(EasyInputMessage {
-        role: Role::User,
-        content: wrap_summary(&summary).into(),
-        ..Default::default()
-    }));
-    input.append(&mut suffix);
-    let restore_removed =
-        |req: &mut CreateResponse, prefix: Vec<InputItem>, removed: Vec<(usize, InputItem)>| {
-            rollback_response(req, prefix);
-            if !removed.is_empty() {
-                let items = response_input(req);
-                let mut tail = items.split_off(spec.cutoff.min(items.len()));
-                for (idx, item) in removed {
-                    tail.insert(idx.min(tail.len()), item);
-                }
-                items.append(&mut tail);
-            }
-        };
     let after_tokens = match estimate_tokens(&*request) {
         Ok(tokens) => tokens,
         Err(error) => {
-            restore_removed(request, prefix, dropped_suffix_instructions);
+            restore_removed(request, prefix, removed);
             return Err(error);
         }
     };
     if !candidate_accepted(spec, after_tokens) {
-        restore_removed(request, prefix, dropped_suffix_instructions);
+        restore_removed(request, prefix, removed);
         if spec.automatic {
             bail!("cannot compact: retained context exceeds automatic threshold");
         }
         return Ok(CompactionOutcome::Unchanged);
     }
-    if let Err(error) = journal.replace_history(metadata, SessionRef::Response(&*request), workflow)
-    {
-        restore_removed(request, prefix, dropped_suffix_instructions);
+    if let Err(error) = journal.replace_history(metadata, request.as_session_ref(), workflow) {
+        restore_removed(request, prefix, removed);
         return Err(error);
     }
     Ok(CompactionOutcome::Compacted {
@@ -1027,18 +1085,18 @@ impl Agent {
             &self.request_skills,
         ));
         let outcome = match &mut self.session {
-            Session::Completion(request) => compact_completion(
+            Session::Completion(request) => compact_request(
                 &mut self.client,
-                request,
+                &mut **request,
                 &mut self.journal,
                 &self.workflow,
                 &metadata,
                 &spec,
                 cancellation,
             ),
-            Session::Response(request) => compact_response(
+            Session::Response(request) => compact_request(
                 &mut self.client,
-                request,
+                &mut **request,
                 &mut self.journal,
                 &self.workflow,
                 &metadata,
@@ -1062,23 +1120,9 @@ impl Agent {
         self.static_project_prompt = None;
         self.delivered_project_docs.clear();
         self.invalidate_instruction_refresh();
-        let retained_turns = match &self.session {
-            Session::Completion(request) => request
-                .messages
-                .iter()
-                .filter(|m| matches!(m, ChatCompletionRequestMessage::Assistant(_)))
-                .count(),
-            Session::Response(request) => match &request.input {
-                InputParam::Items(items) => items
-                    .iter()
-                    .filter(|i| matches!(i, InputItem::Item(Item::Reasoning(_))))
-                    .count(),
-                _ => 0,
-            },
-        };
         super::context_diagnosis::trim_for_retained_turns(
             &mut self.thinking_history,
-            retained_turns,
+            self.session.retained_thinking_turns(),
         );
         if fallback_used.get() {
             self.activate_fallback(emit)?;

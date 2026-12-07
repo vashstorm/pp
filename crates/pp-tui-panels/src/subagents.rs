@@ -416,8 +416,7 @@ impl Panel {
 }
 
 fn status_color(status: AgentStatus) -> Color {
-    let light = matches!(hub_bg(), Color::Rgb(r, g, b)
-        if 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) >= 128_000);
+    let light = pp_tui_render::theme::is_light_color(hub_bg());
     match (status, light) {
         (AgentStatus::Running, false) => Color::Rgb(140, 217, 123),
         (AgentStatus::Running, true) => Color::Rgb(37, 109, 52),
@@ -463,28 +462,8 @@ fn colored(text: impl Into<std::borrow::Cow<'static, str>>, color: Color) -> Spa
     Span::styled(safe, Style::default().fg(color))
 }
 
-fn fit_line(mut line: Line<'static>, width: usize) -> Line<'static> {
-    if line.width() <= width {
-        return line;
-    }
-    let mut remaining = width.saturating_sub(1);
-    let mut spans = Vec::new();
-    let mut style = Style::default().fg(muted());
-    for span in line.spans.drain(..) {
-        style = span.style;
-        let clipped = pp_tui_render::tool_display::clip(&span.content, remaining, false);
-        remaining = remaining.saturating_sub(Line::raw(&clipped).width());
-        let truncated = clipped.len() < span.content.len();
-        spans.push(Span::styled(clipped, style));
-        if truncated || remaining == 0 {
-            break;
-        }
-    }
-    if width > 0 {
-        spans.push(Span::styled("…", style));
-    }
-    line.spans = spans;
-    line
+fn fit_line(line: Line<'static>, width: usize) -> Line<'static> {
+    pp_tui_render::text::fit_line(line, width, true)
 }
 
 fn draw_line(frame: &mut Frame, area: Rect, line: Line<'static>) {

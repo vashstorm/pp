@@ -650,37 +650,12 @@ impl Agent {
             journal.history_replaced();
         }
         self.session = session;
-        self.reset_lsp_diagnostics();
         self.workflow = workflow;
-        self.tools.permission.clear_session();
         self.journal = journal;
-        self.tools.artifacts = Default::default();
-        if let Some(id) = self.journal.id() {
-            let _ = self.tools.artifacts.bind(self.journal.directory(), id);
-        }
-        self.pending_project_load.clear();
-        self.reported_project_load = reported_loads;
-        self.static_project_prompt = None;
-        self.delivered_project_docs = self
-            .reported_project_load
-            .iter()
-            .map(|(path, content)| (std::path::PathBuf::from(path), content.clone()))
-            .collect();
-        self.tools.reset_project_instructions(
-            self.reported_project_load
-                .keys()
-                .map(std::path::PathBuf::from),
-        );
-        self.invalidate_instruction_refresh();
-        self.thinking_history = super::context_diagnosis::extract_thinking_from_replay(&replay);
-        self.replay = replay;
-        self.tools.clear_caches();
-        if let Some(debug) = &mut self.debug {
-            debug.set_prompt_recorded(true);
-        }
-        self.restore_session_usage();
-        self.restore_session_cost();
-        self.pending_instructions = None;
+        self.apply_session_transition(super::session_lifecycle::SessionTransition::Resumed {
+            replay,
+            reported_loads,
+        });
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),
             session_id: self.journal.id().map(str::to_owned),
