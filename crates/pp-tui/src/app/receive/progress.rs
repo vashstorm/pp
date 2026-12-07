@@ -55,8 +55,9 @@ impl App {
                             self.override_selection.clone()
                         }
                     };
-                    if let Some(panel) = &mut self.roles_panel {
-                        panel.update_override(self.override_selection.clone());
+                    let override_sel = self.override_selection.clone();
+                    if let Some(panel) = self.roles_panel_mut() {
+                        panel.update_override(override_sel);
                     }
                 }
                 self.conversation.progress(AgentEvent::ModelRouteChanged {

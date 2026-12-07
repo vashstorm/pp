@@ -162,6 +162,76 @@ fn section_heading(label: impl Into<String>, p: &Palette) -> Line<'static> {
     ])
 }
 
+pub struct SidebarEntry<'a> {
+    pub active: bool,
+    pub icon: Option<(&'a str, ratatui::style::Color)>,
+    pub label: &'a str,
+    pub count: Option<&'a str>,
+}
+
+pub fn sidebar_row(
+    focused: bool,
+    entry: &SidebarEntry<'_>,
+    width: u16,
+    inactive_label: ratatui::style::Color,
+    p: &Palette,
+) -> Line<'static> {
+    let prefix = if entry.active && focused {
+        "❯ "
+    } else {
+        "  "
+    };
+    let label_style = if entry.active {
+        Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(inactive_label)
+    };
+    let mut spans = vec![Span::styled(prefix, label_style)];
+    let mut used = Line::from(prefix).width();
+    if let Some((icon, color)) = entry.icon {
+        let icon_text = format!("{icon} ");
+        used += Line::from(icon_text.as_str()).width();
+        spans.push(Span::styled(
+            icon_text,
+            if entry.active {
+                label_style
+            } else {
+                Style::default().fg(color)
+            },
+        ));
+    }
+    used += Line::from(entry.label).width();
+    spans.push(Span::styled(entry.label.to_owned(), label_style));
+    if let Some(count) = entry.count {
+        used += Line::from(count).width();
+        let gap = usize::from(width.saturating_sub(1))
+            .saturating_sub(used)
+            .max(1);
+        spans.push(Span::styled(
+            format!("{}{count}", " ".repeat(gap)),
+            Style::default().fg(p.muted),
+        ));
+    }
+    Line::from(spans)
+}
+
+pub fn draw_sidebar(
+    frame: &mut Frame,
+    area: Rect,
+    focused: bool,
+    entries: &[SidebarEntry<'_>],
+    p: &Palette,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let lines: Vec<Line<'static>> = entries
+        .iter()
+        .map(|entry| sidebar_row(focused, entry, area.width, p.activity, p))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
 pub fn split_body(frame: &mut Frame, body: Rect, p: &Palette) -> (Rect, Rect) {
     let width = sidebar_width(body.width);
     if body.is_empty() || width == 0 {
@@ -197,13 +267,7 @@ impl Panel {
                 Constraint::Length(1),
             ])
             .split(inner);
-            frame.render_widget(
-                Line::styled(
-                    "─".repeat(usize::from(sections[1].width)),
-                    Style::default().fg(p.muted),
-                ),
-                sections[1],
-            );
+            crate::chrome::draw_border_rule(frame, sections[1], p.muted);
             (sections[0], sections[2], sections[3])
         } else if inner.height >= 3 {
             let sections =
@@ -225,22 +289,18 @@ impl Panel {
     }
 
     fn draw_sidebar(&self, frame: &mut Frame, area: Rect, p: &crate::themes::Palette) {
-        let mut lines = Vec::with_capacity(Category::ALL.len());
-        for (idx, category) in Category::ALL.iter().enumerate() {
-            let selected = idx == self.category_index();
-            let prefix = if selected && self.sidebar_focus {
-                "❯ "
-            } else {
-                "  "
-            };
-            let style = if selected {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(p.activity)
-            };
-            lines.push(Line::styled(format!("{prefix}{}", category.label()), style));
-        }
-        frame.render_widget(Paragraph::new(lines), area);
+        let active = self.category_index();
+        let entries: Vec<_> = Category::ALL
+            .iter()
+            .enumerate()
+            .map(|(idx, category)| SidebarEntry {
+                active: idx == active,
+                icon: None,
+                label: category.label(),
+                count: None,
+            })
+            .collect();
+        draw_sidebar(frame, area, self.sidebar_focus, &entries, p);
     }
 
     fn draw_items(&mut self, frame: &mut Frame, area: Rect, p: &Palette) {
@@ -294,10 +354,15 @@ impl Panel {
                     let value_width = usize::from(item_width - value_offset);
                     let value = if selected && let Some(edit) = &self.editing {
                         let inner_budget = value_width.saturating_sub(3);
-                        let char_count = edit.buffer.chars().count();
-                        let shown = if inner_budget > 1 && char_count > inner_budget {
-                            let skip = char_count - (inner_budget - 1);
-                            format!("…{}", edit.buffer.chars().skip(skip).collect::<String>())
+                        let (tail, _) = if inner_budget > 1
+                            && Span::raw(edit.buffer.as_str()).width() > inner_budget
+                        {
+                            pp_tui_render::text::clip_tail(&edit.buffer, inner_budget - 1)
+                        } else {
+                            (edit.buffer.as_str(), 0)
+                        };
+                        let shown = if tail.len() < edit.buffer.len() {
+                            format!("…{tail}")
                         } else {
                             edit.buffer.clone()
                         };

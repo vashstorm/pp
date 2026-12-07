@@ -1,8 +1,10 @@
 pub mod ask;
 pub mod auth;
+mod chrome;
 pub mod context_panel;
 pub mod dialog;
 pub mod files;
+mod filter;
 pub mod help;
 pub mod mcp;
 pub mod model;
@@ -19,4 +21,5 @@ pub mod subagents;
 pub mod themes;
 pub mod todo;
 pub mod tree;
+mod viewport;
 pub mod welcome;

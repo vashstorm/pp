@@ -1,12 +1,14 @@
+use crate::viewport::ScrollViewport;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseEventKind};
 use pp_mcp::View;
 use pp_mcp::help;
+use pp_tui_render::input::MOUSE_SCROLL_LINES;
 use ratatui::{
     Frame,
     layout::Rect,
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Paragraph},
 };
 
 fn gold() -> Color {
@@ -24,8 +26,7 @@ fn border() -> Color {
 pub struct Panel {
     lines: Vec<Line<'static>>,
     title: &'static str,
-    scroll: usize,
-    visible: usize,
+    viewport: ScrollViewport,
     allows_input: bool,
 }
 impl Panel {
@@ -109,8 +110,7 @@ impl Panel {
         Self {
             lines,
             title: " Configured MCP Servers ",
-            scroll: 0,
-            visible: 0,
+            viewport: ScrollViewport::default(),
             allows_input: true,
         }
     }
@@ -121,8 +121,7 @@ impl Panel {
                 .map(|line| Line::from(format!(" {line}")))
                 .collect(),
             title: " MCP Server Management ",
-            scroll: 0,
-            visible: 0,
+            viewport: ScrollViewport::default(),
             allows_input: false,
         }
     }
@@ -150,63 +149,64 @@ impl Panel {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 match key.code {
                     KeyCode::Esc => return true,
-                    KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
-                    KeyCode::Down => self.scroll = self.scroll.saturating_add(1),
-                    KeyCode::PageUp => {
-                        self.scroll = self.scroll.saturating_sub(self.visible.max(1))
-                    }
-                    KeyCode::PageDown => {
-                        self.scroll = self.scroll.saturating_add(self.visible.max(1))
-                    }
-                    KeyCode::Home => self.scroll = 0,
-                    KeyCode::End => self.scroll = self.lines.len(),
+                    KeyCode::Up => self.viewport.scroll_up(1),
+                    KeyCode::Down => self.viewport.scroll_down(1),
+                    KeyCode::PageUp => self.viewport.scroll_page_up(),
+                    KeyCode::PageDown => self.viewport.scroll_page_down(),
+                    KeyCode::Home => self.viewport.offset = 0,
+                    KeyCode::End => self.viewport.scroll_to_end(),
                     _ => {}
                 }
             }
             Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::ScrollUp => self.scroll = self.scroll.saturating_sub(3),
-                MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_add(3),
+                MouseEventKind::ScrollUp => self.viewport.scroll_up(MOUSE_SCROLL_LINES),
+                MouseEventKind::ScrollDown => self.viewport.scroll_down(MOUSE_SCROLL_LINES),
                 _ => {}
             },
             _ => {}
         }
-        self.scroll = self
-            .scroll
-            .min(self.lines.len().saturating_sub(self.visible));
+        self.viewport
+            .set_bounds(self.lines.len(), self.viewport.visible);
         false
     }
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        frame.render_widget(Clear, area);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(border()))
             .title(Line::styled(self.title, Style::default().fg(gold())));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        self.visible = usize::from(inner.height.saturating_sub(2));
-        self.scroll = self
-            .scroll
-            .min(self.lines.len().saturating_sub(self.visible));
-        let body = Rect::new(inner.x, inner.y, inner.width, self.visible as u16);
+        let inner = crate::chrome::draw_panel_box(frame, area, block);
+        self.viewport.set_bounds(
+            self.lines.len(),
+            usize::from(inner.height.saturating_sub(2)),
+        );
+        let body = Rect::new(inner.x, inner.y, inner.width, self.viewport.visible as u16);
         frame.render_widget(
             Paragraph::new(
                 self.lines
                     .iter()
-                    .skip(self.scroll)
-                    .take(self.visible)
+                    .skip(self.viewport.offset)
+                    .take(self.viewport.visible)
                     .cloned()
                     .collect::<Vec<_>>(),
             ),
             body,
         );
         if inner.height > 0 {
+            let footer_area = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+            let hints: &[&str] = if self.allows_input {
+                &[
+                    " `Esc` to close · `PgUp/PgDn` or wheel to scroll",
+                    "`Esc` close · `PgUp/PgDn` scroll",
+                ]
+            } else {
+                &[
+                    " `Esc` to close · `↑↓` / `PgUp/PgDn` scroll",
+                    "`Esc` close · `↑↓/Pg` scroll",
+                ]
+            };
             frame.render_widget(
-                pp_tui_render::key_hint::line(if self.allows_input {
-                    " `Esc` to close · `PgUp/PgDn` or wheel to scroll"
-                } else {
-                    " `Esc` to close · `↑↓` / `PgUp/PgDn` scroll"
-                }),
-                Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
+                pp_tui_render::key_hint::fit_best(hints, footer_area.width),
+                footer_area,
             );
         }
     }
@@ -245,7 +245,7 @@ mod tests {
         for _ in 0..3 {
             assert!(!panel.handle(&page_down));
         }
-        assert!(panel.scroll > 0);
+        assert!(panel.viewport.offset > 0);
         terminal
             .draw(|frame| panel.draw(frame, frame.area()))
             .unwrap();

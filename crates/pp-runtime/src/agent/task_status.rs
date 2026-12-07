@@ -126,60 +126,15 @@ impl Agent {
                     };
                     session.set_think_level(title_effort);
                     append_user_to(&mut session, &prompt);
-                    let mut fallback = selection.fallback.filter(|_| selection.enabled);
-                    loop {
-                        let result = match &mut session {
-                            Session::Completion(request) => client
-                                .complete_summary(
-                                    request,
-                                    &worker_token,
-                                    &mut || Ok(()),
-                                    &mut |_| {},
-                                )
-                                .map(|turn| match turn.message.content {
-                                    Some(ChatCompletionRequestAssistantMessageContent::Text(
-                                        text,
-                                    )) => text,
-                                    _ => String::new(),
-                                }),
-                            Session::Response(request) => client
-                                .respond_summary(
-                                    request,
-                                    &worker_token,
-                                    &mut || Ok(()),
-                                    &mut |_| {},
-                                )
-                                .map(|turn| turn.text),
-                        };
-                        match result {
-                            Err(error)
-                                if pp_llm::retry::model_request_failed(&error)
-                                    && !worker_token.is_cancelled()
-                                    && fallback.is_some() =>
-                            {
-                                fallback::switch_scratch_model(
-                                    &mut client,
-                                    &mut session,
-                                    &catalog,
-                                    &fallback.take().expect("fallback model is present"),
-                                    edit,
-                                )?;
-                                // The cross-protocol conversion rebuilt the request, so the
-                                // default tools must be removed again.
-                                match &mut session {
-                                    Session::Completion(request) => {
-                                        request.tools = None;
-                                        request.tool_choice = None;
-                                    }
-                                    Session::Response(request) => {
-                                        request.tools = None;
-                                        request.tool_choice = None;
-                                    }
-                                }
-                            }
-                            other => return other,
-                        }
-                    }
+                    let fallback = selection.fallback.filter(|_| selection.enabled);
+                    fallback::run_scratch_text_request(
+                        &mut client,
+                        &mut session,
+                        &catalog,
+                        fallback,
+                        edit,
+                        &worker_token,
+                    )
                 })();
                 if let Ok(title) = result
                     && !worker_token.is_cancelled()

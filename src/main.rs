@@ -928,53 +928,16 @@ fn run(
             }
             Err(error)
         } else {
-            match restored {
-                Some(session) => {
-                    let bootstrap = bootstrap.as_ref().ok_or_else(|| {
-                        anyhow::anyhow!("Unable to locate global configuration directory")
-                    })?;
-                    let models = bootstrap
-                        .model_state()
-                        .context("loading configuration for saved session")?;
-                    let mut tools = pp_tools::Tools::with_mcp(
-                        cwd.clone(),
-                        session.edit_mode(),
-                        manager.clone(),
-                    )?;
-                    tools.set_skills(skills.clone());
-                    tools.set_permission(bootstrap.permission.as_ref().clone());
-                    tools.set_allowed_tools(allowed_tools.clone());
-                    let sbx = sandbox.get_or_init_with_override(
-                        models.catalog_snapshot().sandbox_settings(),
-                        &cwd,
-                        sandbox_override,
-                    );
-                    tools.set_sandbox(sbx);
-                    let mut restored_agent = agent::Agent::restore_with_plugins(
-                        models,
-                        tools,
-                        session,
-                        !args.no_hooks,
-                        plugins.clone(),
-                    )?;
-                    restored_agent.set_subagents_enabled(subagents_enabled);
-                    restored_agent.set_max_turns(args.max_turns);
-                    restored_agent.set_output_schema(output_schema.clone())?;
-                    Ok(restored_agent)
-                }
-                None => bootstrap
-                    .as_ref()
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("Unable to locate global configuration directory")
-                    })
-                    .and_then(|bootstrap| {
-                        bootstrap.build_with_stats(
-                            stats_database
-                                .as_ref()
-                                .map_err(|error| anyhow::anyhow!("{error:#}"))?
-                                .clone(),
-                        )
-                    }),
+            let bootstrap_ref = bootstrap
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Unable to locate global configuration directory"));
+            match (restored, bootstrap_ref) {
+                (Some(session), Ok(bootstrap)) => bootstrap.restore(session),
+                (None, Ok(bootstrap)) => match stats_database.as_ref() {
+                    Ok(stats) => bootstrap.build_with_stats(stats.clone()),
+                    Err(error) => Err(anyhow::anyhow!("{error:#}")),
+                },
+                (_, Err(err)) => Err(err),
             }
         };
         logging::perf::mark("bootstrap_ready");

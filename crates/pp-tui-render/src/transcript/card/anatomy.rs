@@ -96,44 +96,7 @@ pub(super) fn clip_spans(
     max_width: usize,
     ellipsis: bool,
 ) -> Vec<Span<'static>> {
-    let total: usize = spans.iter().map(Span::width).sum();
-    if total <= max_width {
-        return spans;
-    }
-    let budget = if ellipsis && max_width > 0 {
-        max_width - 1
-    } else {
-        max_width
-    };
-    let mut out = Vec::with_capacity(spans.len());
-    let mut used = 0usize;
-    let mut last_style = Style::default();
-    for span in spans {
-        let sw = span.width();
-        last_style = span.style;
-        if used + sw <= budget {
-            used += sw;
-            out.push(span);
-            continue;
-        }
-        let mut clipped = String::new();
-        for grapheme in span.styled_graphemes(Style::default()) {
-            let gw = Span::raw(grapheme.symbol).width();
-            if used + gw > budget {
-                break;
-            }
-            clipped.push_str(grapheme.symbol);
-            used += gw;
-        }
-        if !clipped.is_empty() {
-            out.push(Span::styled(clipped, span.style));
-        }
-        break;
-    }
-    if ellipsis && max_width > 0 {
-        out.push(Span::styled("…", last_style));
-    }
-    out
+    crate::text::clip_spans(spans, max_width, ellipsis)
 }
 
 /// The single header compositor: the right column hugs the right edge, and when space runs out the left side shrinks and gains an ellipsis so the status column never disappears.

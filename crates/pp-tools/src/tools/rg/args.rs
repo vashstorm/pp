@@ -179,23 +179,7 @@ const NUMBER_KEYS: &[&str] = &[
     "head_limit",
 ];
 
-/// Restore string booleans (`"true"`/`"false"`) to JSON booleans; other values pass through unchanged.
-fn coerce_bool(value: Value) -> Value {
-    match &value {
-        Value::String(text) if text.trim().eq_ignore_ascii_case("true") => Value::Bool(true),
-        Value::String(text) if text.trim().eq_ignore_ascii_case("false") => Value::Bool(false),
-        _ => value,
-    }
-}
-/// Restore numeric strings (`"40"`) to JSON numbers; other values pass through for the later type check to reject.
-fn coerce_number(value: Value) -> Value {
-    match &value {
-        Value::String(text) => serde_json::from_str::<serde_json::Number>(text.trim())
-            .map(Value::Number)
-            .unwrap_or(value),
-        _ => value,
-    }
-}
+use super::super::{coerce_json_bool as coerce_bool, coerce_json_number as coerce_number};
 /// Repeatable rg argument: a single string or an array of strings.
 #[derive(Deserialize)]
 #[serde(untagged)]

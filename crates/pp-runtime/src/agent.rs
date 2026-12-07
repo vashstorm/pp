@@ -40,9 +40,7 @@ mod usage;
 #[cfg(test)]
 mod read_tests;
 
-#[cfg(debug_assertions)]
-use anyhow::Context;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use async_openai::types::{
     chat::{
         ChatCompletionMessageToolCalls, ChatCompletionRequestAssistantMessageContent,
@@ -163,7 +161,43 @@ impl Bootstrap {
     pub fn build_with_stats(&self, stats: pp_stats::Database) -> Result<Agent> {
         let models = self.model_state()?;
         let catalog = models.catalog_snapshot();
-        let mut tools = Tools::with_mcp(self.cwd.clone(), catalog.edit_mode(), self.mcp.clone())?;
+        let tools = self.build_tools(catalog.edit_mode(), &catalog)?;
+        let agent = Agent::new_with_prompt_with_options(
+            models,
+            tools,
+            self.dir.join("sessions"),
+            persistence::locks::directory()?,
+            self.prompt.clone(),
+            stats,
+            self.hooks_enabled,
+            self.ephemeral,
+            self.plugins.clone(),
+        )?;
+        self.finish_agent(agent)
+    }
+
+    pub fn restore(&self, session: persistence::RestoredSession) -> Result<Agent> {
+        let models = self
+            .model_state()
+            .context("loading configuration for saved session")?;
+        let catalog = models.catalog_snapshot();
+        let tools = self.build_tools(session.edit_mode(), &catalog)?;
+        let agent = Agent::restore_with_plugins(
+            models,
+            tools,
+            session,
+            self.hooks_enabled,
+            self.plugins.clone(),
+        )?;
+        self.finish_agent(agent)
+    }
+
+    fn build_tools(
+        &self,
+        edit_mode: pp_config::config::EditMode,
+        catalog: &ModelCatalog,
+    ) -> Result<Tools> {
+        let mut tools = Tools::with_mcp(self.cwd.clone(), edit_mode, self.mcp.clone())?;
         pp_core::logging::perf::mark("tools_ready");
         tools.set_skills(self.skills.clone());
         tools.set_permission(self.permission.as_ref().clone());
@@ -175,17 +209,10 @@ impl Bootstrap {
         );
         pp_core::logging::perf::mark("sandbox_ready");
         tools.set_sandbox(sandbox);
-        let mut agent = Agent::new_with_prompt_with_options(
-            models,
-            tools,
-            self.dir.join("sessions"),
-            persistence::locks::directory()?,
-            self.prompt.clone(),
-            stats,
-            self.hooks_enabled,
-            self.ephemeral,
-            self.plugins.clone(),
-        )?;
+        Ok(tools)
+    }
+
+    fn finish_agent(&self, mut agent: Agent) -> Result<Agent> {
         agent.set_subagents_enabled(self.subagents_enabled);
         agent.set_max_turns(self.max_turns);
         agent.set_output_schema(self.output_schema.clone())?;
@@ -565,6 +592,36 @@ impl Session {
 
     fn set_tools(&mut self, definitions: Vec<async_openai::types::chat::FunctionObject>) {
         let _ = self.update_tools(definitions);
+    }
+
+    pub(in crate::agent) fn clear_tools(&mut self) {
+        match self {
+            Self::Completion(request) => {
+                request.tools = None;
+                request.tool_choice = None;
+            }
+            Self::Response(request) => {
+                request.tools = None;
+                request.tool_choice = None;
+            }
+        }
+    }
+
+    pub(in crate::agent) fn retained_thinking_turns(&self) -> usize {
+        match self {
+            Self::Completion(request) => request
+                .messages
+                .iter()
+                .filter(|m| matches!(m, ChatCompletionRequestMessage::Assistant(_)))
+                .count(),
+            Self::Response(request) => match &request.input {
+                InputParam::Items(items) => items
+                    .iter()
+                    .filter(|i| matches!(i, InputItem::Item(Item::Reasoning(_))))
+                    .count(),
+                _ => 0,
+            },
+        }
     }
 
     /// Updates the tool list and reports whether anything materially changed; compares only the tool definitions themselves, avoiding serialization of the whole session history.

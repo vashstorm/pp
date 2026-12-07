@@ -20,7 +20,89 @@ pub(in crate::tools) struct MutationTarget {
     pub(in crate::tools) target: save::Target,
 }
 
+pub(in crate::tools) struct StagedFileCommit {
+    pub(in crate::tools) original: diff::Original,
+    pub(in crate::tools) final_bytes: Vec<u8>,
+    pub(in crate::tools) created: bool,
+    pub(in crate::tools) saved_warning: Option<String>,
+    pub(in crate::tools) result: Value,
+}
+
 impl Tools {
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::tools) fn commit_file_mutation(
+        &self,
+        tool: &str,
+        call_id: &str,
+        raw_path: &str,
+        create_parents: bool,
+        permissions: pp_config::config::PermissionMode,
+        sandbox: Option<pp_sandbox::SandboxView<'_>>,
+        hook_ask: Option<&str>,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+        diagnostics_enabled: fn(&pp_lsp::Registry) -> bool,
+        stage_and_save: impl FnOnce(&save::Target, &Path) -> Result<StagedFileCommit>,
+    ) -> Result<Value> {
+        let MutationTarget {
+            record_key: normalized_path,
+            is_external,
+            target,
+        } = self.prepare_mutation_target(
+            tool,
+            raw_path,
+            create_parents,
+            permissions,
+            sandbox,
+            hook_ask,
+            cancellation,
+        )?;
+        let registry = (!is_external).then(|| self.lsp_save_registry()).flatten();
+        let absolute = registry
+            .map(|registry| registry.cwd().join(&normalized_path))
+            .unwrap_or_else(|| self.cwd.join(&normalized_path));
+        // Stale diagnostics are invalidated as soon as the new mutation starts; this must precede the write lock and the client operation.
+        let ticket = registry.map(|registry| registry.diagnostics().mutate(&absolute));
+        let guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let StagedFileCommit {
+            original,
+            final_bytes,
+            created,
+            saved_warning,
+            mut result,
+        } = stage_and_save(&target, &normalized_path)?;
+        // Recording and diff use the content actually committed by this call.
+        self.record_committed_file(call_id, normalized_path, original, &final_bytes, emit);
+        drop(guard);
+        if cancellation.is_cancelled() {
+            // Committed side effects are kept and the existing cancellation chain is reused.
+            return Err(Cancelled.into());
+        }
+        let mut warnings = Vec::new();
+        if let Some(warning) = saved_warning {
+            warnings.push(warning);
+        }
+        let diagnostics = registry.is_some_and(|registry| {
+            diagnostics_enabled(registry) && registry.has_servers_for_file(&absolute)
+        });
+        warnings.extend(self.finish_lsp_save(
+            call_id,
+            tool,
+            &absolute,
+            created,
+            ticket,
+            None,
+            diagnostics,
+            cancellation,
+            emit,
+            &mut result,
+        )?);
+        if !warnings.is_empty() {
+            result["warning"] = json!(warnings.join("; "));
+        }
+        Ok(result)
+    }
+
     /// Resolve and authorize `write` / `edit` target paths: workspace regular files, `/tmp`,
     /// protected directories (`.git` / `.agents` / `.pp`, requiring approval) and absolute paths outside the workspace (`fullAccess` skips approval, other modes require it).
     #[allow(clippy::too_many_arguments)]
@@ -219,15 +301,8 @@ impl Tools {
             "bash_task" => self.run_bash_task(call.arguments, call.call_id, call.emit),
             "eval" => return self.run_eval(call, hook, images, access.permissions, sandbox),
             "rg" => {
-                let policy = if access.permissions == pp_config::config::PermissionMode::FullAccess
-                {
-                    None
-                } else {
-                    match access.read_policy {
-                        Some(policy) => Some(policy),
-                        None => sandbox.policy()?,
-                    }
-                };
+                let policy =
+                    self.effective_read_policy(access.permissions, access.read_policy, sandbox)?;
                 rg::run_with_policy(
                     &self.cwd,
                     self.limits.rg,
@@ -241,15 +316,8 @@ impl Tools {
                 )
             }
             "glob" => {
-                let policy = if access.permissions == pp_config::config::PermissionMode::FullAccess
-                {
-                    None
-                } else {
-                    match access.read_policy {
-                        Some(policy) => Some(policy),
-                        None => sandbox.policy()?,
-                    }
-                };
+                let policy =
+                    self.effective_read_policy(access.permissions, access.read_policy, sandbox)?;
                 glob::run_with_policy(&self.cwd, call.arguments, call.cancellation, policy)
             }
             "web_search" => {
@@ -301,41 +369,50 @@ impl Tools {
                     .resolved_mcp_call
                     .as_ref()
                     .context("unresolved mcp_call target")?;
-                if self.mcp_shared {
-                    self.mcp.proxy_call(
-                        &resolved.exposed_name,
-                        &resolved.inner_arguments,
-                        access.mcp_access,
-                        call.cancellation,
-                    )
-                } else {
-                    self.mcp.call(
-                        &resolved.exposed_name,
-                        &resolved.inner_arguments,
-                        access.mcp_access,
-                        call.cancellation,
-                    )
-                }
+                self.call_mcp(
+                    &resolved.exposed_name,
+                    &resolved.inner_arguments,
+                    access.mcp_access,
+                    call.cancellation,
+                )
             }
-            _ => {
-                if self.mcp_shared {
-                    self.mcp.proxy_call(
-                        call.name,
-                        call.arguments,
-                        access.mcp_access,
-                        call.cancellation,
-                    )
-                } else {
-                    self.mcp.call(
-                        call.name,
-                        call.arguments,
-                        access.mcp_access,
-                        call.cancellation,
-                    )
-                }
-            }
+            _ => self.call_mcp(
+                call.name,
+                call.arguments,
+                access.mcp_access,
+                call.cancellation,
+            ),
         }
         .map(|value| (value, None, None))
+    }
+
+    fn effective_read_policy(
+        &self,
+        permissions: pp_config::config::PermissionMode,
+        read_policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+        sandbox: pp_sandbox::SandboxView<'_>,
+    ) -> Result<Option<std::sync::Arc<pp_sandbox::Policy>>> {
+        if permissions == pp_config::config::PermissionMode::FullAccess {
+            Ok(None)
+        } else if let Some(policy) = read_policy {
+            Ok(Some(policy))
+        } else {
+            sandbox.policy()
+        }
+    }
+
+    fn call_mcp(
+        &self,
+        name: &str,
+        arguments: &str,
+        access: pp_mcp::Access,
+        cancellation: &CancellationToken,
+    ) -> Result<Value> {
+        if self.mcp_shared {
+            self.mcp.proxy_call(name, arguments, access, cancellation)
+        } else {
+            self.mcp.call(name, arguments, access, cancellation)
+        }
     }
 }
 
@@ -362,18 +439,4 @@ fn expand_tilde_for_full_access(raw_path: &str) -> PathBuf {
         }
     }
     PathBuf::from(raw_path)
-}
-
-fn lexically_clean_abs(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            _ => out.push(comp.as_os_str()),
-        }
-    }
-    out
 }

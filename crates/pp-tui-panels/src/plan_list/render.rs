@@ -60,20 +60,8 @@ impl Panel {
                     1,
                 );
                 let available = usize::from(input.width.saturating_sub(1));
-                let mut start = name.len();
-                let mut width = 0;
-                for (index, grapheme) in name.grapheme_indices(true).rev() {
-                    let next_width = width + Span::raw(grapheme).width();
-                    if next_width > available {
-                        break;
-                    }
-                    start = index;
-                    width = next_width;
-                }
-                frame.render_widget(
-                    Line::styled(&name[start..], Style::default().fg(accent())),
-                    input,
-                );
+                let (tail, width) = pp_tui_render::text::clip_tail(name, available);
+                frame.render_widget(Line::styled(tail, Style::default().fg(accent())), input);
                 if input.width > 0 {
                     cursor = Some((input.x + width as u16, input.y));
                 }
@@ -172,21 +160,9 @@ impl Panel {
             return None;
         }
         let available = usize::from(input.width.saturating_sub(u16::from(self.searching)));
-        let mut start = self.query.len();
-        let mut width = 0;
         // Clip the tail by whole graphemes and screen columns so CJK, combining characters or emoji are never split.
-        for (index, grapheme) in self.query.grapheme_indices(true).rev() {
-            let next_width = width + Span::raw(grapheme).width();
-            if next_width > available {
-                break;
-            }
-            start = index;
-            width = next_width;
-        }
-        frame.render_widget(
-            Line::styled(&self.query[start..], Style::default().fg(accent())),
-            input,
-        );
+        let (tail, width) = pp_tui_render::text::clip_tail(&self.query, available);
+        frame.render_widget(Line::styled(tail, Style::default().fg(accent())), input);
         self.searching.then_some((input.x + width as u16, input.y))
     }
 
@@ -294,15 +270,13 @@ impl Panel {
             return;
         }
         self.page_size = usize::from(area.height.max(1));
-        if self.selected < self.offset {
-            self.offset = self.selected;
-        }
-        if self.selected >= self.offset + self.page_size {
-            self.offset = self.selected + 1 - self.page_size;
-        }
-        self.offset = self
-            .offset
-            .min(self.filtered.len().saturating_sub(self.page_size));
+        self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
+        self.offset = crate::viewport::offset_for(
+            self.offset,
+            self.selected,
+            self.page_size,
+            self.filtered.len(),
+        );
         let now = SystemTime::now();
         for (row, &index) in self
             .filtered
@@ -399,24 +373,7 @@ pub(super) fn category_color(location: PlanLocation) -> Color {
 }
 
 fn truncate_title(title: &str, width: usize) -> String {
-    if Line::from(title).width() <= width {
-        return title.to_owned();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut result = String::new();
-    let mut used = 0;
-    for grapheme in title.graphemes(true) {
-        let next = Span::raw(grapheme).width();
-        if used + next > width - 1 {
-            break;
-        }
-        result.push_str(grapheme);
-        used += next;
-    }
-    result.push('…');
-    result
+    pp_tui_render::text::clip(title, width, true)
 }
 
 fn format_age(time: SystemTime, now: SystemTime) -> String {

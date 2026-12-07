@@ -79,35 +79,11 @@ fn provider_icon() -> &'static str {
     }
 }
 
-fn enabled_icon() -> &'static str {
-    match crate::themes::current_icons() {
-        pp_config::config::IconMode::Nerd => "\u{f0765}",
-        pp_config::config::IconMode::Unicode => "●",
-        pp_config::config::IconMode::Ascii => "*",
-    }
-}
-
-fn disabled_icon() -> &'static str {
-    match crate::themes::current_icons() {
-        pp_config::config::IconMode::Nerd => "\u{f0766}",
-        pp_config::config::IconMode::Unicode => "○",
-        pp_config::config::IconMode::Ascii => "o",
-    }
-}
-
 fn fallback_icon() -> &'static str {
     match crate::themes::current_icons() {
         pp_config::config::IconMode::Nerd => "\u{f060d}",
         pp_config::config::IconMode::Unicode => "↳",
         pp_config::config::IconMode::Ascii => ">",
-    }
-}
-
-pub fn search_icon() -> &'static str {
-    match crate::themes::current_icons() {
-        pp_config::config::IconMode::Nerd => "\u{f0349}",
-        pp_config::config::IconMode::Unicode => "⌕",
-        pp_config::config::IconMode::Ascii => "/",
     }
 }
 
@@ -402,8 +378,8 @@ mod tests {
             roles_icon(),
             models_icon(),
             provider_icon(),
-            enabled_icon(),
-            disabled_icon(),
+            pp_tui_render::transcript_style::status_dot(true),
+            pp_tui_render::transcript_style::status_dot(false),
             fallback_icon(),
         ] {
             assert!(t2.contains(icon) && Span::raw(icon).width() == 1);
@@ -416,7 +392,11 @@ mod tests {
                 b2[(x + 11, y + 1)].symbol(),
                 b2[(x + 11, y + 1)].fg
             ),
-            (enabled_icon(), fallback_icon(), muted())
+            (
+                pp_tui_render::transcript_style::status_dot(true),
+                fallback_icon(),
+                muted(),
+            )
         );
         assert!(!t2.contains("FALLBACK"));
         p2.roles.get_mut(&ModelRole::Default).unwrap().model =

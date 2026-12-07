@@ -9,12 +9,9 @@
 //! arguments or configuration values.
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::de::{self, MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Number, Value};
-use std::collections::HashSet;
+use pp_core::strict_json::OrderedValue as Raw;
+use serde_json::{Map, Value};
 use std::ffi::OsStr;
-use std::fmt;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -581,135 +578,6 @@ fn expect_string_array(value: &Raw, path: &str, source: &Path) -> Result<Vec<Str
 // =============================================================================
 // Strict JSON parsing (preserves key order and rejects duplicate keys)
 // =============================================================================
-
-#[derive(Clone, Debug)]
-enum Raw {
-    Null,
-    Bool(bool),
-    Number(Number),
-    String(String),
-    Array(Vec<Raw>),
-    Object(Vec<(String, Raw)>),
-}
-
-impl Raw {
-    fn as_bool(&self) -> Option<bool> {
-        match self {
-            Raw::Bool(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    fn as_u64(&self) -> Option<u64> {
-        match self {
-            Raw::Number(number) => number.as_u64(),
-            _ => None,
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        match self {
-            Raw::Null => Value::Null,
-            Raw::Bool(value) => Value::Bool(*value),
-            Raw::Number(number) => Value::Number(number.clone()),
-            Raw::String(text) => Value::String(text.clone()),
-            Raw::Array(items) => Value::Array(items.iter().map(Raw::to_json).collect()),
-            Raw::Object(entries) => {
-                let mut map = Map::new();
-                for (key, value) in entries {
-                    map.insert(key.clone(), value.to_json());
-                }
-                Value::Object(map)
-            }
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for Raw {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct RawVisitor;
-
-        impl<'de> Visitor<'de> for RawVisitor {
-            type Value = Raw;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON value")
-            }
-
-            fn visit_bool<E>(self, value: bool) -> Result<Raw, E> {
-                Ok(Raw::Bool(value))
-            }
-
-            fn visit_i64<E>(self, value: i64) -> Result<Raw, E> {
-                Ok(Raw::Number(Number::from(value)))
-            }
-
-            fn visit_u64<E>(self, value: u64) -> Result<Raw, E> {
-                Ok(Raw::Number(Number::from(value)))
-            }
-
-            fn visit_f64<E: de::Error>(self, value: f64) -> Result<Raw, E> {
-                Number::from_f64(value)
-                    .map(Raw::Number)
-                    .ok_or_else(|| E::custom("non-finite number"))
-            }
-
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<Raw, E> {
-                Ok(Raw::String(value.to_owned()))
-            }
-
-            fn visit_string<E>(self, value: String) -> Result<Raw, E> {
-                Ok(Raw::String(value))
-            }
-
-            fn visit_none<E>(self) -> Result<Raw, E> {
-                Ok(Raw::Null)
-            }
-
-            fn visit_unit<E>(self) -> Result<Raw, E> {
-                Ok(Raw::Null)
-            }
-
-            fn visit_some<D2>(self, deserializer: D2) -> Result<Raw, D2::Error>
-            where
-                D2: Deserializer<'de>,
-            {
-                Raw::deserialize(deserializer)
-            }
-
-            fn visit_seq<A>(self, mut seq: A) -> Result<Raw, A::Error>
-            where
-                A: SeqAccess<'de>,
-            {
-                let mut items = Vec::new();
-                while let Some(value) = seq.next_element::<Raw>()? {
-                    items.push(value);
-                }
-                Ok(Raw::Array(items))
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Raw, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                let mut entries: Vec<(String, Raw)> = Vec::new();
-                let mut seen = HashSet::new();
-                while let Some(key) = map.next_key::<String>()? {
-                    if !seen.insert(key.clone()) {
-                        return Err(de::Error::custom(format!("duplicate key `{key}`")));
-                    }
-                    entries.push((key, map.next_value::<Raw>()?));
-                }
-                Ok(Raw::Object(entries))
-            }
-        }
-
-        deserializer.deserialize_any(RawVisitor)
-    }
-}
 
 /// Parse JSON text and reject duplicate keys; error messages keep only the path and category.
 fn parse_raw(text: &str, path: &Path) -> Result<Raw> {

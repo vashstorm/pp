@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::settings::{Tab, render as settings_render};
+use pp_tui_render::transcript_style::{favorite_icon, search_icon, status_dot};
 
 impl Panel {
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
@@ -266,10 +267,8 @@ impl Panel {
                     };
                     let marker = if is_fallback {
                         fallback_icon()
-                    } else if enabled {
-                        enabled_icon()
                     } else {
-                        disabled_icon()
+                        status_dot(enabled)
                     };
                     let label = if is_fallback {
                         format!("         {marker} ")
@@ -317,9 +316,12 @@ impl Panel {
                 );
                 let indices = self.model_indices();
                 self.selected = self.selected.min(indices.len().saturating_sub(1));
-                self.scroll = self
-                    .selected
-                    .saturating_sub(usize::from(content.height.saturating_sub(1)));
+                self.scroll = crate::viewport::offset_for(
+                    self.scroll,
+                    self.selected,
+                    usize::from(content.height),
+                    indices.len(),
+                );
                 if indices.is_empty() {
                     frame.render_widget("No matching models", content);
                 }
@@ -339,13 +341,9 @@ impl Panel {
                         if selected { gold() } else { text_fg() },
                     ));
                     if self.favorites.contains(&self.choices[index].reference) {
-                        let (fav_label, fav_icon) = match crate::themes::current_icons() {
-                            pp_config::config::IconMode::Nerd => (" \u{f005}", "\u{f005}"),
-                            pp_config::config::IconMode::Unicode => (" ★", "★"),
-                            pp_config::config::IconMode::Ascii => (" *", "*"),
-                        };
+                        let fav_icon = favorite_icon(crate::themes::current_icons());
                         spans.push(Span::styled(
-                            fav_label,
+                            format!(" {fav_icon}"),
                             pp_tui_render::menu::model_icon_style(fav_icon),
                         ));
                     }
@@ -455,8 +453,7 @@ fn effort_accent(level: ThinkLevel, background: Color) -> Color {
         ThinkLevel::Xhigh => ((201, 166, 247), (105, 63, 145)),
         ThinkLevel::Max => ((246, 146, 153), (158, 55, 74)),
     };
-    let light = matches!(background, Color::Rgb(r, g, b)
-        if 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) >= 128_000);
+    let light = pp_tui_render::theme::is_light_color(background);
     let (red, green, blue) = if light { on_light } else { on_dark };
     Color::Rgb(red, green, blue)
 }

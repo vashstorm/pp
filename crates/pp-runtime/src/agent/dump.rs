@@ -7,8 +7,7 @@ use pp_core::session_jsonl::Reader as SessionReader;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{BufReader, Write},
-    os::unix::fs::PermissionsExt,
+    io::BufReader,
     path::{Path, PathBuf},
 };
 
@@ -297,21 +296,8 @@ fn append_events_jsonl(path: &Path, out: &mut Vec<u8>) -> Result<()> {
 fn write_dump_file(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(dir)
         .with_context(|| format!("creating dump directory {}", dir.display()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)
-        .with_context(|| format!("creating temp dump file in {}", dir.display()))?;
-    tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .context("setting dump file permissions")?;
-    tmp.write_all(bytes)
-        .with_context(|| format!("writing dump file {file_name}"))?;
-    tmp.flush()
-        .with_context(|| format!("flushing dump file {file_name}"))?;
-    tmp.as_file()
-        .sync_all()
-        .with_context(|| format!("syncing dump file {file_name}"))?;
     let target = dir.join(file_name);
-    tmp.persist(&target)
-        .map_err(|error| error.error)
+    pp_config::atomic::atomic_write_private(&target, bytes)
         .with_context(|| format!("persisting dump file {}", target.display()))?;
     Ok(target)
 }

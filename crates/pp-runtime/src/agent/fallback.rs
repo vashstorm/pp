@@ -177,3 +177,41 @@ pub(super) fn create_scratch_model(
     session.set_think_level(target.effort);
     Ok((replacement, config.context_window))
 }
+
+/// Executes a single tool-less text request on a scratch session, transparently switching once to
+/// `fallback` if the primary request fails with a retryable model error.
+pub(super) fn run_scratch_text_request(
+    client: &mut OpenAiClient,
+    session: &mut Session,
+    catalog: &ModelCatalog,
+    mut fallback: Option<RoleModel>,
+    edit_mode: EditMode,
+    token: &CancellationToken,
+) -> Result<String> {
+    loop {
+        let result = match session {
+            Session::Completion(request) => client
+                .complete_summary(request, token, &mut || Ok(()), &mut |_| {})
+                .map(|turn| match turn.message.content {
+                    Some(ChatCompletionRequestAssistantMessageContent::Text(text)) => text,
+                    _ => String::new(),
+                }),
+            Session::Response(request) => client
+                .respond_summary(request, token, &mut || Ok(()), &mut |_| {})
+                .map(|turn| turn.text),
+        };
+        match result {
+            Err(error)
+                if pp_llm::retry::model_request_failed(&error)
+                    && !token.is_cancelled()
+                    && fallback.is_some() =>
+            {
+                let target = fallback.take().expect("fallback model exists");
+                switch_scratch_model(client, session, catalog, &target, edit_mode)?;
+                // Cross-protocol conversion rebuilds the request with default tools, so strip them again.
+                session.clear_tools();
+            }
+            other => return other,
+        }
+    }
+}

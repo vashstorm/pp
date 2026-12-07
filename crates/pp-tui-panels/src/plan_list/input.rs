@@ -7,20 +7,10 @@ impl Panel {
         if !matches!(self.phase, Phase::Ready) {
             return;
         }
-        let cleaned: String = text
-            .chars()
-            .map(|character| {
-                if character.is_control() {
-                    ' '
-                } else {
-                    character
-                }
-            })
-            .collect();
         if let Some(name) = &mut self.rename {
-            name.push_str(&cleaned);
+            crate::filter::push_sanitized_paste(name, text);
         } else if self.searching {
-            self.query.push_str(&cleaned);
+            crate::filter::push_sanitized_paste(&mut self.query, text);
             self.refilter();
             self.reset_selection();
         }
@@ -81,7 +71,7 @@ impl Panel {
                 KeyCode::Esc => self.searching = false,
                 KeyCode::Enter => self.searching = false,
                 KeyCode::Backspace => {
-                    self.query.pop();
+                    crate::filter::pop_grapheme(&mut self.query);
                     self.refilter();
                     self.reset_selection();
                 }

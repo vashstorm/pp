@@ -80,6 +80,14 @@ pub fn palette() -> &'static Palette {
     palette_for(current_theme())
 }
 
+pub fn is_light_color(color: ratatui::style::Color) -> bool {
+    matches!(
+        color,
+        ratatui::style::Color::Rgb(r, g, b)
+            if 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) >= 128_000
+    )
+}
+
 pub fn selection_icon(multi: bool, selected: bool) -> &'static str {
     match current_icons() {
         IconMode::Nerd => match (multi, selected) {

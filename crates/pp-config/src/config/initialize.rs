@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use std::{
-    fs::{self, DirBuilder, Permissions},
-    io::{ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    fs::{self, DirBuilder},
+    io::ErrorKind,
+    os::unix::fs::DirBuilderExt,
     path::Path,
 };
 
@@ -49,15 +49,6 @@ fn create_missing(dir: &Path, name: &str, contents: &str) -> Result<()> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-    temporary
-        .as_file()
-        .set_permissions(Permissions::from_mode(0o600))?;
-    temporary.write_all(contents.as_bytes())?;
-    temporary.as_file().sync_all()?;
-    match temporary.persist_noclobber(path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.error.into()),
-    }
+    crate::atomic::atomic_write_private_noclobber(&path, contents.as_bytes())?;
+    Ok(())
 }

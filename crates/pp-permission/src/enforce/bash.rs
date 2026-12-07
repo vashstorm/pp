@@ -1,6 +1,8 @@
 //! Bash-specific AST security gate, `[[rules]]` exact rule matching and sandbox expansion derivation.
 
-use super::{ApprovedBashScope, append_load_error, policy_severity, truncate_summary};
+use super::{
+    ApprovedBashScope, append_load_error, display_paths, policy_severity, truncate_summary,
+};
 use crate::auto_review::AutoReviewRequest;
 use crate::bash_ast::{self, LeafCommand, ProgramAnalysis};
 use crate::rules::{self, BashRule, FsAccess, MatchMode, SandboxGrant};
@@ -94,7 +96,7 @@ impl crate::Gate {
             self.unapproved_session_reads(doc.as_deref(), &session_reads)?
         };
         let read_reason = (!unapproved_session_reads.is_empty()).then(|| {
-            let paths = display_paths(&unapproved_session_reads);
+            let paths = super::display_paths(&unapproved_session_reads);
             let raw_command = extract_bash_command(arguments).unwrap_or_default();
             let (prompt_cmd, _) = format_command_for_prompt(&raw_command);
             format!("Read protected session path(s): {paths}\nCommand: {prompt_cmd}")
@@ -109,18 +111,7 @@ impl crate::Gate {
                         outside_read_reason(&unapproved_outside_reads)
                     );
                 }
-                self.prompt_user(
-                    PermissionRequest {
-                        tool: "bash".to_owned(),
-                        agent: None,
-                        reason,
-                        session_grant: false,
-                        persistent_grant: false,
-                    },
-                    None,
-                    None,
-                    cancellation,
-                )?;
+                self.prompt_once("bash", reason, None, cancellation)?;
             } else if mode != PermissionMode::FullAccess {
                 return self.authorize_tool_call(
                     mode,
@@ -263,15 +254,9 @@ impl crate::Gate {
                 let (prompt_cmd, _) = format_command_for_prompt(&command);
                 reasons.push(format!("Command: {prompt_cmd}"));
             }
-            self.prompt_user(
-                PermissionRequest {
-                    tool: "bash".to_owned(),
-                    agent: None,
-                    reason: append_load_error(&reasons.join("\n"), load_error.as_deref()),
-                    session_grant: false,
-                    persistent_grant: false,
-                },
-                None,
+            self.prompt_once(
+                "bash",
+                append_load_error(&reasons.join("\n"), load_error.as_deref()),
                 load_error.as_deref(),
                 cancellation,
             )?;
@@ -535,24 +520,15 @@ impl crate::Gate {
     }
 }
 
-fn display_paths(paths: &[PathBuf]) -> String {
-    paths
-        .iter()
-        .map(|path| pp_core::text::display_text(&path.display().to_string()).into_owned())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn outside_read_reason(paths: &[PathBuf]) -> String {
     format!(
         "Read outside workspace requires approval: {}",
-        display_paths(paths)
+        super::display_paths(paths)
     )
 }
 
 fn format_command_for_prompt(command: &str) -> (String, bool) {
-    let clean =
-        pp_core::text::display_text(&pp_core::logging::diagnostic_text(command)).into_owned();
+    let clean = super::sanitize_display(command);
     let total_chars = clean.chars().count();
     if total_chars <= PROMPT_CMD_MAX_CHARS {
         return (clean, false);

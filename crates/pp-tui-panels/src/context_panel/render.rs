@@ -620,17 +620,7 @@ fn format_pct(tokens: u64, denom: u64, in_context: bool) -> String {
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for ch in text.chars().take(max_chars.saturating_sub(1)) {
-        out.push(ch);
-    }
-    if max_chars > 0 {
-        out.push('…');
-    }
-    out
+    pp_tui_render::text::clip(text, max_chars, true)
 }
 
 /// Fixed, widely separated hues per category so every segment of the grid stays distinguishable

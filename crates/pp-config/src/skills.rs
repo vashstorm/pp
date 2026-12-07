@@ -133,25 +133,9 @@ struct Metadata {
 }
 
 fn metadata(text: &str) -> Result<Metadata> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines();
-    ensure!(
-        lines.next().is_some_and(|line| line.trim() == "---"),
-        "Missing YAML frontmatter"
-    );
-    let mut yaml = String::new();
-    let mut closed = false;
-    for line in lines {
-        if line.trim() == "---" {
-            closed = true;
-            break;
-        }
-        yaml.push_str(line);
-        yaml.push('\n');
-    }
-    ensure!(closed, "YAML frontmatter is not closed");
+    let (yaml, _) = crate::yaml::split_frontmatter(text)?.context("Missing YAML frontmatter")?;
     let meta: Metadata =
-        serde_yaml::from_str(&yaml).map_err(|_| anyhow::anyhow!("Invalid skill metadata"))?;
+        serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("Invalid skill metadata"))?;
     ensure!(
         !meta.name.trim().is_empty() && !meta.description.trim().is_empty(),
         "Skill name and description must not be empty"

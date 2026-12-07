@@ -107,9 +107,10 @@ pub(super) fn reply_error(
     )
 }
 
-/// Write path reused when the reader thread answers a server request directly; the write queue is consumed by the writer thread,
-/// and a full queue is treated as a protocol failure (matching the decision on the calling thread).
-fn send_raw(shared: &Arc<Shared>, message: Value) -> Result<(), Failure> {
+/// Write path reused when the reader thread answers a server request directly and by
+/// `Transport::write_message`; the write queue is consumed by the writer thread, and a full queue
+/// is treated as a protocol failure.
+pub(super) fn send_raw(shared: &Arc<Shared>, message: Value) -> Result<(), Failure> {
     let body = serde_json::to_vec(&message).map_err(|_| Failure::Closed)?;
     if body.len() > BODY_LIMIT {
         return Err(Failure::Closed);

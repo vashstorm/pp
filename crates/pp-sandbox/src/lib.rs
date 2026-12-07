@@ -442,23 +442,7 @@ impl Sandbox {
             mode => {
                 let policy = self.policy_for_effective(mode);
                 #[cfg(target_os = "linux")]
-                let notes = {
-                    let spec = bwrap::BwrapSpec {
-                        mode: policy.mode,
-                        cwd: &policy.cwd,
-                        writable: &policy.writable,
-                        allow_write_files: &policy.allow_write_files,
-                        protect: &policy.protect,
-                        immutable_protect: &policy.immutable_protect,
-                        home_deny_root: policy.home_deny_root.as_ref(),
-                        home_allow_read: &policy.home_allow_read,
-                        deny_read: &policy.deny_read,
-                        allow_read: &policy.allow_read,
-                        docker_sockets: &policy.docker_sockets,
-                        network: policy.network,
-                    };
-                    bwrap::policy_notes(&spec)
-                };
+                let notes = bwrap::policy_notes(&policy.bwrap_spec());
                 #[cfg(not(target_os = "linux"))]
                 let notes = Vec::new();
                 let roots = policy

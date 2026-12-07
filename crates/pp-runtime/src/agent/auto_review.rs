@@ -2,7 +2,6 @@
 
 use super::{Agent, Session, fallback, turn::append_user_to};
 use anyhow::{Context, Result, bail};
-use async_openai::types::chat::ChatCompletionRequestAssistantMessageContent;
 use pp_config::config::{EditMode, ModelRole};
 use pp_config::model_state::ModelState;
 use pp_core::cancellation::{self, CancellationToken};
@@ -190,47 +189,15 @@ impl AutoReviewState {
             })
             .ok();
 
-        let mut fallback = selection.fallback.filter(|_| selection.enabled);
-        let response = loop {
-            let result = match &mut session {
-                Session::Completion(req) => client
-                    .complete_summary(req, &review_token, &mut || Ok(()), &mut |_| {})
-                    .map(|turn| match turn.message.content {
-                        Some(ChatCompletionRequestAssistantMessageContent::Text(text)) => text,
-                        _ => String::new(),
-                    }),
-                Session::Response(req) => client
-                    .respond_summary(req, &review_token, &mut || Ok(()), &mut |_| {})
-                    .map(|turn| turn.text),
-            };
-            match result {
-                Err(error)
-                    if pp_llm::retry::model_request_failed(&error)
-                        && !review_token.is_cancelled()
-                        && fallback.is_some() =>
-                {
-                    let target = fallback.take().expect("fallback model exists");
-                    fallback::switch_scratch_model(
-                        &mut client,
-                        &mut session,
-                        &catalog,
-                        &target,
-                        edit_mode,
-                    )?;
-                    match &mut session {
-                        Session::Completion(req) => {
-                            req.tools = None;
-                            req.tool_choice = None;
-                        }
-                        Session::Response(req) => {
-                            req.tools = None;
-                            req.tool_choice = None;
-                        }
-                    }
-                }
-                other => break other,
-            }
-        };
+        let fallback = selection.fallback.filter(|_| selection.enabled);
+        let response = fallback::run_scratch_text_request(
+            &mut client,
+            &mut session,
+            &catalog,
+            fallback,
+            edit_mode,
+            &review_token,
+        );
 
         drop(done_tx);
         if let Some(handle) = timer {

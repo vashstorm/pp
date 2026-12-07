@@ -283,18 +283,9 @@ impl EvalArgs {
             if value.is_null() {
                 continue;
             }
-            let value = match (key.as_str(), &value) {
-                ("timeout_seconds", Value::String(text)) => {
-                    serde_json::from_str::<serde_json::Number>(text.trim())
-                        .map(Value::Number)
-                        .unwrap_or(value)
-                }
-                ("reset", Value::String(text)) if text.trim().eq_ignore_ascii_case("true") => {
-                    Value::Bool(true)
-                }
-                ("reset", Value::String(text)) if text.trim().eq_ignore_ascii_case("false") => {
-                    Value::Bool(false)
-                }
+            let value = match key.as_str() {
+                "timeout_seconds" => coerce_json_number(value),
+                "reset" => coerce_json_bool(value),
                 _ => value,
             };
             map.insert(key, value);
@@ -695,18 +686,7 @@ impl Tools {
 
     pub fn all_definitions(&self, mode: WorkMode) -> Vec<FunctionObject> {
         let mut definitions = self.mode_definitions(mode);
-        let access = self.mcp_access();
-        if self.uses_mcp_proxy(access) {
-            let servers = self.mcp.available_servers(access, |name| {
-                self.allowed_tools
-                    .as_ref()
-                    .is_none_or(|allowed| allowed.allows(name))
-            });
-            definitions.push(mcp_proxy::search_definition(&servers));
-            definitions.push(mcp_proxy::call_definition());
-        } else {
-            definitions.extend(self.mcp.definitions(access));
-        }
+        self.append_mcp_definitions(&mut definitions, self.mcp_access());
         if self.subagent.is_some() {
             definitions.extend(self.subagent_definitions(mode));
             if mode == WorkMode::Plan {
@@ -720,6 +700,24 @@ impl Tools {
             definitions.retain(|d| allowed.allows(&d.name) || d.name == "yield");
         }
         definitions
+    }
+
+    fn append_mcp_definitions(
+        &self,
+        definitions: &mut Vec<FunctionObject>,
+        access: pp_mcp::Access,
+    ) {
+        if self.uses_mcp_proxy(access) {
+            let servers = self.mcp.available_servers(access, |name| {
+                self.allowed_tools
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.allows(name))
+            });
+            definitions.push(mcp_proxy::search_definition(&servers));
+            definitions.push(mcp_proxy::call_definition());
+        } else {
+            definitions.extend(self.mcp.definitions(access));
+        }
     }
 
     fn mode_definitions(&self, mode: WorkMode) -> Vec<FunctionObject> {
@@ -809,19 +807,7 @@ impl Tools {
                     || name == "lsp"
             })
             .collect();
-        if self.uses_mcp_proxy(pp_mcp::Access::ReadOnly) {
-            let servers = self
-                .mcp
-                .available_servers(pp_mcp::Access::ReadOnly, |name| {
-                    self.allowed_tools
-                        .as_ref()
-                        .is_none_or(|allowed| allowed.allows(name))
-                });
-            definitions.push(mcp_proxy::search_definition(&servers));
-            definitions.push(mcp_proxy::call_definition());
-        } else {
-            definitions.extend(self.mcp.definitions(pp_mcp::Access::ReadOnly));
-        }
+        self.append_mcp_definitions(&mut definitions, pp_mcp::Access::ReadOnly);
         if let Some(allowed) = &self.allowed_tools {
             definitions.retain(|d| allowed.allows(&d.name));
         }
@@ -1076,3 +1062,56 @@ impl Tools {
 
 #[cfg(test)]
 mod tests;
+
+/// Traversal pruning: regular entries pass directly under a traversal root disjoint from every
+/// denied root, otherwise they take the lexical fast path; symlinks and entries without a file
+/// type use the resolved result so a link into a denied root is not wrongly allowed by a lexical
+/// prefix (`follow_links(false)` already guarantees directory links are not crossed).
+fn sandbox_denied_entry(
+    policy: Option<&pp_sandbox::Policy>,
+    can_contain_denied: bool,
+    entry: &ignore::DirEntry,
+) -> bool {
+    let Some(policy) = policy else {
+        return false;
+    };
+    match entry.file_type() {
+        Some(kind) if !kind.is_symlink() => {
+            can_contain_denied && policy.is_read_denied(entry.path())
+        }
+        _ => policy.is_read_denied_resolved(entry.path()),
+    }
+}
+
+fn lexically_clean_abs(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Restore string booleans (`"true"`/`"false"`) to JSON booleans; other values pass through unchanged.
+fn coerce_json_bool(value: Value) -> Value {
+    match &value {
+        Value::String(text) if text.trim().eq_ignore_ascii_case("true") => Value::Bool(true),
+        Value::String(text) if text.trim().eq_ignore_ascii_case("false") => Value::Bool(false),
+        _ => value,
+    }
+}
+
+/// Restore numeric strings (`"40"`) to JSON numbers; other values pass through for the later type check to reject.
+fn coerce_json_number(value: Value) -> Value {
+    match &value {
+        Value::String(text) => serde_json::from_str::<serde_json::Number>(text.trim())
+            .map(Value::Number)
+            .unwrap_or(value),
+        _ => value,
+    }
+}

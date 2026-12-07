@@ -17,7 +17,6 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph},
 };
 use std::{path::PathBuf, time::SystemTime};
-use unicode_segmentation::UnicodeSegmentation;
 
 mod input;
 mod render;

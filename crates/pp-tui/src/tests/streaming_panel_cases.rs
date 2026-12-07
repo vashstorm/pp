@@ -37,7 +37,9 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
     let screen = draw(&mut skill_app, 100, 30).replace(' ', "");
     assert!(!screen.contains("Skillscanissues") && screen.contains("fixtureunavailable"));
     assert!(!skill_app.show_welcome && shared.lock().unwrap().diagnostics.len() == 2);
-    skill_app.skill_panel = Some(skills::Panel::new(shared.lock().unwrap().clone()));
+    skill_app.replace_settings_view(Some(crate::app::settings::SettingsView::Skills(
+        skills::Panel::new(shared.lock().unwrap().clone()),
+    )));
     skill_app.conversation = skill_app.conversation.fresh();
     skill_app.show_welcome = true;
     let list = draw(&mut skill_app, 100, 30);
@@ -47,7 +49,7 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
     assert!(
         screen.contains("skillrootmustbeadirectory:first") && screen.contains("seconddiagnostic")
     );
-    skill_app.skill_panel = None;
+    skill_app.replace_settings_view(None);
     assert!(!draw(&mut skill_app, 100, 30).contains("Skill scan issues"));
 
     let (mut init_app, requests) = file_commands_app(commands::FileCommands::default());
@@ -653,16 +655,18 @@ fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
         plugin_name: None,
         plugin_root: None,
     });
-    app.skill_panel = Some(skills::Panel::new(snapshot));
+    app.replace_settings_view(Some(crate::app::settings::SettingsView::Skills(
+        skills::Panel::new(snapshot),
+    )));
     app.input.insert_str("保留草稿");
     let mut dirty = false;
     app.handle(key(KeyCode::Char(' ')), &mut dirty);
-    assert!(!app.skill_panel.as_ref().unwrap().entries[0].enabled);
+    assert!(!app.skill_panel().unwrap().entries[0].enabled);
     for (width, height) in [(100, 30), (20, 4), (1, 1), (100, 30)] {
         draw(&mut app, width, height);
     }
     app.handle(key(KeyCode::Esc), &mut dirty);
-    assert!(app.skill_panel.is_none() && app.input.lines() == ["保留草稿"]);
+    assert!(app.skill_panel().is_none() && app.input.lines() == ["保留草稿"]);
     app.input = editor();
     app.input.insert_str("/skills");
     app.state = State::Running;
@@ -674,7 +678,7 @@ fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
     failed.input.insert_str("main draft");
     let mut sources = skills::Panel::new(pp_config::skills::Skills::default());
     sources.show_sources();
-    failed.skill_panel = Some(sources);
+    failed.replace_settings_view(Some(crate::app::settings::SettingsView::Skills(sources)));
     let (requests, _receiver) = mpsc::channel();
     let (sender, replies) = mpsc::channel();
     failed.skill_worker = skills::Worker { requests, replies };
@@ -696,7 +700,7 @@ fn scenario_skills_panel_cancel_busy_and_save_failure_notice() {
         shown.contains("\u{f0765} claude"),
         before.contains("\u{f0765} claude")
     );
-    assert!(failed.skill_panel.is_some());
+    assert!(failed.skill_panel().is_some());
     failed.handle(key(KeyCode::Esc), &mut dirty);
     assert_eq!(failed.input.lines(), &["main draft"]);
     let mut history = Vec::new();

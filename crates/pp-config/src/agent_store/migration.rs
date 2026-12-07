@@ -12,7 +12,7 @@ use serde_yaml::{Mapping, Value};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
@@ -243,11 +243,7 @@ fn cleanup(store: &AgentStore, dir: &Path, cancellation: &CancellationToken) -> 
     if let Some(settings) = settings {
         let updated = yaml::remove_fields(&settings.text, FIELDS)?;
         if updated != settings.text {
-            let mut temporary = tempfile::NamedTempFile::new_in(dir)
-                .map_err(|_| anyhow::anyhow!("Legacy settings cleanup failed."))?;
-            temporary
-                .write_all(updated.as_bytes())
-                .and_then(|_| temporary.as_file().sync_all())
+            let temporary = crate::atomic::write_private_temp(dir, updated.as_bytes())
                 .map_err(|_| anyhow::anyhow!("Legacy settings cleanup failed."))?;
             unchanged(&settings_path, &settings)?;
             temporary

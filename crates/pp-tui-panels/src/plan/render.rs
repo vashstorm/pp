@@ -32,12 +32,7 @@ fn choice_span(label: &str, selected: bool) -> Span<'static> {
 }
 
 fn fit_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    let mut truncated: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    truncated.push('…');
-    truncated
+    pp_tui_render::text::clip(text, max_chars, true)
 }
 
 impl Panel {

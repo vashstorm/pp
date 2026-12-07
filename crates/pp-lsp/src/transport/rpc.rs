@@ -8,9 +8,7 @@ use std::time::Instant;
 
 use pp_core::cancellation::CancellationToken;
 
-use super::{
-    BODY_LIMIT, Failure, POLL, ServerRequest, Transport, UNAUTHORIZED_EDIT, decrement_active,
-};
+use super::{Failure, POLL, ServerRequest, Transport, UNAUTHORIZED_EDIT, decrement_active};
 
 impl Transport {
     pub(crate) fn is_closed(&self) -> bool {
@@ -186,30 +184,7 @@ impl Transport {
         if self.is_closed() {
             return Err(Failure::Closed);
         }
-        let body = serde_json::to_vec(&message).map_err(|_| Failure::Closed)?;
-        if body.len() > BODY_LIMIT {
-            return Err(Failure::Closed);
-        }
-        let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
-        frame.extend_from_slice(&body);
-        let sender = {
-            let guard = self.shared.writer.lock().unwrap_or_else(|e| e.into_inner());
-            guard.clone()
-        };
-        let Some(sender) = sender else {
-            return Err(Failure::Closed);
-        };
-        match sender.try_send(frame) {
-            Ok(()) => Ok(()),
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => Err(Failure::Closed),
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                // A full write queue means stdin writes are blocked: treat it as a protocol failure, leaving it to the upper layer
-                // to close the connection and confirm reaping instead of waiting forever.
-                self.shared
-                    .note_close("LSP server stopped reading requests");
-                Err(Failure::Closed)
-            }
-        }
+        super::io::send_raw(&self.shared, message)
     }
 }
 

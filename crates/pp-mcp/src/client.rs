@@ -1,14 +1,14 @@
 //! Multi-transport JSON-RPC client, message read/write and connection reaping.
 
 use anyhow::{Context, Result, bail, ensure};
-use rustix::{
-    fs::{OFlags, fcntl_getfl, fcntl_setfl},
-    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
+use pp_core::process_group::{
+    Pid, Signal, TerminateOptions, set_nonblocking, signal_group, terminate_child_group,
+    wait_leader_exited,
 };
 use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
-    os::{fd::AsFd, unix::process::CommandExt},
+    os::unix::process::CommandExt,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
@@ -271,8 +271,9 @@ impl StdioClient {
             pending: Vec::new(),
             stopped: false,
         };
-        if let Err(error) = nonblocking(client.input.as_ref().expect("MCP stdin captured"))
-            .and_then(|_| nonblocking(&client.output))
+        if let Err(error) = set_nonblocking(client.input.as_ref().expect("MCP stdin captured"))
+            .and_then(|_| set_nonblocking(&client.output))
+            .context("configuring MCP pipe")
         {
             // A not-yet-registered process is reaped through the same slot, so it never leaks.
             client.stop().map_err(CleanupError)?;
@@ -366,24 +367,11 @@ impl Drop for StdioClient {
                     .as_ref()
                     .and_then(|child| Pid::from_raw(child.id() as i32))
                 {
-                    'shutdown: for signal in [None, Some(Signal::TERM)] {
-                        if let Some(signal) = signal {
-                            let _ = kill_process_group(group, signal);
-                        }
-                        let deadline = Instant::now() + Duration::from_millis(100);
-                        while Instant::now() < deadline {
-                            // Keep the child's wait status so the pid is not reused before the whole group is cleaned up.
-                            match waitid(
-                                WaitId::Pid(group),
-                                WaitIdOptions::EXITED
-                                    | WaitIdOptions::NOHANG
-                                    | WaitIdOptions::NOWAIT,
-                            ) {
-                                Ok(Some(_)) => break 'shutdown,
-                                Err(error) if error != rustix::io::Errno::INTR => break 'shutdown,
-                                _ => thread::sleep(POLL),
-                            }
-                        }
+                    let grace = Duration::from_millis(100);
+                    // Keep the child's wait status so the pid is not reused before the whole group is cleaned up.
+                    if matches!(wait_leader_exited(group, grace, POLL), Ok(false)) {
+                        let _ = signal_group(group, Signal::TERM);
+                        let _ = wait_leader_exited(group, grace, POLL);
                     }
                 }
             }
@@ -406,44 +394,21 @@ pub(super) fn stop_locked(slot: &mut ConnectionSlot) -> Result<()> {
     let Some(mut child) = slot.child.take() else {
         return Ok(());
     };
-    let stopped = (|| -> Result<()> {
-        if let Some(group) = Pid::from_raw(child.id() as i32) {
-            signal_group(group, Signal::KILL).context("stopping MCP process group failed")?;
-        }
-        child.kill().context("stopping MCP process failed")?;
-        child.wait().context("reaping MCP process failed")?;
-        Ok(())
-    })();
+    let stopped = terminate_child_group(
+        &mut child,
+        TerminateOptions {
+            grace: Duration::ZERO,
+            term_grace: None,
+            kill_grace: Duration::from_secs(2),
+            poll: POLL,
+            label: "MCP server",
+        },
+    )
+    .context("stopping MCP process failed");
     if let Err(error) = stopped {
         // Keep the unreaped handle when termination is unconfirmed, so a reused pid cannot make us kill a new process group.
         slot.child = Some(child);
         return Err(error);
     }
     Ok(())
-}
-
-fn signal_group(group: Pid, signal: Signal) -> io::Result<()> {
-    match kill_process_group(group, signal) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-        // macOS returns EPERM for a group of only zombies; once the direct child has exited this counts as cleaned up.
-        Err(rustix::io::Errno::PERM) if cfg!(target_os = "macos") && group_exited(group)? => Ok(()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn group_exited(group: Pid) -> io::Result<bool> {
-    loop {
-        match waitid(
-            WaitId::Pid(group),
-            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-        ) {
-            Ok(status) => return Ok(status.is_some()),
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
-fn nonblocking(pipe: &impl AsFd) -> Result<()> {
-    fcntl_setfl(pipe, fcntl_getfl(pipe)? | OFlags::NONBLOCK).context("configuring MCP pipe")
 }

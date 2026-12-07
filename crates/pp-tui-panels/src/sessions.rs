@@ -262,8 +262,7 @@ impl Panel {
 
     pub fn paste(&mut self, text: &str) {
         if matches!(self.phase, Phase::Loading | Phase::Ready) {
-            self.query
-                .extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+            crate::filter::push_sanitized_paste(&mut self.query, text);
             self.dirty = true;
         }
     }
@@ -331,7 +330,7 @@ impl Panel {
             KeyCode::Delete => self.confirm_delete(),
             KeyCode::Backspace if control || self.query.is_empty() => self.confirm_delete(),
             KeyCode::Backspace => {
-                self.query.pop();
+                crate::filter::pop_grapheme(&mut self.query);
                 self.dirty = true;
             }
             KeyCode::Char('u') if control => {
@@ -388,18 +387,15 @@ impl Panel {
         if area.height < 3 {
             return;
         }
-        // A long query keeps its tail so the cursor stays in the visible input area, and clipping by character avoids splitting UTF-8.
-        let mut query = self.query.as_str();
+        // A long query keeps its tail so the cursor stays in the visible input area, and clipping by grapheme avoids splitting UTF-8 or clusters.
         let query_width = usize::from(area.width.saturating_sub(3));
-        while Line::from(query).width() > query_width {
-            query = &query[query.chars().next().map_or(0, char::len_utf8)..];
-        }
+        let (query, shown_width) = pp_tui_render::text::clip_tail(&self.query, query_width);
         frame.render_widget(
             Line::from(format!("> {query}")),
             Rect::new(area.x, area.y + 2, area.width, 1),
         );
         if matches!(self.phase, Phase::Loading | Phase::Ready) && area.width > 2 {
-            frame.set_cursor_position((area.x + 2 + Line::from(query).width() as u16, area.y + 2));
+            frame.set_cursor_position((area.x + 2 + shown_width as u16, area.y + 2));
         }
         let footer_y = area.bottom() - 1;
         let hint = match self.phase {
@@ -461,15 +457,13 @@ impl Panel {
             return;
         }
         self.page_size = usize::from(height);
-        if self.selected < self.offset {
-            self.offset = self.selected;
-        }
-        if self.selected >= self.offset + self.page_size {
-            self.offset = self.selected + 1 - self.page_size;
-        }
-        self.offset = self
-            .offset
-            .min(self.sessions.len().saturating_sub(self.page_size));
+        self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
+        self.offset = crate::viewport::offset_for(
+            self.offset,
+            self.selected,
+            self.page_size,
+            self.sessions.len(),
+        );
         let now = SystemTime::now();
         let time_width = self
             .sessions

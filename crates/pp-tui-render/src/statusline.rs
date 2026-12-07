@@ -14,7 +14,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{theme, transcript_style as palette};
 

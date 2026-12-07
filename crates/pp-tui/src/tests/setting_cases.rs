@@ -23,13 +23,13 @@ impl Drop for ThemeGuard {
 
 fn flush_settings(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(3);
-    while app.settings_panel.as_ref().is_some_and(|panel| panel.busy) && Instant::now() < deadline {
+    while app.settings_panel().is_some_and(|panel| panel.busy) && Instant::now() < deadline {
         if !app.receive() {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
     assert!(
-        !app.settings_panel.as_ref().is_some_and(|panel| panel.busy),
+        !app.settings_panel().is_some_and(|panel| panel.busy),
         "timed out waiting for settings worker reply"
     );
 }
@@ -39,8 +39,7 @@ fn highlighted_effort(app: &mut App) -> String {
     let selected_bg = crate::themes::palette().panel_alt_bg;
     let buffer = draw_buffer(app, 110, 30);
     let area = app
-        .roles_panel
-        .as_ref()
+        .roles_panel()
         .map(|panel| panel.area)
         .unwrap_or_default();
     for y in area.top()..area.bottom() {
@@ -259,7 +258,7 @@ fn setting_general_edits_validates_and_clears_external_editor() {
 
     // Non-Enter adjust keys do not error on text items.
     app.handle(key(KeyCode::Char('+')), &mut false);
-    assert!(!app.settings_panel.as_ref().unwrap().busy);
+    assert!(!app.settings_panel().unwrap().busy);
 
     // Enter text inline edit, reject malformed quoting, then save a valid editor command.
     app.handle(key(KeyCode::Enter), &mut false);
@@ -880,7 +879,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
         });
         let mut sources = skills::Panel::new(snapshot);
         sources.show_sources();
-        app.skill_panel = Some(sources);
+        app.replace_settings_view(Some(crate::app::settings::SettingsView::Skills(sources)));
         let skills_screen = draw(&mut app, 110, 30);
         let all_skills_row = skills_screen
             .lines()
@@ -917,7 +916,7 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
             }),
             &mut false,
         );
-        assert!(!app.skill_panel.as_ref().unwrap().entries[0].enabled);
+        assert!(!app.skill_panel().unwrap().entries[0].enabled);
         assert!(
             !draw(&mut app, 110, 30)
                 .lines()
@@ -941,9 +940,9 @@ fn scenario_themes_and_skills_sidebars_mouse_focus_and_resize() {
                     app.open_settings(tab);
                     app.handle(key(KeyCode::Enter), &mut false);
                 } else {
-                    app.clear_other_settings_tabs(Some(tab));
-                    app.skill_panel =
-                        Some(skills::Panel::new(pp_config::skills::Skills::default()));
+                    app.replace_settings_view(Some(crate::app::settings::SettingsView::Skills(
+                        skills::Panel::new(pp_config::skills::Skills::default()),
+                    )));
                 }
                 draw(&mut app, 110, 30);
                 let focus = Event::Key(KeyEvent::new(code, modifiers));
@@ -1091,8 +1090,7 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     });
     app.handle(key(KeyCode::Right), &mut false);
     wait_for_skills(&mut app);
-    app.skill_panel
-        .as_mut()
+    app.skill_panel_mut()
         .unwrap()
         .apply_snapshot(snapshot, false);
     assert_first_sidebar_item(&draw(&mut app, 110, 30), "All Skills");
@@ -1103,11 +1101,11 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
     app.handle(key(KeyCode::Up), &mut false);
     app.handle(key(KeyCode::Char(' ')), &mut false);
     assert_first_sidebar_item(&draw(&mut app, 110, 30), "All Skills");
-    assert!(app.skill_panel.as_ref().unwrap().entries[0].enabled);
+    assert!(app.skill_panel().unwrap().entries[0].enabled);
     app.handle(key(KeyCode::Enter), &mut false);
     assert_eq!(pane_arrows(&draw(&mut app, 110, 30)), (0, 1));
     app.handle(key(KeyCode::Char(' ')), &mut false);
-    assert!(!app.skill_panel.as_ref().unwrap().entries[0].enabled);
+    assert!(!app.skill_panel().unwrap().entries[0].enabled);
 
     // Revisiting a tab returns to its first category after the list had focus.
     app.handle(key(KeyCode::Right), &mut false);
@@ -1132,4 +1130,46 @@ fn scenario_setting_tabs_show_arrow_only_on_focused_pane() {
         &mut false,
     );
     assert_first_sidebar_item(&draw(&mut app, 110, 30), "Icon Style");
+}
+
+#[test]
+fn stale_skills_snapshot_does_not_overwrite_hooks_tab() {
+    let mut app = app();
+    let (requests, _receiver) = mpsc::channel();
+    let (sender, replies) = mpsc::channel();
+    app.skill_worker = skills::Worker { requests, replies };
+    app.open_settings(settings::Tab::Skills);
+    app.open_settings(settings::Tab::Hooks);
+    assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
+    assert!(!app.skills_pending);
+
+    sender
+        .send(skills::Reply {
+            result: Ok(pp_config::skills::Skills::default()),
+            saved: false,
+            preview: false,
+            open_sources: false,
+        })
+        .unwrap();
+    app.receive();
+    assert_eq!(app.active_settings_tab(), Some(settings::Tab::Hooks));
+    assert!(app.skill_panel().is_none());
+}
+
+#[test]
+fn adopt_history_closes_themes_tab_and_restores_saved_appearance() {
+    let _guard = ThemeGuard::reset_default();
+    let mut app = app();
+    let mut dirty = false;
+    app.open_settings(settings::Tab::Themes);
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    app.handle(key(KeyCode::Down), &mut dirty);
+    assert_eq!(
+        crate::themes::current(),
+        (Theme::Default, IconMode::Unicode)
+    );
+
+    let _ = app.adopt_history(Vec::new());
+    assert!(app.active_settings_tab().is_none());
+    assert_eq!(crate::themes::current(), (Theme::Default, IconMode::Nerd));
 }

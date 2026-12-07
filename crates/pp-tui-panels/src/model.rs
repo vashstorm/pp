@@ -8,6 +8,7 @@ use pp_tui_render::{
     input::editor,
     key_hint,
     menu::{MenuEvent, MenuItem, SelectionMenu},
+    transcript_style::{current_icon, default_icon, favorite_icon, model_badges_suffix},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,11 +65,12 @@ fn hint_line(
 }
 
 fn hint(width: u16) -> Line<'static> {
-    let icons = match crate::themes::current_icons() {
-        IconMode::Nerd => [("", "favorite"), ("", "default"), ("", "current")],
-        IconMode::Unicode => [("★", "favorite"), ("⚑", "default"), ("✓", "current")],
-        IconMode::Ascii => [("*", "favorite"), ("#", "default"), ("+", "current")],
-    };
+    let mode = crate::themes::current_icons();
+    let icons = [
+        (favorite_icon(mode), "favorite"),
+        (default_icon(mode), "default"),
+        (current_icon(mode), "current"),
+    ];
     hint_line(
         width,
         &[
@@ -81,11 +83,11 @@ fn hint(width: u16) -> Line<'static> {
 }
 
 fn effort_hint(width: u16) -> Line<'static> {
-    let icons = match crate::themes::current_icons() {
-        IconMode::Nerd => [("", "default"), ("", "current")],
-        IconMode::Unicode => [("⚑", "default"), ("✓", "current")],
-        IconMode::Ascii => [("#", "default"), ("+", "current")],
-    };
+    let mode = crate::themes::current_icons();
+    let icons = [
+        (default_icon(mode), "default"),
+        (current_icon(mode), "current"),
+    ];
     hint_line(
         width,
         &[
@@ -109,18 +111,7 @@ fn effort_description(level: ThinkLevel) -> &'static str {
 }
 
 fn effort_suffix(is_default: bool, is_current: bool, icons: IconMode) -> Option<&'static str> {
-    match (is_default, is_current, icons) {
-        (true, true, IconMode::Nerd) => Some("  "),
-        (true, false, IconMode::Nerd) => Some(" "),
-        (false, true, IconMode::Nerd) => Some(" "),
-        (true, true, IconMode::Unicode) => Some(" ⚑ ✓"),
-        (true, false, IconMode::Unicode) => Some(" ⚑"),
-        (false, true, IconMode::Unicode) => Some(" ✓"),
-        (true, true, IconMode::Ascii) => Some(" # +"),
-        (true, false, IconMode::Ascii) => Some(" #"),
-        (false, true, IconMode::Ascii) => Some(" +"),
-        (false, false, _) => None,
-    }
+    model_badges_suffix(false, is_default, is_current, icons)
 }
 
 fn build_effort_entries(
@@ -312,35 +303,12 @@ impl Panel {
         let suffixes: Vec<_> = items
             .iter()
             .map(|item| match item.value {
-                MenuAction::Model(index) => match (
+                MenuAction::Model(index) => model_badges_suffix(
                     favorites.contains(&choices[index].reference),
                     default == Some(choices[index].reference.as_str()),
                     item.current,
                     icons,
-                ) {
-                    (true, true, true, IconMode::Nerd) => Some("   "),
-                    (true, true, false, IconMode::Nerd) => Some("  "),
-                    (true, false, true, IconMode::Nerd) => Some("  "),
-                    (true, false, false, IconMode::Nerd) => Some(" "),
-                    (false, true, true, IconMode::Nerd) => Some("  "),
-                    (false, true, false, IconMode::Nerd) => Some(" "),
-                    (false, false, true, IconMode::Nerd) => Some(" "),
-                    (true, true, true, IconMode::Unicode) => Some(" ★ ⚑ ✓"),
-                    (true, true, false, IconMode::Unicode) => Some(" ★ ⚑"),
-                    (true, false, true, IconMode::Unicode) => Some(" ★ ✓"),
-                    (true, false, false, IconMode::Unicode) => Some(" ★"),
-                    (false, true, true, IconMode::Unicode) => Some(" ⚑ ✓"),
-                    (false, true, false, IconMode::Unicode) => Some(" ⚑"),
-                    (false, false, true, IconMode::Unicode) => Some(" ✓"),
-                    (true, true, true, IconMode::Ascii) => Some(" * # +"),
-                    (true, true, false, IconMode::Ascii) => Some(" * #"),
-                    (true, false, true, IconMode::Ascii) => Some(" * +"),
-                    (true, false, false, IconMode::Ascii) => Some(" *"),
-                    (false, true, true, IconMode::Ascii) => Some(" # +"),
-                    (false, true, false, IconMode::Ascii) => Some(" #"),
-                    (false, false, true, IconMode::Ascii) => Some(" +"),
-                    (false, false, false, _) => None,
-                },
+                ),
                 _ => None,
             })
             .collect();

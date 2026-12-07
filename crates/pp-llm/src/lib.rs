@@ -16,6 +16,7 @@ use tokio::runtime::Runtime;
 
 use pp_config::auth::http as auth;
 mod chat;
+mod driver;
 pub mod http;
 pub mod keepalive;
 pub(crate) mod parse;
@@ -475,7 +476,7 @@ impl OpenAiClient {
         let runtime = self.runtime.as_ref().expect("runtime initialized");
         runtime.block_on(async {
             let fetch = async {
-                let mut response = client
+                let response = client
                     .get(url)
                     .send()
                     .await
@@ -492,18 +493,13 @@ impl OpenAiClient {
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("")
                     .to_owned();
-                let mut bytes = Vec::new();
-                while let Some(chunk) = response
-                    .chunk()
-                    .await
-                    .map_err(|_| anyhow::anyhow!("reading HTTP body failed"))?
-                {
-                    anyhow::ensure!(
-                        bytes.len().saturating_add(chunk.len()) <= MAX_INPUT_BYTES,
-                        "read HTTP body exceeds 20 MiB limit"
-                    );
-                    bytes.extend_from_slice(&chunk);
-                }
+                let bytes = pp_config::http::read_response_bytes_bounded(
+                    response,
+                    MAX_INPUT_BYTES,
+                    "reading HTTP body failed",
+                    "read HTTP body exceeds 20 MiB limit",
+                )
+                .await?;
                 Ok(HttpResponse {
                     bytes,
                     final_url,

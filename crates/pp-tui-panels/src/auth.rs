@@ -460,14 +460,11 @@ impl Panel {
         match self.page {
             Page::List | Page::Options(_) => {
                 let capacity = usize::from(footer.max(1));
-                if self.selected < self.offset {
-                    self.offset = self.selected;
-                }
-                if self.selected >= self.offset + capacity {
-                    self.offset = self.selected + 1 - capacity;
-                }
                 let providers = self.providers();
                 let count = self.count();
+                self.selected = self.selected.min(count.saturating_sub(1));
+                self.offset =
+                    crate::viewport::offset_for(self.offset, self.selected, capacity, count);
                 for (index, provider) in providers
                     .iter()
                     .enumerate()

@@ -390,98 +390,7 @@ fn expand_json_vars(value: &mut Value, plugin_root: &Path) {
 
 /// Strict JSON parser that rejects duplicate object keys so configuration tampering is caught early.
 pub(crate) fn parse_json_strict(text: &str, label: &str) -> Result<Value> {
-    struct StrictValue(Value);
-
-    impl<'de> Deserialize<'de> for StrictValue {
-        fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-        where
-            D: serde::Deserializer<'de>,
-        {
-            use serde::de::{self, MapAccess, SeqAccess, Visitor};
-            use std::fmt;
-
-            struct ValueVisitor;
-
-            impl<'de> Visitor<'de> for ValueVisitor {
-                type Value = StrictValue;
-
-                fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    formatter.write_str("a JSON value without duplicate keys")
-                }
-
-                fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::Bool(v)))
-                }
-
-                fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::Number(v.into())))
-                }
-
-                fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::Number(v.into())))
-                }
-
-                fn visit_f64<E: de::Error>(self, v: f64) -> std::result::Result<Self::Value, E> {
-                    serde_json::Number::from_f64(v)
-                        .map(|n| StrictValue(Value::Number(n)))
-                        .ok_or_else(|| E::custom("non-finite number"))
-                }
-
-                fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::String(v.to_owned())))
-                }
-
-                fn visit_string<E>(self, v: String) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::String(v)))
-                }
-
-                fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::Null))
-                }
-
-                fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictValue(Value::Null))
-                }
-
-                fn visit_some<D2: serde::Deserializer<'de>>(
-                    self,
-                    deserializer: D2,
-                ) -> std::result::Result<Self::Value, D2::Error> {
-                    StrictValue::deserialize(deserializer)
-                }
-
-                fn visit_seq<A: SeqAccess<'de>>(
-                    self,
-                    mut seq: A,
-                ) -> std::result::Result<Self::Value, A::Error> {
-                    let mut items = Vec::new();
-                    while let Some(item) = seq.next_element::<StrictValue>()? {
-                        items.push(item.0);
-                    }
-                    Ok(StrictValue(Value::Array(items)))
-                }
-
-                fn visit_map<A: MapAccess<'de>>(
-                    self,
-                    mut map: A,
-                ) -> std::result::Result<Self::Value, A::Error> {
-                    let mut entries = serde_json::Map::new();
-                    while let Some(key) = map.next_key::<String>()? {
-                        if entries.contains_key(&key) {
-                            return Err(de::Error::custom("duplicate key"));
-                        }
-                        entries.insert(key, map.next_value::<StrictValue>()?.0);
-                    }
-                    Ok(StrictValue(Value::Object(entries)))
-                }
-            }
-
-            deserializer.deserialize_any(ValueVisitor)
-        }
-    }
-
-    serde_json::from_str::<StrictValue>(text)
-        .map(|wrapped| wrapped.0)
+    pp_core::strict_json::parse_value(text)
         .map_err(|_| anyhow::anyhow!("Invalid {label}: check JSON syntax and duplicate keys"))
 }
 
@@ -945,25 +854,8 @@ pub fn extract_mcp_servers_map(
 
 fn frontmatter_name(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let mut lines = text.lines();
-    if lines.next()?.trim() != "---" {
-        return None;
-    }
-    let mut yaml = String::new();
-    let mut closed = false;
-    for line in lines {
-        if line.trim() == "---" {
-            closed = true;
-            break;
-        }
-        yaml.push_str(line);
-        yaml.push('\n');
-    }
-    if !closed {
-        return None;
-    }
-    let value: serde_yaml::Value = serde_yaml::from_str(&yaml).ok()?;
+    let (yaml, _) = crate::yaml::split_frontmatter(&text).ok()??;
+    let value: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
     let name = value.get("name")?.as_str()?.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }

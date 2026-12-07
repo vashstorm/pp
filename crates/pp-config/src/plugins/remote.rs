@@ -56,18 +56,15 @@ fn fetch_text_bounded(
                 .context("requesting remote plugin resource")?;
             let status = response.status();
             ensure!(status.is_success(), "HTTP status {status}");
-            if let Some(len) = response.content_length() {
-                ensure!(
-                    len <= MAX_RESPONSE_BYTES as u64,
-                    "remote response exceeds {MAX_RESPONSE_BYTES} bytes"
-                );
-            }
-            let bytes = response.bytes().await.context("reading remote response")?;
-            ensure!(
-                bytes.len() <= MAX_RESPONSE_BYTES,
-                "remote response exceeds {MAX_RESPONSE_BYTES} bytes"
-            );
-            String::from_utf8(bytes.to_vec()).context("remote response is not valid UTF-8")
+            let limit_msg = format!("remote response exceeds {MAX_RESPONSE_BYTES} bytes");
+            let bytes = crate::http::read_response_bytes_bounded(
+                response,
+                MAX_RESPONSE_BYTES,
+                "reading remote response",
+                &limit_msg,
+            )
+            .await?;
+            String::from_utf8(bytes).context("remote response is not valid UTF-8")
         };
         token
             .run_until_cancelled(future)
@@ -155,4 +152,41 @@ fn extract_count(value: &Value) -> Option<u64> {
         .or_else(|| obj.get("install_count"))
         .or_else(|| obj.get("installCount"))
         .and_then(Value::as_u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    #[test]
+    fn chunked_response_without_content_length_rejects_over_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = std::io::Read::read(&mut stream, &mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            );
+            let chunk = vec![b'a'; 1024 * 1024];
+            let header = format!("{:x}\r\n", chunk.len());
+            for _ in 0..9 {
+                if stream.write_all(header.as_bytes()).is_err()
+                    || stream.write_all(&chunk).is_err()
+                    || stream.write_all(b"\r\n").is_err()
+                {
+                    return;
+                }
+            }
+            let _ = stream.write_all(b"0\r\n\r\n");
+        });
+
+        let url = format!("http://127.0.0.1:{}/marketplace.json", addr.port());
+        let err = fetch_marketplace_json(&url, &CancellationToken::new()).unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err:#}");
+        let _ = handle.join();
+    }
 }

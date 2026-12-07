@@ -253,23 +253,18 @@ fn opencode_efforts(value: &Value) -> Option<Vec<pp_core::model::ThinkLevel>> {
 }
 
 async fn response_json(request: reqwest::RequestBuilder) -> Result<(StatusCode, Value)> {
-    let mut response = request
+    let response = request
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("auth network request failed"))?;
     let status = response.status();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| anyhow::anyhow!("failed to read the auth response"))?
-    {
-        ensure!(
-            bytes.len().saturating_add(chunk.len()) <= 1024 * 1024,
-            "auth response is too large"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = crate::http::read_response_bytes_bounded(
+        response,
+        1024 * 1024,
+        "failed to read the auth response",
+        "auth response is too large",
+    )
+    .await?;
     let value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
         Err(_) if !status.is_success() => Value::Null,

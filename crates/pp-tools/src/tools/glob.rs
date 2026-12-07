@@ -53,19 +53,6 @@ struct Args {
     limit: Option<f64>,
 }
 
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
 struct Target {
     root: PathBuf,
     pattern: String,
@@ -112,7 +99,7 @@ fn parse_target(cwd: &Path, input: &str) -> Target {
         (base, segments[first..].join("/"))
     };
     Target {
-        root: normalize(&cwd.join(base)),
+        root: super::lexically_clean_abs(&cwd.join(base)),
         pattern,
     }
 }
@@ -256,24 +243,7 @@ fn grouped(items: &[Entry]) -> String {
     lines.join("\n")
 }
 
-/// Traversal pruning: regular entries pass directly under a traversal root disjoint from every denied root, otherwise
-/// they take the lexical fast path; symlinks and entries without a file type use the resolved result so a link into a
-/// denied root is not wrongly allowed by a lexical prefix (`follow_links(false)` already guarantees directory links are not crossed).
-fn sandbox_denied_entry(
-    policy: Option<&pp_sandbox::Policy>,
-    can_contain_denied: bool,
-    entry: &ignore::DirEntry,
-) -> bool {
-    let Some(policy) = policy else {
-        return false;
-    };
-    match entry.file_type() {
-        Some(kind) if !kind.is_symlink() => {
-            can_contain_denied && policy.is_read_denied(entry.path())
-        }
-        _ => policy.is_read_denied_resolved(entry.path()),
-    }
-}
+use super::sandbox_denied_entry;
 
 pub(in crate::tools) fn inspect_root(cwd: &Path, arguments: &str) -> Result<Option<PathBuf>> {
     let Ok(args) = serde_json::from_str::<Args>(arguments) else {
@@ -287,7 +257,7 @@ pub(in crate::tools) fn inspect_root(cwd: &Path, arguments: &str) -> Result<Opti
     {
         return Ok(None);
     }
-    let directory = normalize(&cwd.join(expand_tilde_str(cwd, path).as_ref()));
+    let directory = super::lexically_clean_abs(&cwd.join(expand_tilde_str(cwd, path).as_ref()));
     Ok(Some(parse_target(&directory, &args.pattern).root))
 }
 
@@ -339,7 +309,7 @@ fn run_with_timeout(
         !path.trim().is_empty() && !path.contains('\0'),
         "path must be a non-empty directory and contain no NUL bytes; put the glob in pattern"
     );
-    let directory = normalize(&cwd.join(expand_tilde_str(cwd, path).as_ref()));
+    let directory = super::lexically_clean_abs(&cwd.join(expand_tilde_str(cwd, path).as_ref()));
     ensure!(
         directory.is_dir(),
         "path must be an existing directory; put the glob in pattern"

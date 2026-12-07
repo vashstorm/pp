@@ -1,15 +1,12 @@
 //! JavaScript runtime discovery (Bun preferred, Node.js fallback) and lightweight probe cache.
 
-use crate::runtime::{PROBE_TIMEOUT, expand_tilde, filter_env, is_executable_file};
-use anyhow::{Context, Result, bail};
+use crate::runtime::{expand_tilde, filter_env, is_executable_file};
+use anyhow::{Result, bail};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Mutex, OnceLock},
-    thread,
-    time::{Duration, Instant},
 };
 
 const JS_PROBE_SCRIPT: &str = r#"
@@ -154,55 +151,30 @@ fn probe_candidate(
     cwd: &Path,
     env_map: &BTreeMap<String, String>,
 ) -> Result<JsRuntimeKind> {
-    let mut cmd = Command::new(executable);
-    cmd.args(["-e", JS_PROBE_SCRIPT])
-        .current_dir(cwd)
-        .env_clear()
-        .envs(env_map)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("spawning {}", executable.display()))?;
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let mut poll = Duration::from_micros(250);
-    loop {
-        if let Some(_status) = child.try_wait()? {
-            let output = child.wait_with_output()?;
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                return match stdout.trim() {
-                    "bun" => Ok(JsRuntimeKind::Bun),
-                    "node" => Ok(JsRuntimeKind::Node),
-                    other => bail!(
-                        "{} returned unexpected probe output: {other:?}",
-                        executable.display()
-                    ),
-                };
-            }
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let detail = if stderr.is_empty() {
-                String::new()
-            } else {
-                format!(": {stderr}")
-            };
-            bail!(
-                "{} exited with status {} (Bun or Node.js >= 18 with node:vm required){detail}",
-                executable.display(),
-                output.status
-            );
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("{} probe timed out", executable.display());
-        }
-        thread::sleep(poll.min(deadline - now));
-        poll = (poll * 2).min(Duration::from_millis(5));
+    let output =
+        crate::runtime::run_probe(executable, &["-e", JS_PROBE_SCRIPT], cwd, env_map, true)?;
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return match stdout.trim() {
+            "bun" => Ok(JsRuntimeKind::Bun),
+            "node" => Ok(JsRuntimeKind::Node),
+            other => bail!(
+                "{} returned unexpected probe output: {other:?}",
+                executable.display()
+            ),
+        };
     }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let detail = if stderr.is_empty() {
+        String::new()
+    } else {
+        format!(": {stderr}")
+    };
+    bail!(
+        "{} exited with status {} (Bun or Node.js >= 18 with node:vm required){detail}",
+        executable.display(),
+        output.status
+    );
 }
 
 /// Probe for an available JavaScript runtime (Bun preferred, Node.js >= 18 fallback); successful results are cached per environment key.

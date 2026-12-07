@@ -176,30 +176,7 @@ pub(super) fn blit_scrolled_buffer(
 }
 
 fn clip_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Span<'static>> {
-    let mut out = Vec::with_capacity(spans.len());
-    let mut used = 0usize;
-    for span in spans {
-        let span_width = span.width();
-        if used + span_width <= max_width {
-            used += span_width;
-            out.push(span);
-            continue;
-        }
-        let mut clipped = String::new();
-        for grapheme in span.styled_graphemes(Style::default()) {
-            let gw = Span::raw(grapheme.symbol).width();
-            if used + gw > max_width {
-                break;
-            }
-            clipped.push_str(grapheme.symbol);
-            used += gw;
-        }
-        if !clipped.is_empty() {
-            out.push(Span::styled(clipped, span.style));
-        }
-        break;
-    }
-    out
+    pp_tui_render::text::clip_spans(spans, max_width, false)
 }
 
 fn paint_row(frame: &mut Frame, rect: Rect, bg: Color, spans: Vec<Span<'static>>) {

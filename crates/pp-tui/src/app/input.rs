@@ -8,12 +8,7 @@ const COMMAND_PREFIX_RANK: u8 = 1;
 impl App {
     /// Completion follows main input box focus and is never gated on background task state.
     pub(crate) fn completion_input_focused(&self) -> bool {
-        self.auth_panel.is_none()
-            && self.active_settings_tab().is_none()
-            && self.first_setting.is_none()
-            && self.ask_panel.is_none()
-            && self.subagent_panel.is_none()
-            && self.model_panel.is_none()
+        !self.has_input_modal()
             && self
                 .mcp_panel
                 .as_ref()
@@ -22,11 +17,6 @@ impl App {
                 .plugin_panel
                 .as_ref()
                 .is_none_or(|panel| panel.allows_input())
-            && self.session_panel.is_none()
-            && self.tree_panel.is_none()
-            && self.context_panel.is_none()
-            && self.plan_leave_confirmation.is_none()
-            && (self.plan_list_panel.is_none() || self.plan_panel.is_some())
             && self.plan_panel.as_ref().is_none_or(|panel| {
                 panel.input_focused()
                     && !matches!(self.state, State::PreparingExecution | State::ChangingPlan)

@@ -7,15 +7,17 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Paragraph, Wrap},
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Detail, Panel, skill_label};
 use crate::{
-    roles::search_icon,
     settings::{Tab, render as settings_render},
     themes::{self, Palette},
 };
 use pp_cli::shortcuts::platform_text;
+use pp_tui_render::{
+    text,
+    transcript_style::{search_icon, status_dot_for},
+};
 
 const SAVE_KEY: &str = platform_text("⌥S", "Ctrl+S");
 const ALL_SKILLS_LABEL: &str = "All Skills";
@@ -72,10 +74,13 @@ impl Panel {
         self.draw_footer(frame, footer, p);
     }
 
-    fn draw_sidebar(&self, frame: &mut Frame, area: Rect, p: &Palette, icons: IconMode) {
-        if area.is_empty() {
-            return;
-        }
+    fn draw_sidebar(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        p: &Palette,
+        icons: pp_config::config::IconMode,
+    ) {
         let sources_enabled = SkillSource::ALL
             .iter()
             .filter(|source| self.sources.contains(source))
@@ -83,64 +88,53 @@ impl Panel {
         let sources_count = format!("{sources_enabled}/{}", SkillSource::ALL.len());
         let skills_enabled = self.entries.iter().filter(|skill| skill.enabled).count();
         let skills_count = format!("{skills_enabled}/{}", self.entries.len());
-        let items = [
-            (
-                !self.sources_tab,
-                match icons {
-                    IconMode::Nerd => "\u{f000e}",
-                    IconMode::Unicode => "❖",
-                    IconMode::Ascii => "A",
-                },
-                ALL_SKILLS_LABEL,
-                skills_count,
-            ),
-            (
-                self.sources_tab,
-                match icons {
-                    pp_config::config::IconMode::Nerd => "\u{f048d}",
-                    pp_config::config::IconMode::Unicode => "◇",
-                    pp_config::config::IconMode::Ascii => "S",
-                },
-                "Sources",
-                sources_count,
-            ),
-        ];
-        let mut lines = Vec::with_capacity(items.len());
-        for (active, icon, name, count) in items {
-            let label_style = if active {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(p.activity)
-            };
-            let used = Line::from(format!("  {icon} {name}{count}")).width();
-            let gap = usize::from(area.width.saturating_sub(1))
-                .saturating_sub(used)
-                .max(1);
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if active && self.sidebar_focus {
-                        "❯ "
-                    } else {
-                        "  "
+        let entries = [
+            settings_render::SidebarEntry {
+                active: !self.sources_tab,
+                icon: Some((
+                    match icons {
+                        pp_config::config::IconMode::Nerd => "\u{f000e}",
+                        pp_config::config::IconMode::Unicode => "❖",
+                        pp_config::config::IconMode::Ascii => "A",
                     },
-                    label_style,
-                ),
-                Span::styled(format!("{icon} "), label_style),
-                Span::styled(name, label_style),
-                Span::styled(
-                    format!("{}{count}", " ".repeat(gap)),
-                    Style::default().fg(p.muted),
-                ),
-            ]));
-        }
-        frame.render_widget(Paragraph::new(lines), area);
+                    p.activity,
+                )),
+                label: ALL_SKILLS_LABEL,
+                count: Some(skills_count.as_str()),
+            },
+            settings_render::SidebarEntry {
+                active: self.sources_tab,
+                icon: Some((
+                    match icons {
+                        pp_config::config::IconMode::Nerd => "\u{f048d}",
+                        pp_config::config::IconMode::Unicode => "◇",
+                        pp_config::config::IconMode::Ascii => "S",
+                    },
+                    p.activity,
+                )),
+                label: "Sources",
+                count: Some(sources_count.as_str()),
+            },
+        ];
+        settings_render::draw_sidebar(frame, area, self.sidebar_focus, &entries, p);
     }
 
-    fn draw_sources(&mut self, frame: &mut Frame, area: Rect, p: &Palette, icons: IconMode) {
+    fn draw_sources(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        p: &Palette,
+        icons: pp_config::config::IconMode,
+    ) {
         self.list_area = area;
         let selected = self.source_selection.selected().unwrap_or(0);
         let visible = usize::from(area.height);
-        self.list_scroll = list_offset(self.list_scroll, selected, visible, SkillSource::ALL.len());
+        self.list_scroll = crate::viewport::offset_for(
+            self.list_scroll,
+            selected,
+            visible,
+            SkillSource::ALL.len(),
+        );
         for (row, (index, source)) in SkillSource::ALL
             .into_iter()
             .enumerate()
@@ -149,14 +143,7 @@ impl Panel {
             .enumerate()
         {
             let enabled = self.sources.contains(&source);
-            let glyph = match (icons, enabled) {
-                (IconMode::Nerd, true) => "\u{f0765}",
-                (IconMode::Nerd, false) => "\u{f0766}",
-                (IconMode::Unicode, true) => "●",
-                (IconMode::Ascii, true) => "*",
-                (IconMode::Ascii, false) => "o",
-                (IconMode::Unicode, false) => "○",
-            };
+            let glyph = status_dot_for(enabled, icons);
             let mut spans = row_prefix(index == selected && !self.sidebar_focus, enabled, glyph, p);
             spans.push(Span::styled(
                 format!("{:<8} ", source.name()),
@@ -170,7 +157,13 @@ impl Panel {
         }
     }
 
-    fn draw_skills(&mut self, frame: &mut Frame, mut area: Rect, p: &Palette, icons: IconMode) {
+    fn draw_skills(
+        &mut self,
+        frame: &mut Frame,
+        mut area: Rect,
+        p: &Palette,
+        icons: pp_config::config::IconMode,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -221,7 +214,7 @@ impl Panel {
             ..area
         };
         let selected = self.selection.selected().unwrap_or(0);
-        self.list_scroll = list_offset(self.list_scroll, selected, visible, count);
+        self.list_scroll = crate::viewport::offset_for(self.list_scroll, selected, visible, count);
 
         let longest_description = self
             .matches
@@ -449,13 +442,6 @@ fn row_area(area: Rect, row: usize) -> Rect {
     Rect::new(area.x, area.y + row as u16, area.width, 1)
 }
 
-fn list_offset(previous: usize, selected: usize, visible: usize, count: usize) -> usize {
-    previous
-        .min(selected)
-        .min(count.saturating_sub(visible))
-        .max((selected + 1).saturating_sub(visible))
-}
-
 fn row_prefix(selected: bool, enabled: bool, glyph: &str, p: &Palette) -> Vec<Span<'static>> {
     vec![
         Span::styled(
@@ -478,21 +464,5 @@ fn name_style(selected: bool, enabled: bool, p: &Palette) -> Style {
 }
 
 fn shorten(name: &str, width: usize) -> String {
-    if Span::raw(name).width() <= width {
-        return name.to_owned();
-    }
-    let Some(limit) = width.checked_sub(1) else {
-        return String::new();
-    };
-    let mut used = 0;
-    let mut shortened = String::new();
-    for grapheme in name.graphemes(true) {
-        used += Span::raw(grapheme).width();
-        if used > limit {
-            break;
-        }
-        shortened.push_str(grapheme);
-    }
-    shortened.push('…');
-    shortened
+    text::clip(name, width, true)
 }

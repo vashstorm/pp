@@ -8,49 +8,21 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     Tab,
     state::{ConfirmKind, Modal, marketplace_plugin_key},
 };
-use crate::{
-    roles::search_icon,
-    themes::{self, Palette},
-};
+use crate::themes::{self, Palette};
+use pp_tui_render::{text, transcript_style::search_icon};
 
 fn truncate_display(text: &str, max_width: usize) -> String {
     let clean = display_text(text);
-    if max_width == 0 {
-        return String::new();
-    }
-    if Line::from(clean.as_ref()).width() <= max_width {
-        return clean.into_owned();
-    }
-    if max_width == 1 {
-        return "…".to_owned();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for grapheme in clean.graphemes(true) {
-        let w = Span::raw(grapheme).width();
-        if used + w > max_width - 1 {
-            break;
-        }
-        out.push_str(grapheme);
-        used += w;
-    }
-    out.push('…');
-    out
+    text::clip(&clean, max_width, true)
 }
 
 fn pad_to_width(text: &str, target_width: usize) -> String {
-    let current = Line::from(text).width();
-    if current >= target_width {
-        text.to_owned()
-    } else {
-        format!("{text}{}", " ".repeat(target_width - current))
-    }
+    text::pad_right(text, target_width)
 }
 
 fn adjust_scroll(scroll: usize, selected: usize, visible: usize) -> usize {
@@ -1165,7 +1137,14 @@ impl super::Panel {
                     Tab::Errors => " `↑↓` scroll · `r` reload · `Tab/←→` tab · `Esc` close",
                 },
             };
-            pp_tui_render::key_hint::fit(pp_tui_render::key_hint::line(hint), area.width)
+            pp_tui_render::key_hint::fit_best(
+                &[
+                    hint,
+                    "`Tab/←→` tab · `Enter` details · `Esc` close",
+                    "`Esc` close",
+                ],
+                area.width,
+            )
         };
         frame.render_widget(line, area);
     }

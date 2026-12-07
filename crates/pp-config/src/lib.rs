@@ -1,6 +1,8 @@
 pub mod agent_store;
+pub mod atomic;
 pub mod auth;
 pub mod config;
+pub mod http;
 pub mod model_state;
 pub mod models;
 pub mod plugins;

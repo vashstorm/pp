@@ -522,3 +522,95 @@ pub fn think_icon_for(level: ThinkLevel, icons: IconMode) -> &'static str {
 pub fn think_icon(level: ThinkLevel) -> &'static str {
     think_icon_for(level, theme::current_icons())
 }
+
+pub fn search_icon() -> &'static str {
+    match theme::current_icons() {
+        IconMode::Nerd => "\u{f0349}",
+        IconMode::Unicode => "⌕",
+        IconMode::Ascii => "/",
+    }
+}
+
+pub fn status_dot_for(active: bool, icons: IconMode) -> &'static str {
+    match (active, icons) {
+        (true, IconMode::Nerd) => "\u{f0765}",
+        (false, IconMode::Nerd) => "\u{f0766}",
+        (true, IconMode::Unicode) => "●",
+        (false, IconMode::Unicode) => "○",
+        (true, IconMode::Ascii) => "*",
+        (false, IconMode::Ascii) => "o",
+    }
+}
+
+pub fn status_dot(active: bool) -> &'static str {
+    status_dot_for(active, theme::current_icons())
+}
+
+pub fn favorite_icon(icons: IconMode) -> &'static str {
+    match icons {
+        IconMode::Nerd => "",
+        IconMode::Unicode => "★",
+        IconMode::Ascii => "*",
+    }
+}
+
+pub fn default_icon(icons: IconMode) -> &'static str {
+    match icons {
+        IconMode::Nerd => "",
+        IconMode::Unicode => "⚑",
+        IconMode::Ascii => "#",
+    }
+}
+
+pub fn current_icon(icons: IconMode) -> &'static str {
+    match icons {
+        IconMode::Nerd => "",
+        IconMode::Unicode => "✓",
+        IconMode::Ascii => "+",
+    }
+}
+
+/// Static badge suffix combining optional `(favorite, default, current)` icons for `Menu` items.
+pub fn model_badges_suffix(
+    favorite: bool,
+    is_default: bool,
+    is_current: bool,
+    icons: IconMode,
+) -> Option<&'static str> {
+    const NERD: [Option<&'static str>; 8] = [
+        None,
+        Some(" "),
+        Some(" "),
+        Some("  "),
+        Some(" "),
+        Some("  "),
+        Some("  "),
+        Some("   "),
+    ];
+    const UNICODE: [Option<&'static str>; 8] = [
+        None,
+        Some(" ✓"),
+        Some(" ⚑"),
+        Some(" ⚑ ✓"),
+        Some(" ★"),
+        Some(" ★ ✓"),
+        Some(" ★ ⚑"),
+        Some(" ★ ⚑ ✓"),
+    ];
+    const ASCII: [Option<&'static str>; 8] = [
+        None,
+        Some(" +"),
+        Some(" #"),
+        Some(" # +"),
+        Some(" *"),
+        Some(" * +"),
+        Some(" * #"),
+        Some(" * # +"),
+    ];
+    let idx = ((favorite as usize) << 2) | ((is_default as usize) << 1) | (is_current as usize);
+    match icons {
+        IconMode::Nerd => NERD[idx],
+        IconMode::Unicode => UNICODE[idx],
+        IconMode::Ascii => ASCII[idx],
+    }
+}

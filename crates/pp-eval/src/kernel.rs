@@ -6,10 +6,15 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use pp_core::cancellation::{CancellationToken, Cancelled, CleanupError};
 use pp_core::events::{AgentEvent, OutputStream};
+use pp_core::process_group::{
+    Pid, Signal, TerminateOptions, leader_exited, set_nonblocking, signal_leader,
+    terminate_child_group,
+};
 use pp_workspace::output::OutputSink;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
@@ -138,7 +143,6 @@ pub(crate) struct RunningKernel {
     language: Language,
     runtime_name: Option<&'static str>,
     child: Child,
-    pgid: libc::pid_t,
     ctrl_in: Option<File>,
     frames: Option<Receiver<KernelFrame>>,
     cell_active: Arc<AtomicBool>,
@@ -258,15 +262,32 @@ fn create_cloexec_pipe() -> Result<(OwnedFd, OwnedFd)> {
     Ok((r, w))
 }
 
-fn set_nonblocking(fd: libc::c_int) -> std::io::Result<()> {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(std::io::Error::last_os_error());
+fn build_kernel_command(
+    executable: &Path,
+    args: &[OsString],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    sandbox: Option<&pp_sandbox::Policy>,
+    label: &str,
+) -> Result<Command> {
+    let mut cmd = if let Some(policy) = sandbox {
+        let (wrapper_bin, wrapper_args) = policy
+            .wrap_command(&executable.to_string_lossy(), args)
+            .with_context(|| format!("building sandbox wrapper for {label} kernel"))?;
+        let mut c = Command::new(wrapper_bin);
+        c.args(wrapper_args);
+        c
+    } else {
+        let mut c = Command::new(executable);
+        c.args(args);
+        c
+    };
+    // The child runs in its own process group so a timeout/kill also reaps any external children it spawned.
+    cmd.current_dir(cwd).env_clear().envs(env).process_group(0);
+    if let Some(policy) = sandbox {
+        cmd.env("PP_SANDBOX", policy.backend());
     }
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
+    Ok(cmd)
 }
 
 fn append_stderr_tail(stderr_tail: &Arc<Mutex<Vec<u8>>>, chunk: &[u8]) {
@@ -333,40 +354,24 @@ impl RunningKernel {
         sandbox: Option<&pp_sandbox::Policy>,
     ) -> Result<Self> {
         let script = ensure_cached_script(cache_dir, "pp-eval-runner", "py", RUNNER_PY)?;
-        let mut cmd = if let Some(policy) = sandbox {
-            let (wrapper_bin, wrapper_args) = policy
-                .wrap_command(
-                    &runtime.python_path.to_string_lossy(),
-                    &[OsString::from("-u"), script.as_os_str().to_os_string()],
-                )
-                .context("building sandbox wrapper for Python kernel")?;
-            let mut c = Command::new(wrapper_bin);
-            c.args(wrapper_args);
-            c
-        } else {
-            let mut c = Command::new(&runtime.python_path);
-            c.arg("-u").arg(&script);
-            c
-        };
-        cmd.current_dir(cwd)
-            .env_clear()
-            .envs(&runtime.env)
-            .env("PYTHONUNBUFFERED", "1")
+        let mut cmd = build_kernel_command(
+            &runtime.python_path,
+            &[OsString::from("-u"), script.as_os_str().to_os_string()],
+            cwd,
+            &runtime.env,
+            sandbox,
+            "Python",
+        )?;
+        cmd.env("PYTHONUNBUFFERED", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env("MPLBACKEND", "Agg")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            // The child runs in its own process group so a timeout/kill also reaps any external children it spawned.
-            .process_group(0);
-        if let Some(policy) = sandbox {
-            cmd.env("PP_SANDBOX", policy.backend());
-        }
+            .stderr(Stdio::piped());
 
         let mut child = cmd
             .spawn()
             .with_context(|| format!("spawning Python kernel {}", runtime.python_path.display()))?;
-        let pgid = child.id() as libc::pid_t;
         let stdin = child.stdin.take().context("missing Python kernel stdin")?;
         let ctrl_in = File::from(OwnedFd::from(stdin));
         let stdout = child
@@ -431,7 +436,6 @@ impl RunningKernel {
             language: Language::Python,
             runtime_name: None,
             child,
-            pgid,
             ctrl_in: Some(ctrl_in),
             frames: Some(rx),
             cell_active: Arc::new(AtomicBool::new(false)),
@@ -455,34 +459,19 @@ impl RunningKernel {
         let in_r_fd = ctrl_in_r.as_raw_fd();
         let out_w_fd = ctrl_out_w.as_raw_fd();
 
-        let mut cmd = if let Some(policy) = sandbox {
-            let (wrapper_bin, wrapper_args) = policy
-                .wrap_command(
-                    &runtime.executable.to_string_lossy(),
-                    &[script.as_os_str().to_os_string()],
-                )
-                .context("building sandbox wrapper for JavaScript kernel")?;
-            let mut c = Command::new(wrapper_bin);
-            c.args(wrapper_args);
-            c
-        } else {
-            let mut c = Command::new(&runtime.executable);
-            c.arg(&script);
-            c
-        };
-
-        cmd.current_dir(cwd)
-            .env_clear()
-            .envs(&runtime.env)
-            .env("PP_EVAL_CTRL_IN_FD", "3")
+        let mut cmd = build_kernel_command(
+            &runtime.executable,
+            &[script.as_os_str().to_os_string()],
+            cwd,
+            &runtime.env,
+            sandbox,
+            "JavaScript",
+        )?;
+        cmd.env("PP_EVAL_CTRL_IN_FD", "3")
             .env("PP_EVAL_CTRL_OUT_FD", "4")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        if let Some(policy) = sandbox {
-            cmd.env("PP_SANDBOX", policy.backend());
-        }
+            .stderr(Stdio::piped());
 
         // Map the child end of the control pipes to fd 3 (CTRL_IN) and fd 4 (CTRL_OUT) and clear FD_CLOEXEC,
         // keeping them out of standard stdio so fs.writeSync(1/2) and child output never pollute NDJSON control frames.
@@ -536,7 +525,6 @@ impl RunningKernel {
         drop(ctrl_in_r);
         drop(ctrl_out_w);
 
-        let pgid = child.id() as libc::pid_t;
         let ctrl_in = File::from(ctrl_in_w);
         let mut ctrl_out = File::from(ctrl_out_r);
         let mut raw_stdout = File::from(OwnedFd::from(
@@ -552,9 +540,9 @@ impl RunningKernel {
                 .context("missing JavaScript kernel stderr")?,
         ));
 
-        let _ = set_nonblocking(ctrl_out.as_raw_fd());
-        let _ = set_nonblocking(raw_stdout.as_raw_fd());
-        let _ = set_nonblocking(raw_stderr.as_raw_fd());
+        let _ = set_nonblocking(&ctrl_out);
+        let _ = set_nonblocking(&raw_stdout);
+        let _ = set_nonblocking(&raw_stderr);
 
         let (tx, rx) = mpsc::sync_channel::<KernelFrame>(512);
         let cell_active = Arc::new(AtomicBool::new(false));
@@ -730,7 +718,6 @@ impl RunningKernel {
             language: Language::JavaScript,
             runtime_name: Some(runtime.kind.as_str()),
             child,
-            pgid,
             ctrl_in: Some(ctrl_in),
             frames: Some(rx),
             cell_active,
@@ -742,36 +729,8 @@ impl RunningKernel {
         })
     }
 
-    /// Non-destructive check whether the main process already exited (without reaping the zombie), so `pgid` is still
-    /// anchored by the current child when `shutdown()` calls `killpg`, preventing a misdirected kill after PID reuse.
-    fn leader_exited_nonreap(&self) -> bool {
-        let pid = self.child.id() as libc::id_t;
-        if pid == 0 {
-            return true;
-        }
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        loop {
-            let rc = unsafe {
-                libc::waitid(
-                    libc::P_PID,
-                    pid,
-                    &mut info,
-                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-                )
-            };
-            if rc != 0 {
-                let err = std::io::Error::last_os_error().raw_os_error();
-                if err == Some(libc::EINTR) {
-                    continue;
-                }
-                return err == Some(libc::ECHILD);
-            }
-            return info.si_signo != 0;
-        }
-    }
-
     fn is_alive(&mut self) -> bool {
-        !self.leader_exited_nonreap()
+        Pid::from_raw(self.child.id() as i32).is_some_and(|pid| !leader_exited(pid).unwrap_or(true))
     }
 
     fn send_line(&mut self, value: &Value) -> Result<()> {
@@ -788,37 +747,8 @@ impl RunningKernel {
         Ok(())
     }
 
-    fn send_signal_group(&mut self, sig: libc::c_int) {
-        if self.pgid > 0 {
-            // Signal the process group only while the leader has not been reaped via `wait`/`try_wait`, avoiding PID reuse.
-            unsafe {
-                libc::killpg(self.pgid, sig);
-            }
-        }
-    }
-
     fn send_sigint_leader(&mut self) {
-        if !self.leader_exited_nonreap() {
-            let pid = self.child.id() as libc::pid_t;
-            if pid > 0 {
-                unsafe {
-                    libc::kill(pid, libc::SIGINT);
-                }
-            }
-        }
-    }
-
-    fn wait_exit(&mut self, budget: Duration) -> bool {
-        let deadline = Instant::now() + budget;
-        loop {
-            if self.leader_exited_nonreap() {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
+        let _ = signal_leader(&self.child, Signal::INT);
     }
 
     fn stderr_summary(&self) -> String {
@@ -834,24 +764,18 @@ impl RunningKernel {
         self.ctrl_in.take();
         // Drop the receiver first so a reader thread blocked in sync_channel::send on a full channel cannot self-deadlock.
         self.frames.take();
-        if !self.wait_exit(SHUTDOWN_GRACE) {
-            self.send_signal_group(libc::SIGTERM);
-            if !self.wait_exit(SHUTDOWN_GRACE) {
-                self.send_signal_group(libc::SIGKILL);
-                if !self.wait_exit(SHUTDOWN_GRACE) {
-                    return Err(CleanupError(anyhow::anyhow!(
-                        "{} kernel process {} did not exit after SIGKILL",
-                        self.language.display_name(),
-                        self.child.id()
-                    ))
-                    .into());
-                }
-            }
+        if let Err(error) = terminate_child_group(
+            &mut self.child,
+            TerminateOptions {
+                grace: SHUTDOWN_GRACE,
+                term_grace: Some(SHUTDOWN_GRACE),
+                kill_grace: SHUTDOWN_GRACE,
+                poll: Duration::from_millis(15),
+                label: self.language.display_name(),
+            },
+        ) {
+            return Err(CleanupError(error).into());
         }
-        // While the leader has exited (or crashed) but is not yet reaped, sweep any fork/Popen descendants left in the group,
-        // then reap the leader to release the PID.
-        self.send_signal_group(libc::SIGKILL);
-        let _ = self.child.wait();
         join_bounded(self.reader_handle.take(), self.reader_done.take());
         join_bounded(self.stderr_handle.take(), self.stderr_done.take());
         Ok(())
@@ -889,8 +813,10 @@ impl KernelState {
         if self.fail_next_shutdown {
             self.fail_next_shutdown = false;
             // Simulate the "SIGKILL sent but process not reaped" cleanup failure: kill the group first, then return the fixed error.
-            if let Some(mut kernel) = self.running.take() {
-                kernel.send_signal_group(libc::SIGKILL);
+            if let Some(kernel) = self.running.take() {
+                if let Some(pid) = Pid::from_raw(kernel.child.id() as i32) {
+                    let _ = pp_core::process_group::signal_group(pid, Signal::KILL);
+                }
                 drop(kernel);
             }
             return Err(CleanupError(anyhow::anyhow!(

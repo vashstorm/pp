@@ -39,7 +39,7 @@ fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     let mut dirty = false;
 
     type_command(&mut app, "/themes");
-    assert!(app.themes_panel.is_some());
+    assert!(app.themes_panel().is_some());
     assert!(app.needs_alternate());
     let icons = draw(&mut app, 100, 32);
     assert!(
@@ -95,18 +95,18 @@ fn scenario_slash_themes_categories_preview_independently_and_esc_restores() {
     assert_eq!(crate::themes::current(), (Theme::Default, IconMode::Ascii));
 
     app.handle(key(KeyCode::Esc), &mut dirty);
-    assert!(app.themes_panel.is_none());
+    assert!(app.themes_panel().is_none());
     assert_eq!(crate::themes::current(), (Theme::Default, IconMode::Nerd));
 }
 
 fn wait_for_theme_save(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while app.themes_panel.is_some() && Instant::now() < deadline {
+    while app.themes_panel().is_some() && Instant::now() < deadline {
         app.receive();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(
-        app.themes_panel.is_none(),
+        app.themes_panel().is_none(),
         "themes worker should finish saving"
     );
 }
@@ -131,7 +131,7 @@ fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_set
 
     let mut dirty = false;
     type_command(&mut app, "/themes");
-    assert!(app.themes_panel.is_some());
+    assert!(app.themes_panel().is_some());
 
     // The icon category saves directly without entering the color category (Down x1 = Unicode, x2 = ASCII).
     app.handle(key(KeyCode::Down), &mut dirty);
@@ -224,7 +224,7 @@ fn scenario_slash_themes_completion_and_direct_arguments_update_and_persist() {
 
     app.insert_input("dracula".into());
     app.submit(PendingKind::Steering);
-    assert!(app.themes_panel.is_none());
+    assert!(app.themes_panel().is_none());
     assert_eq!(crate::themes::current(), (Theme::Dracula, IconMode::Ascii));
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -238,7 +238,7 @@ fn scenario_slash_themes_completion_and_direct_arguments_update_and_persist() {
 
     // Pass the tool card style directly and persist it, keeping the saved color and icon.
     type_command(&mut app, "/themes rail");
-    assert!(app.themes_panel.is_none());
+    assert!(app.themes_panel().is_none());
     assert_eq!(crate::themes::current_tool_style(), ToolStyle::Rail);
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {

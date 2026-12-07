@@ -904,25 +904,41 @@ fn alias_index(config: &config::Config, cwd: &Path) -> HashMap<String, String> {
         .collect()
 }
 
+pub(crate) fn acquire_mutex<'a, T>(
+    lock: &'a Mutex<T>,
+    deadline: Instant,
+    poll: Duration,
+    check_before_try: bool,
+    cancellation: &pp_core::cancellation::CancellationToken,
+    timeout_message: impl FnOnce() -> String,
+) -> Result<MutexGuard<'a, T>> {
+    loop {
+        if check_before_try {
+            pp_core::cancellation::check(cancellation)?;
+            ensure!(Instant::now() < deadline, "{}", timeout_message());
+        }
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                if !check_before_try {
+                    pp_core::cancellation::check(cancellation)?;
+                    ensure!(Instant::now() < deadline, "{}", timeout_message());
+                }
+                std::thread::sleep(poll);
+            }
+        }
+    }
+}
+
 fn acquire<'a>(
     lock: &'a Mutex<()>,
     deadline: Instant,
     cancellation: &pp_core::cancellation::CancellationToken,
 ) -> Result<MutexGuard<'a, ()>> {
-    loop {
-        pp_core::cancellation::check(cancellation)?;
-        ensure!(
-            Instant::now() < deadline,
-            "LSP client initialization timed out"
-        );
-        match lock.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                std::thread::sleep(LOCK_POLL);
-            }
-        }
-    }
+    acquire_mutex(lock, deadline, LOCK_POLL, true, cancellation, || {
+        "LSP client initialization timed out".to_owned()
+    })
 }
 
 /// Exit cleanup handle; explicit `stop` returns errors, `Drop` does a best effort.

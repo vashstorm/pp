@@ -150,51 +150,7 @@ pub enum Action {
     Cancel(Appearance),
 }
 
-#[derive(Default)]
-pub struct PreviewScroll {
-    pub offset: usize,
-    pub total: usize,
-    pub visible: usize,
-}
-
-impl PreviewScroll {
-    pub fn max_offset(&self) -> usize {
-        self.total.saturating_sub(self.visible)
-    }
-
-    pub fn clamp(&mut self) {
-        if self.total > 0 {
-            self.offset = self.offset.min(self.max_offset());
-        } else {
-            self.offset = 0;
-        }
-    }
-
-    pub fn scroll_up(&mut self, lines: usize) {
-        self.offset = self.offset.saturating_sub(lines);
-    }
-
-    pub fn scroll_down(&mut self, lines: usize) {
-        self.offset = self.offset.saturating_add(lines);
-        if self.total > 0 {
-            self.offset = self.offset.min(self.max_offset());
-        }
-    }
-
-    pub fn scroll_to_end(&mut self) {
-        self.offset = if self.total == 0 {
-            usize::MAX
-        } else {
-            self.max_offset()
-        };
-    }
-
-    pub fn reset(&mut self) {
-        self.offset = 0;
-        self.total = 0;
-        self.visible = 0;
-    }
-}
+pub use crate::viewport::ScrollViewport as PreviewScroll;
 
 pub struct PreviewCache {
     pub category: Category,

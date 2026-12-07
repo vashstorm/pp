@@ -9,7 +9,7 @@ impl Panel {
         }
         match event {
             Event::Paste(text) if self.view == View::Models && !self.sidebar_focus => {
-                self.query.push_str(&text.replace(['\r', '\n'], " "));
+                crate::filter::push_sanitized_paste(&mut self.query, &text);
                 self.selected = 0;
             }
             Event::Mouse(mouse) => {
@@ -167,7 +167,7 @@ impl Panel {
                         return Action::Save(self.role(), None);
                     }
                     KeyCode::Backspace if self.view == View::Models && !self.sidebar_focus => {
-                        self.query.pop();
+                        crate::filter::pop_grapheme(&mut self.query);
                         self.selected = 0;
                     }
                     KeyCode::Char(c) if self.view == View::Models && !self.sidebar_focus => {

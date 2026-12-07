@@ -14,6 +14,6 @@ mod resources;
 pub(super) mod retry;
 mod roles;
 mod session_panel;
-mod settings;
+pub(super) mod settings;
 mod state;
 mod themes;

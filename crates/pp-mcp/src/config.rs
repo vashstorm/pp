@@ -7,10 +7,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 const INVALID: &str = "Invalid MCP config: check JSON syntax, duplicate keys, fields, and types";
@@ -183,101 +180,7 @@ fn remote_config(
 }
 
 fn json_value(text: &str) -> Result<Value> {
-    struct StrictJsonValue(Value);
-
-    impl<'de> Deserialize<'de> for StrictJsonValue {
-        fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-        where
-            D: serde::Deserializer<'de>,
-        {
-            use serde::de::{self, MapAccess, SeqAccess, Visitor};
-            use std::fmt;
-
-            struct ValueVisitor;
-
-            impl<'de> Visitor<'de> for ValueVisitor {
-                type Value = StrictJsonValue;
-
-                fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    formatter.write_str("a JSON value without duplicate keys")
-                }
-
-                fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::Bool(v)))
-                }
-
-                fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::Number(v.into())))
-                }
-
-                fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::Number(v.into())))
-                }
-
-                fn visit_f64<E: de::Error>(self, v: f64) -> std::result::Result<Self::Value, E> {
-                    serde_json::Number::from_f64(v)
-                        .map(|n| StrictJsonValue(Value::Number(n)))
-                        .ok_or_else(|| E::custom("non-finite number"))
-                }
-
-                fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::String(v.to_owned())))
-                }
-
-                fn visit_string<E>(self, v: String) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::String(v)))
-                }
-
-                fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::Null))
-                }
-
-                fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
-                    Ok(StrictJsonValue(Value::Null))
-                }
-
-                fn visit_some<D2: serde::Deserializer<'de>>(
-                    self,
-                    deserializer: D2,
-                ) -> std::result::Result<Self::Value, D2::Error> {
-                    StrictJsonValue::deserialize(deserializer)
-                }
-
-                fn visit_seq<A: SeqAccess<'de>>(
-                    self,
-                    mut seq: A,
-                ) -> std::result::Result<Self::Value, A::Error> {
-                    let mut items = Vec::new();
-                    while let Some(elem) = seq.next_element::<StrictJsonValue>()? {
-                        items.push(elem.0);
-                    }
-                    Ok(StrictJsonValue(Value::Array(items)))
-                }
-
-                fn visit_map<A: MapAccess<'de>>(
-                    self,
-                    mut map: A,
-                ) -> std::result::Result<Self::Value, A::Error> {
-                    let mut object = serde_json::Map::new();
-                    while let Some(key) = map.next_key::<String>()? {
-                        let value = map.next_value::<StrictJsonValue>()?.0;
-                        if object.insert(key, value).is_some() {
-                            return Err(de::Error::custom("duplicate key"));
-                        }
-                    }
-                    Ok(StrictJsonValue(Value::Object(object)))
-                }
-            }
-
-            deserializer.deserialize_any(ValueVisitor)
-        }
-    }
-
-    let mut deserializer = serde_json::Deserializer::from_str(text);
-    let parsed =
-        StrictJsonValue::deserialize(&mut deserializer).map_err(|_| anyhow::anyhow!(INVALID))?;
-    deserializer.end().map_err(|_| anyhow::anyhow!(INVALID))?;
-    Ok(parsed.0)
+    pp_core::strict_json::parse_value(text).map_err(|_| anyhow::anyhow!(INVALID))
 }
 fn read_native(path: &Path) -> Result<Native> {
     match fs::read_to_string(path) {
@@ -553,54 +456,18 @@ fn update_native_file(
     token: &CancellationToken,
     mutator: impl FnOnce(&mut Native) -> Result<bool>,
 ) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| anyhow::anyhow!(INVALID))?;
-    fs::create_dir_all(parent)
-        .map_err(|_| anyhow::anyhow!("cannot create MCP config directory"))?;
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(parent.join("mcp.lock"))
-        .map_err(|_| anyhow::anyhow!("cannot open MCP config lock"))?;
-    ensure!(
-        lock.metadata().is_ok_and(|m| m.is_file()),
-        "MCP config lock must be a regular file"
-    );
-    let start = Instant::now();
-    loop {
-        cancellation::check(token)?;
-        match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => break,
-            Err(rustix::io::Errno::INTR | rustix::io::Errno::WOULDBLOCK) => {}
-            Err(_) => bail!("cannot acquire MCP config lock"),
-        }
-        ensure!(
-            start.elapsed() < Duration::from_secs(30),
-            "timed out waiting for the MCP config lock"
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let _lock =
+        pp_config::auth::StoreLock::acquire_named(path, "mcp.lock", "MCP config", INVALID, token)?;
     // Re-read after taking the lock so services and enable/disable settings just saved by another process are kept.
     let mut config = read_native(path)?;
     if !mutator(&mut config)? {
         return Ok(());
     }
-    let data = serde_json::to_vec_pretty(&config).map_err(|_| anyhow::anyhow!(INVALID))?;
-    let save = || -> std::io::Result<()> {
-        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        tmp.as_file()
-            .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-        tmp.write_all(&data)?;
-        tmp.write_all(b"\n")?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(path).map_err(|e| e.error)?;
-        Ok(())
-    };
+    let mut data = serde_json::to_vec_pretty(&config).map_err(|_| anyhow::anyhow!(INVALID))?;
+    data.push(b'\n');
     cancellation::check(token)?;
-    save().map_err(|_| anyhow::anyhow!("failed to save MCP config"))?;
+    pp_config::atomic::atomic_write_private(path, &data)
+        .map_err(|_| anyhow::anyhow!("failed to save MCP config"))?;
     Ok(())
 }
 
@@ -656,6 +523,7 @@ fn normalize_codex(value: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     fn stdio(entry: &Entry) -> &StdioConfig {
         let TransportConfig::Stdio(config) = &entry.config.as_ref().unwrap().transport else {
             panic!("expected stdio")
