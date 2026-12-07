@@ -56,6 +56,7 @@ pub(super) struct TurnResources<'a> {
     pub(super) input: Option<&'a InputQueue>,
     pub(super) plan_dirty: &'a mut bool,
     pub(super) reminder: &'a mut todo::TodoReminderState,
+    pub(super) freshness: &'a mut todo::TodoFreshnessState,
     pub(super) hooks: HookScope,
     pub(super) cache_keepalive: pp_config::config::CacheKeepaliveSettings,
 }
@@ -184,6 +185,7 @@ fn run_protocol_turn<R: TurnProtocol>(
         input: queue,
         plan_dirty,
         reminder,
+        freshness,
         hooks,
         cache_keepalive,
     } = resources;
@@ -306,6 +308,8 @@ fn run_protocol_turn<R: TurnProtocol>(
     let mut attachments = Vec::new();
     let mut hook_context: Vec<String> = Vec::new();
     let mut hook_halt = prepared.as_mut().and_then(|batch| batch.halt.take());
+    let mut todo_mutated = false;
+    let mut max_tool_weight = 0u8;
     let mut keepalive_state = WaitKeepaliveState::new(
         cache_keepalive,
         last_model_activity,
@@ -420,7 +424,11 @@ fn run_protocol_turn<R: TurnProtocol>(
             let todo_changed = content.todo_change.is_some();
             apply_todo_change(workflow, journal, content.todo_change)?;
             if todo_changed {
+                todo_mutated = true;
                 publish_todo_state(workflow, emit);
+            } else {
+                max_tool_weight =
+                    max_tool_weight.max(todo::TodoFreshnessState::tool_weight(&call_name));
             }
             if changed_checks {
                 publish_plan_progress(workflow, emit);
@@ -437,6 +445,15 @@ fn run_protocol_turn<R: TurnProtocol>(
         return Err(error);
     }
     request.finalize_attachments(attachments);
+    let is_root = tools.subagent.as_ref().is_none_or(|b| b.is_root());
+    if !is_root || sealed {
+        freshness.reset();
+    } else if hook_halt.is_none()
+        && stop_error.is_none()
+        && let Some(text) = freshness.record_turn(workflow, todo_mutated, max_tool_weight)
+    {
+        hook_context.push(text);
+    }
     if !hook_context.is_empty() {
         request.push_developer_message(hook_context.join("\n\n"));
     }

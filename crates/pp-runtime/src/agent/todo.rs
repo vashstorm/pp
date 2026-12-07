@@ -1,11 +1,15 @@
-//! Completion reminders (a port of the awaiting-user-answer logic from the upstream
-//! todo-tracker).
+//! Completion reminders and in-flight todo freshness tracking.
 //!
-//! This module only provides pure functions: the state budget ([`TodoReminderState`]),
-//! eligibility ([`eligible`]), open-item collection ([`open_todos`]), the reminder body
-//! ([`reminder_text`]) and awaiting-user detection on the final answer text
-//! ([`is_awaiting_user_answer`]). Budget resets, latch release, developer history appends
-//! and event emission in run_loop are the agent main flow's responsibility.
+//! This module provides pure functions and local run-loop state:
+//! - Completion reminder budget ([`TodoReminderState`]), eligibility ([`eligible`]), open-item
+//!   collection ([`open_todos`]), reminder body ([`reminder_text`]), and awaiting-user detection
+//!   on the final answer text ([`is_awaiting_user_answer`]).
+//! - In-flight freshness tracker ([`TodoFreshnessState`]) with action-weighted turn scoring,
+//!   exponential backoff on ignored nudges (reset on any real todo mutation), and a post-compaction
+//!   checklist anchor ([`compaction_anchor_text`]).
+//!
+//! Budget resets, latch release, developer history appends and event emission in `run_loop` are
+//! the agent main flow's responsibility.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -22,6 +26,18 @@ use pp_core::todo::TodoStatus;
 /// Maximum completion reminders sent per run/continue (3 by default upstream).
 pub(super) const TODO_REMINDERS_MAX: u8 = 3;
 
+/// Weight for a tool batch containing substantive progress/execution tools.
+const WORK_TURN_WEIGHT: u8 = 2;
+/// Weight for a tool batch containing only read/search/inspection tools.
+const EXPLORE_TURN_WEIGHT: u8 = 1;
+/// Score thresholds for consecutive ignored in-flight freshness reminders.
+/// Any successful `todo` mutation resets both score and ignored count so long tasks stay covered.
+const FRESHNESS_THRESHOLDS: [u8; 3] = [6, 12, 20];
+/// Maximum pending items previewed inline in an in-flight freshness nudge.
+const MAX_FRESHNESS_PENDING_PREVIEW: usize = 3;
+/// Maximum pending items previewed inline in a post-compaction anchor.
+const MAX_COMPACTION_PENDING_PREVIEW: usize = 5;
+
 /// Reminder budget local to a single run_loop: emitted count and latch.
 /// A sent reminder sets `awaiting_progress`; any completed tool result (including errors and
 /// view) releases it.
@@ -29,6 +45,87 @@ pub(super) const TODO_REMINDERS_MAX: u8 = 3;
 pub(super) struct TodoReminderState {
     pub(super) count: u8,
     pub(super) awaiting_progress: bool,
+}
+
+/// In-flight freshness tracker local to a single root Execute `run_loop`.
+///
+/// Tracks weighted tool batches without a successful `todo` mutation while active open items
+/// remain, emitting bounded, backed-off developer reminders that reset whenever the model
+/// actually updates the checklist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct TodoFreshnessState {
+    score: u8,
+    ignored_reminders: u8,
+}
+
+impl TodoFreshnessState {
+    pub(super) fn reset(&mut self) {
+        self.score = 0;
+        self.ignored_reminders = 0;
+    }
+
+    pub(super) fn on_todo_updated(&mut self) {
+        self.reset();
+    }
+
+    pub(super) fn on_compacted(&mut self) {
+        self.reset();
+    }
+
+    /// Classify one executed tool name into its turn-progress weight.
+    /// Substantive work tools carry higher weight than pure exploration tools so read-only
+    /// research rounds do not trigger premature "out of date" noise.
+    pub(super) fn tool_weight(tool_name: &str) -> u8 {
+        match tool_name {
+            "todo" => 0,
+            "edit" | "write" | "bash" | "bash_task" | "eval" | "task" | "wait" => WORK_TURN_WEIGHT,
+            _ => EXPLORE_TURN_WEIGHT,
+        }
+    }
+
+    /// Record one completed root tool batch and return a freshness reminder when the weighted
+    /// staleness score reaches the current backoff threshold.
+    pub(super) fn record_turn(
+        &mut self,
+        workflow: &WorkflowState,
+        todo_mutated: bool,
+        max_tool_weight: u8,
+    ) -> Option<String> {
+        if !has_active_open_todos(workflow) {
+            self.reset();
+            return None;
+        }
+        if todo_mutated {
+            self.on_todo_updated();
+            return None;
+        }
+        if max_tool_weight == 0 {
+            return None;
+        }
+        let &threshold = FRESHNESS_THRESHOLDS.get(usize::from(self.ignored_reminders))?;
+        self.score = self.score.saturating_add(max_tool_weight);
+        if self.score < threshold {
+            return None;
+        }
+        self.score = 0;
+        self.ignored_reminders += 1;
+        Some(freshness_reminder_text(&workflow.todos))
+    }
+}
+
+/// Whether the workflow currently owns an active Execute-mode checklist with open
+/// (`pending` / `in_progress`) items.
+pub(super) fn has_active_open_todos(workflow: &WorkflowState) -> bool {
+    if workflow.mode != WorkMode::Execute {
+        return false;
+    }
+    if let Some(id) = &workflow.todo_plan_id {
+        match workflow.plan.as_ref() {
+            Some(plan) if &plan.id == id && plan.status == PlanStatus::Executed => {}
+            _ => return false,
+        }
+    }
+    !open_todos(&workflow.todos).is_empty()
 }
 
 /// Decide whether a reminder is a candidate before the final answer: only a plain list in
@@ -39,20 +136,10 @@ pub(super) fn eligible(
     state: &TodoReminderState,
     awaiting_user_answer: bool,
 ) -> bool {
-    if workflow.mode != WorkMode::Execute
-        || state.awaiting_progress
-        || awaiting_user_answer
-        || state.count >= TODO_REMINDERS_MAX
-    {
+    if state.awaiting_progress || awaiting_user_answer || state.count >= TODO_REMINDERS_MAX {
         return false;
     }
-    if let Some(id) = &workflow.todo_plan_id {
-        match workflow.plan.as_ref() {
-            Some(plan) if &plan.id == id && plan.status == PlanStatus::Executed => {}
-            _ => return false,
-        }
-    }
-    !open_todos(&workflow.todos).is_empty()
+    has_active_open_todos(workflow)
 }
 
 /// Collect open (pending/in_progress) tasks in phase order for the reminder event.
@@ -88,6 +175,108 @@ pub(super) fn reminder_text(phases: &[TodoPhase], attempt: u8) -> String {
          (Reminder {attempt}/{TODO_REMINDERS_MAX})\n</system-reminder>"
     );
     text
+}
+
+/// Compact in-flight freshness reminder showing progress, active `in_progress` items, and
+/// a bounded preview of upcoming `pending` items with exact task text.
+pub(super) fn freshness_reminder_text(phases: &[TodoPhase]) -> String {
+    let mut text = String::new();
+    let (closed, total, open) = counts(phases);
+    let _ = writeln!(
+        text,
+        "<system-reminder>\nTodo checklist progress ({closed}/{total} done, {open} open) has not been updated recently."
+    );
+    write_status_sections(
+        &mut text,
+        phases,
+        "Next pending",
+        MAX_FRESHNESS_PENDING_PREVIEW,
+    );
+    let _ = write!(
+        text,
+        "\nIf any in-progress item is verified done or you switched focus, call `todo` in parallel with your next tool calls using the exact task text above.\n</system-reminder>"
+    );
+    text
+}
+
+/// Post-compaction anchor restoring the active checklist state after earlier `todo` tool
+/// outputs have been summarized away.
+pub(super) fn compaction_anchor_text(phases: &[TodoPhase]) -> String {
+    let mut text = String::new();
+    let (closed, total, open) = counts(phases);
+    let _ = writeln!(
+        text,
+        "<system-reminder>\nContext was compacted. Active todo checklist ({closed}/{total} done, {open} open):"
+    );
+    write_status_sections(&mut text, phases, "Pending", MAX_COMPACTION_PENDING_PREVIEW);
+    let _ = write!(
+        text,
+        "\nContinue updating this checklist with `todo` in parallel with your work as items finish or focus changes.\n</system-reminder>"
+    );
+    text
+}
+
+fn counts(phases: &[TodoPhase]) -> (usize, usize, usize) {
+    let mut closed = 0usize;
+    let mut total = 0usize;
+    let mut open = 0usize;
+    for phase in phases {
+        for task in &phase.tasks {
+            total += 1;
+            if task.status.is_closed() {
+                closed += 1;
+            } else if task.status.is_open() {
+                open += 1;
+            }
+        }
+    }
+    (closed, total, open)
+}
+
+fn write_status_sections(
+    out: &mut String,
+    phases: &[TodoPhase],
+    pending_heading: &str,
+    pending_limit: usize,
+) {
+    let in_progress: Vec<(&str, &str)> = phases
+        .iter()
+        .flat_map(|phase| {
+            phase.tasks.iter().filter_map(move |task| {
+                (task.status == TodoStatus::InProgress)
+                    .then_some((phase.name.as_str(), task.content.as_str()))
+            })
+        })
+        .collect();
+    if !in_progress.is_empty() {
+        let _ = writeln!(out, "In progress:");
+        for (phase, content) in in_progress {
+            let _ = writeln!(out, "- {phase}: {content}");
+        }
+    }
+
+    let pending: Vec<(&str, &str)> = phases
+        .iter()
+        .flat_map(|phase| {
+            phase.tasks.iter().filter_map(move |task| {
+                (task.status == TodoStatus::Pending)
+                    .then_some((phase.name.as_str(), task.content.as_str()))
+            })
+        })
+        .collect();
+    if !pending.is_empty() {
+        let _ = writeln!(out, "{pending_heading}:");
+        for &(phase, content) in pending.iter().take(pending_limit) {
+            let _ = writeln!(out, "- {phase}: {content}");
+        }
+        if pending.len() > pending_limit {
+            let remaining = pending.len() - pending_limit;
+            let _ = writeln!(
+                out,
+                "- ... (+{remaining} more pending; call `todo` with `op: \"view\"` if needed)"
+            );
+        }
+    }
 }
 
 // =============================================================================
@@ -680,5 +869,105 @@ mod tests {
             ..workflow(WorkMode::Execute, open())
         };
         assert!(eligible(&standalone, &TodoReminderState::default(), false));
+    }
+
+    #[test]
+    fn todo_freshness_weighted_thresholds_backoff_and_reset() {
+        for (tool, expected) in [
+            ("todo", 0),
+            ("edit", WORK_TURN_WEIGHT),
+            ("write", WORK_TURN_WEIGHT),
+            ("bash", WORK_TURN_WEIGHT),
+            ("eval", WORK_TURN_WEIGHT),
+            ("task", WORK_TURN_WEIGHT),
+            ("wait", WORK_TURN_WEIGHT),
+            ("read", EXPLORE_TURN_WEIGHT),
+            ("rg", EXPLORE_TURN_WEIGHT),
+            ("glob", EXPLORE_TURN_WEIGHT),
+            ("lsp", EXPLORE_TURN_WEIGHT),
+        ] {
+            assert_eq!(TodoFreshnessState::tool_weight(tool), expected, "{tool}");
+        }
+
+        let wf = workflow(
+            WorkMode::Execute,
+            vec![
+                phase(
+                    "Build",
+                    vec![
+                        item("Setup", TodoStatus::Completed),
+                        item("Wire tracker", TodoStatus::InProgress),
+                    ],
+                ),
+                phase(
+                    "Verify",
+                    vec![
+                        item("Task 1", TodoStatus::Pending),
+                        item("Task 2", TodoStatus::Pending),
+                        item("Task 3", TodoStatus::Pending),
+                        item("Task 4", TodoStatus::Pending),
+                    ],
+                ),
+            ],
+        );
+
+        let mut state = TodoFreshnessState::default();
+        // Pure exploration needs 6 turns before the first nudge.
+        for _ in 0..5 {
+            assert!(state.record_turn(&wf, false, EXPLORE_TURN_WEIGHT).is_none());
+        }
+        // A view/failed todo turn (weight 0) neither fires nor resets accumulated score.
+        assert!(state.record_turn(&wf, false, 0).is_none());
+        let first = state
+            .record_turn(&wf, false, EXPLORE_TURN_WEIGHT)
+            .expect("6th exploration turn reaches initial threshold");
+        assert!(first.starts_with("<system-reminder>\n"));
+        assert!(first.contains("1/6 done, 5 open"));
+        assert!(first.contains("In progress:\n- Build: Wire tracker"));
+        assert!(first.contains("- Verify: Task 3"));
+        assert!(!first.contains("- Verify: Task 4"));
+        assert!(first.contains("+1 more pending"));
+
+        // Second nudge backs off to 12 points (6 work turns).
+        for _ in 0..5 {
+            assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_none());
+        }
+        assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_some());
+
+        // Third nudge backs off to 20 points (10 work turns).
+        for _ in 0..9 {
+            assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_none());
+        }
+        assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_some());
+
+        // After 3 consecutive ignored nudges, freshness stays muted until a real mutation.
+        for _ in 0..15 {
+            assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_none());
+        }
+
+        // A real todo update resets both score and backoff so long runs stay covered.
+        assert!(state.record_turn(&wf, true, WORK_TURN_WEIGHT).is_none());
+        for _ in 0..2 {
+            assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_none());
+        }
+        assert!(state.record_turn(&wf, false, WORK_TURN_WEIGHT).is_some());
+
+        // Compaction anchor lists active progress and resets accumulated score.
+        let anchor = compaction_anchor_text(&wf.todos);
+        assert!(anchor.starts_with("<system-reminder>\n"));
+        assert!(anchor.contains("1/6 done, 5 open"));
+        assert!(anchor.contains("- Build: Wire tracker"));
+        assert!(anchor.contains("- Verify: Task 4"));
+        state.on_compacted();
+        assert_eq!(state, TodoFreshnessState::default());
+
+        // Plan mode or closed lists clear state and never fire.
+        let plan_wf = workflow(WorkMode::Plan, wf.todos.clone());
+        assert!(
+            state
+                .record_turn(&plan_wf, false, WORK_TURN_WEIGHT)
+                .is_none()
+        );
+        assert_eq!(state, TodoFreshnessState::default());
     }
 }
