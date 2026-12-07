@@ -1036,4 +1036,29 @@ providers:
             assert!(load(Some(bad), Some(VALID_MODELS)).is_err(), "{bad}");
         }
     }
+
+    {
+        let defaults: Settings = yaml::parse("{}", "settings").unwrap();
+        assert_eq!(defaults.log_retention_days, 7);
+
+        for (raw, expected) in [
+            ("log_retention_days: 1", 1),
+            ("log_retention_days: 30", 30),
+            ("log_retention_days: 36500", 36_500),
+        ] {
+            let loaded = load(Some(raw), Some(VALID_MODELS)).unwrap().settings;
+            assert_eq!(loaded.log_retention_days, expected, "{raw}");
+        }
+
+        for bad in [
+            "log_retention_days: 0",
+            "log_retention_days: -1",
+            "log_retention_days: 36501",
+            "log_retention_days: null",
+            "log_retention_days: '7'",
+            "log_retention_days: 1.5",
+        ] {
+            assert!(load(Some(bad), Some(VALID_MODELS)).is_err(), "{bad}");
+        }
+    }
 }

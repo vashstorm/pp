@@ -294,6 +294,64 @@ fn setting_general_edits_validates_and_clears_external_editor() {
     assert_eq!(read_settings(&path).unwrap().tui.editor, None);
 }
 
+#[test]
+fn setting_general_edits_and_validates_log_retention_days() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.yml");
+    let (mut app, _requests, _events) = plan_app();
+    app.settings_path = Some(path.clone());
+    app.insert_input("/setting general".into());
+    app.submit(PendingKind::Steering);
+    flush_settings(&mut app);
+
+    // Move sidebar to `Display & System`, draw so sidebar geometry is populated, then focus list.
+    for _ in 0..4 {
+        app.handle(key(KeyCode::Down), &mut false);
+    }
+    let _ = draw(&mut app, 110, 30);
+    app.handle(key(KeyCode::Tab), &mut false);
+    // Jump directly to the last setting (`Log retention (days)`).
+    app.handle(key(KeyCode::End), &mut false);
+    let screen = draw(&mut app, 110, 30);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("❯ Log retention (days)") && line.contains("7d")),
+        "{screen}"
+    );
+
+    // `+` increments by 1 day and persists immediately.
+    app.handle(key(KeyCode::Char('+')), &mut false);
+    flush_settings(&mut app);
+    assert_eq!(read_settings(&path).unwrap().log_retention_days, 8);
+
+    // Inline edit rejects 0 without modifying settings.yml, then saves 14.
+    app.handle(key(KeyCode::Enter), &mut false);
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    app.handle(key(KeyCode::Char('0')), &mut false);
+    app.handle(key(KeyCode::Enter), &mut false);
+    let screen = draw(&mut app, 110, 30);
+    assert!(
+        screen.contains("log_retention_days must be >= 1"),
+        "{screen}"
+    );
+    assert_eq!(read_settings(&path).unwrap().log_retention_days, 8);
+
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    for digit in "14".chars() {
+        app.handle(key(KeyCode::Char(digit)), &mut false);
+    }
+    app.handle(key(KeyCode::Enter), &mut false);
+    flush_settings(&mut app);
+    assert_eq!(read_settings(&path).unwrap().log_retention_days, 14);
+}
+
 fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
     {
         let _guard = ThemeGuard::reset_default();

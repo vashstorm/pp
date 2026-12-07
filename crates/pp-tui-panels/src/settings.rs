@@ -88,6 +88,7 @@ enum Request {
     Save {
         path: PathBuf,
         patch: SettingPatch,
+        logging: Option<pp_core::logging::LoggingGuard>,
     },
     SaveHook {
         bootstrap: Box<Bootstrap>,
@@ -118,8 +119,19 @@ impl Worker {
                 while let Ok(request) = worker_rx.recv() {
                     let reply = match request {
                         Request::Load(path) => Reply::Loaded(read_settings(&path)),
-                        Request::Save { path, patch } => {
-                            Reply::Saved(update_general_setting(&path, patch))
+                        Request::Save {
+                            path,
+                            patch,
+                            logging,
+                        } => {
+                            let apply_retention =
+                                matches!(patch, SettingPatch::LogRetentionDays(_));
+                            let result = update_general_setting(&path, patch);
+                            if apply_retention && let (Ok(saved), Some(guard)) = (&result, logging)
+                            {
+                                guard.apply_retention_best_effort(saved.log_retention_days);
+                            }
+                            Reply::Saved(result)
                         }
                         Request::SaveHook {
                             bootstrap,
@@ -149,12 +161,22 @@ impl Worker {
     }
 
     pub fn save(&self, path: &Path, patch: SettingPatch) -> Result<()> {
+        self.save_with_logging(path, patch, None)
+    }
+
+    pub fn save_with_logging(
+        &self,
+        path: &Path,
+        patch: SettingPatch,
+        logging: Option<pp_core::logging::LoggingGuard>,
+    ) -> Result<()> {
         self.requests
             .as_ref()
             .context("settings worker stopped")?
             .send(Request::Save {
                 path: path.to_path_buf(),
                 patch,
+                logging,
             })
             .map_err(|_| anyhow::anyhow!("settings worker stopped"))
     }

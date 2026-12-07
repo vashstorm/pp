@@ -160,6 +160,7 @@ impl App {
             tool_style: super::super::themes::current_tool_style(),
             external_editor: None,
             settings_path: None,
+            logging: None,
             settings_worker: super::super::settings::Worker::new()?,
             settings_panel: None,
             cached_settings: None,
