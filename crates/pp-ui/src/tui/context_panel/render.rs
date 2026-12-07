@@ -436,12 +436,11 @@ impl Panel {
         let line = if let Some(error) = &self.error {
             Line::styled(error.as_str(), Style::default().fg(p.removed))
         } else {
-            Line::styled(
-                truncate_chars(
-                    "↑↓ move · Enter/→ expand · ←/Backspace collapse · r refresh · Esc close",
-                    usize::from(area.width),
+            crate::tui::key_hint::fit(
+                crate::tui::key_hint::line(
+                    "`↑↓` move · `Enter/→` expand · `←/Backspace` collapse · `r` refresh · `Esc` close",
                 ),
-                Style::default().fg(p.muted),
+                area.width,
             )
         };
         frame.render_widget(line, area);

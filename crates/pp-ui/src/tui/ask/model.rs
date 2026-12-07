@@ -155,7 +155,3 @@ pub(in crate::tui) fn selection_icon(multi: bool, selected: bool) -> &'static st
         },
     }
 }
-
-pub(super) fn hint_line(hint: &'static str) -> Line<'static> {
-    Line::styled(hint, Style::default().fg(dim()))
-}

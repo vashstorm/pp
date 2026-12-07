@@ -403,27 +403,30 @@ impl Panel {
         }
         let footer_y = area.bottom() - 1;
         let hint = match self.phase {
-            Phase::ConfirmDelete(_) => "Delete selected session?  Enter/y delete · Esc/n cancel",
+            Phase::ConfirmDelete(_) => {
+                "Delete selected session?  `Enter/y` delete · `Esc/n` cancel"
+            }
             Phase::Deleting => "Deleting session…",
             Phase::Restoring => "Restoring session…",
             Phase::Pinning => "Saving session pin…",
-            _ if self.pending => "Searching sessions… · Esc cancel",
-            _ if self.error.is_some() => "[type to retry · Esc cancel]",
+            _ if self.pending => "Searching sessions… · `Esc` cancel",
+            _ if self.error.is_some() => "[type to retry · `Esc` cancel]",
             _ if self.all_projects => {
-                "[Ctrl+P pin/unpin · Delete delete · ↵ select · ← current folder · Esc cancel]"
+                "[`Ctrl+P` pin/unpin · `Delete` delete · `↵` select · `←` current folder · `Esc` cancel]"
             }
-            _ => "[Ctrl+P pin/unpin · Delete delete · ↵ select · → all projects · Esc cancel]",
+            _ => {
+                "[`Ctrl+P` pin/unpin · `Delete` delete · `↵` select · `→` all projects · `Esc` cancel]"
+            }
         };
         frame.render_widget(
-            Line::styled(
-                self.feedback.as_deref().unwrap_or(hint),
-                Style::default().fg(if self.feedback.is_some() {
-                    super::transcript_style::error_border()
-                } else if matches!(self.phase, Phase::ConfirmDelete(_)) {
-                    accent()
-                } else {
-                    muted()
-                }),
+            self.feedback.as_deref().map_or_else(
+                || super::key_hint::line(hint),
+                |feedback| {
+                    Line::styled(
+                        feedback,
+                        Style::default().fg(super::transcript_style::error_border()),
+                    )
+                },
             ),
             Rect::new(area.x, footer_y, area.width, 1),
         );

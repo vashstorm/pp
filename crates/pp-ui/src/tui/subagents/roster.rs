@@ -203,17 +203,19 @@ impl Panel {
                 "/:search",
             ],
         };
-        let mut text = String::new();
+        let mut line = Line::default().style(Style::default().fg(muted()));
         for hint in hints {
-            let separator = if text.is_empty() { "" } else { "  " };
-            if Line::raw(&text).width() + separator.len() + Line::raw(*hint).width()
-                <= area.width as usize
+            let (key, action) = hint.split_once(':').expect("static shortcut hint");
+            let key = crate::tui::key_hint::key(key);
+            let action = Span::raw(format!(":{action}"));
+            let separator = if line.spans.is_empty() { "" } else { "  " };
+            if line.width() + separator.len() + key.width() + action.width()
+                <= usize::from(area.width)
             {
-                text.push_str(separator);
-                text.push_str(hint);
+                line.spans.extend([Span::raw(separator), key, action]);
             }
         }
-        draw_line(frame, area, Line::from(colored(text, dim())));
+        draw_line(frame, area, line);
     }
 
     fn alert(&self) -> Option<Line<'static>> {

@@ -142,7 +142,7 @@ impl Panel {
             HINT
         };
         frame.render_widget(
-            Line::styled(format!(" {hint}"), Style::default().fg(dim())),
+            crate::tui::key_hint::line(hint),
             Rect::new(area.x, bottom - 1, area.width, 1),
         );
         if self.confirm.is_some() {
@@ -165,7 +165,7 @@ impl Panel {
         let input = Rect::new(area.x + prefix_width, area.y, area.width - prefix_width, 1);
         if !self.searching && self.query.is_empty() {
             frame.render_widget(
-                Line::styled("Press / to search", Style::default().fg(dim())),
+                crate::tui::key_hint::line("Press `/` to search").style(Style::default().fg(dim())),
                 input,
             );
             return None;

@@ -148,23 +148,26 @@ impl Panel {
             self.body.width,
             self.body.height.saturating_sub(content_offset),
         );
-        let hint = if self.busy {
-            "Saving…"
+        let footer = if self.busy {
+            Line::styled("Saving…", Style::default().fg(muted()))
         } else if !self.message.is_empty() {
-            &self.message
-        } else if self.view == View::Models {
-            "↑/↓ rows · Enter pick · Ctrl + F favorite · type to search · Esc back"
-        } else if self.view == View::Effort {
-            if inner.width >= 51 {
-                "←/→ or Tab to switch effort · Enter pick · Esc back"
-            } else {
-                "←/→ Move · Enter Save · Esc Back"
-            }
+            Line::styled(&self.message, Style::default().fg(muted()))
         } else {
-            "↑/↓ rows · Enter pick · f fallback · x clear · t thinking · Space toggle · Delete remove · Backspace clear override · Esc back"
+            crate::tui::key_hint::line(match self.view {
+                View::Models => {
+                    "`↑/↓` rows · `Enter` pick · `Ctrl + F` favorite · type to search · `Esc` back"
+                }
+                View::Effort if inner.width >= 51 => {
+                    "`←/→` or `Tab` to switch effort · `Enter` pick · `Esc` back"
+                }
+                View::Effort => "`←/→` Move · `Enter` Save · `Esc` Back",
+                View::Roles => {
+                    "`↑/↓` rows · `Enter` pick · `f` fallback · `x` clear · `t` thinking · `Space` toggle · `Delete` remove · `Backspace` clear override · `Esc` back"
+                }
+            })
         };
         frame.render_widget(
-            Line::styled(hint, Style::default().fg(muted())),
+            footer,
             Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
         );
         if self.body.is_empty() {

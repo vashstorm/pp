@@ -1,6 +1,6 @@
 use crate::tui::{
     App, COMMANDS, CancellationToken, EFFORT_HINT, Level, MenuAction, MenuItem, PendingKind,
-    SelectionMenu, State, ThinkLevel, WorkerCommand, editor, files, platform_text,
+    SelectionMenu, State, ThinkLevel, WorkerCommand, editor, files, key_hint, platform_text,
 };
 
 const COMMAND_PREFIX_RANK: u8 = 1;
@@ -576,7 +576,7 @@ impl App {
                     menu.items().first().map(|item| item.value),
                     Some(MenuAction::Effort(_))
                 ) {
-                    menu.with_hint(EFFORT_HINT)
+                    menu.with_hint(key_hint::line(EFFORT_HINT))
                 } else {
                     menu
                 },
@@ -877,10 +877,10 @@ impl App {
                 })
                 .unwrap_or(0);
             self.menu = Some(
-                SelectionMenu::new(items, preferred).with_hint(platform_text(
-                    "Enter recall · ⌥ + R resume queue · Esc close",
-                    "Enter recall · Ctrl + R resume queue · Esc close",
-                )),
+                SelectionMenu::new(items, preferred).with_hint(key_hint::line(platform_text(
+                    "`Enter` recall · `⌥ + R` resume queue · `Esc` close",
+                    "`Enter` recall · `Ctrl + R` resume queue · `Esc` close",
+                ))),
             );
         }
     }

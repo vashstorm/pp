@@ -571,10 +571,7 @@ impl Panel {
                                     .min(usize::from(body.width.saturating_sub(3)))
                             )
                         )),
-                        Line::styled(
-                            "(Esc to cancel, Enter to submit)",
-                            Style::default().fg(muted()),
-                        ),
+                        super::key_hint::line("(`Esc` to cancel, `Enter` to submit)"),
                     ]);
                 } else if !self.code.is_empty() {
                     lines.push(Line::from(format!("Verification code: {}", self.code)));
@@ -604,18 +601,15 @@ impl Panel {
                 );
             }
         }
-        let message = if self.message.is_empty() {
-            match self.page {
-                Page::List | Page::Options(_) => "↑↓ navigate · Enter select · Esc cancel",
-                _ => "",
-            }
+        let message = if !self.message.is_empty() {
+            Line::styled(&self.message, Style::default().fg(muted()))
+        } else if matches!(self.page, Page::List | Page::Options(_)) {
+            super::key_hint::line("`↑↓` navigate · `Enter` select · `Esc` cancel")
         } else {
-            &self.message
+            Line::default()
         };
         frame.render_widget(
-            Paragraph::new(message)
-                .style(Style::default().fg(muted()))
-                .wrap(Wrap { trim: false }),
+            Paragraph::new(message).wrap(Wrap { trim: false }),
             Rect::new(body.x, body.y + footer, body.width, body.height - footer),
         );
     }

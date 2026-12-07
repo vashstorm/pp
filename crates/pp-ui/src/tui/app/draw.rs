@@ -1,6 +1,7 @@
 use crate::tui::{
     Alignment, App, Block, Borders, Color, Frame, Line, MainLayout, Rect, StatusContext, Style,
-    Transcript, menu, plan_list, platform_text, statusline, transcript_style, tree, welcome,
+    Transcript, key_hint, menu, plan_list, platform_text, statusline, transcript_style, tree,
+    welcome,
 };
 
 impl App {
@@ -241,7 +242,7 @@ impl App {
             panel.draw(frame, Rect::new(area.x, area.y, area.width, height));
             if available > 0 {
                 frame.render_widget(
-                    Line::styled(tree::hint(), Style::default().fg(transcript_style::muted())),
+                    key_hint::line(tree::hint()),
                     Rect::new(area.x, area.y + height, area.width, 1),
                 );
             }
@@ -277,10 +278,7 @@ impl App {
             );
             if with_hint && panel_height < available {
                 frame.render_widget(
-                    Line::styled(
-                        format!(" {}", plan_list::DETAIL_HINT),
-                        Style::default().fg(transcript_style::muted()),
-                    ),
+                    key_hint::line(plan_list::DETAIL_HINT),
                     Rect::new(area.x, area.y + panel_height, area.width, 1),
                 );
             }
@@ -348,10 +346,7 @@ impl App {
         let loading = u16::from(self.resources.job.is_some() && attachments.height > 0);
         if loading > 0 {
             frame.render_widget(
-                Line::styled(
-                    "preparing input resources… Esc to cancel",
-                    Style::default().fg(statusline::accent()),
-                ),
+                key_hint::line("preparing input resources… `Esc` to cancel"),
                 Rect::new(attachments.x, attachments.y, attachments.width, 1),
             );
         }

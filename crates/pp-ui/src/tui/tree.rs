@@ -15,13 +15,13 @@ use ratatui::{
 pub(super) fn hint() -> &'static str {
     match super::themes::current_icons() {
         pp_config::config::IconMode::Nerd => {
-            "↑/↓ step  ←/→ user turns  f filter  󰌑 rewind  󱊷 cancel"
+            "`↑/↓` step  `←/→` user turns  `f` filter  `󰌑` rewind  `󱊷` cancel"
         }
         pp_config::config::IconMode::Unicode => {
-            "↑/↓ step  ←/→ user turns  f filter  ↵ rewind  Esc cancel"
+            "`↑/↓` step  `←/→` user turns  `f` filter  `↵` rewind  `Esc` cancel"
         }
         pp_config::config::IconMode::Ascii => {
-            "↑/↓ step  ←/→ user turns  f filter  Enter rewind  Esc cancel"
+            "`↑/↓` step  `←/→` user turns  `f` filter  `Enter` rewind  `Esc` cancel"
         }
     }
 }

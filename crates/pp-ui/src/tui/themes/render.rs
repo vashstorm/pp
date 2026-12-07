@@ -413,13 +413,13 @@ impl Panel {
             return;
         }
         let hint = if self.sidebar_focus {
-            "←/→ tabs · ↑↓ setting · Tab/Enter focus list · J/K or wheel scroll preview · Esc cancel"
+            "`←/→` tabs · `↑↓` setting · `Tab/Enter` focus list · `J/K` or wheel scroll preview · `Esc` cancel"
         } else if self.sidebar_area.width > 0 {
-            "←/→ tabs · Tab focus · ↑↓ preview · J/K/Ctrl+U/D or wheel scroll · Enter save · Esc cancel"
+            "`←/→` tabs · `Tab` focus · `↑↓` preview · `J/K/Ctrl+U/D` or wheel scroll · `Enter` save · `Esc` cancel"
         } else {
-            "←/→ tabs · Tab next setting · ↑↓ preview · J/K/Ctrl+U/D scroll · Enter save · Esc cancel"
+            "`←/→` tabs · `Tab` next setting · `↑↓` preview · `J/K/Ctrl+U/D` scroll · `Enter` save · `Esc` cancel"
         };
-        frame.render_widget(Line::styled(hint, Style::default().fg(p.muted)), area);
+        frame.render_widget(crate::tui::key_hint::line(hint), area);
     }
 }
 
