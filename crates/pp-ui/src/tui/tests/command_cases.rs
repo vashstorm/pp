@@ -501,6 +501,7 @@ fn scenario_notifications_task_startup_and_filtering() {
     events
         .send(WorkerEvent::Progress(AgentEvent::RequestRetrying {
             reason: pp_core::events::RequestRetryReason::HttpStatus(503),
+            detail: None,
             attempt: 1,
             wait_ms: 30_000,
         }))
@@ -534,7 +535,8 @@ fn scenario_retry_notice() {
     retry_app.events = Some(receiver);
     events
         .send(WorkerEvent::Progress(AgentEvent::RequestRetrying {
-            reason: pp_core::events::RequestRetryReason::HttpStatus(400),
+            reason: pp_core::events::RequestRetryReason::Connection,
+            detail: Some("Responses: connection reset by peer during connection setup".into()),
             attempt: 3,
             wait_ms: 60_000,
         }))
@@ -543,19 +545,26 @@ fn scenario_retry_notice() {
     let screen = draw(&mut retry_app, 100, 30);
     assert!(
         screen.contains("Retrying")
-            && screen.contains("attempt 3 failed: HTTP status 400; retrying in 60s")
-            && screen.contains("Esc cancels"),
+            && screen.contains("attempt 3 failed: connection failed; retrying in 60s")
+            && screen.contains("Esc cancels")
+            && screen.contains("Responses: connection reset by peer during connection setup"),
         "{screen}"
+    );
+    let narrow = draw(&mut retry_app, 41, 25);
+    assert!(
+        narrow.contains("Esc cancels")
+            && narrow.contains("Responses: connection reset by peer")
+            && narrow.contains("during connection setup"),
+        "{narrow}"
     );
     let now = Instant::now();
     assert!(!retry_app.retry_tick(now + Duration::from_millis(100)));
     assert!(retry_app.retry_tick(now + Duration::from_secs(1)));
     assert!(draw(&mut retry_app, 100, 30).contains("retrying in 59s"));
     assert!(!retry_app.retry_tick(now + Duration::from_millis(1100)));
-    assert!(retry_app.retry_visible());
     assert!(retry_app.retry_tick(Instant::now() + Duration::from_secs(61)));
-    assert!(!retry_app.retry_visible());
-    assert!(!draw(&mut retry_app, 100, 30).contains("Retrying"));
+    let screen = draw(&mut retry_app, 100, 30);
+    assert!(!screen.contains("Retrying") && !screen.contains("connection reset by peer"));
 }
 
 fn scenario_initial_commands_file_shell_and_parse_errors() {

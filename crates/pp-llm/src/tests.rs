@@ -189,6 +189,57 @@ mod integration {
     use super::*;
 
     #[test]
+    fn connection_retry_reports_redacted_transport_cause_on_both_protocols() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let base_url = format!("http://{addr}/private-endpoint");
+        for responses in [false, true] {
+            let mut client = test_client_with_rate_limit_budget(&base_url, 1);
+            let token = CancellationToken::new();
+            let mut retries = Vec::new();
+            let mut emit = |event| {
+                if let AgentEvent::RequestRetrying { reason, detail, .. } = event {
+                    retries.push((reason, detail));
+                }
+            };
+            let error = if responses {
+                client
+                    .respond(
+                        &CreateResponse::default(),
+                        &token,
+                        &mut || Ok(()),
+                        &mut emit,
+                    )
+                    .err()
+                    .unwrap()
+            } else {
+                client
+                    .complete(
+                        &CreateChatCompletionRequest::default(),
+                        &token,
+                        &mut || Ok(()),
+                        &mut emit,
+                    )
+                    .err()
+                    .unwrap()
+            };
+            let [(pp_core::events::RequestRetryReason::Connection, Some(detail))] =
+                retries.as_slice()
+            else {
+                panic!("expected one retry with a connection diagnosis: {retries:?}");
+            };
+            let error = error.to_string();
+            for message in [detail.as_str(), &error] {
+                assert!(message.contains("connection refused"), "{message}");
+                assert!(!message.contains("private-endpoint"), "{message}");
+                assert!(!message.contains("private-key"), "{message}");
+                assert!(!message.contains(&addr.to_string()), "{message}");
+            }
+        }
+    }
+
+    #[test]
     fn http_errors_retry_policy_and_backoff_exhaustion() {
         for status in [302u16, 401, 429, 500] {
             let server = TestServer::start().unwrap();

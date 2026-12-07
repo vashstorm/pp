@@ -13,7 +13,7 @@ use pp_core::events::AgentEvent;
 use super::parse::into_completion_turn;
 use super::retry::{ModelFailure, RequestAttempts, model_request_failed, provider_failure};
 use super::streaming::{ChatChunk, ChatEvent, ChatStream};
-use super::{CompletionTurn, EMPTY_SUMMARY, OpenAiClient, elapsed_duration, elapsed_millis};
+use super::{CompletionTurn, EMPTY_SUMMARY, OpenAiClient, elapsed_millis};
 use pp_config::auth::http as auth;
 
 impl OpenAiClient {
@@ -134,18 +134,7 @@ impl OpenAiClient {
                     error
                 });
             };
-            let reason = outcome
-                .as_ref()
-                .err()
-                .and_then(|e| e.downcast_ref::<ModelFailure>())
-                .and_then(|failure| failure.retry_reason)
-                .expect("retry requires a retry reason");
-            tracing::warn!(event = "ai_request_retry", pid = std::process::id(), attempt = attempts.attempt, wait_ms = elapsed_duration(delay), reason = %reason);
-            emit(AgentEvent::RequestRetrying {
-                reason,
-                attempt: attempts.attempt,
-                wait_ms: elapsed_duration(delay),
-            });
+            attempts.emit_retry(&outcome, delay, emit);
             attempts.waited += delay;
             let waited = self
                 .runtime

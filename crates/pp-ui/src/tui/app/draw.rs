@@ -40,14 +40,12 @@ impl App {
         } else {
             self.resources.active_images(&self.input_text()).len()
         };
-        // Border plus one body row; when space runs short this yields to the conversation and
-        // the input.
-        let retry_height = u16::from(self.retry_visible()) * 3;
+        // The wrapped retry details yield to the conversation and input in short terminals.
+        let notice_budget = available.saturating_sub(input_height + content_min);
+        let retry_height = self.retry_height(area.width).min(notice_budget);
         let attachments_height = (if image_count > 0 { 8 } else { 0 }
             + u16::from(self.resources.job.is_some()))
-        .min(available.saturating_sub(input_height + retry_height + content_min));
-        let retry_height = retry_height
-            .min(available.saturating_sub(input_height + attachments_height + content_min));
+        .min(notice_budget - retry_height);
         let above = available.saturating_sub(input_height + attachments_height + retry_height);
         let activity_spacing = u16::from(activity_height > 0 && above > content_min);
         let above = above - activity_spacing;

@@ -71,6 +71,8 @@ enum OverviewEvent {
     ModelRequestStarted,
     RequestRetrying {
         reason: pp_core::events::RequestRetryReason,
+        #[serde(default)]
+        detail: Option<String>,
         attempt: u32,
         wait_ms: u64,
     },
@@ -433,10 +435,12 @@ impl Binding {
                             }
                             OverviewEvent::RequestRetrying {
                                 reason,
+                                detail,
                                 attempt,
                                 wait_ms,
                             } => AgentEvent::RequestRetrying {
                                 reason,
+                                detail,
                                 attempt,
                                 wait_ms,
                             },

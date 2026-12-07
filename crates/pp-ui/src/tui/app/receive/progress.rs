@@ -93,9 +93,10 @@ impl App {
             // appended.
             AgentEvent::RequestRetrying {
                 reason,
+                detail,
                 attempt,
                 wait_ms,
-            } => self.retry_started(reason, attempt, wait_ms),
+            } => self.retry_started(reason, detail, attempt, wait_ms),
             // Input acceptance is echoed directly by App; it never enters Transcript progress and
             // records no duplicate history.
             AgentEvent::UserInputAccepted { text, .. } => {

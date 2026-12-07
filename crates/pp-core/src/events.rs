@@ -166,6 +166,9 @@ pub enum AgentEvent {
     ModelRequestStarted,
     RequestRetrying {
         reason: RequestRetryReason,
+        /// Redacted diagnostic text for interactive display.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         attempt: u32,
         wait_ms: u64,
     },

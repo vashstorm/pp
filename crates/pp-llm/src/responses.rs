@@ -11,7 +11,7 @@ use pp_core::events::AgentEvent;
 
 use super::retry::{ModelFailure, RequestAttempts, model_request_failed, provider_failure};
 use super::streaming::{ResponseEvent, ResponsesStream};
-use super::{EMPTY_SUMMARY, OpenAiClient, ResponseTurn, elapsed_duration, elapsed_millis};
+use super::{EMPTY_SUMMARY, OpenAiClient, ResponseTurn, elapsed_millis};
 use pp_config::auth::http as auth;
 
 /// Borrow the raw wire request into the initial mock script instead of copying a second JSON tree.
@@ -143,18 +143,7 @@ impl OpenAiClient {
                     error
                 });
             };
-            let reason = outcome
-                .as_ref()
-                .err()
-                .and_then(|e| e.downcast_ref::<ModelFailure>())
-                .and_then(|failure| failure.retry_reason)
-                .expect("retry requires a retry reason");
-            tracing::warn!(event = "ai_request_retry", pid = std::process::id(), attempt = attempts.attempt, wait_ms = elapsed_duration(delay), reason = %reason);
-            emit(AgentEvent::RequestRetrying {
-                reason,
-                attempt: attempts.attempt,
-                wait_ms: elapsed_duration(delay),
-            });
+            attempts.emit_retry(&outcome, delay, emit);
             attempts.waited += delay;
             let waited = self
                 .runtime
