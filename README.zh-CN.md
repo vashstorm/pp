@@ -200,10 +200,10 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 | `/hooks [list\|enable ID\|disable ID]` | 在 TUI 直达设置的 Hooks 页，在行模式列出 Hook。用 Enter、空格或带编号的命令启停用户级和项目级 Hook。插件 Hook 由 `/plugins` 管理。 |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | 查看或切换本次进程的权限模式，或管理 Codex 风格 `~/.pp/agent/permission.toml` 中保存的全局授权 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看当前沙盒状态，或在本次会话内临时覆盖沙盒模式 |
-| `/compact`、`/new` | 压缩上下文，或开始新会话 |
+| `/compact`、`/new`（`/clear`） | 压缩上下文，或开始新会话 |
 | `/context` | 在独立 TUI 面板中以 25×16 占比网格与 10 项分类（`System Prompt`、`Instruction Files`、`Skills`、`Built-in Tools`、`Custom Tools`、`User / Developer Messages`、`Assistant Messages`、`Assistant Thinking`、`Tool Calls`、`Tool Output`）加 `Auto-Compact Buffer`／`Free Space` 展示上下文占用，支持原地展开子项查看详情（别名 `/ctx`）；空会话及主任务运行中均可打开，按 `r` 刷新 |
 | `/resume`、`/tree` | 恢复会话，或回退当前历史（仅终端界面） |
-| `/skills`、`/quit` | 管理技能，或退出 |
+| `/skills`、`/quit`（`/exit`） | 管理技能，或退出 |
 
 输入 `!命令` 可在项目目录运行本地非交互 bash；输出仅在当前界面显示，不发送给模型，也不写入会话历史。需要有效的 Agent 配置和 Execute 模式；命令遵循当前 `bash` 沙盒策略（沙盒关闭时以当前用户权限运行），每次启动独立 shell。终端界面中，首个 `!` 进入 shell 模式且不显示在输入框中，后续 `!` 保留为命令正文。编辑时按 Esc 退出 shell 模式，空输入框按 Backspace 也可退出；命令运行时按 Esc 取消，等待清理完成后再继续。
 

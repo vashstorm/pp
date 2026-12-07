@@ -282,7 +282,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/roles` | 打开统一设置面板的 Roles 页配置七个模型 Role 的 model 和 effort，不改变当前模型 | 仅 TUI |
 | `/agents` | 打开 Agent Hub 查看、跟随和控制子 Agent（`⌥ + A / Alt + A`），行模式输出快照 | TUI / 行模式 |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | 查看或切换当前模型允许的思考档位，`/think` 为别名 | TUI / 行模式 |
-| `/new` | 清空当前会话，保留模型和思考档位 | TUI / 行模式 |
+| `/new`、`/clear` | 开始新会话，保留模型和思考档位。TUI 菜单显示 `/new (clear)`，两个名称均可补全为 `/new` | TUI / 行模式 |
 | `/init` | 使用当前模型创建或更新项目 `AGENTS.md` | TUI / 行模式 |
 | `/compact` | 摘要较早上下文，保留近期交互和可见记录 | TUI / 行模式 |
 | `/skills` | 管理技能来源与逐项启停；另支持 `sources [enable\|disable claude\|codex]`、`enable 名称` / `disable 名称` | TUI / 行模式 |
@@ -302,7 +302,7 @@ chmod 600 ~/.pp/agent/models.yml
 | `/test-web-search [--provider PROVIDER] [QUERY]` | 按 `webSearch` 配置或指定引擎发起真实搜索，无需模型配置。无参数时依次运行两条示例查询：限定到 `news.ycombinator.com`（`auto` 优先尝试 Hacker News）与 `github.com`；指定 `--provider public` 可单独测试 Startpage 和 DuckDuckGo 的聚合搜索。 | TUI / 行模式，仅 dev/test |
 | `/test-ui` | 12.5 mock token/s 的原生 Responses SSE 思考与 Markdown／代码分片 | TUI / 行模式，仅 dev/test |
 | `/test-fail` | 前两次请求按脚本返回 503 与 429，第三次正常回答；用于验证自动重试、固定重试信息框与恢复，不访问真实 provider | TUI / 行模式，仅 dev/test |
-| `/quit` | 退出 | TUI / 行模式 |
+| `/quit`、`/exit` | 退出。TUI 菜单显示 `/quit (exit)`，两个名称均可补全为 `/quit` | TUI / 行模式 |
 
 输入 `!命令` 在项目目录运行本地非交互 bash，不请求模型，命令和输出不进入模型上下文或会话文件。需要有效的 Agent 配置和 Execute 模式；Plan、忙碌或有待处理消息时不可运行。每条命令使用独立 shell，`cd` 和环境变量不跨命令保留；遵循当前 `bash` 沙盒策略（沙盒关闭时以当前用户权限执行）。TUI 首个 `!` 仅进入 shell 模式，不显示在输入框中；后续 `!` 作为命令正文保留，历史回填会恢复模式并隐藏切换前缀。编辑时按 Esc 或在空输入框按 Backspace 退出模式，清空命令也会退出；命令运行时按 Esc 取消并等待进程回收。行模式仍输入完整的 `!命令`，输出写入 stderr，stdout 仍保留给模型回复。
 

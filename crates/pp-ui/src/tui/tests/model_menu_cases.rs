@@ -66,6 +66,12 @@ fn scenario_command_menu_lists_debug_only_and_prioritizes_prefixes() {
 
     for (query, first, completed) in [
         ("/roles", "/roles", "/roles"),
+        ("/new", "/new (clear)", "/new"),
+        ("/cle", "/new (clear)", "/new"),
+        ("/clear", "/new (clear)", "/new"),
+        ("/quit", "/quit (exit)", "/quit"),
+        ("/exi", "/quit (exit)", "/quit"),
+        ("/exit", "/quit (exit)", "/quit"),
         ("/MDL", "/model", "/model"),
         ("/PLS", "/plan-list", "/PLS"),
         ("/PLST", "/plan-list", "/plan-list"),

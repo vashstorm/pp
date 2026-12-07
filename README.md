@@ -215,10 +215,10 @@ All 13 `/test-*` commands use an embedded loopback-only Mock AI Server in dev/te
 | `/hooks [list\|enable ID\|disable ID]` | Open Settings → Hooks in the TUI or list hooks in line mode. Toggle user and project hooks with Enter/Space or the numbered commands. Plugin hooks are managed through `/plugins`. |
 | `/permissions [plan\|manual\|acceptEdits\|auto\|fullAccess\|rules\|allow\|prompt\|deny\|revoke]` | Inspect or switch the process permission mode, or manage global Codex-style rules saved in `~/.pp/agent/permission.toml` |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | Inspect the active sandbox, or override its mode for this session |
-| `/compact`, `/new` | Compact context or start a new session |
+| `/compact`, `/new` (`/clear`) | Compact context or start a new session |
 | `/context` | Inspect session context grid and 10-category breakdown (`System Prompt`, `Instruction Files`, `Skills`, `Built-in Tools`, `Custom Tools`, `User / Developer Messages`, `Assistant Messages`, `Assistant Thinking`, `Tool Calls`, `Tool Output`) with in-place item expansion, `Auto-Compact Buffer`, and `Free Space` (TUI, alias `/ctx`). Available even before the first message or during a running task; `r` refreshes |
 | `/resume`, `/tree` | Restore a session or navigate back through current history (TUI only) |
-| `/skills`, `/quit` | Manage skills or exit |
+| `/skills`, `/quit` (`/exit`) | Manage skills or exit |
 
 Enter `!command` to run a local, non-interactive bash command in the project directory. Output is shown locally, not sent to the model or saved in session history. Requires a configured agent and Execute mode; commands run under the active `bash` sandbox policy (or your user permissions when sandbox is off). Each command starts a fresh shell. In the TUI, the first `!` enters shell mode without appearing in the editor; subsequent `!` characters belong to the command. Esc leaves shell mode while editing; Backspace on an empty editor also leaves it. While a command is running, Esc cancels it; wait for cleanup before continuing.
 
