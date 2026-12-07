@@ -310,7 +310,10 @@ pp stats
 | `pp-tools` | 同步工具执行器、内置工具、分层项目指令与端口 trait |
 | `pp-runtime` | Agent 循环、子 Agent、Hooks 接线、会话与历史、模型控制和提示词 |
 | `pp-mock-ai` | 仅 debug 构建启用的本地 Responses mock 服务与内嵌调试场景（`/test-*`） |
-| `pp-ui` | TUI、CLI、命令、快捷键与 tips |
+| `pp-cli` | 行模式与非交互 CLI、斜杠命令、模板、插件 CLI、快捷键与 tips |
+| `pp-tui-render` | TUI 渲染基础层：调色板、Markdown、工具卡片、Transcript、scrollback、终端表面与状态栏 |
+| `pp-tui-panels` | TUI 交互面板与弹窗（`ask`、权限、`/agents`、`/setting`、`/themes`、`/plan`、`/plugins`、`/context`、`/tree` 等） |
+| `pp-tui` | TUI 应用主壳、`App` 事件循环、worker 桥接、输入历史、图片探测与桌面通知 |
 | `pp`（根包） | 启动组装与根 `cli_agent` 集成测试 |
 
 `cargo run`、`cargo build` 和不带包选择的测试只作用于根默认成员；跨全部 crate 验证须使用 `--workspace`，只验证单个库时使用 `-p <包名>`。

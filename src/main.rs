@@ -1,9 +1,9 @@
+use pp_cli::cli;
+use pp_cli::commands;
 use pp_config::agent_store;
 use pp_config::config;
 use pp_core::cancellation;
 use pp_runtime::agent;
-use pp_ui::cli;
-use pp_ui::commands;
 use pp_workspace::host_defaults;
 
 use pp_core::logging;
@@ -14,7 +14,7 @@ use pp_config::skills;
 use pp_runtime::system_prompt;
 use pp_stats as stats;
 
-use pp_ui::tui;
+use pp_tui as tui;
 
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -516,7 +516,7 @@ fn run(args: Args, error_ctx: &mut ErrorContext) -> Result<()> {
                 no_open,
             } => stats::server::run(host, port, !no_open, session_titles()),
             Command::Plugins { args } => {
-                let message = pp_ui::plugin_cli::run_subcommand(
+                let message = pp_cli::plugin_cli::run_subcommand(
                     &config::plugins_dir()?,
                     &config::global_dir()?,
                     &args,
