@@ -281,6 +281,7 @@ impl Agent {
             subagent_control: Default::default(),
             subagent: None,
             subagents_enabled: true,
+            task_max_concurrency: config.settings.task.max_concurrency,
             task_status: Default::default(),
             context_snapshot: None,
             session,
@@ -475,6 +476,23 @@ impl Agent {
         self.session
             .set_tools(self.tools.all_definitions(self.workflow.mode));
         self.refresh_instructions_changed()?;
+        Ok(())
+    }
+
+    /// Sync the subagent concurrency limit and `task` tool availability after `/setting` writes back `task.max_concurrency`.
+    pub fn update_task_max_concurrency(&mut self, max_concurrency: usize) -> Result<()> {
+        ensure!(
+            max_concurrency <= 32,
+            "task.max_concurrency must be between 0 and 32"
+        );
+        self.task_max_concurrency = max_concurrency;
+        if let Some(binding) = self.subagent.as_ref().filter(|b| b.depth == 0) {
+            binding.set_max_concurrency(max_concurrency)?;
+        }
+        self.tools.invalidate_definitions();
+        self.refresh_instructions_changed()?;
+        self.session
+            .set_tools(self.tools.all_definitions(self.workflow.mode));
         Ok(())
     }
 

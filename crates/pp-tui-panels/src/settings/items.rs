@@ -143,7 +143,13 @@ impl SettingItem {
                 bool_label(settings.lsp.diagnostics_deduplicate)
             }
             SettingId::LspRequestTimeout => format!("{}s", settings.lsp.request_timeout),
-            SettingId::TaskMaxConcurrency => settings.task.max_concurrency.to_string(),
+            SettingId::TaskMaxConcurrency => {
+                if settings.task.max_concurrency == 0 {
+                    "0 (disabled)".to_owned()
+                } else {
+                    settings.task.max_concurrency.to_string()
+                }
+            }
             SettingId::TaskMaxRecursionDepth => bool_label(settings.task.max_recursion_depth != 0),
             SettingId::TaskIdleTtlMs => format!("{}ms", settings.task.idle_ttl_ms),
             SettingId::TaskRequestBudget => settings.task.request_budget.to_string(),
@@ -696,10 +702,10 @@ pub(super) const ITEMS: &[SettingItem] = &[
         category: Category::Subagents,
         key: "task.max_concurrency",
         label: "Max concurrency",
-        description: "Maximum parallel subagents running simultaneously (1..=32); next launch",
+        description: "Maximum parallel subagents running simultaneously (0 disables task, 1..=32); applies live",
         kind: ValueKind::Int {
             step: 1,
-            min: 1,
+            min: 0,
             max: Some(32),
         },
     },
@@ -801,3 +807,41 @@ pub(super) const ITEMS: &[SettingItem] = &[
         },
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_max_concurrency_allows_zero_and_displays_disabled_label() {
+        let item = ITEMS
+            .iter()
+            .find(|item| item.id == SettingId::TaskMaxConcurrency)
+            .expect("TaskMaxConcurrency item");
+        let mut settings = Settings::default();
+        settings.task.max_concurrency = 1;
+        assert_eq!(item.display_value(&settings), "1");
+        assert_eq!(
+            item.step_or_cycle(&settings, false).unwrap(),
+            SettingPatch::TaskMaxConcurrency(0)
+        );
+
+        settings.task.max_concurrency = 0;
+        assert_eq!(item.display_value(&settings), "0 (disabled)");
+        assert_eq!(item.raw_edit_value(&settings), "0");
+        assert_eq!(
+            item.step_or_cycle(&settings, false).unwrap(),
+            SettingPatch::TaskMaxConcurrency(0)
+        );
+        assert_eq!(
+            item.parse_input("0").unwrap(),
+            SettingPatch::TaskMaxConcurrency(0)
+        );
+        assert_eq!(
+            item.parse_input("32").unwrap(),
+            SettingPatch::TaskMaxConcurrency(32)
+        );
+        assert!(item.parse_input("-1").is_err());
+        assert!(item.parse_input("33").is_err());
+    }
+}

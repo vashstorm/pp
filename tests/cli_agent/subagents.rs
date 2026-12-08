@@ -314,3 +314,82 @@ fn custom_role_roundtrip_rejects_invented_names_and_routes_each_role() {
     assert!(output.status.success(), "{output:?}");
     no_more(&server);
 }
+
+#[test]
+fn subagent_max_concurrency_zero_hides_and_rejects_task_in_both_protocols() {
+    let settings = format!("{}task:\n  max_concurrency: 0\n", task_fixture_settings());
+    for protocol in ["completion", "response"] {
+        let server = server();
+        let dir = tempfile::tempdir().unwrap();
+        let models = if protocol == "completion" {
+            fixture_models(&server)
+        } else {
+            response_models(&server, Some("response"))
+        };
+        let cli = Cli::start_with(
+            dir.path(),
+            Some("check task disabled when max_concurrency is 0"),
+            &settings,
+            &models,
+        );
+        let (request, body) = receive_sub(&server, protocol);
+        assert!(
+            !sub_has_tool(&body, protocol, "task"),
+            "{protocol}: task tool must be hidden when task.max_concurrency is 0"
+        );
+        assert!(
+            !body.to_string().contains("Subagent + TODO discipline"),
+            "{protocol}: task delegation guidance must be omitted"
+        );
+        // Even if the model hallucinates a `task` call, execution must reject it without spawning children.
+        sub_call(
+            request,
+            protocol,
+            "blocked-task",
+            "task",
+            json!({"context":"blocked","tasks":[{"role":"fast","task":"must not run"}]}),
+        );
+        let (second, second_body) = receive_sub(&server, protocol);
+        assert!(!is_child(&second_body));
+        let tool_result = sub_tool_result(&second_body, protocol, "blocked-task");
+        assert_eq!(tool_result["ok"], false, "{tool_result}");
+        assert!(
+            tool_result["error"]
+                .as_str()
+                .is_some_and(|msg| msg.contains("max_concurrency is 0")),
+            "{tool_result}"
+        );
+        sub_final(second, protocol, "handled without task");
+        let output = cli.finish();
+        assert!(output.status.success(), "{output:?}");
+        no_more_after_exit(&server);
+    }
+
+    // In `-p --mode stream-json --allowed-tools Task`, the init event must also omit `task` when max_concurrency is 0.
+    {
+        let server = server();
+        let dir = tempfile::tempdir().unwrap();
+        let models = fixture_models(&server);
+        let cli = Cli::start_with_mode(
+            dir.path(),
+            Some("report tools"),
+            &settings,
+            &models,
+            &["--mode", "stream-json", "--allowed-tools", "Read,Task"],
+        );
+        let (request, body) = receive_sub(&server, "completion");
+        assert!(!sub_has_tool(&body, "completion", "task"));
+        sub_final(request, "completion", "done");
+        let output = cli.finish();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let init: Value = serde_json::from_str(stdout.lines().next().unwrap()).unwrap();
+        assert_eq!(init["type"], "init");
+        let tools = init["tools"].as_array().unwrap();
+        assert!(
+            !tools.iter().any(|tool| tool == "task"),
+            "init tools must omit task when max_concurrency is 0: {init}"
+        );
+        no_more_after_exit(&server);
+    }
+}

@@ -1,17 +1,19 @@
 //! Permit acquisition, idle worker detach and the worker main loop.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use pp_core::cancellation;
 use pp_core::cancellation::CancellationToken;
 use pp_core::events::AgentEvent;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
-    sync::{Arc, Weak, mpsc},
-    thread,
+    collections::{BTreeMap, VecDeque},
+    sync::{
+        Arc, Condvar, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
-use tokio::sync::OwnedSemaphorePermit;
 
 use crate::agent::Agent;
 use crate::agent::input::InputQueue;
@@ -22,28 +24,132 @@ use super::{
     Binding, IDLE_POLL_INTERVAL, Inner, Record, Work, accumulate_cost, atomic_json, lock, now,
 };
 
-impl Binding {
-    pub(super) fn permit(&self, token: &CancellationToken) -> Result<OwnedSemaphorePermit> {
-        use std::{
-            future::Future,
-            task::{Context as TaskContext, Poll, Waker},
-        };
+struct ConcurrencyState {
+    limit: usize,
+    active: usize,
+    next_ticket: u64,
+    queue: VecDeque<u64>,
+}
 
-        // Keep the same acquire future so the Semaphore handles FIFO order and permit return after cancellation.
-        // The synchronous worker is woken through unpark and needs no extra Tokio runtime.
-        let mut acquire = std::pin::pin!(self.inner.semaphore.clone().acquire_owned());
-        let waker = Waker::from(Arc::new(PermitWake(thread::current())));
-        let mut context = TaskContext::from_waker(&waker);
-        loop {
-            if token.is_cancelled() || lock(&self.inner.state).stopping {
-                return Err(pp_core::cancellation::Cancelled.into());
-            }
-            match acquire.as_mut().poll(&mut context) {
-                Poll::Ready(permit) => return Ok(permit?),
-                // The cancellation token does not wake this thread, so a bounded tick checks cancellation and shutdown.
-                Poll::Pending => thread::park_timeout(IDLE_POLL_INTERVAL),
+/// FIFO concurrency gate whose limit can be updated live in `0..=32`.
+pub(super) struct ConcurrencyPool {
+    state: Mutex<ConcurrencyState>,
+    changed: Condvar,
+}
+
+pub(super) struct RunPermit {
+    pool: Arc<ConcurrencyPool>,
+}
+
+impl Drop for RunPermit {
+    fn drop(&mut self) {
+        let mut state = lock(&self.pool.state);
+        state.active = state.active.saturating_sub(1);
+        self.pool.changed.notify_all();
+    }
+}
+
+impl ConcurrencyPool {
+    pub(super) fn new(limit: usize) -> Self {
+        Self {
+            state: Mutex::new(ConcurrencyState {
+                limit,
+                active: 0,
+                next_ticket: 0,
+                queue: VecDeque::new(),
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub(super) fn limit(&self) -> usize {
+        lock(&self.state).limit
+    }
+
+    pub(super) fn set_limit(&self, limit: usize) {
+        let mut state = lock(&self.state);
+        state.limit = limit;
+        self.changed.notify_all();
+    }
+
+    pub(super) fn notify_all(&self) {
+        self.changed.notify_all();
+    }
+
+    #[cfg(test)]
+    pub(super) fn available_permits(&self) -> usize {
+        let state = lock(&self.state);
+        state.limit.saturating_sub(state.active)
+    }
+
+    fn acquire(
+        self: &Arc<Self>,
+        stopping: &AtomicBool,
+        token: &CancellationToken,
+    ) -> Result<RunPermit> {
+        struct QueueGuard<'a> {
+            pool: &'a ConcurrencyPool,
+            ticket: u64,
+            settled: bool,
+        }
+        impl Drop for QueueGuard<'_> {
+            fn drop(&mut self) {
+                if !self.settled {
+                    let mut state = lock(&self.pool.state);
+                    state.queue.retain(|&entry| entry != self.ticket);
+                    self.pool.changed.notify_all();
+                }
             }
         }
+
+        let ticket = {
+            let mut state = lock(&self.state);
+            let ticket = state.next_ticket;
+            state.next_ticket = state.next_ticket.wrapping_add(1);
+            state.queue.push_back(ticket);
+            ticket
+        };
+        let mut guard = QueueGuard {
+            pool: self,
+            ticket,
+            settled: false,
+        };
+        let mut state = lock(&self.state);
+        loop {
+            if token.is_cancelled() || stopping.load(Ordering::Acquire) {
+                state.queue.retain(|&entry| entry != ticket);
+                guard.settled = true;
+                self.changed.notify_all();
+                return Err(pp_core::cancellation::Cancelled.into());
+            }
+            if state.limit == 0 {
+                state.queue.retain(|&entry| entry != ticket);
+                guard.settled = true;
+                self.changed.notify_all();
+                bail!(super::TASK_DISABLED_ERROR);
+            }
+            if state.queue.front() == Some(&ticket) && state.active < state.limit {
+                state.queue.pop_front();
+                state.active += 1;
+                guard.settled = true;
+                self.changed.notify_all();
+                return Ok(RunPermit {
+                    pool: Arc::clone(self),
+                });
+            }
+            // The cancellation token does not wake this condvar, so a bounded tick checks cancellation.
+            state = self
+                .changed
+                .wait_timeout(state, IDLE_POLL_INTERVAL)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
+
+impl Binding {
+    pub(super) fn permit(&self, token: &CancellationToken) -> Result<RunPermit> {
+        self.inner.semaphore.acquire(&self.inner.stopping, token)
     }
     pub(crate) fn interaction<T>(
         &self,
@@ -61,15 +167,6 @@ impl Binding {
     }
     pub(crate) fn cost_budget_usd(&self) -> Option<f64> {
         self.inner.settings.cost_budget_usd
-    }
-}
-struct PermitWake(thread::Thread);
-impl std::task::Wake for PermitWake {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.0.unpark();
     }
 }
 

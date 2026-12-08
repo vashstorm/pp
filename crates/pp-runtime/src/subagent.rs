@@ -25,7 +25,6 @@ pub use observe::{
 };
 
 use pp_config::config::TaskSettings;
-use tokio::sync::Semaphore;
 
 use crate::agent::Agent;
 use crate::agent::input::InputQueue;
@@ -39,7 +38,11 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, atomic::AtomicU64, mpsc},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicU64},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -206,9 +209,10 @@ struct Inner {
     model_roles: Mutex<pp_config::config::ModelRoles>,
     accounting: Mutex<Option<pp_config::task_status::Ledger>>,
     state: Mutex<State>,
+    stopping: AtomicBool,
     changed: Condvar,
     settings: TaskSettings,
-    semaphore: Arc<Semaphore>,
+    semaphore: Arc<worker::ConcurrencyPool>,
     dir: Mutex<PathBuf>,
     user: PathBuf,
     plugin_agent_sources: Mutex<Vec<(String, PathBuf, PathBuf)>>,
@@ -238,6 +242,9 @@ struct Work {
 
 /// Idle poll period of a persistent worker: it checks the idle TTL and also reports late LSP diagnostics promptly.
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+pub(super) const TASK_DISABLED_ERROR: &str =
+    "subagent task tool is disabled (task.max_concurrency is 0)";
 
 fn now() -> u64 {
     std::time::SystemTime::now()

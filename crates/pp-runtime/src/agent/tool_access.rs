@@ -54,6 +54,8 @@ impl Agent {
             .map(|definition| definition.name)
             .collect();
         if self.subagents_enabled
+            && self.task_max_concurrency > 0
+            && self.catalog.task_settings().max_recursion_depth > 0
             && self.workflow.mode == pp_core::plan::WorkMode::Execute
             && !names.iter().any(|name| name == "task")
         {

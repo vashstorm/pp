@@ -95,6 +95,7 @@ pub(super) enum WorkerCommand {
     SyncPermissions,
     SyncSandboxSettings(pp_config::config::SandboxMode),
     SyncWebSearchSettings(pp_config::config::WebSearchSettings),
+    SyncTaskMaxConcurrency(usize),
     InspectContext,
     Dump(pp_runtime::agent::DumpMode),
     Reset,

@@ -33,6 +33,7 @@ pub(super) struct Task {
 impl Binding {
     pub(crate) fn definitions(&self, mode: WorkMode) -> Vec<FunctionObject> {
         if self.depth != 0
+            || self.max_concurrency() == 0
             || self.depth >= self.inner.settings.max_recursion_depth
             || self.spawns.is_empty()
             || self.readonly

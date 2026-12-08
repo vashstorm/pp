@@ -230,6 +230,7 @@ pub struct Agent {
     pub subagent_control: std::sync::Arc<std::sync::Mutex<Option<crate::subagent::Binding>>>,
     pub(crate) subagent: Option<crate::subagent::Binding>,
     subagents_enabled: bool,
+    task_max_concurrency: usize,
     client: OpenAiClient,
     tools: Tools,
     session: Session,

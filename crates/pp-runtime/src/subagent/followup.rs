@@ -14,6 +14,7 @@ impl Binding {
         text: &str,
         token: &CancellationToken,
     ) -> Result<Value> {
+        ensure!(self.max_concurrency() > 0, super::TASK_DISABLED_ERROR);
         ensure!(!text.trim().is_empty(), "message must not be empty");
         let mut state = lock(&self.inner.state);
         ensure!(

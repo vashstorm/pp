@@ -701,12 +701,11 @@ fn settings_context_window_auto_compact_tui_and_budgets() {
                 "{text}"
             );
         }
-        for value in [1, 2, 32] {
+        for value in [0, 1, 2, 32] {
             fs::write(&path, format!("task: {{max_concurrency: {value}}}")).unwrap();
             assert_eq!(read_settings(&path).unwrap().task.max_concurrency, value);
         }
         for text in [
-            "task: {max_concurrency: 0}",
             "task: {max_concurrency: 33}",
             "task: {max_concurrency: -1}",
             "task: {max_concurrency: 1.5}",

@@ -326,8 +326,8 @@ impl Settings {
             "auto_prune_threshold_percent must be between 1 and 99"
         );
         ensure!(
-            (1..=32).contains(&self.task.max_concurrency),
-            "task.max_concurrency must be between 1 and 32"
+            self.task.max_concurrency <= 32,
+            "task.max_concurrency must be between 0 and 32"
         );
         ensure!(
             self.task.max_recursion_depth <= 8,
@@ -515,6 +515,10 @@ impl ModelCatalog {
 
     pub fn cache_keepalive_settings(&self) -> CacheKeepaliveSettings {
         self.settings.cache_keepalive
+    }
+
+    pub fn task_settings(&self) -> &crate::config::TaskSettings {
+        &self.settings.task
     }
 
     /// User-level hooks configuration lives in the same configuration directory as settings.yml.
