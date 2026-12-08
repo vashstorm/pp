@@ -72,13 +72,13 @@ pub(crate) fn run_json_task(
     let mut emit = |event: AgentEvent| {
         if let Some(record) = process_event(
             event,
+            stream_events,
             &mut turns,
             &mut final_text,
             &mut current_delta_text,
             &mut total_usage,
             &mut tool_names,
-        ) && stream_events
-        {
+        ) {
             write_json_line_checked(stdout, &record, &mut out_broken, &mut first_error);
         }
     };
@@ -203,6 +203,7 @@ fn build_result_event(
 
 fn process_event(
     event: AgentEvent,
+    emit: bool,
     turns: &mut u32,
     final_text: &mut String,
     current_delta_text: &mut String,
@@ -212,17 +213,19 @@ fn process_event(
     match event {
         AgentEvent::AssistantStarted => {
             current_delta_text.clear();
-            Some(json!({"type": "assistant_started"}))
+            emit.then(|| json!({"type": "assistant_started"}))
         }
-        AgentEvent::ThinkingDelta { text } => Some(json!({"type": "thinking_delta", "text": text})),
+        AgentEvent::ThinkingDelta { text } => {
+            emit.then(|| json!({"type": "thinking_delta", "text": text}))
+        }
         AgentEvent::ReasoningSummaryDelta { text } => {
-            Some(json!({"type": "reasoning_summary_delta", "text": text}))
+            emit.then(|| json!({"type": "reasoning_summary_delta", "text": text}))
         }
         AgentEvent::AssistantDelta { text, refusal } => {
             if !refusal {
                 current_delta_text.push_str(&text);
             }
-            Some(json!({"type": "assistant_delta", "text": text, "refusal": refusal}))
+            emit.then(|| json!({"type": "assistant_delta", "text": text, "refusal": refusal}))
         }
         AgentEvent::AssistantFinished { text } => {
             if !text.is_empty() {
@@ -231,7 +234,7 @@ fn process_event(
                 *final_text = std::mem::take(current_delta_text);
             }
             current_delta_text.clear();
-            Some(json!({"type": "assistant_finished", "text": text}))
+            emit.then(|| json!({"type": "assistant_finished", "text": text}))
         }
         AgentEvent::ModelAttemptFailed {
             attempt,
@@ -239,12 +242,14 @@ fn process_event(
             error,
         } => {
             current_delta_text.clear();
-            Some(json!({
-                "type": "model_attempt_failed",
-                "attempt": attempt,
-                "model": model,
-                "error": error,
-            }))
+            emit.then(|| {
+                json!({
+                    "type": "model_attempt_failed",
+                    "attempt": attempt,
+                    "model": model,
+                    "error": error,
+                })
+            })
         }
         AgentEvent::ModelRequestFinished {
             elapsed_ms,
@@ -255,140 +260,174 @@ fn process_event(
             if success && let Some(turn_usage) = usage {
                 accumulate_usage(total_usage, turn_usage);
             }
-            Some(json!({
-                "type": "model_request_finished",
-                "turn": *turns,
-                "elapsed_ms": elapsed_ms,
-                "success": success,
-                "usage": usage,
-            }))
+            emit.then(|| {
+                json!({
+                    "type": "model_request_finished",
+                    "turn": *turns,
+                    "elapsed_ms": elapsed_ms,
+                    "success": success,
+                    "usage": usage,
+                })
+            })
         }
         AgentEvent::ModelRouteChanged {
             model,
             effort,
             source,
             temporary,
-        } => Some(json!({
-            "type": "model_route_changed",
-            "model": model,
-            "effort": effort.as_str(),
-            "source": source,
-            "temporary": temporary,
-        })),
+        } => emit.then(|| {
+            json!({
+                "type": "model_route_changed",
+                "model": model,
+                "effort": effort.as_str(),
+                "source": source,
+                "temporary": temporary,
+            })
+        }),
         AgentEvent::RequestRetrying {
             reason,
             attempt,
             wait_ms,
             ..
-        } => Some(json!({
-            "type": "request_retrying",
-            "reason": reason,
-            "attempt": attempt,
-            "wait_ms": wait_ms,
-        })),
+        } => emit.then(|| {
+            json!({
+                "type": "request_retrying",
+                "reason": reason,
+                "attempt": attempt,
+                "wait_ms": wait_ms,
+            })
+        }),
         AgentEvent::ToolStarted {
             id,
             name,
             arguments,
         } => {
             tool_names.insert(id.clone(), name.clone());
-            let parsed_args =
-                serde_json::from_str::<Value>(&arguments).unwrap_or(Value::String(arguments));
-            Some(json!({
-                "type": "tool_started",
-                "id": id,
-                "name": name,
-                "arguments": parsed_args,
-            }))
+            emit.then(|| {
+                let parsed_args =
+                    serde_json::from_str::<Value>(&arguments).unwrap_or(Value::String(arguments));
+                json!({
+                    "type": "tool_started",
+                    "id": id,
+                    "name": name,
+                    "arguments": parsed_args,
+                })
+            })
         }
         AgentEvent::ToolOutput { id, stream, text } => {
             let stream_name = match stream {
                 OutputStream::Stdout => "stdout",
                 OutputStream::Stderr => "stderr",
             };
-            Some(json!({
-                "type": "tool_output",
-                "id": id,
-                "stream": stream_name,
-                "text": text,
-            }))
+            emit.then(|| {
+                json!({
+                    "type": "tool_output",
+                    "id": id,
+                    "stream": stream_name,
+                    "text": text,
+                })
+            })
         }
-        AgentEvent::FileChanged { id, path, diff } => Some(json!({
-            "type": "file_changed",
-            "id": id,
-            "path": path,
-            "diff": diff,
-        })),
+        AgentEvent::FileChanged { id, path, diff } => emit.then(|| {
+            json!({
+                "type": "file_changed",
+                "id": id,
+                "path": path,
+                "diff": diff,
+            })
+        }),
         AgentEvent::ToolFinished { id, result } => {
             let name = tool_names.remove(&id);
             let ok = result["ok"] == true;
-            Some(json!({
-                "type": "tool_finished",
-                "id": id,
-                "name": name,
-                "ok": ok,
-                "result": result,
-            }))
+            emit.then(|| {
+                json!({
+                    "type": "tool_finished",
+                    "id": id,
+                    "name": name,
+                    "ok": ok,
+                    "result": result,
+                })
+            })
         }
-        AgentEvent::ContextUpdated { usage } => Some(json!({
-            "type": "context_updated",
-            "usage": usage,
-        })),
-        AgentEvent::CompactionStarted { automatic } => Some(json!({
-            "type": "compaction_started",
-            "automatic": automatic,
-        })),
+        AgentEvent::ContextUpdated { usage } => emit.then(|| {
+            json!({
+                "type": "context_updated",
+                "usage": usage,
+            })
+        }),
+        AgentEvent::CompactionStarted { automatic } => emit.then(|| {
+            json!({
+                "type": "compaction_started",
+                "automatic": automatic,
+            })
+        }),
         AgentEvent::CompactionFinished {
             before_tokens,
             after_tokens,
-        } => Some(json!({
-            "type": "compaction_finished",
-            "before_tokens": before_tokens,
-            "after_tokens": after_tokens,
-        })),
-        AgentEvent::LspDiagnostics { id, report } => Some(json!({
-            "type": "lsp_diagnostics",
-            "id": id,
-            "report": report,
-        })),
-        AgentEvent::SubagentResultsInjected { run_ids } => Some(json!({
-            "type": "subagent_results_injected",
-            "run_ids": run_ids,
-        })),
-        AgentEvent::HookDiagnostic { event, message } => Some(json!({
-            "type": "hook_diagnostic",
-            "event": event,
-            "message": message,
-        })),
-        AgentEvent::HookStatus { event, message } => Some(json!({
-            "type": "hook_status",
-            "event": event,
-            "message": message,
-        })),
+        } => emit.then(|| {
+            json!({
+                "type": "compaction_finished",
+                "before_tokens": before_tokens,
+                "after_tokens": after_tokens,
+            })
+        }),
+        AgentEvent::LspDiagnostics { id, report } => emit.then(|| {
+            json!({
+                "type": "lsp_diagnostics",
+                "id": id,
+                "report": report,
+            })
+        }),
+        AgentEvent::SubagentResultsInjected { run_ids } => emit.then(|| {
+            json!({
+                "type": "subagent_results_injected",
+                "run_ids": run_ids,
+            })
+        }),
+        AgentEvent::HookDiagnostic { event, message } => emit.then(|| {
+            json!({
+                "type": "hook_diagnostic",
+                "event": event,
+                "message": message,
+            })
+        }),
+        AgentEvent::HookStatus { event, message } => emit.then(|| {
+            json!({
+                "type": "hook_status",
+                "event": event,
+                "message": message,
+            })
+        }),
         AgentEvent::TodoReminder {
             todos,
             attempt,
             max_attempts,
-        } => Some(json!({
-            "type": "todo_reminder",
-            "attempt": attempt,
-            "max_attempts": max_attempts,
-            "todos": todos,
-        })),
-        AgentEvent::AutoReviewStarted { tool } => Some(json!({
-            "type": "auto_review_started",
-            "tool": tool,
-        })),
+        } => emit.then(|| {
+            json!({
+                "type": "todo_reminder",
+                "attempt": attempt,
+                "max_attempts": max_attempts,
+                "todos": todos,
+            })
+        }),
+        AgentEvent::AutoReviewStarted { tool } => emit.then(|| {
+            json!({
+                "type": "auto_review_started",
+                "tool": tool,
+            })
+        }),
         AgentEvent::AutoReviewFinished {
             tool,
             passed,
             reason,
-        } => Some(json!({
-            "type": "auto_review_finished",
-            "tool": tool,
-            "passed": passed,
-            "reason": reason,
-        })),
+        } => emit.then(|| {
+            json!({
+                "type": "auto_review_finished",
+                "tool": tool,
+                "passed": passed,
+                "reason": reason,
+            })
+        }),
         AgentEvent::ModelRequestStarted
         | AgentEvent::ToolArgumentsDelta { .. }
         | AgentEvent::ModelOutputProgress { .. }
@@ -458,83 +497,52 @@ fn write_json_line(writer: &mut impl Write, value: &Value) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn event_mapper_tracks_turns_usage_tools_and_resets_failed_partial_text() {
-        let mut turns = 0;
-        let mut final_text = String::new();
-        let mut delta = String::new();
-        let mut total_usage = None;
-        let mut tool_names = HashMap::new();
+    #[derive(Default)]
+    struct Mapper {
+        turns: u32,
+        final_text: String,
+        delta: String,
+        total_usage: Option<TokenUsage>,
+        tool_names: HashMap<String, String>,
+    }
 
-        let started = process_event(
+    impl Mapper {
+        fn process(&mut self, event: AgentEvent, emit: bool) -> Option<Value> {
+            process_event(
+                event,
+                emit,
+                &mut self.turns,
+                &mut self.final_text,
+                &mut self.delta,
+                &mut self.total_usage,
+                &mut self.tool_names,
+            )
+        }
+    }
+
+    fn map_event_sequence(emit: bool) -> (Mapper, Vec<Option<Value>>) {
+        let events = [
             AgentEvent::ToolStarted {
                 id: "call-1".into(),
                 name: "read".into(),
                 arguments: r#"{"path":"README.md"}"#.into(),
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        )
-        .unwrap();
-        assert_eq!(started["type"], "tool_started");
-        assert_eq!(started["arguments"]["path"], "README.md");
-
-        let finished = process_event(
             AgentEvent::ToolFinished {
                 id: "call-1".into(),
                 result: json!({"ok": true, "content": "hi"}),
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        )
-        .unwrap();
-        assert_eq!(finished["name"], "read");
-        assert_eq!(finished["ok"], true);
-
-        let _ = process_event(
             AgentEvent::AssistantDelta {
                 text: "partial".into(),
                 refusal: false,
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        );
-        let _ = process_event(
             AgentEvent::ModelAttemptFailed {
                 attempt: 1,
                 model: "m".into(),
                 error: "err".into(),
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        );
-        assert!(delta.is_empty());
-
-        let _ = process_event(
             AgentEvent::AssistantFinished {
                 text: "final answer".into(),
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        );
-        assert_eq!(final_text, "final answer");
-
-        let req_1 = process_event(
             AgentEvent::ModelRequestFinished {
                 elapsed_ms: 10,
                 usage: Some(TokenUsage {
@@ -546,15 +554,6 @@ mod tests {
                 }),
                 success: true,
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        )
-        .unwrap();
-        assert_eq!(req_1["turn"], 1);
-        let _ = process_event(
             AgentEvent::ModelRequestFinished {
                 elapsed_ms: 12,
                 usage: Some(TokenUsage {
@@ -566,15 +565,30 @@ mod tests {
                 }),
                 success: true,
             },
-            &mut turns,
-            &mut final_text,
-            &mut delta,
-            &mut total_usage,
-            &mut tool_names,
-        );
-        assert_eq!(turns, 2);
+        ];
+        let mut mapper = Mapper::default();
+        let records = events
+            .into_iter()
+            .map(|event| mapper.process(event, emit))
+            .collect();
+        (mapper, records)
+    }
+
+    #[test]
+    fn event_mapper_tracks_turns_usage_tools_and_resets_failed_partial_text() {
+        let (mapper, records) = map_event_sequence(true);
+        let started = records[0].as_ref().unwrap();
+        assert_eq!(started["type"], "tool_started");
+        assert_eq!(started["arguments"]["path"], "README.md");
+        let finished = records[1].as_ref().unwrap();
+        assert_eq!(finished["name"], "read");
+        assert_eq!(finished["ok"], true);
+        assert!(mapper.delta.is_empty());
+        assert_eq!(mapper.final_text, "final answer");
+        assert_eq!(records[5].as_ref().unwrap()["turn"], 1);
+        assert_eq!(mapper.turns, 2);
         assert_eq!(
-            total_usage,
+            mapper.total_usage,
             Some(TokenUsage {
                 input_tokens: 250,
                 output_tokens: 50,
@@ -583,6 +597,15 @@ mod tests {
                 reasoning_tokens: Some(20),
             })
         );
+
+        // Without event streaming the same events must advance the terminal state identically and emit no record.
+        let (silent, silent_records) = map_event_sequence(false);
+        assert!(silent_records.iter().all(Option::is_none));
+        assert_eq!(silent.turns, mapper.turns);
+        assert_eq!(silent.final_text, mapper.final_text);
+        assert_eq!(silent.delta, mapper.delta);
+        assert_eq!(silent.total_usage, mapper.total_usage);
+        assert_eq!(silent.tool_names, mapper.tool_names);
     }
 
     #[test]

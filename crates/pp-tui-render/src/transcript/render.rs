@@ -182,6 +182,7 @@ impl Transcript {
                 continue;
             }
             let total = layout.len();
+            let background = card::entry_background(entry);
             let mut seen_body = false;
             let mut before_divider = true;
             for (line_idx, line) in layout.iter().enumerate() {
@@ -211,7 +212,6 @@ impl Transcript {
                     skip = 0;
                     continue;
                 }
-                let background = card::entry_background(entry);
                 let row_ctx = card::RowCtx {
                     index: line_idx,
                     total,
