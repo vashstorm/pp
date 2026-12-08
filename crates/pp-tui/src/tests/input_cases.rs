@@ -399,7 +399,7 @@ fn scenario_input_wrapping_height_and_native_cursor() {
         let cursor = a.input.cursor();
         let screen = draw(&mut a, width, 16);
         assert_eq!(
-            a.main_layout(Rect::new(0, 0, width, 16))
+            a.main_layout(Rect::new(0, 0, width, 16), 0)
                 .conversation
                 .height,
             13 - rows,
@@ -423,7 +423,7 @@ fn scenario_input_wrapping_height_and_native_cursor() {
     draw(&mut capped, 14, 16);
     assert_eq!(
         capped
-            .main_layout(Rect::new(0, 0, 14, 16))
+            .main_layout(Rect::new(0, 0, 14, 16), 0)
             .conversation
             .height,
         7
@@ -443,7 +443,7 @@ fn scenario_input_wrapping_height_and_native_cursor() {
     assert_eq!(capped.input_text(), "");
     assert_eq!(
         capped
-            .main_layout(Rect::new(0, 0, 14, 16))
+            .main_layout(Rect::new(0, 0, 14, 16), 0)
             .conversation
             .height,
         12
@@ -454,7 +454,7 @@ fn scenario_input_wrapping_height_and_native_cursor() {
     assert_eq!(capped.input_text(), long);
     assert_eq!(
         capped
-            .main_layout(Rect::new(0, 0, 14, 16))
+            .main_layout(Rect::new(0, 0, 14, 16), 0)
             .conversation
             .height,
         7

@@ -383,11 +383,10 @@ impl Agent {
         }
     }
 
+    /// The ask handler only answers prompts: it leaves the schema list unchanged, so no tool refresh is needed.
     pub fn set_ask_handler(&mut self, handler: pp_core::interaction::AskHandler) {
         self.tools
             .set_ask_handler(Some(std::sync::Arc::from(handler)));
-        self.session
-            .set_tools(self.tools.all_definitions(self.workflow.mode));
     }
 
     pub fn permission_mode(&self) -> pp_config::config::PermissionMode {
@@ -450,8 +449,6 @@ impl Agent {
         }
         self.tools.invalidate_definitions();
         self.refresh_instructions_changed()?;
-        self.session
-            .set_tools(self.tools.all_definitions(self.workflow.mode));
         Ok(())
     }
 
@@ -463,8 +460,6 @@ impl Agent {
         self.tools.sandbox().update_settings_mode(mode);
         self.tools.invalidate_definitions();
         self.refresh_instructions_changed()?;
-        self.session
-            .set_tools(self.tools.all_definitions(self.workflow.mode));
         Ok(())
     }
 
@@ -492,8 +487,6 @@ impl Agent {
         }
         self.tools.invalidate_definitions();
         self.refresh_instructions_changed()?;
-        self.session
-            .set_tools(self.tools.all_definitions(self.workflow.mode));
         Ok(())
     }
 

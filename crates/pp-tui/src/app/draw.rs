@@ -3,6 +3,7 @@ use crate::{
     Transcript, key_hint, menu, plan_list, platform_text, statusline, transcript_style, tree,
     welcome,
 };
+use pp_runtime::user_input::Image;
 use ratatui::{style::Modifier, text::Span, widgets::Clear};
 
 impl App {
@@ -13,7 +14,9 @@ impl App {
             .unwrap_or(&self.conversation)
     }
 
-    pub(crate) fn main_layout(&mut self, area: Rect) -> MainLayout {
+    /// `image_count` is the number of active input attachments, computed once per frame by
+    /// the caller; it only sizes the attachment area.
+    pub(crate) fn main_layout(&mut self, area: Rect, image_count: usize) -> MainLayout {
         let status_height = u16::from(area.height >= 2);
         let available = area.height - status_height;
         let activity_height =
@@ -37,11 +40,6 @@ impl App {
         // allows.
         let content_min =
             1 + u16::from(slash_menu.is_some() && available.saturating_sub(input_height) > 1);
-        let image_count = if self.resources.images.is_empty() {
-            0
-        } else {
-            self.resources.active_images(&self.input_text()).len()
-        };
         // The wrapped retry details yield to the conversation and input in short terminals.
         let notice_budget = available.saturating_sub(input_height + content_min);
         let retry_height = self.retry_height(area.width).min(notice_budget);
@@ -115,23 +113,25 @@ impl App {
     }
 
     /// Entry point for unit tests that draw directly; the production path always reuses the
-    /// precomputed layout from `paint_surface`.
+    /// layout and active attachments precomputed by `paint_surface`.
     #[cfg(test)]
     pub(crate) fn draw(&mut self, frame: &mut Frame, context: &StatusContext) {
-        self.draw_with_layout(frame, context, None, false);
+        self.draw_with_layout(frame, context, None, None, false);
     }
 
-    /// Reuses `layout` when `paint_surface` computed it first, so the input box is not
-    /// re-laid out every frame; with `exiting` a full-frame snapshot is also kept for the exit
-    /// draw, while other frames avoid the extra copy.
+    /// Reuses `layout` and `images` when `paint_surface` computed them first, so the input box
+    /// and active attachments are not laid out or collected again every frame; with `exiting` a
+    /// full-frame snapshot is also kept for the exit draw, while other frames avoid the extra
+    /// copy.
     pub(crate) fn draw_with_layout(
         &mut self,
         frame: &mut Frame,
         context: &StatusContext,
         known: Option<&MainLayout>,
+        images: Option<&[Image]>,
         exiting: bool,
     ) {
-        self.draw_base_layout(frame, context, known, exiting);
+        self.draw_base_layout(frame, context, known, images, exiting);
     }
 
     fn draw_base_layout(
@@ -139,6 +139,7 @@ impl App {
         frame: &mut Frame,
         context: &StatusContext,
         known: Option<&MainLayout>,
+        images: Option<&[Image]>,
         exiting: bool,
     ) {
         self.conversation.set_terminal_rows(frame.area().height);
@@ -295,11 +296,20 @@ impl App {
 
             return;
         }
+        let local_images;
+        let images = match images {
+            Some(images) => images,
+            None if self.resources.images.is_empty() => &[],
+            None => {
+                local_images = self.resources.active_images(&self.input_text());
+                &local_images
+            }
+        };
         let computed;
         let layout = match known {
             Some(layout) => layout,
             None => {
-                computed = self.main_layout(area);
+                computed = self.main_layout(area, images.len());
                 &computed
             }
         };
@@ -315,11 +325,6 @@ impl App {
             status,
             bordered,
         } = *layout;
-        let images = if self.resources.images.is_empty() {
-            Vec::new()
-        } else {
-            self.resources.active_images(&self.input_text())
-        };
         let loading = u16::from(self.resources.job.is_some() && attachments.height > 0);
         if loading > 0 {
             frame.render_widget(
@@ -335,7 +340,7 @@ impl App {
                 attachments.width,
                 attachments.height.saturating_sub(loading),
             ),
-            &images,
+            images,
         );
         // File completion and the pending queue still draw their overlays inside the
         // conversation area.

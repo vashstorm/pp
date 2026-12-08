@@ -11,7 +11,7 @@ fn scenario_mcp_tip_renders_multiline_below_welcome_hints_without_reserving_inpu
     let mut app = app();
     app.state = State::Ready;
     app.input.insert_str("draft");
-    let baseline_layout = app.main_layout(Rect::new(0, 0, 100, 32));
+    let baseline_layout = app.main_layout(Rect::new(0, 0, 100, 32), 0);
 
     app.mcp_tip = vec![
         "MCP: context7 connected (874ms) ✓".into(),
@@ -19,7 +19,7 @@ fn scenario_mcp_tip_renders_multiline_below_welcome_hints_without_reserving_inpu
         "  starting MCP process failed".into(),
         "Connected to MCP servers: 1 succeeded, 1 failed (1.8s)".into(),
     ];
-    let with_tip_layout = app.main_layout(Rect::new(0, 0, 100, 32));
+    let with_tip_layout = app.main_layout(Rect::new(0, 0, 100, 32), 0);
     // No extra row is taken above the input box, so the input and conversation geometry stays the same.
     assert_eq!(with_tip_layout.input, baseline_layout.input);
     assert_eq!(with_tip_layout.conversation, baseline_layout.conversation);
