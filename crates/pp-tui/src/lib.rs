@@ -58,6 +58,7 @@ use pp_runtime::agent::input::PendingKind;
 use pp_runtime::agent::input::QueueSnapshot;
 use pp_runtime::agent::plan_management::PlanOpenIntent;
 use pp_runtime::agent::plan_management::PlanSelection;
+use pp_runtime::user_input::Image;
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -369,9 +370,16 @@ fn paint_surface(
     }
     let alternate = !exiting && app.needs_alternate();
     app.native_render = !alternate;
-    // Input box and panel layout run once per frame: native batches and the full-frame
-    // draw share the same geometry.
-    let layout = (!alternate).then(|| app.main_layout(area));
+    // Input box and panel layout run once per frame: native batches and the full-frame draw
+    // share the same geometry and the same active image attachments.
+    let active_images = (!alternate && !app.resources.images.is_empty())
+        .then(|| app.resources.active_images(&app.input_text()));
+    let layout = (!alternate).then(|| {
+        let image_count = active_images.as_ref().map_or(0, Vec::len);
+        app.main_layout(area, image_count)
+    });
+    let images: Option<&[Image]> =
+        (!alternate).then(|| active_images.as_deref().unwrap_or_default());
     if !alternate {
         let conversation_height = layout.as_ref().expect("native layout").conversation.height;
         loop {
@@ -391,7 +399,7 @@ fn paint_surface(
                 break;
             };
             app.conversation.preview_native_batch(&batch);
-            let rendered = draw_frame(app, canvas, context, layout.as_ref(), exiting)?;
+            let rendered = draw_frame(app, canvas, context, layout.as_ref(), images, exiting)?;
             let buffer = if exiting {
                 app.normal_snapshot.as_ref().expect("normal frame").clone()
             } else {
@@ -408,7 +416,7 @@ fn paint_surface(
             }
         }
     }
-    let rendered = draw_frame(app, canvas, context, layout.as_ref(), exiting)?;
+    let rendered = draw_frame(app, canvas, context, layout.as_ref(), images, exiting)?;
     let cursor = (canvas.backend().cursor_visible() && (alternate || !*rebuilding_history))
         .then(|| canvas.backend().cursor_position());
     let buffer = if exiting {
@@ -427,11 +435,12 @@ fn draw_frame(
     canvas: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
     context: &StatusContext,
     layout: Option<&MainLayout>,
+    images: Option<&[Image]>,
     exiting: bool,
 ) -> Result<Option<std::sync::Arc<Buffer>>> {
     let mut rendered = None;
     canvas.draw(|frame| {
-        app.draw_with_layout(frame, context, layout, exiting);
+        app.draw_with_layout(frame, context, layout, images, exiting);
         if !exiting {
             rendered = Some(std::sync::Arc::new(frame.buffer_mut().clone()));
         }

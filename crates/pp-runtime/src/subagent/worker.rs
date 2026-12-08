@@ -215,18 +215,23 @@ pub(super) fn worker(
                 if state.retiring.get(&self.id) == Some(&self.generation) {
                     state.retiring.remove(&self.id);
                 }
-                parked = state
+                let same_generation = state
                     .disk
                     .agents
                     .get(&self.id)
-                    .is_some_and(|r| r.generation == self.generation && r.status != "parked");
-                if state
-                    .disk
-                    .agents
-                    .get(&self.id)
-                    .is_some_and(|r| r.generation == self.generation)
-                {
+                    .is_some_and(|record| record.generation == self.generation);
+                parked = same_generation
+                    && state
+                        .disk
+                        .agents
+                        .get(&self.id)
+                        .is_some_and(|record| record.status != "parked");
+                if same_generation {
                     state.live.remove(&self.id);
+                }
+                // The normal exit path has already parked and persisted the record, so this
+                // fallback rewrites the registry only when it owns a real state transition.
+                if parked {
                     if let Some(record) = state.disk.agents.get_mut(&self.id) {
                         record.status = "parked".into();
                     }

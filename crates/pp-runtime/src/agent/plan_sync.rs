@@ -253,13 +253,28 @@ fn readonly_phases(document: &PlanDocument) -> Result<Vec<pp_core::todo::TodoPha
 /// Execute+Executed freezes the approval baseline from the old record before reading disk, rejects task
 /// set drift and keeps legitimate active/blocked entries; finished plans are read-only and a plain list
 /// that got detached is never overwritten. All state is persisted before it is published, and a failure
-/// restores the last trusted body and runtime state.
+/// restores the last trusted body and runtime state. The ordinary entry always reconciles the binding
+/// against the catalog first.
 pub(super) fn sync_plan_todos(
     tools: &Tools,
     journal: &mut SessionJournal,
     workflow: &mut WorkflowState,
     emit: &mut dyn FnMut(pp_core::events::AgentEvent),
     publish_snapshot: bool,
+) -> Result<()> {
+    sync_plan_todos_inner(tools, journal, workflow, emit, publish_snapshot, false)
+}
+
+/// Shared implementation of the file-sync and snapshot boundary. `already_reconciled` is only set
+/// by the restore path after the outer `reconcile_plan_state` call for the same workflow state
+/// succeeded, so a restore reconciles the catalog and body exactly once.
+fn sync_plan_todos_inner(
+    tools: &Tools,
+    journal: &mut SessionJournal,
+    workflow: &mut WorkflowState,
+    emit: &mut dyn FnMut(pp_core::events::AgentEvent),
+    publish_snapshot: bool,
+    already_reconciled: bool,
 ) -> Result<()> {
     if workflow.mode == WorkMode::Plan {
         // Legacy-session compatibility: staleness that includes an unbound list left behind by a deleted
@@ -293,7 +308,9 @@ pub(super) fn sync_plan_todos(
     }
     let identity_before = plan_identity(document);
     let status_before = document.status;
-    reconcile_plan_state(tools.plan_store(), journal, workflow)?;
+    if !already_reconciled {
+        reconcile_plan_state(tools.plan_store(), journal, workflow)?;
+    }
     let Some(document) = workflow.plan.as_ref() else {
         if publish_snapshot {
             super::turn::publish_todo_state(workflow, emit);
@@ -438,7 +455,9 @@ fn resume_todo_snapshot(
     (!replayed).then_some(event)
 }
 
-/// Startup restore and interactive resume share the same file-sync and snapshot-dedup boundary.
+/// Startup restore and interactive resume share the same file-sync and snapshot-dedup boundary:
+/// the outer reconcile runs once and the projection refresh adopts its catalog result without
+/// reconciling again.
 pub(super) fn sync_restored_todos(
     tools: &Tools,
     journal: &mut SessionJournal,
@@ -457,7 +476,7 @@ pub(super) fn sync_restored_todos(
     let previous_todos = workflow.todos.clone();
     let previous_source = workflow.todo_plan_id.clone();
     reconcile_plan_state(tools.plan_store(), journal, workflow)?;
-    sync_plan_todos(tools, journal, workflow, &mut |_| {}, false)?;
+    sync_plan_todos_inner(tools, journal, workflow, &mut |_| {}, false, true)?;
     let Some(document) = workflow.plan.as_ref() else {
         return Ok(None);
     };

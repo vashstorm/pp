@@ -69,7 +69,7 @@ fn scenario_tui_todo_fixed_position_shortcuts_and_workflow() {
             "{text}"
         );
         assert_eq!(
-            app.main_layout(Rect::new(0, 0, 100, 24))
+            app.main_layout(Rect::new(0, 0, 100, 24), 0)
                 .conversation
                 .height,
             14
@@ -148,7 +148,7 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
     app.todo_panel.toggle();
     let text = draw(&mut app, 100, 30);
     assert!(text.contains("TODO · 0/10") && text.contains("SQLite") && text.contains("Postgres"));
-    let layout = app.main_layout(Rect::new(0, 0, 100, 30));
+    let layout = app.main_layout(Rect::new(0, 0, 100, 30), 0);
     assert!(app.todo_panel.area.y >= layout.conversation.bottom());
     let mut dirty = false;
     app.handle(function_key('t'), &mut dirty);
@@ -212,11 +212,11 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
             draw(&mut comp, width, height);
         }
         let area = Rect::new(0, 0, width, height);
-        let open = comp.main_layout(area);
+        let open = comp.main_layout(area, 0);
         let open_h = comp.todo_panel.area.height;
         comp.handle(key(KeyCode::Esc), &mut dirty);
         let dismissed = draw(&mut comp, width, height);
-        let closed = comp.main_layout(area);
+        let closed = comp.main_layout(area, 0);
         assert_eq!(comp.raw_input_text(), "/dump ");
         assert!(comp.todo_panel.expanded && !dismissed.contains("❯ result"));
         assert_eq!(open.input, closed.input);
@@ -235,7 +235,7 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
     for width in [1, 2, 12, 80] {
         for height in 1..15 {
             draw(&mut tiny, width, height);
-            let layout = tiny.main_layout(Rect::new(0, 0, width, height));
+            let layout = tiny.main_layout(Rect::new(0, 0, width, height), 0);
             assert!(layout.conversation.bottom() <= tiny.todo_panel.area.y);
             assert!(tiny.todo_panel.area.bottom() <= height);
             assert!(tiny.todo_panel.area.height <= (height / 3).max(1));
