@@ -213,6 +213,7 @@ impl Agent {
                 .client
                 .set_completion_reasoning(self.client.completion_reasoning().clone());
         }
+        self.catalog = self.models.catalog_snapshot();
         self.client = model.client;
         self.current_model = model.choice;
         self.think_level = model.effort;
@@ -220,6 +221,15 @@ impl Agent {
         self.prompt_cache_retention = model.prompt_cache_retention;
         self.role_route = model.route;
         self.model_source = self.models.source();
+        if let Some(binding) = &mut self.runtime_models {
+            binding.discard_pending_think();
+        }
+        if let Some(supervisor) = &mut self.subagent
+            && supervisor.depth == 0
+        {
+            supervisor.model = self.current_model.reference.clone();
+            supervisor.thinking = self.think_level;
+        }
         self.last_request = None;
         self.last_request_raw_tokens = None;
         self.pending_instructions = None;
@@ -433,6 +443,9 @@ impl Agent {
         if let Err(error) = self.switch_plan_model(&model, route, source) {
             self.catalog = previous_catalog;
             return Err(error);
+        }
+        if let Some(binding) = &mut self.runtime_models {
+            binding.discard_pending_think();
         }
         Ok(self.workflow.clone())
     }

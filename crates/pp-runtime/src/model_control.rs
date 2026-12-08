@@ -186,6 +186,21 @@ impl Binding {
         (target, think)
     }
 
+    /// Advances `seen_think` past any currently queued manual effort target so a
+    /// mode/model transition (entering or leaving Plan) is not immediately overwritten
+    /// by a stale effort change intended for the previous model.
+    pub fn discard_pending_think(&mut self) {
+        if self.agent.is_some() {
+            return;
+        }
+        let state = self.registry.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(think) = &state.think
+            && think.revision > self.seen_think
+        {
+            self.seen_think = think.revision;
+        }
+    }
+
     pub fn report(&self, report: Report) {
         self.registry.report(report);
     }

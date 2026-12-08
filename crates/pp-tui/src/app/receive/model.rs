@@ -79,6 +79,20 @@ impl App {
                     if let Some(panel) = self.roles_panel_mut() {
                         panel.update_override(override_sel);
                     }
+                    if self
+                        .pending_model
+                        .as_ref()
+                        .is_some_and(|(pending, _)| *pending <= revision)
+                    {
+                        self.pending_model = None;
+                    }
+                    if self
+                        .pending_think
+                        .as_ref()
+                        .is_some_and(|(pending, _)| *pending > 0 && *pending <= revision)
+                    {
+                        self.pending_think = None;
+                    }
                     changed = true;
                 }
             }

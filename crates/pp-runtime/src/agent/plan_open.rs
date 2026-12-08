@@ -178,6 +178,15 @@ impl Agent {
             context_window: config.context_window,
         };
         self.think_level = selection.effort;
+        if let Some(binding) = &mut self.runtime_models {
+            binding.discard_pending_think();
+        }
+        if let Some(supervisor) = &mut self.subagent
+            && supervisor.depth == 0
+        {
+            supervisor.model = self.current_model.reference.clone();
+            supervisor.thinking = self.think_level;
+        }
         self.prompt_cache_key_enabled = config.prompt_cache_key;
         self.prompt_cache_retention = config.prompt_cache_retention;
         self.tools.permission.enter_plan_mode();

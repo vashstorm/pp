@@ -73,8 +73,9 @@ impl Agent {
                 checkpoint.edit_mode,
             )?;
         }
-        // The override source uses the override level; otherwise keep the level saved in the session while still supported.
-        let think_level = if model_source == ModelSource::Override {
+        // Keep the session's saved thinking level only when there is no manual override and no
+        // stale role route (such as PLAN) being cleared; otherwise adopt the resolved target's effort.
+        let think_level = if model_source == ModelSource::Override || had_route {
             resolved.effort
         } else if config.thinking.supports(checkpoint.think_level) {
             checkpoint.think_level

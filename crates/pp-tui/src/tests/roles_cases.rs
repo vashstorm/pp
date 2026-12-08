@@ -226,4 +226,47 @@ fn scenario_roles_model_switch_report_and_clear_override() {
     ovr.handle(key(KeyCode::Backspace), &mut dirty);
     std::thread::sleep(std::time::Duration::from_millis(20));
     assert!(!ovr.poll_model_control() && ovr.override_selection.is_none());
+
+    // Saving a DEFAULT role whose explicit effort matches the current override clears the
+    // override snapshot even when the model declares a different defaultLevel in models.yml,
+    // and ModelState clears stale pending_think up to the published revision.
+    let (control, binding, choices) = model_control_with(
+        r#"{"providers":{"fixture":{"api_key":"fixture","models":{"two":{"model":"two","thinking":{"efforts":["low","high"],"defaultLevel":"high"}}}}}}"#,
+    );
+    let (mut synced, _requests, events) = plan_app();
+    synced.model_control = Some(control);
+    synced.choices = choices.clone();
+    synced.current_model = Some(choices[0].clone());
+    synced.override_selection = Some(Selection {
+        reference: "fixture/two".into(),
+        effort: ThinkLevel::Low,
+    });
+    synced.pending_think = Some((2, ThinkLevel::High));
+    let mut roles = pp_config::config::ModelRoles::new();
+    roles.insert(
+        ModelRole::Default,
+        RoleAssignment {
+            enabled: true,
+            model: "fixture/two".into(),
+            effort: ThinkLevel::Low,
+            fallback: None,
+        },
+    );
+    binding.report(Report::Saved {
+        roles,
+        default: "fixture/two".into(),
+        effort: ThinkLevel::Low,
+    });
+    events
+        .send(WorkerEvent::ModelState {
+            revision: 2,
+            model: choices[0].clone(),
+            effort: ThinkLevel::Low,
+            source: ModelSource::Default,
+        })
+        .unwrap();
+    synced.receive();
+    assert!(synced.override_selection.is_none());
+    assert_eq!(synced.think_level, ThinkLevel::Low);
+    assert!(synced.pending_think.is_none());
 }

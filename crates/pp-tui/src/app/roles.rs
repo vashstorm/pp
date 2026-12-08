@@ -305,7 +305,19 @@ impl App {
                                 .iter()
                                 .find(|choice| choice.reference == default)
                                 .is_some_and(|choice| {
-                                    choice.thinking.effective_default(effort) == s.effort
+                                    let default_effort = self
+                                        .model_roles
+                                        .get(&pp_config::config::ModelRole::Default)
+                                        .filter(|assignment| {
+                                            assignment.enabled
+                                                && assignment.model == default
+                                                && choice.thinking.supports(assignment.effort)
+                                        })
+                                        .map(|assignment| assignment.effort)
+                                        .unwrap_or_else(|| {
+                                            choice.thinking.effective_default(effort)
+                                        });
+                                    default_effort == s.effort
                                 })
                     });
                     if cleared_override {
