@@ -158,7 +158,7 @@ impl App {
         self.mock_saved = Some(snapshot);
         self.mock_worker = Some(worker);
         // The previous run's (or a real task's) retry notice must not leak into an isolated scenario.
-        self.retry_finished();
+        self.retry_notice.clear();
         if self.token_speed.is_active() {
             self.token_speed.clear();
         }
@@ -201,7 +201,7 @@ impl App {
     ) {
         self.flush_stream();
         self.close_ask_on_exit();
-        self.retry_finished();
+        self.retry_notice.clear();
         if self.token_speed.is_active() {
             self.token_speed.clear();
         }

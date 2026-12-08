@@ -558,11 +558,23 @@ fn scenario_retry_notice() {
         "{narrow}"
     );
     let now = Instant::now();
-    assert!(!retry_app.retry_tick(now + Duration::from_millis(100)));
-    assert!(retry_app.retry_tick(now + Duration::from_secs(1)));
+    assert!(
+        !retry_app
+            .retry_notice
+            .tick(now + Duration::from_millis(100))
+    );
+    assert!(retry_app.retry_notice.tick(now + Duration::from_secs(1)));
     assert!(draw(&mut retry_app, 100, 30).contains("retrying in 59s"));
-    assert!(!retry_app.retry_tick(now + Duration::from_millis(1100)));
-    assert!(retry_app.retry_tick(Instant::now() + Duration::from_secs(61)));
+    assert!(
+        !retry_app
+            .retry_notice
+            .tick(now + Duration::from_millis(1100))
+    );
+    assert!(
+        retry_app
+            .retry_notice
+            .tick(Instant::now() + Duration::from_secs(61))
+    );
     let screen = draw(&mut retry_app, 100, 30);
     assert!(!screen.contains("Retrying") && !screen.contains("connection reset by peer"));
 }

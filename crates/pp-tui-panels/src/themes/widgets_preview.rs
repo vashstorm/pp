@@ -230,7 +230,7 @@ pub(super) fn draw(buf: &mut Buffer, area: Rect, p: &Palette, appearance: Appear
         y += 6;
     }
 
-    // 3. Retry Notice Box (3 rows, matching app/retry.rs)
+    // 3. Retry Notice Box (3 rows, matching the shared retry notice)
     if inner_w >= 16 && y + 4 <= end {
         y = y.saturating_add(1);
         let retry_rect = Rect::new(inner_x, y, inner_w, 3);

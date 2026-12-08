@@ -182,7 +182,7 @@ impl App {
             session_id: None,
             usage: None,
             token_speed: statusline::TokenSpeed::default(),
-            retry_notice: None,
+            retry_notice: pp_tui_render::retry_notice::RetryNotice::new(true),
             mcp_tip: Vec::new(),
             mcp_tip_dismissed: false,
             task_status_view: Default::default(),

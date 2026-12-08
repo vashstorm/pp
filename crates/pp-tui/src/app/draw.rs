@@ -42,7 +42,7 @@ impl App {
             1 + u16::from(slash_menu.is_some() && available.saturating_sub(input_height) > 1);
         // The wrapped retry details yield to the conversation and input in short terminals.
         let notice_budget = available.saturating_sub(input_height + content_min);
-        let retry_height = self.retry_height(area.width).min(notice_budget);
+        let retry_height = self.retry_notice.height(area.width).min(notice_budget);
         let attachments_height = (if image_count > 0 { 8 } else { 0 }
             + u16::from(self.resources.job.is_some()))
         .min(notice_budget - retry_height);
@@ -405,7 +405,7 @@ impl App {
             self.active_transcript().draw(frame, conversation);
         }
         self.input_transcript().draw_live_activity(frame, activity);
-        self.draw_retry_notice(frame, retry);
+        self.retry_notice.draw(frame, retry);
         let editor_area = if bordered {
             let block = Block::default()
                 .borders(Borders::TOP | Borders::BOTTOM)
