@@ -12,9 +12,21 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
         tool(
             &mut transcript,
             "arch",
-            "mcp__codebase__get_architecture",
-            json!({}),
+            if structured {
+                "mcp_call"
+            } else {
+                "mcp__codebase__get_architecture"
+            },
+            if structured {
+                json!({"tool":"mcp__codebase__get_architecture","arguments":{"scope":"src"}})
+            } else {
+                json!({"scope":"src"})
+            },
         );
+        let running = screen(&render(&mut transcript, 80, 8));
+        assert!(running.contains("codebase/get_architecture"), "{running}");
+        assert!(running.contains(r#"└─ scope="src""#), "{running}");
+        assert!(!running.contains("mcp__codebase__"), "{running}");
         let data = json!({"total_nodes": 42, "clusters": [{
             "label": "Agent", "members": 12, "top_nodes": ["run", "save"],
             "detail": {"retained": "expanded detail"}
@@ -42,6 +54,9 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
         transcript.toggle_tool_output();
         let expanded = screen(&render(&mut transcript, 110, 30));
         assert!(expanded.contains("expanded detail"), "{expanded}");
+        assert!(expanded.contains(r#"╰ • scope: "src""#), "{expanded}");
+        assert!(expanded.contains("└─ retained:"), "{expanded}");
+        assert!(!expanded.contains("mcp__codebase__"), "{expanded}");
         assert_eq!(transcript.entries[0].result.as_ref(), Some(&result));
         transcript.toggle_tool_output();
         assert_eq!(screen(&render(&mut transcript, 110, 30)), collapsed);
@@ -73,7 +88,8 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
         });
         let buffer = render(&mut transcript, 90, 12);
         let text = screen(&buffer);
-        let title = format!("mcp · {server} · search_graph · ok");
+        assert!(text.contains("(no output)"), "{text}");
+        let title = format!("{server}/search_graph");
         let row = (0..buffer.area.height)
             .find(|row| {
                 let line: String = (0..buffer.area.width)
@@ -92,7 +108,7 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
             buffer[(column, row)].fg
         };
         let theme = palette::classic_tool_theme(name);
-        assert_eq!(color_at("mcp ·"), theme.title);
+        assert_eq!(color_at("/"), palette::activity());
         assert_eq!(color_at(server), palette::mcp_server());
         assert_eq!(
             color_at("search_graph"),

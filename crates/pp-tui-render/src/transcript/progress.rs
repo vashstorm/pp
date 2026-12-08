@@ -341,6 +341,8 @@ impl Transcript {
                         Some(label) => format!("{} · {label}", lang.label()),
                         None => lang.label().to_owned(),
                     }
+                } else if palette::is_mcp_tool(&name) {
+                    label.into_owned()
                 } else if name == "bash_task" {
                     let args = arguments.as_ref();
                     format!(

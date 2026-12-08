@@ -11,7 +11,8 @@ fn mcp_tui_runs_tools_in_worker_and_keeps_input_draft_responsive() {
     pty.input("MCP task\r");
     let (request, _) = pty.request(&provider);
     calls_reply(request, json!([call("slow", "mcp_call", json!({"tool":"mcp__local__echo","arguments":{"text":"hello"}}))]));
-    pty.text("mcp · local · echo");
+    pty.text("local/echo");
+    pty.text(r#"text="hello""#);
     pty.input("keep this draft");
     pty.draft("keep this draft");
     let (request, body) = pty.request(&provider);

@@ -13,8 +13,8 @@ mod styled;
 pub mod tone;
 
 pub(super) use anatomy::ReadItem;
-pub(super) use classic::entry_tool_name;
 pub use classic::title_spans as classic_title_spans;
+pub(super) use classic::{entry_tool_name, title_icon};
 
 #[derive(Clone, Copy)]
 pub enum CardSurface {

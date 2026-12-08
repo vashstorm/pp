@@ -396,7 +396,10 @@ impl Transcript {
             .chain(self.background_bash.values())
         {
             let entry = &mut self.entries[*index];
-            if entry.tool.as_deref() == Some("read") && entry.status == EntryStatus::Running {
+            let file_read = entry.tool.as_deref() == Some("read");
+            if entry.status == EntryStatus::Running
+                && (file_read || entry.tool.as_deref().is_some_and(palette::is_mcp_tool))
+            {
                 let clock = palette::waiting_clock(entry.started.map_or(0, |started| {
                     now.saturating_duration_since(started).as_millis()
                 }));
@@ -404,7 +407,9 @@ impl Transcript {
                     entry.read_clock = clock;
                     entry.layout = None;
                     entry.display_title = None;
-                    self.read_groups_key = None;
+                    if file_read {
+                        self.read_groups_key = None;
+                    }
                     changed = true;
                 }
             }

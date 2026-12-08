@@ -11,6 +11,8 @@ use serde_json::Value;
 use std::collections::VecDeque;
 
 mod eval;
+mod mcp;
+pub(crate) use mcp::text_content as mcp_text_content;
 mod mcp_preview;
 mod search;
 mod shell;
@@ -162,10 +164,10 @@ pub fn body(view: View<'_>, width: u16, style: Style) -> Vec<Line<'static>> {
         };
         return wrap(logical(text).into_iter().map(str::to_owned), width, style);
     }
-    if view.failed
-        && !matches!(view.name, "bash" | "bash_task" | "eval" | "rg" | "find")
-        && !view.name.starts_with("mcp__")
-    {
+    if palette::is_mcp_tool(view.name) {
+        return mcp::body(view, width);
+    }
+    if view.failed && !matches!(view.name, "bash" | "bash_task" | "eval" | "rg" | "find") {
         return wrap(logical(text).into_iter().map(str::to_owned), width, style);
     }
     match view.name {
@@ -216,41 +218,7 @@ pub fn body(view: View<'_>, width: u16, style: Style) -> Vec<Line<'static>> {
             let content = view.arguments["content"].as_str().unwrap_or(text);
             write_body(content, width, expanded, style)
         }
-        name if name.starts_with("mcp__") => {
-            let output = view
-                .result
-                .and_then(|r| r["result"]["content"].as_array())
-                .map(|blocks| {
-                    blocks
-                        .iter()
-                        .filter(|block| block["type"] == "text")
-                        .filter_map(|block| block["text"].as_str())
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
-                });
-            let output = output
-                .filter(|text| !text.is_empty())
-                .or_else(|| {
-                    view.result
-                        .and_then(|r| r["result"].get("structuredContent"))
-                        .filter(|value| !value.is_null())
-                        .map(Value::to_string)
-                })
-                .unwrap_or_else(|| text.into());
-            with_arguments(
-                generic(&output, true, expanded, width, style),
-                &view,
-                width,
-                style,
-            )
-        }
-        _ => with_arguments(
-            generic(text, false, expanded, width, style),
-            &view,
-            width,
-            style,
-        ),
+        _ => with_arguments(generic(text, expanded, width, style), &view, width, style),
     }
 }
 
@@ -433,13 +401,10 @@ fn append_notices(rows: &mut Vec<Line<'static>>, result: Option<&Value>, width: 
     }
 }
 
-fn generic(text: &str, mcp: bool, expanded: bool, width: u16, style: Style) -> Vec<Line<'static>> {
+fn generic(text: &str, expanded: bool, width: u16, style: Style) -> Vec<Line<'static>> {
     if let Ok(value @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str(text) {
-        if mcp && !expanded {
-            return wrap(mcp_preview::preview(&value, width), width, style);
-        }
         let (tree, truncated) = json_tree(&value, expanded);
-        if mcp || !expanded || !truncated {
+        if !expanded || !truncated {
             let mut rows = wrap(tree, width, style);
             if !expanded {
                 if truncated
@@ -455,11 +420,7 @@ fn generic(text: &str, mcp: bool, expanded: bool, width: u16, style: Style) -> V
             return rows;
         }
     }
-    let limit = if expanded {
-        if mcp { MCP_EXPANDED_LINES } else { usize::MAX }
-    } else {
-        MCP_LINES
-    };
+    let limit = if expanded { usize::MAX } else { MCP_LINES };
     let mut rows = head(
         text,
         limit,

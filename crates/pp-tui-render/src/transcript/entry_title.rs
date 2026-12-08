@@ -52,9 +52,6 @@ impl TranscriptEntry {
             .and_then(|icon| text.strip_prefix(icon))
             .and_then(|text| text.strip_prefix(' '))
             .unwrap_or(text);
-        if let Some(line) = self.mcp_title(text, name) {
-            return line;
-        }
         let (label, detail) = text
             .find(" · ")
             .map_or((text, ""), |end| text.split_at(end));
@@ -74,19 +71,26 @@ impl TranscriptEntry {
         Line::from(spans)
     }
 
-    /// The prefix, server and tool use separate colors when the full MCP label fits on this line.
-    fn mcp_title(&self, text: &str, name: &str) -> Option<Line<'static>> {
+    pub(super) fn mcp_header(&self) -> Option<Line<'static>> {
+        let name = self.tool.as_deref()?;
         let (server, tool) = palette::mcp_display_parts(name, &self.arguments)?;
-        let label = palette::mcp_label(&server, &tool);
-        let detail = text.strip_prefix(&label)?;
-        let title = Style::default().add_modifier(Modifier::BOLD);
         let theme = palette::classic_tool_theme(name);
-        let tool_color = palette::classic_mcp_target_color(theme.title);
-        let mut spans = Vec::from(card::classic_title_spans(name, palette::MCP_LABEL, title));
-        spans.extend(palette::mcp_target_spans(server, tool, tool_color));
-        spans.push(Span::styled(
-            detail.to_owned(),
-            Style::default().fg(palette::activity()),
+        let (icon, color) = match self.status {
+            EntryStatus::Running => (self.read_clock, palette::accent()),
+            EntryStatus::Failed => (
+                palette::fail_icon(crate::theme::current_icons()),
+                palette::removed(),
+            ),
+            EntryStatus::Complete => (palette::tool_icon(name), theme.icon),
+        };
+        let mut spans = vec![Span::styled(
+            card::title_icon(icon),
+            Style::default().fg(color),
+        )];
+        spans.extend(palette::mcp_target_spans(
+            server,
+            tool,
+            palette::classic_mcp_target_color(theme.title),
         ));
         Some(Line::from(spans))
     }
