@@ -584,6 +584,10 @@ impl View {
             card.y.saturating_sub(area.y),
         ));
     }
+
+    pub fn preview_overlaps(&self, area: Rect) -> bool {
+        self.popup.is_some_and(|popup| popup.intersects(area))
+    }
 }
 
 fn card_frame(frame: &mut Frame, area: Rect, image: &Image) {

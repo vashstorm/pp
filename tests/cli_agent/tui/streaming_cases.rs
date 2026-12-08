@@ -171,10 +171,8 @@ fn streaming_tui_both_protocols_live_colors_scroll_resize_and_bash() {
         pty.wait_for("paged older output", |s| {
             s.contents().contains("line-30") && !s.contents().contains("line-59")
         });
-        // The activity line always takes one row and has one blank separator row above it (since 252f311). When streaming ends
-        // both rows are reclaimed and the transcript grows, so "the scrolled-up viewport does not jump" can only compare rows
-        // that belong to the transcript both before and after completion; otherwise rows revealed by the taller viewport would
-        // be misread as a pull back to the bottom.
+        // When streaming ends, the transcript reclaims the activity row and its separator.
+        // Compare the shared rows after removing the button that moves with the bottom edge.
         let before: Vec<String> = pty
             .parser
             .screen()
@@ -190,7 +188,11 @@ fn streaming_tui_both_protocols_live_colors_scroll_resize_and_bash() {
             activity > 1,
             "the transcript must already have visible rows after paging up: {before:?}"
         );
-        let old_view = before[..activity - 1].to_vec();
+        let mut old_view = before[..activity - 1].to_vec();
+        let button = " Jump to bottom (click) ↓ ";
+        let last_row = old_view.last_mut().unwrap();
+        assert!(last_row.contains(button));
+        *last_row = last_row.replace(button, &" ".repeat(button.chars().count()));
         streaming_delta(&mut stream, protocol, "-last");
         full.push_str("-last");
         streaming_complete(&mut stream, protocol, &full);
@@ -207,6 +209,11 @@ fn streaming_tui_both_protocols_live_colors_scroll_resize_and_bash() {
             after[..old_view.len()],
             old_view[..],
             "the viewport must stay in place while paged up"
+        );
+        assert!(
+            after[old_view.len()..]
+                .iter()
+                .any(|row| row.contains(button))
         );
         assert!(
             !pty.parser.screen().contents().contains("line-59-last"),

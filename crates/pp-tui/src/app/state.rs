@@ -723,4 +723,17 @@ impl App {
             .as_mut()
             .unwrap_or(&mut self.conversation)
     }
+
+    pub(super) fn can_jump_to_bottom(&self) -> bool {
+        (self.history_browser || self.review_transcript.is_some())
+            && !self.has_exclusive_fullscreen()
+            && !self.has_inline_panel()
+            && self.tree_panel.is_none()
+    }
+
+    pub(super) fn resume_transcript_following(&mut self) {
+        self.active_transcript().follow();
+        self.history_browser = false;
+        self.jump_to_bottom_area = None;
+    }
 }
