@@ -85,7 +85,7 @@ impl Panel {
         let hint_y = bottom.saturating_sub(1 + diagnostics);
         if y < hint_y {
             let path_rows = hint_y.saturating_sub(y + 1);
-            let lines = if self.phase == Phase::Ready
+            let lines = if self.loaded
                 && path_rows > 0
                 && let Some(path) = self.displayed_path()
             {
@@ -120,19 +120,26 @@ impl Panel {
                 Rect::new(area.x, y, area.width, 1),
             );
         }
-        let hint = if self.rename.is_some() {
-            RENAME_HINT
-        } else if self.confirm.is_some() {
-            CONFIRM_HINT
-        } else if self.searching {
-            SEARCH_HINT
+        if let Some(label) = self.phase.busy_label().filter(|_| self.loaded) {
+            frame.render_widget(
+                Line::styled(format!(" {label}"), Style::default().fg(accent())),
+                Rect::new(area.x, bottom - 1, area.width, 1),
+            );
         } else {
-            HINT
-        };
-        frame.render_widget(
-            pp_tui_render::key_hint::line(hint),
-            Rect::new(area.x, bottom - 1, area.width, 1),
-        );
+            let hint = if self.rename.is_some() {
+                RENAME_HINT
+            } else if self.confirm.is_some() {
+                CONFIRM_HINT
+            } else if self.searching {
+                SEARCH_HINT
+            } else {
+                HINT
+            };
+            frame.render_widget(
+                pp_tui_render::key_hint::line(hint),
+                Rect::new(area.x, bottom - 1, area.width, 1),
+            );
+        }
         if self.confirm.is_some() {
             self.draw_confirmation(frame, area);
         }
@@ -247,8 +254,9 @@ impl Panel {
     }
 
     fn draw_entries(&mut self, frame: &mut Frame, area: Rect) {
-        let phase = self.phase;
-        if let Some(label) = phase.busy_label() {
+        if !self.loaded
+            && let Some(label) = self.phase.busy_label()
+        {
             frame.render_widget(
                 Paragraph::new(label).style(Style::default().fg(accent())),
                 area,

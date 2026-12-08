@@ -93,32 +93,14 @@ impl App {
             }
 
             WorkerEvent::SessionDeleted(result) => {
-                // Deletion still goes through the Agent worker's session lock and JSONL removal;
-                // the derived index is synced only after success.
+                // Deletion already removes the session from disk and history.db inside the Agent
+                // worker; update the open panel in place without wiping or rescanning the list.
                 self.state = State::Ready;
-                let mut refresh = None;
                 if let Some(panel) = &mut self.session_panel {
                     panel.delete_finished(result.is_ok());
-                    if result.is_ok() {
-                        let (request_id, cwd, query) = panel.refresh_request();
-                        refresh = Some((panel.generation(), request_id, cwd, query));
-                    }
                 }
                 match result {
-                    Ok(()) => {
-                        // Report the deletion first, then show index refresh errors; a failed
-                        // refresh clears the stale rows.
-                        self.notify(Level::Normal, "Session deleted.".into());
-                        if let Some((generation, request_id, cwd, query)) = refresh
-                            && !self.history_sync_and_search(generation, request_id, cwd, query)
-                            && let Some(panel) = &mut self.session_panel
-                        {
-                            panel.fail(
-                                request_id,
-                                "Session was deleted, but the session list could not be refreshed; reopen /resume to retry.".into(),
-                            );
-                        }
-                    }
+                    Ok(()) => self.notify(Level::Normal, "Session deleted.".into()),
                     Err(error) => {
                         self.notify(Level::Error, format!("Failed to delete session: {error:#}"))
                     }

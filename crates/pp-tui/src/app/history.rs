@@ -174,19 +174,12 @@ impl App {
         let Some(panel) = &mut self.session_panel else {
             return;
         };
-        if panel.generation() != panel_generation || !panel.pin_finished(request_id) {
+        if panel.generation() != panel_generation || !panel.pin_finished(request_id, result.is_ok())
+        {
             return;
         }
-        match result {
-            Ok(()) => {
-                let (request_id, cwd, query) = panel.refresh_request();
-                if !self.history_search(panel_generation, request_id, cwd, query)
-                    && let Some(panel) = &mut self.session_panel
-                {
-                    panel.fail(request_id, "Pin saved; session search unavailable.".into());
-                }
-            }
-            Err(_) => panel.set_feedback("Could not save session pin; please retry.".into()),
+        if result.is_err() {
+            panel.set_feedback("Could not save session pin; please retry.".into());
         }
     }
 
