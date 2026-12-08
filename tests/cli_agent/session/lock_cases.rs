@@ -60,7 +60,7 @@ fn session_lock_survives_idle_and_gc_then_releases_after_process_death_both_apis
         );
         assert!(
             String::from_utf8_lossy(&output.stdout)
-                .contains("Session locks: total=1, removed=0, remaining=1")
+                .contains("Session locks:   total=1, removed=0, remaining=1")
         );
         assert_held(&path);
         assert_eq!(fs::read(&journal).unwrap(), journal_before);
@@ -81,7 +81,7 @@ fn session_lock_survives_idle_and_gc_then_releases_after_process_death_both_apis
         assert!(output.status.success());
         assert!(
             String::from_utf8_lossy(&output.stdout)
-                .contains("Session locks: total=1, removed=1, remaining=0")
+                .contains("Session locks:   total=1, removed=1, remaining=0")
         );
         assert!(!path.exists());
         assert_eq!(session_text(&journal), journal_text_before);

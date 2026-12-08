@@ -344,7 +344,7 @@ fn gc_recompresses_sessions_and_resuming_appends_cleanly_for_both_protocols() {
             String::from_utf8_lossy(&gc1.stderr)
         );
         assert!(
-            String::from_utf8_lossy(&gc1.stdout).contains("Recompressed: sessions=1, files=1"),
+            String::from_utf8_lossy(&gc1.stdout).contains("Recompressed:    sessions=1, files=1"),
             "{}",
             String::from_utf8_lossy(&gc1.stdout)
         );
@@ -391,7 +391,7 @@ fn gc_recompresses_sessions_and_resuming_appends_cleanly_for_both_protocols() {
             String::from_utf8_lossy(&gc2.stderr)
         );
         assert!(
-            String::from_utf8_lossy(&gc2.stdout).contains("Recompressed: sessions=1, files=1"),
+            String::from_utf8_lossy(&gc2.stdout).contains("Recompressed:    sessions=1, files=1"),
             "{}",
             String::from_utf8_lossy(&gc2.stdout)
         );
