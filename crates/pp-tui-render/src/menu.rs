@@ -93,6 +93,7 @@ pub struct SelectionMenu<T> {
     accent: Color,
     style: MenuStyle,
     label_suffixes: Vec<Option<&'static str>>,
+    label_hints: Vec<Option<String>>,
     empty_message: Option<&'static str>,
     max_rows: usize,
     scrollbar: bool,
@@ -121,6 +122,7 @@ impl<T: Copy> SelectionMenu<T> {
             accent: self::selected(),
             style: MenuStyle::default(),
             label_suffixes: Vec::new(),
+            label_hints: Vec::new(),
             empty_message: None,
             max_rows: MAX_ROWS,
             scrollbar: false,
@@ -188,6 +190,16 @@ impl<T: Copy> SelectionMenu<T> {
 
     pub fn label_suffixes(&self) -> &[Option<&'static str>] {
         &self.label_suffixes
+    }
+
+    pub fn with_label_hints(mut self, hints: Vec<Option<String>>) -> Self {
+        self.label_hints = hints;
+        self.cached_label_width = None;
+        self
+    }
+
+    pub fn label_hints(&self) -> &[Option<String>] {
+        &self.label_hints
     }
 
     pub fn with_empty_message(mut self, message: &'static str) -> Self {
@@ -351,6 +363,12 @@ impl<T: Copy> SelectionMenu<T> {
                                 .get(index)
                                 .and_then(|suffix| *suffix)
                                 .map_or(0, |suffix| Line::from(suffix).width())
+                            + self
+                                .label_hints
+                                .get(index)
+                                .and_then(Option::as_deref)
+                                .filter(|hint| !hint.is_empty())
+                                .map_or(0, |hint| 1 + Line::from(hint).width())
                     })
                     .max()
                     .unwrap_or(0)
@@ -418,6 +436,28 @@ impl<T: Copy> SelectionMenu<T> {
                 );
             } else {
                 label.push(Span::styled(item.label.as_str(), label_style));
+                if let Some(hint) = self
+                    .label_hints
+                    .get(index)
+                    .and_then(Option::as_deref)
+                    .filter(|hint| !hint.is_empty())
+                {
+                    let used_width: usize = label.iter().map(Span::width).sum();
+                    let remaining = usize::from(label_width).saturating_sub(used_width);
+                    if remaining >= 2 {
+                        let shown = fit_label(hint, remaining - 1);
+                        if !shown.is_empty() {
+                            let hint_style = Style::default()
+                                .fg(if active {
+                                    self.accent
+                                } else {
+                                    self.style.detail
+                                })
+                                .add_modifier(Modifier::DIM);
+                            label.push(Span::styled(format!(" {shown}"), hint_style));
+                        }
+                    }
+                }
             }
             let current = if item.current {
                 self.style.current_suffix
@@ -801,5 +841,50 @@ mod tests {
         }
         let menu = SelectionMenu::new(items(2), 42);
         assert_eq!(menu.selected_index(), Some(1));
+    }
+
+    #[test]
+    fn label_hints_render_dimmed_and_truncate_safely_on_narrow_widths() {
+        let entries = vec![
+            MenuItem {
+                value: 0usize,
+                label: "/btw".into(),
+                description: "Ask a side question".into(),
+                icon: None,
+                current: false,
+            },
+            MenuItem {
+                value: 1usize,
+                label: "/help".into(),
+                description: "Show commands".into(),
+                icon: None,
+                current: false,
+            },
+        ];
+        let mut menu =
+            SelectionMenu::new(entries, 0).with_label_hints(vec![Some("<question>".into()), None]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 2)).unwrap();
+        terminal
+            .draw(|frame| menu.draw(frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row0: String = (0..80).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert!(row0.contains("❯ /btw <question>"), "{row0}");
+        let hint_col = row0.find('<').unwrap() as u16;
+        assert_eq!(buffer[(hint_col, 0)].fg, selected());
+        assert!(buffer[(hint_col, 0)].modifier.contains(Modifier::DIM));
+
+        menu.handle_key(press(KeyCode::Down));
+        terminal
+            .draw(|frame| menu.draw(frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(hint_col, 0)].fg, Color::DarkGray);
+        assert!(buffer[(hint_col, 0)].modifier.contains(Modifier::DIM));
+
+        for width in [1, 4, 8, 12, 20] {
+            let mut narrow = Terminal::new(TestBackend::new(width, 2)).unwrap();
+            narrow.draw(|frame| menu.draw(frame, frame.area())).unwrap();
+        }
     }
 }

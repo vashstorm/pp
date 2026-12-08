@@ -1100,8 +1100,14 @@ impl App {
                 }
             }
             MenuAction::Command(index) => {
+                let spec = &COMMANDS[index];
                 self.input = editor();
-                self.input.insert_str(COMMANDS[index].name);
+                if confirm && spec.requires_argument() {
+                    self.input.insert_str(format!("{} ", spec.name));
+                    self.refresh_candidates(true);
+                    return false;
+                }
+                self.input.insert_str(spec.name);
                 self.refresh_candidates(true);
                 return confirm && self.submit(PendingKind::Steering);
             }
@@ -1163,6 +1169,11 @@ impl App {
             }
             MenuAction::ThemeTool(style) => {
                 return self.complete_theme_argument(style.as_str(), confirm);
+            }
+            other => {
+                if let Some(exit) = self.apply_slash_arg_menu_action(other, confirm) {
+                    return exit;
+                }
             }
         }
         false

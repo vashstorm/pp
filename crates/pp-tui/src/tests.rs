@@ -287,6 +287,7 @@ fn review_files() -> commands::FileCommands {
         entries: vec![commands::FileCommand {
             name: "/review".into(),
             description: "Review source".into(),
+            argument_hint: None,
             content: "Review $1 now.".into(),
             plugin_name: None,
             plugin_root: None,
@@ -381,6 +382,7 @@ mod model_menu_cases;
 mod plan_cases;
 mod roles_cases;
 mod setting_cases;
+mod slash_hint_cases;
 mod streaming_panel_cases;
 mod tree_session_cases;
 

@@ -1,6 +1,6 @@
 use crate::{
     App, COMMANDS, CancellationToken, EFFORT_HINT, Level, MenuAction, MenuItem, PendingKind,
-    SelectionMenu, State, ThinkLevel, WorkerCommand, editor, files, key_hint, platform_text,
+    SelectionMenu, State, WorkerCommand, editor, files, key_hint, platform_text,
 };
 
 const COMMAND_PREFIX_RANK: u8 = 1;
@@ -78,348 +78,24 @@ impl App {
             return;
         }
         let mut preferred = 0;
+        let mut label_hints: Vec<Option<String>> = Vec::new();
+        let mut is_argument_menu = false;
         let items = match argument {
-            Some(("/plugins" | "/plugin", argument)) => {
-                let words: Vec<_> = argument.split_whitespace().collect();
-                if words.len() > 1 || argument.ends_with(char::is_whitespace) && !words.is_empty() {
-                    let action = words[0];
-                    let prefix = words.get(1).copied().unwrap_or("");
-                    let guard = self.plugins.lock().ok();
-                    guard
-                        .as_deref()
-                        .map(|reg| {
-                            if action == "install" {
-                                return reg
-                                    .marketplace_plugins()
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, entry)| {
-                                        !entry.installed
-                                            && entry.unsupported_reason.is_none()
-                                            && (entry.name.starts_with(prefix)
-                                                || format!("{}@{}", entry.name, entry.marketplace)
-                                                    .starts_with(prefix))
-                                    })
-                                    .map(|(index, entry)| {
-                                        let detail = entry
-                                            .install_count
-                                            .map(pp_config::plugins::format_install_count)
-                                            .or_else(|| entry.category.clone())
-                                            .or_else(|| entry.version.clone())
-                                            .unwrap_or_else(|| "available".to_owned());
-                                        MenuItem {
-                                            value: MenuAction::PluginInstallTarget(index),
-                                            label: format!("{}@{}", entry.name, entry.marketplace),
-                                            description: detail,
-                                            icon: None,
-                                            current: false,
-                                        }
-                                    })
-                                    .collect();
-                            }
-                            reg.entries()
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, entry)| {
-                                    entry.name.starts_with(prefix)
-                                        && match action {
-                                            "enable" => !entry.enabled,
-                                            "disable" => entry.enabled,
-                                            "uninstall" | "remove" | "update" => {
-                                                entry.origin
-                                                    == pp_config::plugins::PluginOrigin::Installed
-                                            }
-                                            _ => false,
-                                        }
-                                })
-                                .map(|(index, entry)| {
-                                    let status = if entry.enabled { "enabled" } else { "disabled" };
-                                    let origin = match (&entry.origin, &entry.marketplace) {
-                                        (pp_config::plugins::PluginOrigin::LocalDirectory, _) => {
-                                            "local".to_owned()
-                                        }
-                                        (
-                                            pp_config::plugins::PluginOrigin::Installed,
-                                            Some(mkt),
-                                        ) => {
-                                            format!("@{mkt}")
-                                        }
-                                        (pp_config::plugins::PluginOrigin::Installed, None) => {
-                                            "installed".to_owned()
-                                        }
-                                    };
-                                    MenuItem {
-                                        value: MenuAction::PluginName(index),
-                                        label: entry.name.clone(),
-                                        description: format!("{origin} · {status}"),
-                                        icon: None,
-                                        current: false,
-                                    }
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else {
-                    crate::commands::PLUGIN_SUBCOMMANDS
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (name, _, _))| name.starts_with(argument.trim()))
-                        .map(|(index, (name, description, arg))| MenuItem {
-                            value: MenuAction::PluginSubcommand(index),
-                            label: (*name).into(),
-                            description: format!(
-                                "{description}{}",
-                                if *arg { " · <name>" } else { "" }
-                            ),
-                            icon: None,
-                            current: false,
-                        })
-                        .collect()
+            Some((cmd, arg)) => {
+                let candidates = self.slash_argument_candidates(cmd, arg);
+                if candidates.items.is_empty() && candidates.allow_file_fallback {
+                    if self.model_picker_draft.is_some() {
+                        self.file_query = None;
+                        self.menu = None;
+                        return;
+                    }
+                    self.refresh_file_candidates();
+                    return;
                 }
-            }
-            Some(("/mcp", argument)) => {
-                let words: Vec<_> = argument.split_whitespace().collect();
-                if words.len() > 1 || argument.ends_with(char::is_whitespace) && !words.is_empty() {
-                    let action = words[0];
-                    let prefix = words.get(1).copied().unwrap_or("");
-                    self.mcp_view
-                        .entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, entry)| {
-                            entry.name.starts_with(prefix)
-                                && match action {
-                                    "enable" => entry.status == "disabled",
-                                    "disable" => entry.status != "disabled",
-                                    "reconnect" => entry.status != "disabled",
-                                    _ => false,
-                                }
-                        })
-                        .map(|(index, entry)| MenuItem {
-                            value: MenuAction::McpServer(index),
-                            label: entry.name.clone(),
-                            description: format!("{} · {}", entry.source, entry.status),
-                            icon: None,
-                            current: false,
-                        })
-                        .collect()
-                } else {
-                    pp_mcp::SUBCOMMANDS
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, (name, _, _))| name.starts_with(argument.trim()))
-                        .map(|(index, (name, description, arg))| MenuItem {
-                            value: MenuAction::McpSubcommand(index),
-                            label: (*name).into(),
-                            description: format!(
-                                "{description}{}",
-                                if *arg { " · <name>" } else { "" }
-                            ),
-                            icon: None,
-                            current: false,
-                        })
-                        .collect()
-                }
-            }
-            Some(("/effort" | "/think", argument)) => {
-                let thinking = self
-                    .current_model
-                    .as_ref()
-                    .map(|model| model.thinking)
-                    .unwrap_or_default();
-                let default_level = thinking.effective_default(self.default_think_level);
-                let items: Vec<_> = thinking
-                    .levels()
-                    .filter(|level| level.as_str().starts_with(argument.trim()))
-                    .map(|level| MenuItem {
-                        value: MenuAction::Effort(level),
-                        label: if level == default_level {
-                            format!("{} (default)", level.label())
-                        } else {
-                            level.label().into()
-                        },
-                        description: match level {
-                            ThinkLevel::None => "Disable thinking",
-                            ThinkLevel::Low => "Light thinking",
-                            ThinkLevel::Medium => "Moderate thinking",
-                            ThinkLevel::High => "Deep thinking",
-                            ThinkLevel::Xhigh => "Extra-deep thinking",
-                            ThinkLevel::Max => "Highest level the model supports",
-                        }
-                        .into(),
-                        icon: None,
-                        current: level == self.think_level,
-                    })
-                    .collect();
-                preferred = items.iter().position(|item| item.current).unwrap_or(0);
-                items
-            }
-            Some(("/permissions", argument)) => {
-                use pp_config::config::PermissionMode;
-                let query = argument.trim().to_ascii_lowercase();
-                let full_access_unlocked = self.permission.full_access_unlocked();
-                PermissionMode::ALL
-                    .into_iter()
-                    .filter(|mode| {
-                        (*mode != PermissionMode::FullAccess || full_access_unlocked)
-                            && (mode.as_str().to_ascii_lowercase().starts_with(&query)
-                                || mode.title().to_ascii_lowercase().starts_with(&query))
-                    })
-                    .map(|mode| MenuItem {
-                        value: MenuAction::PermissionMode(mode),
-                        label: format!("{} ({})", mode.title(), mode.as_str()),
-                        description: mode.description().into(),
-                        icon: None,
-                        current: self.permission_mode == Some(mode),
-                    })
-                    .collect()
-            }
-            Some(("/sandbox", argument)) => {
-                use pp_config::config::SandboxMode;
-                let prefix = argument.trim().to_ascii_lowercase();
-                SandboxMode::ALL
-                    .into_iter()
-                    .filter(|mode| mode.as_str().starts_with(&prefix))
-                    .map(|mode| MenuItem {
-                        value: MenuAction::SandboxMode(mode),
-                        label: mode.as_str().into(),
-                        description: match mode {
-                            SandboxMode::Auto => {
-                                "Enable workspace-write when sandbox backend is available"
-                            }
-                            SandboxMode::WorkspaceWrite => "Allow writes only in cwd and temp",
-                            SandboxMode::ReadOnly => "Block writes across workspace",
-                            SandboxMode::Off => "Disable sandbox for this session",
-                        }
-                        .into(),
-                        icon: None,
-                        current: false,
-                    })
-                    .collect()
-            }
-            Some(("/dump", argument)) => {
-                if argument.split_whitespace().count() > 1 {
-                    Vec::new()
-                } else {
-                    let prefix = argument.trim().to_ascii_lowercase();
-                    pp_runtime::agent::DumpMode::ALL
-                        .into_iter()
-                        .filter(|mode| mode.as_str().starts_with(&prefix))
-                        .map(|mode| MenuItem {
-                            value: MenuAction::DumpMode(mode),
-                            label: mode.as_str().into(),
-                            description: mode.description().into(),
-                            icon: None,
-                            current: false,
-                        })
-                        .collect()
-                }
-            }
-            Some(("/copy", argument)) => {
-                if argument.split_whitespace().count() > 1 {
-                    Vec::new()
-                } else {
-                    let prefix = argument.trim().to_ascii_lowercase();
-                    crate::commands::CopyMode::ALL
-                        .into_iter()
-                        .filter(|mode| mode.as_str().starts_with(&prefix))
-                        .map(|mode| MenuItem {
-                            value: MenuAction::CopyMode(mode),
-                            label: mode.as_str().into(),
-                            description: mode.description().into(),
-                            icon: None,
-                            current: false,
-                        })
-                        .collect()
-                }
-            }
-            Some(("/settings" | "/setting" | "/config", argument)) => {
-                if argument.split_whitespace().count() > 1 {
-                    Vec::new()
-                } else {
-                    let prefix = argument.trim().to_ascii_lowercase();
-                    super::super::settings::Tab::ALL
-                        .into_iter()
-                        .filter(|tab| tab.slug().starts_with(&prefix))
-                        .map(|tab| MenuItem {
-                            value: MenuAction::SettingTab(tab),
-                            label: tab.slug().into(),
-                            description: format!("Open {} tab in Settings TUI", tab.label()),
-                            icon: None,
-                            current: tab == super::super::settings::Tab::General,
-                        })
-                        .collect()
-                }
-            }
-            Some(("/themes" | "/theme", argument)) => {
-                use pp_config::config::{IconMode, Theme, ToolStyle};
-
-                let words: Vec<_> = argument.split_whitespace().collect();
-                let trailing_space = argument.chars().last().is_some_and(char::is_whitespace);
-                let (prefix, has_icon, has_theme, has_tools) = if trailing_space || words.is_empty()
-                {
-                    (
-                        "",
-                        words.iter().any(|word| IconMode::parse(word).is_some()),
-                        words.iter().any(|word| Theme::parse(word).is_some()),
-                        words.iter().any(|word| ToolStyle::parse(word).is_some()),
-                    )
-                } else {
-                    let prefix = words.last().copied().unwrap_or("");
-                    let prior = &words[..words.len() - 1];
-                    (
-                        prefix,
-                        prior.iter().any(|word| IconMode::parse(word).is_some()),
-                        prior.iter().any(|word| Theme::parse(word).is_some()),
-                        prior.iter().any(|word| ToolStyle::parse(word).is_some()),
-                    )
-                };
-                let prefix_lower = prefix.to_ascii_lowercase();
-                let mut items = Vec::new();
-                if !has_icon {
-                    items.extend(
-                        IconMode::ALL
-                            .into_iter()
-                            .filter(|mode| mode.as_str().starts_with(&prefix_lower))
-                            .map(|mode| MenuItem {
-                                value: MenuAction::ThemeIcon(mode),
-                                label: mode.as_str().into(),
-                                description: format!("{} · {}", mode.label(), mode.description()),
-                                icon: None,
-                                current: mode == self.icons,
-                            }),
-                    );
-                }
-                if !has_theme {
-                    items.extend(
-                        Theme::ALL
-                            .into_iter()
-                            .filter(|theme| theme.as_str().starts_with(&prefix_lower))
-                            .map(|theme| MenuItem {
-                                value: MenuAction::ThemeColor(theme),
-                                label: theme.as_str().into(),
-                                description: format!("{} · {}", theme.label(), theme.description()),
-                                icon: None,
-                                current: theme == self.theme,
-                            }),
-                    );
-                }
-                if !has_tools && (!prefix_lower.is_empty() || !has_icon || has_theme) {
-                    items.extend(
-                        ToolStyle::ALL
-                            .into_iter()
-                            .filter(|style| style.as_str().starts_with(&prefix_lower))
-                            .map(|style| MenuItem {
-                                value: MenuAction::ThemeTool(style),
-                                label: style.as_str().into(),
-                                description: format!("{} · {}", style.label(), style.description()),
-                                icon: None,
-                                current: style == self.tool_style,
-                            }),
-                    );
-                }
-                preferred = items.iter().position(|item| item.current).unwrap_or(0);
-                items
+                preferred = candidates.preferred;
+                label_hints = candidates.label_hints;
+                is_argument_menu = true;
+                candidates.items
             }
             None if input.trim().starts_with('/') => {
                 let query = input.trim()[1..].to_lowercase();
@@ -438,6 +114,7 @@ impl App {
                                     icon: None,
                                     current: false,
                                 },
+                                spec.arg_hint.map(str::to_owned),
                             )
                         })
                         .chain(self.file_commands.entries.iter().enumerate().map(
@@ -448,6 +125,9 @@ impl App {
                                     }
                                     None => command.description.clone(),
                                 };
+                                let hint = command
+                                    .effective_argument_hint()
+                                    .map(std::borrow::Cow::into_owned);
                                 (
                                     command.name.as_str(),
                                     &[][..],
@@ -458,6 +138,7 @@ impl App {
                                         icon: None,
                                         current: false,
                                     },
+                                    hint,
                                 )
                             },
                         ))
@@ -478,12 +159,7 @@ impl App {
                                 if shadowed_by_builtin || shadowed_by_file_cmd {
                                     return None;
                                 }
-                                let mut desc = String::new();
-                                if let Some(hint) = &skill.argument_hint {
-                                    desc.push_str(hint);
-                                    desc.push_str(" — ");
-                                }
-                                desc.push_str(&skill.description);
+                                let mut desc = skill.description.clone();
                                 if let Some(plugin) = &skill.plugin_name {
                                     desc.push_str(&format!(" [plugin:{plugin}]"));
                                 }
@@ -497,21 +173,28 @@ impl App {
                                         icon: None,
                                         current: false,
                                     },
+                                    skill.argument_hint.clone(),
                                 ))
                             },
                         ))
-                        .filter_map(|(name, aliases, item)| {
+                        .filter_map(|(name, aliases, item, hint)| {
                             command_with_aliases_match_rank(name, aliases, &query)
-                                .map(|rank| (rank, item))
+                                .map(|rank| (rank, item, hint))
                         })
                         .collect();
-                matches.sort_by_key(|(rank, _)| *rank);
+                matches.sort_by_key(|(rank, _, _)| *rank);
                 let prefix_count =
-                    matches.partition_point(|(rank, _)| *rank <= COMMAND_PREFIX_RANK);
+                    matches.partition_point(|(rank, _, _)| *rank <= COMMAND_PREFIX_RANK);
                 if prefix_count > 0 {
                     matches.truncate(prefix_count);
                 }
-                matches.into_iter().map(|(_, item)| item).collect()
+                let mut items = Vec::with_capacity(matches.len());
+                label_hints.reserve(matches.len());
+                for (_, item, hint) in matches {
+                    items.push(item);
+                    label_hints.push(hint);
+                }
+                items
             }
             _ => {
                 if self.model_picker_draft.is_some() {
@@ -519,44 +202,27 @@ impl App {
                     self.menu = None;
                     return;
                 }
-                let query = files::query(&self.input);
-                let root = query
-                    .as_ref()
-                    .map_or_else(String::new, |q| files::scan_root(&q.prefix));
-                if query.is_some() && (self.file_query.is_none() || root != self.file_scan_root) {
-                    self.file_directory = root.clone();
-                    self.file_paths.clear();
-                    self.menu = None;
-                    if !self.files_pending {
-                        self.file_scan_root = root.clone();
-                        match self.file_worker.requests.send(self.file_scan_root.clone()) {
-                            Ok(()) => self.files_pending = true,
-                            Err(_) => self.notify(
-                                Level::Error,
-                                "File picker unavailable; restart pp.".into(),
-                            ),
-                        }
-                    }
-                }
-                if self
-                    .file_query
-                    .as_ref()
-                    .zip(query.as_ref())
-                    .is_some_and(|(old, new)| old.row != new.row || old.start != new.start)
-                {
-                    self.file_directory = root;
-                }
-                let changed = self.file_query != query;
-                self.file_query = query;
-                self.refresh_file_menu(changed);
+                self.refresh_file_candidates();
                 return;
             }
         };
         self.file_query = None;
+        let has_label_hints = label_hints.iter().any(Option::is_some);
         if items.is_empty() {
             self.menu = None;
-        } else if edited || self.menu.as_ref().is_none_or(|menu| menu.items() != items) {
+        } else if edited
+            || self.menu.as_ref().is_none_or(|menu| {
+                menu.items() != items
+                    || (has_label_hints && menu.label_hints() != label_hints.as_slice())
+                    || (!has_label_hints && !menu.label_hints().is_empty())
+            })
+        {
             let menu = SelectionMenu::new(items, preferred).with_input_anchor();
+            let menu = if has_label_hints {
+                menu.with_label_hints(label_hints)
+            } else {
+                menu
+            };
             let menu = if menu
                 .items()
                 .iter()
@@ -574,23 +240,62 @@ impl App {
                         | MenuAction::PluginSubcommand(_)
                         | MenuAction::PluginName(_)
                         | MenuAction::PluginInstallTarget(_)
+                        | MenuAction::PluginMarketplaceSubcommand(_)
+                        | MenuAction::PluginMarketplaceName(_)
+                        | MenuAction::PluginAutoUpdateFlag(_)
                 )
             ) {
                 menu.with_accent(super::super::themes::palette().menu_file_selected)
             } else {
                 menu
             };
-            self.menu = Some(
-                if matches!(
-                    menu.items().first().map(|item| item.value),
-                    Some(MenuAction::Effort(_))
-                ) {
-                    menu.with_hint(key_hint::line(EFFORT_HINT))
-                } else {
-                    menu
-                },
-            );
+            let menu = if matches!(
+                menu.items().first().map(|item| item.value),
+                Some(MenuAction::Effort(_))
+            ) {
+                menu.with_hint(key_hint::line(EFFORT_HINT))
+            } else if is_argument_menu
+                && let Some(hint) = self.slash_argument_hint()
+                && !hint.usage.is_empty()
+            {
+                menu.with_hint(format!("Usage: {}", hint.usage))
+            } else {
+                menu
+            };
+            self.menu = Some(menu);
         }
+    }
+
+    fn refresh_file_candidates(&mut self) {
+        let query = files::query(&self.input);
+        let root = query
+            .as_ref()
+            .map_or_else(String::new, |q| files::scan_root(&q.prefix));
+        if query.is_some() && (self.file_query.is_none() || root != self.file_scan_root) {
+            self.file_directory = root.clone();
+            self.file_paths.clear();
+            self.menu = None;
+            if !self.files_pending {
+                self.file_scan_root = root.clone();
+                match self.file_worker.requests.send(self.file_scan_root.clone()) {
+                    Ok(()) => self.files_pending = true,
+                    Err(_) => {
+                        self.notify(Level::Error, "File picker unavailable; restart pp.".into())
+                    }
+                }
+            }
+        }
+        if self
+            .file_query
+            .as_ref()
+            .zip(query.as_ref())
+            .is_some_and(|(old, new)| old.row != new.row || old.start != new.start)
+        {
+            self.file_directory = root;
+        }
+        let changed = self.file_query != query;
+        self.file_query = query;
+        self.refresh_file_menu(changed);
     }
 
     pub(crate) fn refresh_file_menu(&mut self, changed: bool) {

@@ -187,7 +187,10 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
         comp.handle(key(KeyCode::Down), &mut dirty);
         let arguments = draw(&mut comp, width, height);
         let rows = arguments.lines().collect::<Vec<_>>();
-        assert_eq!(rows[input_row].trim_end(), "❯ /dump");
+        assert!(
+            rows[input_row].trim_end().starts_with("❯ /dump"),
+            "{arguments}"
+        );
         assert!(rows[input_row - 2].starts_with("❯ result"), "{arguments}");
         assert!(rows[..input_row - 2].iter().any(|row| row.contains("TODO")));
         if height == 30 {
@@ -198,7 +201,7 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
             let resized = draw(&mut comp, 100, 30);
             let ri = resized
                 .lines()
-                .position(|line| line.trim_end() == "❯ /dump")
+                .position(|line| line.trim_end().starts_with("❯ /dump"))
                 .unwrap();
             assert!(
                 resized

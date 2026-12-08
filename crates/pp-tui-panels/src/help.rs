@@ -244,7 +244,12 @@ impl HelpBlock {
                         Some(plugin) => format!("{} [plugin:{plugin}]", file.description),
                         None => file.description.clone(),
                     };
-                    (format!("{} [arguments]", file.name), description)
+                    let usage = format!(
+                        "{} {}",
+                        file.name,
+                        file.argument_hint.as_deref().unwrap_or("[arguments]")
+                    );
+                    (usage, description)
                 })
                 .collect(),
             diagnostics: files.diagnostics.clone(),
@@ -570,6 +575,7 @@ mod tests {
             entries: vec![FileCommand {
                 name: "/review".into(),
                 description: "Review source".into(),
+                argument_hint: None,
                 content: "Review $1".into(),
                 plugin_name: Some("demo".into()),
                 plugin_root: None,
@@ -676,6 +682,7 @@ mod tests {
             entries: vec![FileCommand {
                 name: "/review".into(),
                 description: "Review source".into(),
+                argument_hint: None,
                 content: "Review $1".into(),
                 plugin_name: None,
                 plugin_root: None,
