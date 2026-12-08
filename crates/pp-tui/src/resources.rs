@@ -269,12 +269,18 @@ impl State {
                 (text.get(range.clone()) == Some(image.marker.as_str())).then(|| {
                     let mut image = image.clone();
                     image.source_range = Some(range.clone());
-                    (range.start, image)
+                    image
                 })
             })
             .collect();
-        images.sort_by_key(|(start, _)| *start);
-        images.into_iter().map(|(_, image)| image).collect()
+        images.sort_by_key(|image| {
+            image
+                .source_range
+                .as_ref()
+                .expect("active image has a source range")
+                .start
+        });
+        images
     }
 }
 

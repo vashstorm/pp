@@ -74,12 +74,14 @@ fn scenario_resource_image_markers_submission_and_queue_snapshots() {
     assert!(submit_app.input.is_empty());
     assert_eq!(submit_app.input_history, ["\u{f03e} #1\u{f03e} #2"]);
     submit_app.show_history(0);
-    assert_eq!(
-        submit_app
-            .resources
-            .active_images(&submit_app.input_text())
-            .len(),
-        2
+    submit_app.resources.images.reverse();
+    let active = submit_app.resources.active_images(&submit_app.input_text());
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0].marker, "\u{f03e} #1");
+    assert_eq!(active[1].marker, "\u{f03e} #2");
+    assert!(
+        active[0].source_range.as_ref().unwrap().start
+            < active[1].source_range.as_ref().unwrap().start
     );
 
     for kind in [PendingKind::Steering, PendingKind::FollowUp] {
