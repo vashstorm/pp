@@ -83,7 +83,7 @@ impl Binding {
         vec![function(
             "task",
             &format!(
-                "Delegate self-contained independent tasks to subagents to isolate standalone work and avoid polluting the main agent's context with bulky exploration, intermediate logs, or sprawling edits (always wrap even a single item in `tasks[]`). Children run in a fresh context and see only `context` + their `task`, not the parent conversation, returning distilled results automatically. Runs are asynchronous unless a custom role sets `blocking: true`. {mode_note}\nRoles: {help}.\nExample: {example}"
+                "Selectively delegate a self-contained subtask to a subagent when fresh-context isolation or a specialized role clearly pays off (broad open-ended exploration across many files, independent review, specialized roles, truly isolated bulky/noisy side work, or explicit user request). Default to working directly in the main agent for routine implementation, edits, verification, and targeted lookups (always wrap even a single item in `tasks[]`). Children run in a fresh context and see only `context` + their `task`, not the parent conversation, returning distilled results automatically. Runs are asynchronous unless a custom role sets `blocking: true`. {mode_note}\nRoles: {help}.\nExample: {example}"
             ),
             json!({
                 "context": {"type":"string", "description":"Shared background for every child (files, constraints, prior findings)."},
