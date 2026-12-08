@@ -440,14 +440,13 @@ pub(super) fn subject_and_meta(
             .and_then(|title| title.strip_prefix(&label))
             .and_then(|detail| detail.strip_prefix(" · "))
             .unwrap_or_default();
-        return (
-            Vec::from(palette::mcp_target_spans(
-                server,
-                mcp_tool,
-                palette::mcp_tool(),
-            )),
-            detail.to_owned(),
-        );
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(palette::mcp_target_spans(
+            server,
+            mcp_tool,
+            palette::mcp_tool(),
+        ));
+        return (spans, detail.to_owned());
     }
 
     if entry.is_wait_card() {

@@ -8,9 +8,8 @@ use std::borrow::Cow;
 use crate::{theme, transcript::card::tone::mix_rgb};
 
 pub const MCP_LABEL: &str = "mcp";
-const MCP_SEPARATOR: &str = " · ";
 
-fn is_mcp_tool(name: &str) -> bool {
+pub(crate) fn is_mcp_tool(name: &str) -> bool {
     name == "mcp_call" || name.starts_with("mcp__")
 }
 
@@ -423,7 +422,7 @@ pub fn tool_label(name: &str) -> Cow<'_, str> {
         "plan_submit" => "Plan submit".into(),
         "lsp" => "LSP".into(),
         _ => match mcp_display_parts(name, &Value::Null) {
-            Some((server, tool)) => mcp_label(&server, &tool).into(),
+            Some((server, tool)) => format!("{MCP_LABEL} · {server} · {tool}").into(),
             None => capitalized_name(name),
         },
     }
@@ -471,20 +470,19 @@ fn mcp_name_text(name: &str) -> Cow<'_, str> {
 }
 
 pub fn mcp_label(server: &str, tool: &str) -> String {
-    format!("{MCP_LABEL}{MCP_SEPARATOR}{server}{MCP_SEPARATOR}{tool}")
+    format!("{server}/{tool}")
 }
 
 pub fn mcp_target_spans(
     server: Cow<'_, str>,
     tool: Cow<'_, str>,
     tool_color: Color,
-) -> [Span<'static>; 4] {
+) -> [Span<'static>; 3] {
     let title = Style::default().add_modifier(Modifier::BOLD);
     let separator = Style::default().fg(activity());
     [
-        Span::styled(MCP_SEPARATOR, separator),
         Span::styled(server.into_owned(), title.fg(mcp_server())),
-        Span::styled(MCP_SEPARATOR, separator),
+        Span::styled("/", separator),
         Span::styled(tool.into_owned(), title.fg(tool_color)),
     ]
 }

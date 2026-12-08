@@ -102,7 +102,7 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
         ("plan_search", "Plan search"),
         ("plan_find", "Plan find"),
         ("plan_submit", "Plan submit"),
-        ("mcp__fixture__tool", "mcp"),
+        ("mcp__fixture__tool", "fixture/tool"),
         ("unknown_tool", "Unknown_tool"),
     ];
     let mut nerd_icons = std::collections::HashSet::new();
@@ -164,7 +164,7 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
                     name,
                     json!({"path":"file", "command":"true", "language":"py"}),
                 );
-                let title = format!("{icon}{spaces}{label}");
+                let is_mcp = name.starts_with("mcp__");
                 for result in [None, Some(json!({"ok":false,"error":"fixture error"}))] {
                     if let Some(result) = result {
                         transcript.progress(AgentEvent::ToolFinished {
@@ -175,6 +175,16 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
                         // These tools do not expose a running card in the transcript.
                         continue;
                     }
+                    let (icon, icon_color) = if is_mcp {
+                        if transcript.entries[0].status == EntryStatus::Failed {
+                            (palette::fail_icon(icons), palette::removed())
+                        } else {
+                            (palette::waiting_clock(0), palette::accent())
+                        }
+                    } else {
+                        (icon, palette::classic_tool_theme(name).icon)
+                    };
+                    let title = format!("{icon}{spaces}{label}");
                     for width in [80, 24] {
                         let buffer = render(&mut transcript, width, 20);
                         let text = screen(&buffer);
@@ -182,7 +192,11 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
                             .lines()
                             .enumerate()
                             .find_map(|(row, line)| {
-                                let prefix = line.trim_start_matches([' ', '|', '│', '╭', '─']);
+                                let prefix = if is_mcp {
+                                    line.trim_start()
+                                } else {
+                                    line.trim_start_matches([' ', '|', '│', '╭', '─'])
+                                };
                                 prefix.starts_with(&title).then(|| {
                                     let width =
                                         Line::raw(&line[..line.len() - prefix.len()]).width();
@@ -197,10 +211,21 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
                             column + Line::raw(format!("{icon}{spaces}")).width() as u16;
                         assert_eq!(
                             (buffer[(column, row)].fg, buffer[(name_column, row)].fg),
-                            (theme.icon, theme.title),
+                            (
+                                icon_color,
+                                if is_mcp {
+                                    palette::mcp_server()
+                                } else {
+                                    theme.title
+                                }
+                            ),
                             "{style:?} {icons:?} {name} at {width} columns"
                         );
-                        assert_eq!(buffer[(name_column, row)].bg, theme.bg, "{name}");
+                        assert_eq!(
+                            buffer[(name_column, row)].bg,
+                            if is_mcp { Color::Reset } else { theme.bg },
+                            "{name}"
+                        );
                     }
                 }
             }

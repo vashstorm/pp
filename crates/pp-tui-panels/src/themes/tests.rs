@@ -367,7 +367,7 @@ fn classic2_tools_preview_aligns_titles_and_content() {
             "Grep:",
             "Glob:",
             "Write ·",
-            "mcp · memory · search",
+            "memory/search",
         ] {
             assert_eq!(
                 column(title),

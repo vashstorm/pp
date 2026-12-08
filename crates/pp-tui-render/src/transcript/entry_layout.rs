@@ -296,6 +296,15 @@ impl TranscriptEntry {
                         height: 1,
                     }),
             );
+        } else if let Some(header) = self.mcp_header() {
+            lines.extend(
+                wrap_block(header, width, "")
+                    .into_iter()
+                    .map(|row| LayoutLine {
+                        content: LayoutContent::Styled(row),
+                        height: 1,
+                    }),
+            );
         } else if self.kind != EntryKind::Lsp && !self.kind.hides_title() {
             self.add_lines(Source::Title, &mut lines);
         }

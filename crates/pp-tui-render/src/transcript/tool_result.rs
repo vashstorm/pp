@@ -94,19 +94,10 @@ pub(super) fn tool_result(kind: EntryKind, name: &str, result: &Value) -> String
         }
         return lines.join("\n");
     }
-    if name.starts_with("mcp__")
-        && let Some(blocks) = result["result"]["content"].as_array()
+    if crate::transcript_style::is_mcp_tool(name)
+        && let Some(text) = crate::tool_display::mcp_text_content(&result["result"])
     {
-        let text = blocks
-            .iter()
-            .filter(|block| block["type"] == "text")
-            .filter_map(|block| block["text"].as_str())
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !text.is_empty() {
-            return text;
-        }
+        return text.into_owned();
     }
     if result.get("ok").and_then(Value::as_bool) == Some(false) {
         if let Some(error) = result.get("error") {

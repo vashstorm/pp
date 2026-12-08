@@ -4,7 +4,7 @@ use pp_config::config::{IconMode, ToolStyle};
 const CLASSIC2_INSET: u16 = 3;
 const SHELL_STATUS_GUTTER: u16 = 2;
 
-fn title_icon(icon: &str) -> String {
+pub(in crate::transcript) fn title_icon(icon: &str) -> String {
     let columns: usize = match crate::theme::current_icons() {
         IconMode::Nerd | IconMode::Unicode => 2,
         IconMode::Ascii => 1,
@@ -69,7 +69,9 @@ pub(in crate::transcript) fn entry_tool_name(entry: &TranscriptEntry) -> &str {
 
 pub(super) fn background(entry: &TranscriptEntry) -> Option<Color> {
     let name = entry_tool_name(entry);
-    if !name.is_empty() {
+    if palette::is_mcp_tool(name) {
+        None
+    } else if !name.is_empty() {
         Some(palette::classic_tool_theme(name).bg)
     } else if matches!(entry.kind, EntryKind::Diff | EntryKind::Ask) {
         Some(match entry.status {
@@ -323,6 +325,7 @@ pub(super) fn paint_chrome(
                 .render(Rect::new(area.x + 2, row, area.width - 4, 1), buffer);
         }
     } else if !think
+        && !palette::is_mcp_tool(tool_name)
         && !file_read
         && !framed
         && entry.kind != EntryKind::Activity
