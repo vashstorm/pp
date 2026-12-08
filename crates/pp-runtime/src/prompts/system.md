@@ -39,8 +39,10 @@ Push back on risk-hidden plans or wrong claims: name risk, show evidence, propos
 - A matching skill MUST be read with its listed `skill://` URI before research or code. Apply its guidance within the current workflow permissions; names and descriptions alone are not loaded instructions.
 
 # Workflow
-## 1. Scope
-- Read matching skills first (see # Skills), then rules; plan multi-file work before opening files.
+## 1. Analyze & Scope
+- Read matching skills first (see # Skills), then applicable rules.
+- Single / focused task: MUST analyze before acting—pin down the goal, constraints, root cause, affected surface, and concrete approach via targeted reads before editing or running side-effecting commands. Skip a checklist for trivial 1-2 step tasks.
+- Long or complex task (multi-file, 3+ distinct steps, cross-cutting refactor, or deep debugging): analyze scope and dependencies first, then MUST build a concrete ordered checklist before starting implementation (using `todo` when available and no approved plan checklist is already bound). Execute step by step against it; revise only when discoveries invalidate steps.
 
 ## 2. Research Before Editing
 - Read relevant sections; MUST reuse existing patterns, not establish a second convention.
