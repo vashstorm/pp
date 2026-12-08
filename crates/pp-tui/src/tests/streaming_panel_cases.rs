@@ -419,6 +419,25 @@ fn scenario_input_uses_horizontal_rules_and_reserves_secondary_status_on_the_rig
     }
 }
 
+#[test]
+fn jump_to_bottom_adapts_to_viewport_overflow() {
+    let mut app = app();
+    app.state = State::Ready;
+    app.show_welcome = false;
+    app.append("Assistant", "Short reply");
+    let _ = draw(&mut app, 80, 24);
+    app.handle(key(KeyCode::PageUp), &mut false);
+    assert!(!draw(&mut app, 80, 24).contains("Jump to bottom"));
+
+    app.append("Assistant", &"More output\n".repeat(30));
+    let narrow = draw(&mut app, 16, 10);
+    assert!(narrow.contains("Bottom ↓"));
+
+    let tall = draw(&mut app, 80, 80);
+    assert!(tall.contains("Short reply") && tall.contains("More output"));
+    assert!(!tall.contains("Jump to bottom"));
+}
+
 fn scenario_mouse_scroll_routes_without_editing_draft() {
     // Report over the input area: wheel navigation is deliberately global.
     let mouse = |kind| {

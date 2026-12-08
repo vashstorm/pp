@@ -300,6 +300,11 @@ impl Transcript {
         self.follow_bottom
     }
 
+    /// Whether the last drawn alternate-screen viewport has more rows below it.
+    pub fn has_rows_below(&self) -> bool {
+        self.offset < self.total.saturating_sub(self.viewport_height)
+    }
+
     pub fn follow(&mut self) {
         self.follow_bottom = true;
         self.browse_anchor = None;

@@ -49,8 +49,8 @@ fn scroll_stream_case(thinking: bool) {
             });
             let raw_start = pty.raw.len();
             pty.input("\x1b[<64;20;10M\x1b[<64;20;10M\x1b[<64;20;10M");
-            pty.wait_for("the wheel enters history browsing", |screen| {
-                screen.alternate_screen()
+            pty.wait_for("history browsing shows the jump-to-bottom button", |screen| {
+                screen.alternate_screen() && screen.contents().contains("Jump to bottom (click)")
             });
             pty.input("anchor");
             pty.draft("anchor");
@@ -89,10 +89,30 @@ fn scroll_stream_case(thinking: bool) {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             let mut stream = producer.join().unwrap();
             send(&mut stream, "\nscroll-stream-final-marker\n");
-            pty.input(&"\x1b[6~".repeat(100));
+            if code {
+                pty.input(&"\x1b[6~".repeat(100));
+            } else {
+                let row = pty
+                    .parser
+                    .screen()
+                    .rows(0, 100)
+                    .position(|line| line.contains("Jump to bottom (click)"))
+                    .expect("visible jump-to-bottom button")
+                    + 1;
+                // A click elsewhere and a right click on the button keep browsing active.
+                pty.input(&format!("\x1b[<0;1;{row}M\x1b[<0;1;{row}m"));
+                pty.input(&format!("\x1b[<2;50;{row}M\x1b[<2;50;{row}m"));
+                pty.input("x");
+                draft.push('x');
+                pty.draft(&draft);
+                assert!(pty.parser.screen().alternate_screen());
+                pty.input(&format!("\x1b[<0;50;{row}M\x1b[<0;50;{row}m"));
+            }
             pty.wait_for("returning to the bottom shows the new content", |screen| {
+                let text = screen.contents();
                 !screen.alternate_screen()
-                    && screen.contents().contains("scroll-stream-final-marker")
+                    && text.contains("scroll-stream-final-marker")
+                    && !text.contains("Jump to bottom (click)")
             });
             pty.draft(&draft);
             let bytes = String::from_utf8_lossy(&pty.raw[raw_start..]);

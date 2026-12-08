@@ -2,6 +2,8 @@
 //! redraw.
 
 use crate::{App, Event, MOUSE_SCROLL_LINES, MouseEventKind};
+use crossterm::event::MouseButton;
+use ratatui::layout::Position;
 
 impl App {
     pub(super) fn handle_non_key_event(&mut self, event: Event, dirty: &mut bool) {
@@ -175,6 +177,15 @@ impl App {
                 }
             }
             Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left)
+                    if self.can_jump_to_bottom()
+                        && self.jump_to_bottom_area.is_some_and(|area| {
+                            area.contains(Position::new(mouse.column, mouse.row))
+                        }) =>
+                {
+                    self.resume_transcript_following();
+                    *dirty = true;
+                }
                 MouseEventKind::ScrollUp => {
                     if !self.history_browser {
                         self.active_transcript().begin_browse();

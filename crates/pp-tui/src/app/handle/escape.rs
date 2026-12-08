@@ -8,11 +8,10 @@ use crate::{App, Instant, State};
 impl App {
     pub(super) fn handle_escape_key(&mut self, key: KeyEvent) {
         if self.history_browser {
-            self.history_browser = false;
             // Restore only the currently displayed transcript: after browsing the review tab,
             // Esc resumes following instead of unconditionally pulling the main conversation to
             // the bottom (whose scroll position stays put).
-            self.active_transcript().follow();
+            self.resume_transcript_following();
             self.escape_tap.reset();
             return;
         }

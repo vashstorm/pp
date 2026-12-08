@@ -568,6 +568,7 @@ struct App {
     native_render: bool,
     normal_snapshot: Option<std::sync::Arc<ratatui::buffer::Buffer>>,
     history_browser: bool,
+    jump_to_bottom_area: Option<Rect>,
     show_welcome: bool,
     input: TextArea<'static>,
     resources: resources::State,

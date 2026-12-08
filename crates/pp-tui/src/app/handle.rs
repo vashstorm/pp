@@ -36,7 +36,11 @@ impl App {
                     return false;
                 }
             }
-            Event::Key(_) | Event::Paste(_) | Event::Resize(_, _) => {
+            Event::Resize(_, _) => {
+                self.jump_to_bottom_area = None;
+                *dirty |= self.image_view.close();
+            }
+            Event::Key(_) | Event::Paste(_) => {
                 *dirty |= self.image_view.close();
             }
             _ => {}

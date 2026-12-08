@@ -3,6 +3,7 @@ use crate::{
     Transcript, key_hint, menu, plan_list, platform_text, statusline, transcript_style, tree,
     welcome,
 };
+use ratatui::{style::Modifier, text::Span, widgets::Clear};
 
 impl App {
     fn input_transcript(&self) -> &Transcript {
@@ -147,6 +148,7 @@ impl App {
         let area = frame.area();
         self.image_view.begin_frame(area);
         self.todo_panel.area = Rect::default();
+        self.jump_to_bottom_area = None;
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -501,6 +503,12 @@ impl App {
             self.image_view.preview(frame, preview_area);
         }
         if !self.native_render
+            && self.can_jump_to_bottom()
+            && self.active_transcript().has_rows_below()
+        {
+            self.draw_jump_to_bottom(frame, conversation);
+        }
+        if !self.native_render
             && let Some(panel) = &mut self.model_panel
         {
             // The model panel expands upward, leaving room for the activity state above the
@@ -514,6 +522,45 @@ impl App {
         {
             panel.draw(frame, ask_area);
         }
+    }
+
+    fn draw_jump_to_bottom(&mut self, frame: &mut Frame, conversation: Rect) {
+        if conversation.is_empty() {
+            return;
+        }
+        let style = Style::default()
+            .fg(transcript_style::text())
+            .bg(statusline::input_status_bg())
+            .add_modifier(Modifier::BOLD);
+        let Some((line, width)) = [" Jump to bottom (click) ↓ ", " Bottom ↓ ", "↓"]
+            .into_iter()
+            .map(|label| {
+                let line = Line::styled(label, style);
+                let width = line.width() as u16;
+                (line, width)
+            })
+            .find(|(_, width)| *width <= conversation.width)
+        else {
+            return;
+        };
+        let x = conversation.x + (conversation.width - width) / 2;
+        let y = conversation.bottom() - 1;
+        let button = Rect::new(x, y, width, 1);
+        if self.image_view.preview_overlaps(button) {
+            return;
+        }
+        // Clear the leading cell too if the overlay starts inside a wide glyph.
+        let buffer = frame.buffer_mut();
+        if let Some(left) = (conversation.x..x)
+            .rev()
+            .find(|&column| buffer[(column, y)].symbol() != " ")
+            && Span::raw(buffer[(left, y)].symbol()).width() > usize::from(x - left)
+        {
+            frame.render_widget(Clear, Rect::new(left, y, x - left, 1));
+        }
+        frame.render_widget(Clear, button);
+        frame.render_widget(line, button);
+        self.jump_to_bottom_area = Some(button);
     }
 
     fn draw_primary_statusline(
