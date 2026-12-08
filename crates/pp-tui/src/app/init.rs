@@ -784,6 +784,15 @@ impl App {
                             }
                             continue;
                         }
+                        WorkerCommand::SyncTaskMaxConcurrency(max_concurrency) => {
+                            if let Err(error) = agent.update_task_max_concurrency(max_concurrency) {
+                                tracing::warn!(
+                                    error = %error,
+                                    "failed to refresh instructions after task.max_concurrency update"
+                                );
+                            }
+                            continue;
+                        }
                         WorkerCommand::InspectContext => {
                             WorkerEvent::ContextInspected(agent.diagnose_context())
                         }

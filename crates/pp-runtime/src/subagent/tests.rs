@@ -984,3 +984,149 @@ fn registry_spec_cache_write_serialization_and_run_cost() {
         );
     }
 }
+
+#[test]
+fn max_concurrency_zero_disables_task_and_supports_live_updates() {
+    let args = json!({
+        "context": "check concurrency zero",
+        "tasks": [{"role": "fast", "task": "should not start"}]
+    })
+    .to_string();
+
+    // 1. Starting with max_concurrency = 0 hides `task`, rejects dispatch/permit without state mutation.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disabled = binding(
+            dir.path(),
+            TaskSettings {
+                max_concurrency: 0,
+                ..Default::default()
+            },
+        );
+        for mode in [WorkMode::Execute, WorkMode::Plan] {
+            assert!(disabled.definitions(mode).is_empty());
+            let error = disabled
+                .execute("task", &args, mode == WorkMode::Plan, &Default::default())
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("max_concurrency is 0"),
+                "{error:#}"
+            );
+        }
+        assert!(disabled.permit(&Default::default()).is_err());
+        let state = lock(&disabled.inner.state);
+        assert!(state.disk.agents.is_empty());
+        assert!(state.disk.runs.is_empty());
+        drop(state);
+
+        // Raising max_concurrency live re-enables `task` and permits.
+        assert!(disabled.set_max_concurrency(33).is_err());
+        disabled.set_max_concurrency(2).unwrap();
+        assert_eq!(disabled.inner.semaphore.available_permits(), 2);
+        assert!(
+            disabled
+                .definitions(WorkMode::Execute)
+                .iter()
+                .any(|tool| tool.name == "task")
+        );
+        let permit = disabled.permit(&Default::default()).unwrap();
+        assert_eq!(disabled.inner.semaphore.available_permits(), 1);
+        drop(permit);
+    }
+
+    // 2. Existing historical children remain readable under max_concurrency = 0, while followup/revive are rejected.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = binding(
+            dir.path(),
+            TaskSettings {
+                max_concurrency: 1,
+                ..Default::default()
+            },
+        );
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        *lock(&root.inner.factory) = Some(Arc::new(move |record, _| {
+            entered_tx.send(record.id.clone())?;
+            lock(&release_rx).recv_timeout(Duration::from_secs(5))?;
+            bail!("fixture finish")
+        }));
+        root.execute(
+            "task",
+            &json!({
+                "context": "live drop to zero",
+                "tasks": [
+                    {"role": "fast", "task": "active"},
+                    {"role": "fast", "task": "queued"}
+                ]
+            })
+            .to_string(),
+            false,
+            &Default::default(),
+        )
+        .unwrap();
+        let active_id = entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // Lowering to 0 hides `task`, rejects new dispatch/followup/revive, and wakes the queued run with an error.
+        root.set_max_concurrency(0).unwrap();
+        assert!(root.definitions(WorkMode::Execute).is_empty());
+        assert!(root.definitions(WorkMode::Plan).is_empty());
+        assert!(
+            root.execute("task", &args, false, &Default::default())
+                .is_err()
+        );
+        assert!(
+            root.uri(
+                "write",
+                &format!("agent://{active_id}"),
+                Some("follow up"),
+                &Default::default(),
+            )
+            .is_err()
+        );
+        assert!(root.control(&active_id, "send", Some("follow up")).is_err());
+        assert!(root.control(&active_id, "revive", None).is_err());
+
+        // Let the already-running child finish cleanly; queued child must fail without deadlocking.
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut state = lock(&root.inner.state);
+        while state
+            .disk
+            .runs
+            .values()
+            .any(|run| matches!(run.status.as_str(), "queued" | "running"))
+        {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .expect("runs did not settle after lowering max_concurrency to 0");
+            state = root.inner.changed.wait_timeout(state, remaining).unwrap().0;
+        }
+        assert_eq!(state.disk.runs.len(), 2);
+        assert!(state.disk.runs.values().all(|run| run.status == "failed"));
+        assert!(state.disk.runs.values().any(|run| {
+            run.result
+                .as_ref()
+                .and_then(|v| v["error"].as_str())
+                .is_some_and(|msg| msg.contains("max_concurrency is 0"))
+        }));
+        drop(state);
+
+        // Read-only inspection of historical records still succeeds.
+        let (meta, _) = root
+            .read_agent_result(&format!("agent://{active_id}"), &Default::default())
+            .unwrap();
+        assert_eq!(meta["ok"], true);
+        let history = root
+            .uri(
+                "read",
+                &format!("history://{active_id}"),
+                None,
+                &Default::default(),
+            )
+            .unwrap();
+        assert_eq!(history["ok"], true);
+        root.shutdown().unwrap();
+    }
+}

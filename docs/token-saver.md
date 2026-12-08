@@ -141,7 +141,7 @@ MCP 结果不参与该投影。
 | `mcp.proxy` / `mcp.proxyThreshold` | `auto` / 12 | MCP 双工具代理开关与阈值 |
 | `task.request_budget` | 200 | 子 Agent 请求数预算 |
 | `task.token_budget` / `task.cost_budget_usd` | 未设置 | 子 Agent token／费用预算 |
-| `task.max_concurrency` | 4 | 子 Agent 并发上限 |
+| `task.max_concurrency` | 4 | 子 Agent 并发上限（`0` 禁用 `task`，1–32） |
 | `models.yml` `prompt_cache_key` | `true` | 是否发送前缀缓存键 |
 | `models.yml` `prompt_cache_retention` | 未设置 | `in_memory` / `24h` |
 

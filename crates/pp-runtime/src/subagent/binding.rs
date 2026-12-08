@@ -8,11 +8,14 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, atomic::AtomicU64},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicU64},
+    },
 };
-use tokio::sync::Semaphore;
 
 use super::catalog::{self, Definition};
+use super::worker::ConcurrencyPool;
 use super::{Binding, Disk, Factory, Inner, McpTools, RootOptions, State, Validator, lock, now};
 
 impl Binding {
@@ -31,8 +34,8 @@ impl Binding {
             plan_mode,
         } = options;
         ensure!(
-            (1..=32).contains(&settings.max_concurrency),
-            "task.max_concurrency must be in 1..=32"
+            settings.max_concurrency <= 32,
+            "task.max_concurrency must be in 0..=32"
         );
         ensure!(
             settings.max_recursion_depth <= 8,
@@ -122,8 +125,9 @@ impl Binding {
                 retiring: Default::default(),
                 stopping: false,
             }),
+            stopping: AtomicBool::new(false),
             changed: Condvar::new(),
-            semaphore: Arc::new(Semaphore::new(settings.max_concurrency)),
+            semaphore: Arc::new(ConcurrencyPool::new(settings.max_concurrency)),
             settings,
             dir: Mutex::new(dir),
             user,
@@ -164,6 +168,17 @@ impl Binding {
 
     pub(crate) fn plan_mode(&self) -> bool {
         self.inner.plan_mode
+    }
+    pub(crate) fn max_concurrency(&self) -> usize {
+        self.inner.semaphore.limit()
+    }
+    pub(crate) fn set_max_concurrency(&self, max_concurrency: usize) -> Result<()> {
+        ensure!(
+            max_concurrency <= 32,
+            "task.max_concurrency must be in 0..=32"
+        );
+        self.inner.semaphore.set_limit(max_concurrency);
+        Ok(())
     }
     pub(crate) fn set_runtime_models(&self, binding: Option<crate::model_control::Binding>) {
         *lock(&self.inner.runtime_models) = binding;

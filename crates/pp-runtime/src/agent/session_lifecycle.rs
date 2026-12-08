@@ -156,6 +156,7 @@ impl Agent {
             subagent_control: Default::default(),
             subagent: None,
             subagents_enabled: true,
+            task_max_concurrency: config.settings.task.max_concurrency,
             task_status: Default::default(),
             context_snapshot: None,
             tools,

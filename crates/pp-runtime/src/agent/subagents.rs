@@ -45,6 +45,7 @@ impl Agent {
                 binding.set_model_roles(catalog.subagent_roles());
             }
             if binding.depth == 0 {
+                binding.set_max_concurrency(self.task_max_concurrency)?;
                 if self.runtime_models.is_none() {
                     binding.set_model_roles(self.catalog.subagent_roles());
                 }
@@ -258,6 +259,7 @@ impl Agent {
                 subagent_control: Default::default(),
                 subagent: Some(binding.clone()),
                 subagents_enabled: false,
+                task_max_concurrency: 0,
                 task_status: Default::default(),
                 client: OpenAiClient::new(&config)?,
                 tools,
@@ -416,6 +418,8 @@ impl Agent {
             );
             Ok(())
         });
+        let mut task_settings = config.settings.task;
+        task_settings.max_concurrency = self.task_max_concurrency;
         let binding = Binding::root(
             crate::subagent::RootOptions {
                 dir: root_dir,
@@ -423,7 +427,7 @@ impl Agent {
                 cwd: self.tools.cwd().to_owned(),
                 model: self.current_model.reference.clone(),
                 thinking: self.think_level,
-                settings: config.settings.task,
+                settings: task_settings,
                 plan_mode,
             },
             factory,

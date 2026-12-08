@@ -498,3 +498,53 @@ fn session_replacements_force_the_full_refresh() {
         assert!(!agent.refresh_instructions_changed().unwrap(), "{protocol}");
     }
 }
+
+#[test]
+fn task_max_concurrency_live_toggle_refreshes_tools_prompt_and_active_names() {
+    for protocol in PROTOCOLS {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), PROJECT_RULES).unwrap();
+        let mut agent = refresh_agent(dir.path(), "sessions", protocol);
+        agent
+            .save_model_role(
+                pp_config::config::ModelRole::Fast,
+                Some(pp_config::config::RoleAssignment {
+                    enabled: true,
+                    model: "fixture/one".into(),
+                    effort: pp_core::model::ThinkLevel::None,
+                    fallback: None,
+                }),
+            )
+            .unwrap();
+        agent.ensure_subagents().unwrap();
+        let _ = agent.refresh_instructions_changed().unwrap();
+        assert!(has_tool(&agent, "task"), "{protocol}");
+        assert!(agent.active_tool_names().iter().any(|name| name == "task"));
+        assert!(
+            system_prompt(&agent).contains("Subagent + TODO discipline"),
+            "{protocol}"
+        );
+
+        // Live switch to 0 hides `task` from the tool table, system prompt and active tool names.
+        agent.update_task_max_concurrency(0).unwrap();
+        assert!(!has_tool(&agent, "task"), "{protocol}");
+        assert!(!agent.active_tool_names().iter().any(|name| name == "task"));
+        assert!(
+            !system_prompt(&agent).contains("Subagent + TODO discipline"),
+            "{protocol}"
+        );
+
+        // Even after rebuilding subagents (e.g. session/mode switch), the updated 0 cap stays in effect.
+        agent.stop_subagents().unwrap();
+        assert!(!agent.active_tool_names().iter().any(|name| name == "task"));
+        agent.ensure_subagents().unwrap();
+        let _ = agent.refresh_instructions_changed().unwrap();
+        assert!(!has_tool(&agent, "task"), "{protocol}");
+
+        // Live switch back to >0 restores `task`.
+        agent.update_task_max_concurrency(2).unwrap();
+        assert!(has_tool(&agent, "task"), "{protocol}");
+        assert!(agent.active_tool_names().iter().any(|name| name == "task"));
+        assert!(agent.update_task_max_concurrency(33).is_err());
+    }
+}

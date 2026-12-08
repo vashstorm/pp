@@ -226,6 +226,9 @@ mod tests {
         let saved = update_general_setting(&path, SettingPatch::LspRequestTimeout(30)).unwrap();
         assert_eq!(saved.lsp.request_timeout, 30);
 
+        let saved = update_general_setting(&path, SettingPatch::TaskMaxConcurrency(0)).unwrap();
+        assert_eq!(saved.task.max_concurrency, 0);
+
         let saved = update_general_setting(&path, SettingPatch::TaskMaxConcurrency(8)).unwrap();
         assert_eq!(saved.task.max_concurrency, 8);
 
@@ -283,7 +286,6 @@ mod tests {
             SettingPatch::BashTimeoutSeconds(0),
             SettingPatch::LspRequestTimeout(4),
             SettingPatch::LspRequestTimeout(301),
-            SettingPatch::TaskMaxConcurrency(0),
             SettingPatch::TaskMaxConcurrency(33),
             SettingPatch::TaskMaxRecursionDepth(9),
             SettingPatch::CostCurrency("GBP".into()),

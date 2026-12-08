@@ -29,6 +29,7 @@ impl Binding {
         plan: bool,
         token: &CancellationToken,
     ) -> Result<Value> {
+        ensure!(self.max_concurrency() > 0, super::TASK_DISABLED_ERROR);
         ensure!(
             self.depth == 0
                 && self.depth < self.inner.settings.max_recursion_depth
@@ -342,6 +343,7 @@ impl Binding {
         task: String,
         parent_token: &CancellationToken,
     ) -> Result<()> {
+        ensure!(self.max_concurrency() > 0, super::TASK_DISABLED_ERROR);
         ensure!(
             !self.inner.plan_mode || !record.spec.isolated,
             "Plan mode can only view existing isolated sessions; isolated runs cannot be resumed."

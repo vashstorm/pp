@@ -507,6 +507,11 @@ impl App {
                                     .send(crate::WorkerCommand::SyncWebSearchSettings(
                                         saved.web_search.clone(),
                                     ))
+                                    .is_err()
+                                || commands
+                                    .send(crate::WorkerCommand::SyncTaskMaxConcurrency(
+                                        saved.task.max_concurrency,
+                                    ))
                                     .is_err())
                         {
                             self.fail_worker();

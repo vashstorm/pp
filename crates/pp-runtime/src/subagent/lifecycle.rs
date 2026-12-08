@@ -1,7 +1,10 @@
 //! Run cancellation, reap waits and shutdown.
 
 use anyhow::{Result, ensure};
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 use super::{Binding, lock};
 
@@ -91,11 +94,13 @@ impl Binding {
         {
             let mut state = lock(&self.inner.state);
             state.stopping = true;
+            self.inner.stopping.store(true, Ordering::Release);
             for live in state.live.values() {
                 live.cancellation.cancel();
             }
             state.live.clear();
         }
+        self.inner.semaphore.notify_all();
         let start = Instant::now();
         while lock(&self.inner.state).workers > 0 {
             if start.elapsed() >= Duration::from_secs(5) {
