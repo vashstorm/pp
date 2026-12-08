@@ -71,7 +71,7 @@ impl Binding {
         let mut item_properties = json!({
             "name": {"type":"string", "description":"Optional unique name within this batch."},
             "role": {"type":"string", "enum":names, "description":"Required role from the available enum."},
-            "task": {"type":"string", "description":"Required assignment: scope, expected output, and verification."},
+            "task": {"type":"string", "description":"Required assignment: independent scope, expected concise output, and verification."},
             "output_schema": {"description":"Optional JSON Schema for structured final output."}
         });
         if !plan_mode {
@@ -83,7 +83,7 @@ impl Binding {
         vec![function(
             "task",
             &format!(
-                "Delegate independent work to subagents (always wrap even a single item in `tasks[]`). Children see only `context` + their `task`, not the parent conversation. Runs are asynchronous unless a custom role sets `blocking: true`; final results return automatically. {mode_note}\nRoles: {help}.\nExample: {example}"
+                "Delegate self-contained independent tasks to subagents to isolate standalone work and avoid polluting the main agent's context with bulky exploration, intermediate logs, or sprawling edits (always wrap even a single item in `tasks[]`). Children run in a fresh context and see only `context` + their `task`, not the parent conversation, returning distilled results automatically. Runs are asynchronous unless a custom role sets `blocking: true`. {mode_note}\nRoles: {help}.\nExample: {example}"
             ),
             json!({
                 "context": {"type":"string", "description":"Shared background for every child (files, constraints, prior findings)."},
