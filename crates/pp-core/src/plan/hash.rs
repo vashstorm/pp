@@ -31,6 +31,18 @@ pub fn project_plans_dir(project_path: &Path) -> Result<PathBuf> {
     Ok(project_plans_dir_in(&home, project_path))
 }
 
+/// Compute the lowercase hex SHA-256 digest of plan content for matching a review report against
+/// the current plan body without revision numbers.
+pub fn content_hash(content: &str) -> String {
+    let digest = sha256(content.as_bytes());
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write;
+        write!(out, "{byte:02x}").expect("writing to String");
+    }
+    out
+}
+
 /// Pure FIPS 180-4 SHA-256 (avoids pulling in an extra workspace dependency).
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [

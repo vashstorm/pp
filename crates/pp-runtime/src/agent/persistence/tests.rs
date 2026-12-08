@@ -1010,7 +1010,6 @@ fn plan_workflow() -> WorkflowState {
             file_name: None,
             location: pp_core::plan::PlanLocation::Drafts,
             approved_tasks: None,
-            revision: 1,
             title: "Create file".into(),
             content: "- [ ] Create hello.txt; done when bytes match.\n".into(),
             status: pp_core::plan::PlanStatus::Ready,
@@ -1208,7 +1207,6 @@ fn workflow_state_restore_validation_and_failed_sync_rollback() {
         // Workflow-only updates append their own record and
         // never touch native history or the logical tree.
         let mut updated = workflow.clone();
-        updated.plan.as_mut().unwrap().revision = 2;
         updated.plan.as_mut().unwrap().content = "- [x] Create hello.txt\n".into();
         journal.write_workflow(&updated).unwrap();
         let text = read_log(&path);
@@ -1364,14 +1362,14 @@ fn workflow_state_restore_validation_and_failed_sync_rollback() {
         let path = dir.path().join(format!("{}.zst", journal.id().unwrap()));
         let id = journal.id().unwrap().to_owned();
         let mut updated = plan_workflow();
-        updated.plan.as_mut().unwrap().revision = 3;
+        updated.plan.as_mut().unwrap().content = "- [ ] synced update\n".into();
         journal.write_workflow(&updated).unwrap();
         let mut next = plan_workflow();
-        next.plan.as_mut().unwrap().revision = 4;
+        next.plan.as_mut().unwrap().content = "- [ ] failed update\n".into();
         let before = fs::read(&path).unwrap();
 
         // A read-only descriptor deterministically rejects writes even as root;
-        // the failed sync must neither grant the newer revision nor corrupt the
+        // the failed sync must neither grant the newer snapshot nor corrupt the
         // file, and the last successfully synced state still restores.
         read_only(&path, &mut journal);
         let error = journal.write_workflow(&next).unwrap_err().to_string();
@@ -1382,8 +1380,8 @@ fn workflow_state_restore_validation_and_failed_sync_rollback() {
         let restored = load_test(dir.path(), &dir.path().join(".locks"), Some(&id), false).unwrap();
         assert_eq!(restored.work_mode(), WorkMode::Plan);
         assert_eq!(
-            restored.checkpoint.workflow.plan.as_ref().unwrap().revision,
-            3
+            restored.checkpoint.workflow.plan.as_ref().unwrap().content,
+            "- [ ] synced update\n"
         );
     }
 }

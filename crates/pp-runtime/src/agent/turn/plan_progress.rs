@@ -58,7 +58,6 @@ pub(super) fn apply_plan_change(
         content,
     } = change
     {
-        plan.revision = plan.next_revision()?;
         plan.title = title;
         plan.file_name = Some(file_name);
         plan.content = content;
@@ -83,7 +82,6 @@ pub(in crate::agent) fn todo_snapshot(
     let plan = workflow.plan.as_ref()?;
     (workflow.todo_plan_id.as_deref() == Some(plan.id.as_str())).then(|| AgentEvent::TodoSnapshot {
         plan_id: plan.id.clone(),
-        revision: plan.revision,
         phases: workflow.todos.clone(),
         status: plan.status,
     })
@@ -119,7 +117,6 @@ pub(in crate::agent) fn publish_plan_progress(
     if let Some(document) = &workflow.plan {
         emit(AgentEvent::PlanProgressUpdated {
             plan_id: document.id.clone(),
-            revision: document.revision,
             content: document.content.clone(),
             file_name: document.file_name.clone(),
             location: Some(document.location),
@@ -141,36 +138,26 @@ pub(in crate::agent) fn apply_todo_change(
             .ok_or_else(|| anyhow::anyhow!("No current plan."))?;
         ensure!(
             document.id == plan_change.plan_id
-                && workflow.todo_plan_id.as_deref() == Some(document.id.as_str())
-                && plan_change.revision
-                    == if plan_change.content.is_some() {
-                        document.next_revision()?
-                    } else {
-                        document.revision
-                    },
+                && workflow.todo_plan_id.as_deref() == Some(document.id.as_str()),
             "Invalid plan todo transition."
         );
     }
     let source = change.plan.as_ref().map(|plan| plan.plan_id.clone());
     let previous_todos = std::mem::replace(&mut workflow.todos, change.phases);
     let previous_source = std::mem::replace(&mut workflow.todo_plan_id, source);
-    let previous_document = change.plan.and_then(|change| {
+    let previous_content = change.plan.and_then(|change| {
         change.content.map(|content| {
             let document = workflow.plan.as_mut().expect("plan effect validated");
-            (
-                std::mem::replace(&mut document.content, content),
-                std::mem::replace(&mut document.revision, change.revision),
-            )
+            std::mem::replace(&mut document.content, content)
         })
     });
-    let saved_progress = previous_document.is_some();
+    let saved_progress = previous_content.is_some();
     if let Err(error) = journal.write_workflow(workflow) {
         workflow.todos = previous_todos;
         workflow.todo_plan_id = previous_source;
-        if let Some((content, revision)) = previous_document {
+        if let Some(content) = previous_content {
             let document = workflow.plan.as_mut().expect("plan effect validated");
             document.content = content;
-            document.revision = revision;
         }
         return Err(if saved_progress {
             error.context("Plan progress saved but session synchronization failed; the plan file was not rolled back.")

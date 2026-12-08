@@ -88,7 +88,6 @@ mod integration {
         document.file_name = Some("title.md".into());
         document.location = PlanLocation::Drafts;
         document.content = content.into();
-        document.revision = 1;
         document.status = PlanStatus::Draft;
         let plan_path = document.path_in(tools.plan_dir()).unwrap();
         fs::create_dir_all(plan_path.parent().unwrap()).unwrap();
@@ -99,7 +98,7 @@ mod integration {
         queue
             .enqueue(PendingKind::Steering, "steer".into(), None, false)
             .unwrap();
-        let arguments = json!({"expected_revision":1}).to_string();
+        let arguments = "{}".to_owned();
         let execution = tools.execute(
             "plan_submit",
             &arguments,
@@ -139,7 +138,7 @@ mod integration {
         );
         assert!(execution.stop_error.is_none(), "{:?}", execution.stop_error);
         let result: Value = serde_json::from_str(&execution.output).unwrap();
-        assert_eq!(result, json!({"ok":true,"revision":1}));
+        assert_eq!(result, json!({"ok":true}));
         assert!(matches!(execution.plan_change, Some(PlanChange::Submitted)));
         assert_eq!(
             fs::read(dir.path().join(&plan_path)).unwrap(),

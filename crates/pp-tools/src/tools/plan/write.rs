@@ -21,7 +21,7 @@ pub(super) fn write(
     let components = plan_store
         .components(Path::new(&args.path))
         .map_err(|_| anyhow::anyhow!("Tool is not available in Plan mode."))?;
-    let (file_name, rel_path) = if document.revision == 0 {
+    let (file_name, rel_path) = if !document.is_saved() {
         ensure!(
             components.len() == 2 && components[0] == PlanLocation::Drafts.dir_name(),
             "Tool is not available in Plan mode."
@@ -50,7 +50,7 @@ pub(super) fn write(
     plan::validate_title(&title)?;
     let workspace = plan_store.open_or_create()?;
     let abs_path = plan_store.path().join(&rel_path).display().to_string();
-    if document.revision == 0 {
+    if !document.is_saved() {
         let warning = first_save(
             &workspace,
             &document.id,
@@ -58,7 +58,7 @@ pub(super) fn write(
             args.content.as_bytes(),
         )?;
         return Ok((
-            success(&abs_path, 1, warning),
+            success(&abs_path, warning),
             Some(PlanChange::Written {
                 title,
                 file_name,
@@ -68,12 +68,11 @@ pub(super) fn write(
     }
     let target = verified_target(&workspace, &rel_path, document.content.as_bytes())?;
     if args.content == document.content {
-        return Ok((success(&abs_path, document.revision, None), None));
+        return Ok((success(&abs_path, None), None));
     }
-    let revision = document.next_revision()?;
     let warning = target.save_if_unchanged(document.content.as_bytes(), args.content.as_bytes())?;
     Ok((
-        success(&abs_path, revision, warning),
+        success(&abs_path, warning),
         Some(PlanChange::Written {
             title,
             file_name,
@@ -190,9 +189,9 @@ fn bound_target(workspace: &save::Workspace, document: &PlanDocument) -> Result<
     }
     let (file_name, location) = match entry {
         Some(entry) => (entry.file_name.clone(), entry.location),
-        None => match (&document.file_name, document.revision) {
-            (Some(name), _) => (name.clone(), document.location),
-            (None, _) => (format!("{}.md", document.id), document.location),
+        None => match &document.file_name {
+            Some(name) => (name.clone(), document.location),
+            None => (format!("{}.md", document.id), document.location),
         },
     };
     plan::validate_stored_file_name(&file_name)?;
@@ -200,8 +199,8 @@ fn bound_target(workspace: &save::Workspace, document: &PlanDocument) -> Result<
     Ok((file_name, path))
 }
 
-fn success(path: &str, revision: u64, warning: Option<String>) -> Value {
-    let mut value = json!({"ok":true,"path":path,"revision":revision});
+fn success(path: &str, warning: Option<String>) -> Value {
+    let mut value = json!({"ok":true,"path":path});
     if let Some(warning) = warning {
         value["warning"] = json!(warning);
     }
@@ -215,10 +214,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn write_first_revision_is_written_once_and_retry_matches_bytes() {
+    fn write_first_save_is_written_once_and_retry_matches_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
-        let document = plan_document(0, "", "");
+        let document = plan_document(false, "", "");
         let file_name = "create-canary.md";
         let rel_path = plan::path_for(file_name, PlanLocation::Drafts);
         let abs_path = plan_store.path().join(&rel_path).display().to_string();
@@ -228,7 +227,7 @@ mod tests {
             write_args(&plan_store, file_name, "# Spaced\n\n- [ ] task\n"),
         )
         .unwrap();
-        assert_eq!(value, json!({"ok":true,"path":abs_path,"revision":1}));
+        assert_eq!(value, json!({"ok":true,"path":abs_path}));
         let PlanChange::Written {
             title,
             file_name: changed_name,
@@ -263,7 +262,7 @@ mod tests {
         std::fs::create_dir_all(plan_store.path().join("done")).unwrap();
         let collision = plan::path_for("dir-collision.md", PlanLocation::Done);
         std::fs::write(plan_store.path().join(&collision), b"done-bytes").unwrap();
-        let other = plan_document(0, "", "");
+        let other = plan_document(false, "", "");
         let error = write(
             &plan_store,
             &other,
@@ -285,7 +284,7 @@ mod tests {
             registered,
             PlanLocation::Drafts,
         );
-        let other = plan_document(0, "", "");
+        let other = plan_document(false, "", "");
         let error = write(
             &plan_store,
             &other,
@@ -302,7 +301,7 @@ mod tests {
 
         // Invalid names (path escape, non-kebab) are rejected before touching the disk.
         for bad in ["../escape.md", "Nested/name.md", "Not-Kebab.md", "ab.md.md"] {
-            let other = plan_document(0, "", "");
+            let other = plan_document(false, "", "");
             let error = write(
                 &plan_store,
                 &other,
@@ -316,7 +315,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
         let workspace = plan_store.open_or_create().unwrap();
-        let document = plan_document(0, "", "");
+        let document = plan_document(false, "", "");
         let file_name = "create-canary.md";
         let path = plan::path_for(file_name, PlanLocation::Drafts);
         std::fs::create_dir_all(plan_store.path().join("drafts")).unwrap();
@@ -327,7 +326,7 @@ mod tests {
         let (value, change) = first_save(&workspace, &document.id, file_name, b"- [ ] task\n")
             .map(|warning| {
                 (
-                    success(&path, 1, warning),
+                    success(&path, warning),
                     Some(PlanChange::Written {
                         title: "t".into(),
                         file_name: file_name.to_owned(),
@@ -359,24 +358,24 @@ mod tests {
     }
 
     #[test]
-    fn write_noop_keeps_revision_external_change_and_overflow_are_refused() {
+    fn write_noop_and_external_change_are_handled() {
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
         let content = "- [ ] task\n";
-        let document = plan_document(1, "Title", content);
+        let document = plan_document(true, "Title", content);
         let rel_path = document.path().unwrap();
         let abs_path = plan_store.path().join(&rel_path).display().to_string();
         std::fs::create_dir_all(plan_store.path().join("drafts")).unwrap();
         std::fs::write(plan_store.path().join(&rel_path), content).unwrap();
 
-        // Same title, name and content: success without a revision bump.
+        // Same title, name and content: success without a change.
         let (value, change) = write(
             &plan_store,
             &document,
             write_args(&plan_store, "create-canary.md", content),
         )
         .unwrap();
-        assert_eq!(value, json!({"ok":true,"path":abs_path,"revision":1}));
+        assert_eq!(value, json!({"ok":true,"path":abs_path}));
         assert!(change.is_none());
 
         // Later writes require file_name to equal the bound value; renaming goes through /plan-list.
@@ -388,7 +387,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.to_string(), RENAME_BOUND);
 
-        // A distinct write increments the revision and reports the change.
+        // A distinct write updates the file and reports the change.
         let (value, change) = write(
             &plan_store,
             &document,
@@ -399,11 +398,11 @@ mod tests {
             ),
         )
         .unwrap();
-        assert_eq!(value, json!({"ok":true,"path":abs_path,"revision":2}));
+        assert_eq!(value, json!({"ok":true,"path":abs_path}));
         assert!(matches!(change, Some(PlanChange::Written { .. })));
 
         // External bytes are never clobbered.
-        let external = plan_document(1, "Title", content);
+        let external = plan_document(true, "Title", content);
         let external_path = external.path().unwrap();
         std::fs::write(plan_store.path().join(&external_path), b"external\n").unwrap();
         let error = write(
@@ -421,19 +420,8 @@ mod tests {
             b"external\n"
         );
 
-        // Revision overflow is an error, not a wraparound.
-        let last = plan_document(u64::MAX, "Title", content);
-        std::fs::write(plan_store.path().join(last.path().unwrap()), content).unwrap();
-        let error = write(
-            &plan_store,
-            &last,
-            write_args(&plan_store, "create-canary.md", "- [ ] new\n"),
-        )
-        .unwrap_err();
-        assert_eq!(error.to_string(), "Plan revision limit reached.");
-
         // A body containing NUL must not reach disk.
-        let current = plan_document(1, "Title", content);
+        let current = plan_document(true, "Title", content);
         std::fs::write(plan_store.path().join(current.path().unwrap()), content).unwrap();
         let error = write(
             &plan_store,
@@ -455,7 +443,7 @@ mod tests {
         let content = "- [ ] task\n";
 
         // Legacy document without a file name: the registered canonical name wins, while the old <id>.md still needs an exact match.
-        let mut legacy = plan_document(1, "Title", content);
+        let mut legacy = plan_document(true, "Title", content);
         legacy.file_name = None;
         legacy.location = PlanLocation::Drafts;
         let legacy_rel = plan::path_for(&format!("{}.md", legacy.id), PlanLocation::Drafts);
@@ -477,14 +465,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(value, json!({"ok":true,"path":legacy_abs,"revision":2}));
+        assert_eq!(value, json!({"ok":true,"path":legacy_abs}));
         let PlanChange::Written { file_name, .. } = change.unwrap() else {
             panic!("legacy write must report the adopted name");
         };
         assert_eq!(file_name, format!("{}.md", legacy.id));
 
         // Fail closed when the registered location and the document location diverge.
-        let moved = plan_document(1, "Title", content);
+        let moved = plan_document(true, "Title", content);
         std::fs::create_dir_all(plan_store.path().join("done")).unwrap();
         let moved_path = plan::path_for("create-canary.md", PlanLocation::Done);
         std::fs::write(plan_store.path().join(&moved_path), content).unwrap();
@@ -508,7 +496,7 @@ mod tests {
         // Discussion tools require a draft status; ready or executed plans refuse writes and submission.
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
-        let mut document = plan_document(1, "Selected plan", "- [ ] task\n");
+        let mut document = plan_document(true, "Selected plan", "- [ ] task\n");
         let rel_path = document.path().unwrap();
         let abs_path = plan_store.path().join(&rel_path).display().to_string();
         std::fs::create_dir_all(plan_store.path().join("drafts")).unwrap();
@@ -527,31 +515,15 @@ mod tests {
         for status in [plan::PlanStatus::Ready, plan::PlanStatus::Executed] {
             document.status = status;
             assert!(run(&plan_store, &document, None, "write", &arguments).is_err());
-            assert!(
-                run(
-                    &plan_store,
-                    &document,
-                    None,
-                    "plan_submit",
-                    r#"{"expected_revision":1}"#
-                )
-                .is_err()
-            );
+            assert!(run(&plan_store, &document, None, "plan_submit", "{}").is_err());
         }
         document.status = plan::PlanStatus::Draft;
         let (result, change) = run(&plan_store, &document, None, "write", &arguments).unwrap();
-        assert_eq!(result["revision"], 2);
+        assert_eq!(result["ok"], true);
+        assert!(result.get("revision").is_none());
         assert!(matches!(change, Some(PlanChange::Written { .. })));
-        document.revision = 2;
         document.content = content.into();
-        let (result, change) = run(
-            &plan_store,
-            &document,
-            None,
-            "plan_submit",
-            r#"{"expected_revision":2}"#,
-        )
-        .unwrap();
+        let (result, change) = run(&plan_store, &document, None, "plan_submit", "{}").unwrap();
         assert_eq!(result["ok"], true);
         assert!(matches!(change, Some(PlanChange::Submitted)));
         assert_eq!(

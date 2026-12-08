@@ -189,13 +189,12 @@ impl App {
 
     /// Execution-time progress event: updates the matching plan snapshot and the read-only
     /// panel without appending to Transcript.
-    /// Body revision/content changes recompute progress; name/position/status fields missing
+    /// Body content changes recompute progress; name/position/status fields missing
     /// from an old event keep the receiver's current values, while pure state changes such as
     /// archiving take effect immediately even when the body is unchanged.
     pub(crate) fn apply_plan_progress(
         &mut self,
         plan_id: &str,
-        revision: u64,
         content: String,
         file_name: Option<String>,
         location: Option<pp_core::plan::PlanLocation>,
@@ -207,7 +206,7 @@ impl App {
         if document.id != plan_id {
             return;
         }
-        let body_changed = document.revision != revision || document.content != content;
+        let body_changed = document.content != content;
         let state_changed = file_name
             .as_ref()
             .is_some_and(|file_name| Some(file_name) != document.file_name.as_ref())
@@ -217,7 +216,6 @@ impl App {
             return;
         }
         let mut document = self.workflow.plan.take().expect("plan checked above");
-        document.revision = revision;
         document.content = content;
         if let Some(file_name) = file_name {
             document.file_name = Some(file_name);
@@ -332,7 +330,7 @@ impl App {
         let text = match &self.workflow.plan {
             Some(plan) => {
                 let path = plan.path().unwrap_or_else(|| "Not saved yet".to_owned());
-                format!("Execute the approved plan {path} (r{}).", plan.revision)
+                format!("Execute the approved plan {path}.")
             }
             None => "Execute the approved plan.".to_owned(),
         };
@@ -500,7 +498,7 @@ impl App {
     /// applies only to the current binding.
     pub(crate) fn request_plan_leave(&mut self, reenter: bool) {
         if let Some(document) = &self.workflow.plan
-            && document.revision == 0
+            && !document.is_saved()
             && !document.origin_prompt.trim().is_empty()
         {
             self.plan_leave_confirmation =
@@ -555,7 +553,7 @@ impl App {
                         .workflow
                         .plan
                         .as_ref()
-                        .is_none_or(|plan| plan.id != panel.plan_id || plan.revision != 0)
+                        .is_none_or(|plan| plan.id != panel.plan_id || plan.is_saved())
                 {
                     self.notify(Level::Error, "Plan changed; confirm leaving again.".into());
                     return;
@@ -689,13 +687,12 @@ impl App {
             .is_some_and(|review| review.tick(now))
     }
 
-    /// A plan with at least one registered revision: the precondition for /plan to open
-    /// review.
+    /// A saved plan: the precondition for /plan to open review.
     pub(crate) fn has_saved_plan(&self) -> bool {
         self.workflow
             .plan
             .as_ref()
-            .is_some_and(|plan| plan.revision >= 1)
+            .is_some_and(|plan| plan.is_saved())
     }
 
     /// Plan/Ready: a plan awaiting review suspends automatic dispatch and needs an explicit

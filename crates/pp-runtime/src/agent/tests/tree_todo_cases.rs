@@ -168,9 +168,9 @@ mod integration {
                 recovered.workflow.todos[0].tasks[1].status,
                 pp_core::todo::TodoStatus::InProgress
             );
-            assert_eq!(
-                recovered.workflow.plan.as_ref().unwrap().revision,
-                trusted.plan.as_ref().unwrap().revision + 1
+            assert_ne!(
+                recovered.workflow.plan.as_ref().unwrap().content,
+                trusted.plan.as_ref().unwrap().content
             );
         }
 

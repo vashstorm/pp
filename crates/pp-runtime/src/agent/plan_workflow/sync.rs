@@ -51,7 +51,7 @@ impl Agent {
     /// it returns `Plan tasks changed; re-plan before completing.` and likewise does not move.
     /// The move reuses the two-phase protocol (lock order PlanLease → registry lock, the task
     /// lease held by finish_task): publish the Done link and CAS-update the registration →
-    /// commit workflow Completed (a pure path/status change, no body revision bump) → remove
+    /// commit workflow Completed (a pure path/status change) → remove
     /// the drafts source link. If the registration was updated but the workflow commit fails, the
     /// source link is kept and the real error is returned, and the next ID reconciliation lands
     /// on Done/Completed; cleanup warnings after the commit do not revoke the state. Returns
@@ -139,7 +139,6 @@ impl Agent {
         let document = self.workflow.plan.as_ref().expect("completed plan bound");
         emit(pp_core::events::AgentEvent::PlanProgressUpdated {
             plan_id: document.id.clone(),
-            revision: document.revision,
             content: document.content.clone(),
             file_name: document.file_name.clone(),
             location: Some(document.location),

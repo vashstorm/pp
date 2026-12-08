@@ -52,12 +52,12 @@ impl Agent {
                 self.workflow
                     .plan
                     .as_ref()
-                    .is_some_and(|plan| plan.id == id && plan.revision == 0),
+                    .is_some_and(|plan| plan.id == id && !plan.is_saved()),
                 "Plan changed; confirm leaving again."
             );
         }
         if let Some(plan) = &self.workflow.plan
-            && plan.revision == 0
+            && !plan.is_saved()
             && !plan.origin_prompt.trim().is_empty()
         {
             ensure!(
@@ -126,7 +126,7 @@ impl Agent {
         if context == ExecutionContext::Compact {
             // Compaction keeps Plan permissions; on failure or cancellation there is no
             // execution handoff. Recheck the token and queue afterwards to reject external
-            // revisions and supplemental input that arrived during compaction.
+            // changes and supplemental input that arrived during compaction.
             let mut attempted = false;
             let outcome = self.compact(None, cancellation, &mut |event| {
                 attempted |= matches!(

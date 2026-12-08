@@ -86,11 +86,11 @@ mod tests {
     fn read_plan_and_is_plan_path_reject_missing_unsaved_and_special_paths() {
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
-        let document = plan_document(1, "Title", "- [ ] task\n");
+        let document = plan_document(true, "Title", "- [ ] task\n");
         let path = document.path().unwrap();
 
-        // An unsaved revision-0 binding has no path, so it reports No saved plan. explicitly.
-        let unsaved = plan_document(0, "", "");
+        // An unsaved binding has no path, so it reports No saved plan. explicitly.
+        let unsaved = plan_document(false, "", "");
         let error = read_plan(&plan_store, &unsaved).unwrap_err();
         assert_eq!(error.to_string(), "No saved plan.");
 
@@ -99,12 +99,12 @@ mod tests {
         assert_eq!(read_plan(&plan_store, &document).unwrap(), "- [ ] task\n");
 
         // Missing, symlinked and non-UTF-8 targets are errors, not snapshots.
-        let mut missing = plan_document(1, "Title", "");
+        let mut missing = plan_document(true, "Title", "- [ ] task\n");
         missing.file_name = None;
         missing.location = PlanLocation::Drafts;
         missing.id = "4".repeat(32);
         assert!(read_plan(&plan_store, &missing).is_err());
-        let mut other = plan_document(1, "Title", "");
+        let mut other = plan_document(true, "Title", "- [ ] task\n");
         other.file_name = None;
         other.location = PlanLocation::Drafts;
         std::os::unix::fs::symlink(
@@ -113,13 +113,13 @@ mod tests {
         )
         .unwrap();
         assert!(read_plan(&plan_store, &other).is_err());
-        let mut binary = plan_document(1, "Title", "");
+        let mut binary = plan_document(true, "Title", "- [ ] task\n");
         binary.file_name = None;
         binary.location = PlanLocation::Drafts;
         binary.id = "2".repeat(32);
         std::fs::write(plan_store.path().join(binary.path().unwrap()), b"\xff\xfe").unwrap();
         assert!(read_plan(&plan_store, &binary).is_err());
-        let mut empty = plan_document(1, "Title", "");
+        let mut empty = plan_document(true, "Title", "- [ ] task\n");
         empty.file_name = None;
         empty.location = PlanLocation::Drafts;
         empty.id = "3".repeat(32);
@@ -132,7 +132,7 @@ mod tests {
         let project_canon = project.path().canonicalize().unwrap();
         let plan_store =
             save::PlanStore::for_home_and_project(home.path(), &project_canon).unwrap();
-        let document = plan_document(1, "Title", "");
+        let document = plan_document(true, "Title", "- [ ] task\n");
         let relative = document.path().unwrap();
         let absolute = plan_store.path().join(&relative);
         assert!(plan_store.matches_path(&project_canon, &absolute, &relative));
@@ -156,7 +156,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
         let content = "## Write\n- [ ] Write canary bytes.\n- [ ] Verify canary bytes.\n";
-        let document = plan_document(1, "Progress", content);
+        let document = plan_document(true, "Progress", content);
         plan_todo_registered(&plan_store, &document, content);
         let updated = "## Write\n- [x] Write canary bytes.\n- [ ] Verify canary bytes.\n";
         assert_eq!(
@@ -181,11 +181,11 @@ mod tests {
         );
 
         // Unregistered plan: fail-closed instead of guessing a file name.
-        let unregistered = plan_document(1, "Other", content);
+        let unregistered = plan_document(true, "Other", content);
         assert!(save_progress(&plan_store, &unregistered, updated).is_err());
 
         // Tombstoned entry: tombstones never resolve identities.
-        let mut tombstoned = plan_document(1, "Progress", content);
+        let mut tombstoned = plan_document(true, "Progress", content);
         tombstoned.id = document.id.clone();
         {
             let workspace = plan_store.open_or_create().unwrap();
@@ -202,7 +202,7 @@ mod tests {
         assert!(save_progress(&plan_store, &tombstoned, updated).is_err());
 
         // Done location: progress write-back is limited to executing plans under drafts/.
-        let mut done = plan_document(1, "Done", content);
+        let mut done = plan_document(true, "Done", content);
         done.location = PlanLocation::Done;
         plan_todo_registered(&plan_store, &done, content);
         assert!(save_progress(&plan_store, &done, updated).is_err());

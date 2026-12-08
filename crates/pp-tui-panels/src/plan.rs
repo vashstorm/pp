@@ -88,7 +88,6 @@ mod fixtures {
     pub fn document(status: PlanStatus, content: &str) -> PlanDocument {
         PlanDocument {
             id: "0123456789abcdef0123456789abcdef".into(),
-            revision: 1,
             title: "Plan".into(),
             content: content.into(),
             status,
@@ -104,7 +103,6 @@ mod fixtures {
             session_id: "session".into(),
             plan_id: "0123456789abcdef0123456789abcdef".into(),
             path: "drafts/create-canary.md".into(),
-            revision: 1,
             content: "- [ ] step".into(),
         }
     }

@@ -78,17 +78,15 @@ pub fn execution_prompt(
         prompt.push_str(&plan.origin_prompt);
     }
     use std::fmt::Write;
-    // The approval flow guarantees that only a saved (revision>=1) plan reaches the execution
-    // handoff.
+    // The approval flow guarantees that only a saved plan reaches the execution handoff.
     let path = plan
         .path_in(plan_root)
         .expect("approved plan has a saved lifecycle path");
     write!(
         prompt,
-        "\n\nApproved plan: {}\nPath: {}\nRevision: {}\n\n[Approved Markdown snapshot]\n{}\n[/Approved Markdown snapshot]",
+        "\n\nApproved plan: {}\nPath: {}\n\n[Approved Markdown snapshot]\n{}\n[/Approved Markdown snapshot]",
         plan.id,
         path.display(),
-        plan.revision,
         plan.content
     )
     .expect("writing to String");
@@ -114,10 +112,9 @@ pub enum PlanStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "PlanDocumentWire")]
 pub struct PlanDocument {
     pub id: String,
-    pub revision: u64,
     pub title: String,
     pub content: String,
     pub status: PlanStatus,
@@ -133,6 +130,39 @@ pub struct PlanDocument {
     /// execution progress must not overwrite it. None for old records and unapproved drafts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_tasks: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanDocumentWire {
+    id: String,
+    #[serde(default, rename = "revision")]
+    _legacy_revision: serde::de::IgnoredAny,
+    title: String,
+    content: String,
+    status: PlanStatus,
+    origin_prompt: String,
+    #[serde(default)]
+    file_name: Option<String>,
+    #[serde(default)]
+    location: PlanLocation,
+    #[serde(default)]
+    approved_tasks: Option<Vec<String>>,
+}
+
+impl From<PlanDocumentWire> for PlanDocument {
+    fn from(wire: PlanDocumentWire) -> Self {
+        Self {
+            id: wire.id,
+            title: wire.title,
+            content: wire.content,
+            status: wire.status,
+            origin_prompt: wire.origin_prompt,
+            file_name: wire.file_name,
+            location: wire.location,
+            approved_tasks: wire.approved_tasks,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,12 +185,49 @@ pub struct WorkflowState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "PlanReviewReportWire")]
 pub struct PlanReviewReport {
     pub plan_id: String,
-    pub revision: u64,
+    /// SHA-256 hex digest of the reviewed plan body; None for legacy records created before
+    /// content-hash binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
     pub model_reference: String,
     pub content: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanReviewReportWire {
+    plan_id: String,
+    #[serde(default, rename = "revision")]
+    _legacy_revision: serde::de::IgnoredAny,
+    #[serde(default)]
+    content_hash: Option<String>,
+    model_reference: String,
+    content: String,
+}
+
+impl From<PlanReviewReportWire> for PlanReviewReport {
+    fn from(wire: PlanReviewReportWire) -> Self {
+        Self {
+            plan_id: wire.plan_id,
+            content_hash: wire.content_hash,
+            model_reference: wire.model_reference,
+            content: wire.content,
+        }
+    }
+}
+
+impl PlanReviewReport {
+    /// Whether this report was produced for the given plan document's exact current body.
+    pub fn matches_document(&self, document: &PlanDocument) -> bool {
+        self.plan_id == document.id
+            && self
+                .content_hash
+                .as_deref()
+                .is_some_and(|hash| hash == super::content_hash(&document.content))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,7 +243,6 @@ pub struct ReviewToken {
     pub plan_id: String,
     /// The actual short path read safely during review; rename/move/delete invalidates an old token.
     pub path: String,
-    pub revision: u64,
     pub content: String,
 }
 
@@ -194,7 +260,6 @@ impl PlanDocument {
         let id = format!("{:032x}", u128::from_be_bytes(bytes));
         Ok(Self {
             id,
-            revision: 0,
             title: String::new(),
             content: String::new(),
             status: PlanStatus::Draft,
@@ -205,27 +270,25 @@ impl PlanDocument {
         })
     }
 
+    /// Whether this plan has been saved to disk at least once.
+    pub fn is_saved(&self) -> bool {
+        !self.content.is_empty()
+    }
+
     /// Actual short path inside the project plan directory (`drafts/<file_name>` or
-    /// `done/<file_name>`). Returns None for an unsaved revision-0; an old revision>=1 without a
+    /// `done/<file_name>`). Returns None for an unsaved binding; an old saved record without a
     /// file name temporarily falls back to `<location>/<id>.md`.
     pub fn path(&self) -> Option<String> {
-        match (&self.file_name, self.revision) {
+        match (&self.file_name, self.is_saved()) {
             (Some(name), _) => Some(path_for(name, self.location)),
-            (None, 0) => None,
-            (None, _) => Some(path_for(&format!("{}.md", self.id), self.location)),
+            (None, false) => None,
+            (None, true) => Some(path_for(&format!("{}.md", self.id), self.location)),
         }
     }
 
     /// Full filesystem path inside the project's plan directory (`~/.pp/plans/<hash_id>/...`).
     pub fn path_in(&self, plan_root: &Path) -> Option<PathBuf> {
         self.path().map(|relative| plan_root.join(relative))
-    }
-
-    /// The next registered revision, rejecting counter overflow in one place.
-    pub fn next_revision(&self) -> Result<u64> {
-        self.revision
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Plan revision limit reached."))
     }
 }
 
@@ -361,8 +424,8 @@ impl WorkflowState {
             };
             write!(
                 instructions,
-                "\n\nCurrent plan id: {}\nPlan file path: {}\nRegistered revision: {}\nStatus: {:?}. {status_note}",
-                plan.id, path, plan.revision, plan.status
+                "\n\nCurrent plan id: {}\nPlan file path: {}\nStatus: {:?}. {status_note}",
+                plan.id, path, plan.status
             )
             .expect("writing to String");
         } else if self.mode == WorkMode::Plan {
@@ -377,7 +440,7 @@ impl WorkflowState {
         let invalid = "Invalid saved workflow state.";
         if let Some(plan) = &self.plan {
             ensure!(valid_id(&plan.id), "{invalid}");
-            if plan.revision == 0 {
+            if !plan.is_saved() {
                 ensure!(
                     plan.status == PlanStatus::Draft
                         && plan.title.is_empty()
@@ -423,12 +486,16 @@ impl WorkflowState {
         }
         if let Some(report) = &self.review {
             let plan = self.plan.as_ref().ok_or_else(|| anyhow::anyhow!(invalid))?;
-            ensure!(
-                report.plan_id == plan.id
-                    && report.revision >= 1
-                    && report.revision <= plan.revision,
-                "{invalid}"
-            );
+            ensure!(report.plan_id == plan.id && plan.is_saved(), "{invalid}");
+            if let Some(hash) = &report.content_hash {
+                ensure!(
+                    hash.len() == 64
+                        && hash
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                    "{invalid}"
+                );
+            }
             let (provider, model) = report
                 .model_reference
                 .split_once('/')
@@ -452,7 +519,7 @@ mod tests {
     use crate::todo::TodoStatus;
 
     #[test]
-    fn plan_document_serde_source_binding_and_revision_validation() {
+    fn plan_document_serde_source_binding_and_validation() {
         {
             // Old session records carry no todo field: the serde default fills it empty and the
             // checkpoint gets no version bump.
@@ -461,6 +528,25 @@ mod tests {
             assert_eq!(legacy, WorkflowState::default());
             assert!(legacy.todos.is_empty());
             assert_eq!(legacy.todo_plan_id, None);
+
+            // Legacy saved plan and review records carrying a revision field still deserialize
+            // cleanly while newly serialized JSON omits revision.
+            let legacy_plan_json = r#"{"mode":"plan","plan":{"id":"0123456789abcdef0123456789abcdef","revision":2,"title":"Old","content":"- [ ] task","status":"ready","origin_prompt":"task","file_name":"old.md","location":"drafts"},"review":{"plan_id":"0123456789abcdef0123456789abcdef","revision":2,"model_reference":"provider/model","content":"findings"}}"#;
+            let legacy_workflow: WorkflowState = serde_json::from_str(legacy_plan_json).unwrap();
+            legacy_workflow.validate().unwrap();
+            assert!(
+                !legacy_workflow
+                    .review
+                    .as_ref()
+                    .unwrap()
+                    .matches_document(legacy_workflow.plan.as_ref().unwrap())
+            );
+            let serialized = serde_json::to_string(&legacy_workflow).unwrap();
+            assert!(!serialized.contains("revision"));
+
+            // Unknown fields are still rejected.
+            let bad_json = r#"{"mode":"plan","plan":{"id":"0123456789abcdef0123456789abcdef","unexpected":1,"title":"Old","content":"- [ ] task","status":"ready","origin_prompt":"task"}}"#;
+            assert!(serde_json::from_str::<WorkflowState>(bad_json).is_err());
 
             // An empty projection is not written to the saved workflow snapshot.
             let text = serde_json::to_string(&WorkflowState::default()).unwrap();
@@ -489,7 +575,6 @@ mod tests {
         }
         {
             let mut plan = PlanDocument::new().unwrap();
-            plan.revision = 1;
             plan.title = "Title".into();
             plan.content = "- [ ] task".into();
             plan.origin_prompt = "task".into();
@@ -540,7 +625,6 @@ mod tests {
         }
         {
             let mut plan = PlanDocument::new().unwrap();
-            plan.revision = 1;
             plan.title = "Create file".into();
             plan.content = "- [ ] Create file and verify bytes".into();
             plan.origin_prompt = "Create a file".into();
@@ -555,9 +639,9 @@ mod tests {
             workflow.mode = WorkMode::Execute;
             assert!(workflow.validate().is_err());
             workflow.mode = WorkMode::Plan;
-            workflow.plan.as_mut().unwrap().revision = 0;
+            workflow.plan.as_mut().unwrap().content.clear();
             assert!(workflow.validate().is_err());
-            workflow.plan.as_mut().unwrap().revision = 1;
+            workflow.plan.as_mut().unwrap().content = "- [ ] Create file and verify bytes".into();
             workflow.plan.as_mut().unwrap().id = "../escape".into();
             assert!(workflow.validate().is_err());
         }
@@ -601,7 +685,7 @@ mod tests {
 
             // A named document resolves under its lifecycle directory.
             let mut named = PlanDocument::new().unwrap();
-            named.revision = 1;
+            named.content = "- [ ] task".into();
             named.file_name = Some("fix-config-loading.md".into());
             assert_eq!(
                 named.path().as_deref(),
@@ -620,9 +704,9 @@ mod tests {
                 "done/done-plan.md"
             );
 
-            // Old revision>=1 without a file name: temporary legacy path fallback.
+            // Old saved record without a file name: temporary legacy path fallback.
             let mut legacy = PlanDocument::new().unwrap();
-            legacy.revision = 1;
+            legacy.content = "- [ ] task".into();
             legacy.location = PlanLocation::Drafts;
             assert_eq!(
                 legacy.path().as_deref(),
@@ -637,7 +721,6 @@ mod tests {
         }
         {
             let mut plan = PlanDocument::new().unwrap();
-            plan.revision = 1;
             plan.title = "Title".into();
             plan.content = "- [ ] task".into();
             plan.origin_prompt = "task".into();

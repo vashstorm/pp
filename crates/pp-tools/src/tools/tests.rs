@@ -198,7 +198,6 @@ fn plan_todo_fixture(
         PlanLocation::Drafts
     };
     let mut document = pp_core::plan::PlanDocument::new().unwrap();
-    document.revision = 1;
     document.title = "Todo integration".into();
     document.content = content.to_owned();
     document.origin_prompt = "original task".into();

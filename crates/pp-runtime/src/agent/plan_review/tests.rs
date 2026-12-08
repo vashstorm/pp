@@ -164,9 +164,10 @@ fn ready_reviewer(dir: &std::path::Path, protocol: &str, address: &str) -> (Agen
 }
 
 fn previous_report(agent: &Agent) -> PlanReviewReport {
+    let plan = agent.workflow.plan.as_ref().unwrap();
     PlanReviewReport {
-        plan_id: agent.workflow.plan.as_ref().unwrap().id.clone(),
-        revision: agent.workflow.plan.as_ref().unwrap().revision,
+        plan_id: plan.id.clone(),
+        content_hash: Some(pp_core::plan::content_hash(&plan.content)),
         model_reference: "fixture/one".into(),
         content: "# Previous report\n\nOlder findings.\n".into(),
     }
@@ -322,7 +323,7 @@ fn plan_review_validation_cancel_and_failure_preservation() {
         ));
         assert_eq!(
             error,
-            "Plan changed; review the new revision before executing."
+            "Plan changed; review the updated plan before executing."
         );
 
         // None of the failures changed the session or granted a report.
@@ -464,7 +465,7 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
                 .join("\n");
             assert!(user_text.contains(ORIGIN));
             assert!(user_text.contains(&plan_id));
-            assert!(user_text.contains("Revision: 1"));
+            assert!(!user_text.contains("Revision:"));
             assert!(user_text.contains(PLAN_CONTENT));
             assert!(!user_text.contains(EXPLORATION));
             assert_eq!(entries.iter().filter(|e| e["role"] == "user").count(), 1);
@@ -562,10 +563,11 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
         );
         assert!(!dir.path().join("pwned").exists());
 
-        // The report is persisted as a revision-bound workflow record;
+        // The report is persisted as a content-bound workflow record;
         // plan document, file, mode and session all stay untouched.
         assert_eq!(report.plan_id, plan_id);
-        assert_eq!(report.revision, 1);
+        let document = agent.workflow.plan.as_ref().unwrap();
+        assert!(report.matches_document(document));
         assert_eq!(report.model_reference, "fixture/one");
         assert_eq!(report.content, REPORT);
         assert_eq!(agent.workflow.review.as_ref().unwrap().content, REPORT);
@@ -573,8 +575,6 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
             serde_json::to_value(&agent.session).unwrap(),
             session_before
         );
-        let document = agent.workflow.plan.as_ref().unwrap();
-        assert_eq!(document.revision, 1);
         assert_eq!(document.status, PlanStatus::Ready);
         assert_eq!(agent.workflow.mode, WorkMode::Plan);
         assert_eq!(

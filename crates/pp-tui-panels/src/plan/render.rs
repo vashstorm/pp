@@ -151,7 +151,7 @@ impl Panel {
         frame.render_widget(block, preview);
 
         // Header: the Plan tab shows the relative path + status; the Review tab shows the model source
-        // (truncated when narrow). Revision binding remains an internal safety concern, not a display distinction.
+        // (truncated when narrow). Content-hash binding remains an internal safety concern, not a display distinction.
         if body.height > 0 {
             let (label, color) = self.status_label();
             let mut spans = Vec::new();

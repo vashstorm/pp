@@ -133,13 +133,11 @@ fn todo_phases() -> Vec<pp_core::todo::TodoPhase> {
 }
 
 fn todo_snapshot_event(
-    revision: u64,
     phases: Vec<pp_core::todo::TodoPhase>,
     status: pp_core::plan::PlanStatus,
 ) -> AgentEvent {
     AgentEvent::TodoSnapshot {
         plan_id: "plan-1".into(),
-        revision,
         phases,
         status,
     }

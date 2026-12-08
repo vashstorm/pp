@@ -402,15 +402,17 @@ fn instruction_input_changes_reach_the_next_round() {
             system: Some("FIXTURE-SKILL-DESCRIPTION"),
         },
         Shape {
-            name: "plan revision",
+            name: "plan binding",
             prepare: |_, _| {},
             change: |agent, _| {
                 let mut plan = pp_core::plan::PlanDocument::new().unwrap();
-                plan.revision = 3;
+                plan.file_name = Some("updated-plan.md".into());
+                plan.content = "- [ ] step\n".into();
+                plan.status = pp_core::plan::PlanStatus::Executed;
                 agent.workflow.plan = Some(plan);
             },
             tool: None,
-            system: Some("Registered revision: 3"),
+            system: Some("updated-plan.md"),
         },
         Shape {
             name: "work mode",

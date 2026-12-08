@@ -836,7 +836,6 @@ mod tests {
 
         let executed_plan = pp_core::plan::PlanDocument {
             id: "plan-1".into(),
-            revision: 1,
             title: String::new(),
             content: String::new(),
             status: PlanStatus::Executed,

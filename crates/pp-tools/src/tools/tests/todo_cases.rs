@@ -128,7 +128,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
             assert_eq!(result["ok"], true, "{result}");
             let change = execution.todo_change.unwrap();
             let plan = change.plan.unwrap();
-            assert_eq!(plan.revision, document.revision);
+            assert_eq!(plan.plan_id, document.id);
             assert!(plan.content.is_none());
             workflow.todos = change.phases;
             // The on-disk file projection must also keep every in-progress item across phases.
@@ -178,7 +178,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         assert_eq!(result["ok"], true, "{result}");
         assert_eq!(result["op"], "done");
         assert_eq!(result["plan"]["id"], document.id);
-        assert_eq!(result["plan"]["revision"], 2);
+        assert!(result["plan"].get("revision").is_none());
         assert_eq!(result["plan"]["status"], "executed");
         assert_eq!(result["plan"]["readonly"], false);
         assert!(result.get("phases").is_none());
@@ -195,7 +195,6 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
             change.plan.as_ref().expect("plan projection").plan_id,
             document.id
         );
-        assert_eq!(change.plan.as_ref().unwrap().revision, 2);
         let new_content = change
             .plan
             .as_ref()
@@ -299,7 +298,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
             pp_core::todo::TodoStatus::Blocked
         );
         let plan = change.plan.expect("plan projection");
-        assert_eq!(plan.revision, document.revision);
+        assert_eq!(plan.plan_id, document.id);
         assert!(plan.content.is_none(), "runtime-only state has no content");
         assert_eq!(
             std::fs::read(tools.plan_dir().join("drafts/todo-blocked.md")).unwrap(),
@@ -315,7 +314,7 @@ fn todo_mode_gates_locks_progress_and_finished_detachment() {
         assert_eq!(result["ok"], true);
         let change = unblock.todo_change.unwrap();
         let plan = change.plan.unwrap();
-        assert_eq!(plan.revision, document.revision);
+        assert_eq!(plan.plan_id, document.id);
         assert!(plan.content.is_none());
         assert_eq!(
             change.phases[0].tasks[0].status,

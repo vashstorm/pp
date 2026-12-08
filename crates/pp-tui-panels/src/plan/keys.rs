@@ -236,7 +236,7 @@ mod tests {
         let mut panel = Panel::progress(document(PlanStatus::Executed, &content));
         panel.report = Some(PlanReviewReport {
             plan_id: panel.document.id.clone(),
-            revision: 1,
+            content_hash: Some(pp_core::plan::content_hash(&panel.document.content)),
             model_reference: "fixture/primary".into(),
             content: format!(
                 "# Review start\n\n{}\n\n## Review end\n\n{}",
@@ -364,7 +364,7 @@ mod tests {
         let mut panel = review_panel(PlanStatus::Ready);
         panel.report = Some(PlanReviewReport {
             plan_id: panel.document.id.clone(),
-            revision: 1,
+            content_hash: Some(pp_core::plan::content_hash(&panel.document.content)),
             model_reference: "model".into(),
             content: "report".into(),
         });
@@ -411,7 +411,6 @@ mod tests {
         }
 
         let mut unsaved = document(PlanStatus::Draft, "");
-        unsaved.revision = 0;
         unsaved.file_name = None;
         let mut panel = Panel::progress(unsaved);
         assert_eq!(panel.key(ctrl_g), Action::None);

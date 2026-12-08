@@ -410,12 +410,7 @@ fn run_cli_execution(
                     );
                 }
             }
-            AgentEvent::TodoSnapshot {
-                revision,
-                phases,
-                status,
-                ..
-            } => {
+            AgentEvent::TodoSnapshot { phases, status, .. } => {
                 let preview = if matches!(
                     status,
                     pp_core::plan::PlanStatus::Draft | pp_core::plan::PlanStatus::Ready
@@ -427,7 +422,7 @@ fn run_cli_execution(
                 cli_write(
                     stderr,
                     &format!(
-                        "Plan tasks · {status:?} · r{revision}{preview}\n{}\n",
+                        "Plan tasks · {status:?}{preview}\n{}\n",
                         pp_core::text::display_text(&pp_tools::todo::format_summary(
                             &phases,
                             &[],

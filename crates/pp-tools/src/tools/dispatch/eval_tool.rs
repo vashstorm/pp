@@ -267,7 +267,6 @@ impl Tools {
                             && document.id == plan_change.plan_id
                         {
                             document.content = content.clone();
-                            document.revision = plan_change.revision;
                         }
                     }
                     if let Some(previous) = todo_change.as_ref()

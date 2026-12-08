@@ -109,11 +109,7 @@ fn plan_review_case(action: usize) {
                     "write",
                     json!({"path":path_str,"content":"- [x] wrong"}),
                 ),
-                (
-                    "review-submit",
-                    "plan_submit",
-                    json!({"expected_revision":1}),
-                ),
+                ("review-submit", "plan_submit", json!({})),
                 (
                     "review-write",
                     "write",

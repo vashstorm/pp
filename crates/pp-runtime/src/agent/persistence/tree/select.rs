@@ -105,7 +105,6 @@ mod tests {
                     mode: WorkMode::Plan,
                     plan: Some(PlanDocument {
                         id: "0123456789abcdef0123456789abcdef".into(),
-                        revision: 1,
                         title: "Plan".into(),
                         content: "- [ ] step one\n".into(),
                         status: PlanStatus::Ready,
@@ -432,7 +431,6 @@ mod tests {
                 review: None,
                 plan: Some(pp_core::plan::PlanDocument {
                     id: "0123456789abcdef0123456789abcdef".into(),
-                    revision: 1,
                     title: "Plan".into(),
                     content: "- [ ] step one\n".into(),
                     status: pp_core::plan::PlanStatus::Executed,

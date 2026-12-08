@@ -90,13 +90,12 @@ mod fixtures {
     use super::*;
     use crate::tools::plan_catalog;
 
-    pub(super) fn plan_document(revision: u64, title: &str, content: &str) -> PlanDocument {
+    pub(super) fn plan_document(saved: bool, title: &str, content: &str) -> PlanDocument {
         let mut document = PlanDocument::new().unwrap();
-        document.revision = revision;
         document.title = title.to_owned();
         document.content = content.to_owned();
         document.origin_prompt = "original task".to_owned();
-        if revision >= 1 {
+        if saved {
             document.file_name = Some("create-canary.md".to_owned());
             document.location = PlanLocation::Drafts;
         }

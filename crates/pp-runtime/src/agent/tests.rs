@@ -149,7 +149,6 @@ pub(super) fn plan_workflow(
 ) -> pp_core::plan::WorkflowState {
     let mut document = pp_core::plan::PlanDocument::new().unwrap();
     if !content.is_empty() {
-        document.revision = 1;
         document.title = "Create hello".into();
         document.content = content.into();
     }

@@ -137,14 +137,16 @@ fn scenario_plan_transitions_execution_ack_and_progress_cache() {
         ))));
         app.receive_event_for_test(WorkerEvent::Progress(AgentEvent::PlanProgressUpdated {
             plan_id: "0123456789abcdef0123456789abcdef".into(),
-            revision: 3,
             content: "- [x] step one\n- [ ] step two\n".into(),
             file_name: None,
             location: None,
             status: None,
         }));
         assert_eq!(app.plan_progress, (1, 2));
-        assert_eq!(app.workflow.plan.as_ref().expect("plan").revision, 3);
+        assert_eq!(
+            app.workflow.plan.as_ref().expect("plan").content,
+            "- [x] step one\n- [ ] step two\n"
+        );
     }
 }
 
@@ -307,7 +309,7 @@ fn scenario_plan_ready_execute_keep_focus_discussion_and_context_usage() {
         let WorkerCommand::ApprovePlan { token, context, .. } = requests.try_recv().unwrap() else {
             panic!("expected ApprovePlan command");
         };
-        assert_eq!(token.revision, 2);
+        assert_eq!(token.plan_id, "0123456789abcdef0123456789abcdef");
         assert_eq!(context, ExecutionContext::Keep);
         assert!(matches!(approve.state, State::PreparingExecution));
         assert_eq!(
@@ -643,7 +645,9 @@ fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
         app.workflow = ready_plan_workflow();
         app.workflow.review = Some(PlanReviewReport {
             plan_id: "0123456789abcdef0123456789abcdef".into(),
-            revision: 2,
+            content_hash: Some(pp_core::plan::content_hash(
+                "# Plan\n\n- [ ] step one\n- [ ] step two\n",
+            )),
             model_reference: "provider/model".into(),
             content: "old findings".into(),
         });
@@ -688,7 +692,9 @@ fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
         start_review(&mut ok_app, &ok_req);
         ok_app.receive_event_for_test(WorkerEvent::PlanReviewed(Ok(PlanReviewReport {
             plan_id: "0123456789abcdef0123456789abcdef".into(),
-            revision: 2,
+            content_hash: Some(pp_core::plan::content_hash(
+                "- [ ] step one\n- [ ] step two\n",
+            )),
             model_reference: "provider/model-x".into(),
             content: "final findings".into(),
         })));
@@ -702,12 +708,12 @@ fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
             Some("final findings")
         );
         let mut review = plan_review_fixture(PlanStatus::Ready);
-        review.document.revision = 3;
+        let old_hash = pp_core::plan::content_hash(&review.document.content);
         review.document.content = "- [ ] step one\n- [ ] step two\n- [ ] step three\n".into();
-        review.token.revision = 3;
+        review.token.content = review.document.content.clone();
         review.report = Some(PlanReviewReport {
             plan_id: review.document.id.clone(),
-            revision: 2,
+            content_hash: Some(old_hash),
             model_reference: "provider/model-x".into(),
             content: "stale findings".into(),
         });
@@ -731,7 +737,9 @@ fn scenario_plan_review_routing_completion_cancel_and_scrolling() {
         start_review(&mut fail_app, &fail_req);
         fail_app.receive_event_for_test(WorkerEvent::PlanReviewed(Ok(PlanReviewReport {
             plan_id: "0123456789abcdef0123456789abcdef".into(),
-            revision: 2,
+            content_hash: Some(pp_core::plan::content_hash(
+                "- [ ] step one\n- [ ] step two\n",
+            )),
             model_reference: "provider/model-x".into(),
             content: "final findings".into(),
         })));
@@ -826,7 +834,7 @@ fn plan_ctrl_g_schedules_external_edit_and_reloads_plan() {
     );
     assert!(requests.try_recv().is_err());
 
-    // Normal editor exit triggers ReadPlan to import external revisions and refresh the token.
+    // Normal editor exit triggers ReadPlan to import external changes and refresh the token.
     app.finish_external_plan_edit(Ok(crate::external_editor::EditOutcome::Completed));
     assert!(matches!(requests.try_recv(), Ok(WorkerCommand::ReadPlan)));
     assert!(matches!(app.state, State::ReadingPlan));
@@ -834,9 +842,7 @@ fn plan_ctrl_g_schedules_external_edit_and_reloads_plan() {
     // Fresh review updates content and clears any previous panel error.
     let make_updated = || {
         let mut updated = plan_review_fixture(PlanStatus::Ready);
-        updated.document.revision = 2;
         updated.document.content = "# Edited\n\n- [ ] edited step".into();
-        updated.token.revision = 2;
         updated.token.content = updated.document.content.clone();
         updated
     };
