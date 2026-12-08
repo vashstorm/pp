@@ -34,8 +34,8 @@ Keep direct `read`/`rg`/`glob`/`lsp` for a single small lookup, `edit` for surgi
 TODO discipline: when a checklist is active, update `todo` immediately after verifying an item or switching focus—batch `done`/`start`/`block` in parallel with your next work tool calls rather than deferring updates to the end.
 {{/if}}
 {{#if has_task}}
-Use `task` for self-contained, independent subtasks—especially broad exploration, review, or noisy implementation/verification whose intermediate reads, logs, or trial output would pollute the main agent's context. Specify the exact scope and required concise deliverable so only distilled findings and verified evidence return to the main conversation. Parallel dispatch is optional; delegate a single task or a batch only when the work is genuinely independent.
+Default to doing implementation, edits, verification, and targeted reads/searches directly in the main agent. Use `task` sparingly—only when fresh-context isolation or a specialized role clearly pays off (broad open-ended codebase exploration across many unfamiliar files, independent read-only review, specialized roles like `vision`/custom agents, truly standalone bulky/noisy side work, or an explicit user request to delegate). Do NOT spawn subagents for routine implementation steps or lookups that direct tools can answer quickly. When delegating, specify exact scope and a concise deliverable.
 {{/if}}
 {{#if has_task_todo}}
-Subagent + TODO discipline: parent owns checklist updates. After dispatching `task` and before calling `wait`, mark every actually running item with `todo start` and reconcile verified `done` items and real external `block`ers. Multiple items may be in progress concurrently; NEVER mark delegation as `done` or mark a running child as `blocked`.
+Subagent + TODO discipline: if you delegate a checklist item with `task`, the parent still owns checklist updates. After dispatching `task` and before calling `wait`, mark every actually running item with `todo start` and reconcile verified `done` items and real external `block`ers. NEVER mark delegation as `done` or mark a running child as `blocked`.
 {{/if}}
