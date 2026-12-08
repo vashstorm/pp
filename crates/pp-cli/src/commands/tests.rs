@@ -706,6 +706,7 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
         entries: vec![FileCommand {
             name: "/simplify".into(),
             description: "Shadowed".into(),
+            argument_hint: None,
             content: "Shadowed custom body".into(),
             plugin_name: None,
             plugin_root: None,
@@ -751,4 +752,42 @@ fn plugin_commands_skill_invocations_and_plugin_var_expansion() {
     ] {
         assert_eq!(echoes_source(input), expected, "{input}");
     }
+}
+
+#[test]
+fn command_specs_match_arg_hints_required_flags_and_alias_lookup() {
+    for spec in COMMANDS {
+        assert_eq!(
+            spec.arg_hint.is_some(),
+            spec.usage_args().is_some(),
+            "{}: arg_hint must match whether usage accepts arguments",
+            spec.name
+        );
+    }
+    for (name, expected_required) in [
+        ("/btw", true),
+        ("/dump", true),
+        ("/compact", false),
+        ("/rename", false),
+        ("/help", false),
+        ("/permissions", false),
+    ] {
+        let spec = find_spec(name).unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(spec.requires_argument(), expected_required, "{name}");
+    }
+    for (alias, canonical) in [
+        ("/models", "/model"),
+        ("/think", "/effort"),
+        ("/settings", "/setting"),
+        ("/config", "/setting"),
+        ("/theme", "/themes"),
+        ("/plugin", "/plugins"),
+    ] {
+        assert_eq!(
+            find_spec(alias).map(|spec| spec.name),
+            Some(canonical),
+            "{alias}"
+        );
+    }
+    assert!(find_spec("/unknown-cmd").is_none());
 }

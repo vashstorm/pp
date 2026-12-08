@@ -14,5 +14,6 @@ mod resources;
 mod roles;
 mod session_panel;
 pub(super) mod settings;
+mod slash_hint;
 mod state;
 mod themes;

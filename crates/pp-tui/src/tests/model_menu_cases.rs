@@ -562,6 +562,7 @@ fn scenario_completion_commands_models_and_files_across_editable_states() {
         .map(|name| commands::FileCommand {
             name: name.into(),
             description: String::new(),
+            argument_hint: None,
             content: String::new(),
             plugin_name: None,
             plugin_root: None,

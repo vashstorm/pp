@@ -98,6 +98,7 @@ fn scenario_command_menu_unknown_init_skill_and_ranking() {
     files.entries.push(commands::FileCommand {
         name: "/re".into(),
         description: "Exact match".into(),
+        argument_hint: None,
         content: "Review now.".into(),
         plugin_name: None,
         plugin_root: None,

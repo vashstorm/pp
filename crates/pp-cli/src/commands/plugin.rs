@@ -31,6 +31,28 @@ pub const SUBCOMMANDS: &[(&str, &str, bool)] = &[
     ),
 ];
 
+pub const MARKETPLACE_SUBCOMMANDS: &[(&str, &str, Option<&str>)] = &[
+    ("add", "Add a plugin marketplace source", Some("<source>")),
+    ("list", "List marketplaces or inspect one", Some("[name]")),
+    ("update", "Update marketplace catalog(s)", Some("[name]")),
+    (
+        "auto-update",
+        "Toggle marketplace auto-update",
+        Some("<name> <on|off>"),
+    ),
+    ("remove", "Remove a configured marketplace", Some("<name>")),
+];
+
+pub fn subcommand_arg_hint(name: &str) -> Option<&'static str> {
+    match name {
+        "install" => Some("<target>"),
+        "enable" | "disable" | "uninstall" => Some("<name>"),
+        "update" => Some("[name]"),
+        "marketplace" => Some("<add|list|update|auto-update|remove>"),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginTabArg {
     Discover,

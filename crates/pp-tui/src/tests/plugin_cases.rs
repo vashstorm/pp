@@ -151,6 +151,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
             entries: vec![commands::FileCommand {
                 name: "/audit".into(),
                 description: "Audit UI".into(),
+                argument_hint: None,
                 content: "Audit".into(),
                 plugin_name: Some("demo-plug".into()),
                 plugin_root: None,
@@ -168,14 +169,14 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
     app.insert_input("/pol".into());
     app.refresh_candidates(true);
     let menu = app.menu.as_ref().expect("slash completion menu open");
-    assert!(
-        menu.items().iter().any(|item| {
-            item.label == "/polish"
-                && item.description.contains("<target>")
-                && item.description.contains("[plugin:demo-plug]")
-        }),
-        "polish skill missing from menu"
-    );
+    let polish_idx = menu
+        .items()
+        .iter()
+        .position(|item| item.label == "/polish" && item.description.contains("[plugin:demo-plug]"))
+        .expect("polish skill missing from menu");
+    assert_eq!(menu.label_hints()[polish_idx].as_deref(), Some("<target>"));
+    let menu_screen = draw(&mut app, 100, 20);
+    assert!(menu_screen.contains("/polish <target>"), "{menu_screen}");
 
     app.clear_input();
     app.insert_input("/aud".into());

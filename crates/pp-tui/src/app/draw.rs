@@ -487,6 +487,33 @@ impl App {
                 && row < usize::from(editor_area.height)
                 && column < usize::from(editor_area.width)
             {
+                if !self.input.is_selecting()
+                    && self.input.lines().len() == 1
+                    && self.input.cursor()
+                        == ratatui_textarea::DataCursor(0, self.input.lines()[0].chars().count())
+                    && let Some(hint) = self.slash_argument_hint()
+                    && !hint.placeholder.is_empty()
+                {
+                    let avail = editor_area.width.saturating_sub(column as u16);
+                    if avail > 0 {
+                        let ghost = key_hint::fit(
+                            Line::styled(
+                                hint.placeholder,
+                                Style::default().fg(transcript_style::muted()),
+                            ),
+                            avail,
+                        );
+                        frame.render_widget(
+                            ghost,
+                            Rect::new(
+                                editor_area.x + column as u16,
+                                editor_area.y + row as u16,
+                                avail,
+                                1,
+                            ),
+                        );
+                    }
+                }
                 frame.set_cursor_position((
                     editor_area.x + column as u16,
                     editor_area.y + row as u16,
@@ -656,6 +683,25 @@ impl App {
             );
             frame.render_widget(line, Rect::new(left, area.y, width, 1));
             left += width;
+        } else if self.menu.is_none()
+            && let Some(hint) = self.slash_argument_hint()
+            && !hint.usage.is_empty()
+        {
+            let budget = (right - left)
+                .saturating_sub(extra_width)
+                .saturating_sub(context_width);
+            if budget >= 8 {
+                let line = key_hint::fit(
+                    Line::styled(
+                        format!(" {} ", hint.usage),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                    budget,
+                );
+                let width = u16::try_from(line.width()).unwrap_or(u16::MAX).min(budget);
+                frame.render_widget(line, Rect::new(left, area.y, width, 1));
+                left += width;
+            }
         }
         let metric_width = (right - left).saturating_sub(extra_width);
         let metrics = if let Some(usage) = usage {

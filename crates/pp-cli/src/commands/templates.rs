@@ -14,6 +14,7 @@ pub struct FileCommands {
 pub struct FileCommand {
     pub name: String,
     pub description: String,
+    pub argument_hint: Option<String>,
     pub content: String,
     pub plugin_name: Option<String>,
     pub plugin_root: Option<PathBuf>,
@@ -113,8 +114,11 @@ impl FileCommands {
                     "invalid command name"
                 );
                 let text = fs::read_to_string(&path).context("Failed to read command file")?;
-                let (content, description) = metadata(&text)?;
+                let (content, description, argument_hint) = metadata(&text)?;
                 ensure!(!content.trim().is_empty(), "command body must not be blank");
+                let argument_hint = argument_hint
+                    .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|value| !value.is_empty());
                 let description = description
                     .filter(|value| !value.trim().is_empty())
                     .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -150,6 +154,7 @@ impl FileCommands {
                         created.push(FileCommand {
                             name: namespaced,
                             description: description.clone(),
+                            argument_hint: argument_hint.clone(),
                             content: content.to_owned(),
                             plugin_name: Some(plugin_name.to_owned()),
                             plugin_root: plugin_root.map(Path::to_path_buf),
@@ -164,6 +169,7 @@ impl FileCommands {
                         created.push(FileCommand {
                             name: short_name,
                             description,
+                            argument_hint,
                             content: content.to_owned(),
                             plugin_name: Some(plugin_name.to_owned()),
                             plugin_root: plugin_root.map(Path::to_path_buf),
@@ -185,6 +191,7 @@ impl FileCommands {
                     Ok(vec![FileCommand {
                         name: short_name,
                         description,
+                        argument_hint,
                         content: content.to_owned(),
                         plugin_name: None,
                         plugin_root: None,
@@ -202,6 +209,16 @@ impl FileCommands {
 }
 
 impl FileCommand {
+    /// Returns the explicit `argument-hint` frontmatter if present, or infers a lightweight
+    /// placeholder hint when the template references argument placeholders (`$ARGUMENTS`, `$@`,
+    /// or `$1`..`$N`).
+    pub fn effective_argument_hint(&self) -> Option<std::borrow::Cow<'_, str>> {
+        if let Some(hint) = self.argument_hint.as_deref() {
+            return Some(std::borrow::Cow::Borrowed(hint));
+        }
+        infer_placeholder_hint(&self.content).map(std::borrow::Cow::Owned)
+    }
+
     pub fn expand(&self, argument: &str) -> String {
         let base_content = match &self.plugin_root {
             Some(root) => {
@@ -318,29 +335,85 @@ fn slice_placeholder(text: &str) -> Option<(usize, usize, usize)> {
     Some((3 + digits + 1 + length_digits + 1, start, end))
 }
 
-fn metadata(text: &str) -> Result<(&str, Option<String>)> {
+fn metadata(text: &str) -> Result<(&str, Option<String>, Option<String>)> {
     let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Some((yaml, body)) = pp_config::yaml::split_frontmatter(stripped)? else {
-        return Ok((stripped, None));
+        return Ok((stripped, None, None));
     };
     let value: serde_yaml::Value =
         serde_yaml::from_str(yaml).map_err(|_| anyhow::anyhow!("Invalid command metadata"))?;
-    let description = match value {
+    let (description, argument_hint) = match value {
         serde_yaml::Value::Null
             if yaml
                 .lines()
                 .all(|line| line.trim().is_empty() || line.trim_start().starts_with('#')) =>
         {
-            None
+            (None, None)
         }
-        serde_yaml::Value::Mapping(mapping) => match mapping.get("description") {
-            None | Some(serde_yaml::Value::Null) => None,
-            Some(serde_yaml::Value::String(value)) => Some(value.clone()),
-            _ => anyhow::bail!("Invalid command metadata"),
-        },
+        serde_yaml::Value::Mapping(mapping) => {
+            let description = match mapping.get("description") {
+                None | Some(serde_yaml::Value::Null) => None,
+                Some(serde_yaml::Value::String(value)) => Some(value.clone()),
+                _ => anyhow::bail!("Invalid command metadata"),
+            };
+            let argument_hint = match mapping
+                .get("argument-hint")
+                .or_else(|| mapping.get("argument_hint"))
+            {
+                None | Some(serde_yaml::Value::Null) => None,
+                Some(serde_yaml::Value::String(value)) => Some(value.clone()),
+                _ => anyhow::bail!("Invalid command metadata"),
+            };
+            (description, argument_hint)
+        }
         _ => anyhow::bail!("Invalid command metadata"),
     };
-    Ok((body, description))
+    Ok((body, description, argument_hint))
+}
+
+fn infer_placeholder_hint(content: &str) -> Option<String> {
+    let mut has_variadic = false;
+    let mut max_positional = 0usize;
+    let mut remaining = content;
+    while let Some(index) = remaining.find('$') {
+        remaining = &remaining[index..];
+        if remaining.starts_with("$ARGUMENTS") {
+            has_variadic = true;
+            remaining = &remaining[10..];
+        } else if remaining.starts_with("$@") {
+            has_variadic = true;
+            let len = slice_placeholder(remaining).map_or(2, |(len, _, _)| len);
+            remaining = &remaining[len..];
+        } else {
+            let digits = remaining[1..]
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count();
+            if digits > 0 {
+                let pos = decimal(&remaining[1..1 + digits]);
+                if pos > 0 {
+                    max_positional = max_positional.max(pos);
+                }
+                remaining = &remaining[1 + digits..];
+            } else {
+                remaining = &remaining[1..];
+            }
+        }
+    }
+    if has_variadic {
+        Some("[arguments]".to_owned())
+    } else if (1..=3).contains(&max_positional) {
+        Some(
+            (1..=max_positional)
+                .map(|i| format!("<arg{i}>"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    } else if max_positional > 3 {
+        Some("[arguments]".to_owned())
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +434,7 @@ mod tests {
         FileCommand {
             name: "/test".into(),
             description: String::new(),
+            argument_hint: None,
             content: content.into(),
             plugin_name: None,
             plugin_root: None,
@@ -556,5 +630,41 @@ mod tests {
         .unwrap();
         let sym_cmds = FileCommands::from_dir(dir_sym.path());
         assert_eq!((sym_cmds.entries.len(), sym_cmds.diagnostics.len()), (2, 1));
+    }
+
+    #[test]
+    fn file_command_argument_hint_frontmatter_and_placeholder_inference() {
+        let (_dir, cmds) = load(&[
+            (
+                "deploy.md",
+                b"---\ndescription: Deploy service\nargument-hint: <env> [tag]\n---\nDeploy $1 $2",
+            ),
+            (
+                "check.md",
+                b"---\nargument_hint:   <path>   --strict \n---\nCheck $ARGUMENTS",
+            ),
+            ("two-args.md", b"Compare $1 against $2"),
+            ("variadic.md", b"Summarize $ARGUMENTS carefully"),
+            ("plain.md", b"Run static audit"),
+            ("bad-hint.md", b"---\nargument-hint: [1, 2]\n---\nBody"),
+        ]);
+        let hint_of = |name: &str| {
+            cmds.entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .expect(name)
+                .effective_argument_hint()
+                .map(std::borrow::Cow::into_owned)
+        };
+        assert_eq!(hint_of("/deploy").as_deref(), Some("<env> [tag]"));
+        assert_eq!(hint_of("/check").as_deref(), Some("<path> --strict"));
+        assert_eq!(hint_of("/two-args").as_deref(), Some("<arg1> <arg2>"));
+        assert_eq!(hint_of("/variadic").as_deref(), Some("[arguments]"));
+        assert_eq!(hint_of("/plain"), None);
+        assert!(
+            cmds.diagnostics
+                .iter()
+                .any(|diag| diag.contains("bad-hint.md"))
+        );
     }
 }

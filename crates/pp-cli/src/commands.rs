@@ -7,9 +7,40 @@ mod plugin;
 mod simplify;
 mod templates;
 pub use copy::{CopyMode, extract_code_blocks, select_copy_payload};
-pub use permissions::PermissionCommand;
-pub use plugin::{PluginCommand, PluginTabArg, SUBCOMMANDS as PLUGIN_SUBCOMMANDS};
+pub use hooks::SUBCOMMANDS as HOOK_SUBCOMMANDS;
+pub use permissions::{PermissionCommand, SUBCOMMANDS as PERMISSION_SUBCOMMANDS};
+pub use plugin::{
+    MARKETPLACE_SUBCOMMANDS as PLUGIN_MARKETPLACE_SUBCOMMANDS, PluginCommand, PluginTabArg,
+    SUBCOMMANDS as PLUGIN_SUBCOMMANDS, subcommand_arg_hint as plugin_subcommand_arg_hint,
+};
 pub use templates::{FileCommand, FileCommands};
+
+pub const PLAN_SUBCOMMANDS: &[(&str, &str)] = &[("view", "Inspect the current plan")];
+
+pub const SKILL_SUBCOMMANDS: &[(&str, &str, Option<&str>)] = &[
+    ("enable", "Enable a skill by name", Some("<NAME>")),
+    ("disable", "Disable a skill by name", Some("<NAME>")),
+    (
+        "sources",
+        "Inspect or toggle skill discovery sources",
+        Some("[enable|disable claude|codex]"),
+    ),
+];
+
+pub const SKILL_SOURCE_ACTIONS: &[(&str, &str, Option<&str>)] = &[
+    ("enable", "Enable a skill source", Some("<claude|codex>")),
+    ("disable", "Disable a skill source", Some("<claude|codex>")),
+];
+
+pub const STATS_OPTIONS: &[(&str, &str, Option<&str>)] = &[
+    ("--host", "Bind address for the stats server", Some("<IP>")),
+    ("--port", "Port for the stats server", Some("<PORT>")),
+    (
+        "--no-open",
+        "Start the stats server without opening a browser",
+        None,
+    ),
+];
 
 use anyhow::{Context, Result, bail, ensure};
 use pp_core::model::ThinkLevel;
@@ -51,6 +82,7 @@ pub struct CommandSpec {
     pub display_label: Option<&'static str>,
     pub aliases: &'static [&'static str],
     pub category: CommandCategory,
+    pub arg_hint: Option<&'static str>,
     pub usage: &'static str,
     pub description: &'static str,
 }
@@ -62,6 +94,25 @@ impl CommandSpec {
             None => self.name,
         }
     }
+
+    pub fn usage_args(&self) -> Option<&'static str> {
+        self.usage.split_once(' ').map(|(_, args)| args)
+    }
+
+    pub fn requires_argument(&self) -> bool {
+        self.usage_args().is_some_and(|args| args.starts_with('<'))
+    }
+}
+
+pub fn find_spec(name: &str) -> Option<&'static CommandSpec> {
+    let canonical = match name {
+        "/models" => "/model",
+        "/think" => "/effort",
+        other => other,
+    };
+    COMMANDS
+        .iter()
+        .find(|spec| spec.name == canonical || spec.aliases.contains(&canonical))
 }
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -70,6 +121,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: Some("[subcommand]"),
         usage: "/mcp [list|enable <name>|disable <name>|reconnect <name>|reload|help]",
         description: "Manage MCP servers and connection state",
     },
@@ -78,6 +130,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: Some("/setting (config)"),
         aliases: &["/settings", "/config"],
         category: CommandCategory::Config,
+        arg_hint: Some("[tab]"),
         usage: "/setting [general|roles|themes|skills|hooks]",
         description: "Open Settings TUI (/config, /settings)",
     },
@@ -86,6 +139,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: None,
         usage: "/setup",
         description: "Open the guided appearance setup",
     },
@@ -94,6 +148,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Workflow,
+        arg_hint: Some("[mode|rule]"),
         usage: "/permissions [plan|manual|acceptEdits|auto|fullAccess|rules|allow|prompt|deny|revoke]",
         description: "View or switch permissions, or manage saved rules",
     },
@@ -102,6 +157,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: Some("[mode]"),
         usage: "/sandbox [auto|workspace-write|read-only|off]",
         description: "Show sandbox status or override mode for this session",
     },
@@ -110,6 +166,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Model,
+        arg_hint: None,
         usage: "/roles",
         description: "Configure model and effort for each model role (TUI)",
     },
@@ -118,6 +175,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Workflow,
+        arg_hint: None,
         usage: "/agents",
         description: "View, follow up, and control subagents",
     },
@@ -126,6 +184,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: None,
         usage: "/help",
         description: "Show available commands",
     },
@@ -134,6 +193,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: None,
         usage: "/tips",
         description: "Show startup tips without recording session history",
     },
@@ -142,6 +202,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: Some("[options]"),
         usage: "/stats [--host IP] [--port PORT] [--no-open]",
         description: "Open the local statistics page (same as pp stats)",
     },
@@ -150,6 +211,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: None,
         usage: "/login",
         description: "Log in to a subscription provider (TUI)",
     },
@@ -158,6 +220,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: None,
         usage: "/logout",
         description: "Remove saved subscription authorization (TUI)",
     },
@@ -166,6 +229,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Model,
+        arg_hint: Some("[provider/model]"),
         usage: "/model [provider/model]",
         description: "Select a model at the next safe boundary; /models is an alias",
     },
@@ -174,6 +238,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: Some("/new (clear)"),
         aliases: &["/clear"],
         category: CommandCategory::Session,
+        arg_hint: None,
         usage: "/new",
         description: "Reset the session, keeping the current model (/clear)",
     },
@@ -182,6 +247,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: None,
         usage: "/init",
         description: "Create or update project AGENTS.md using the current model",
     },
@@ -190,6 +256,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: Some("[focus]"),
         usage: "/compact [focus]",
         description: "Summarize older context, preserving recent exchanges and optional focus details",
     },
@@ -198,6 +265,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: Some("<question>"),
         usage: "/btw <question>",
         description: "Ask a side question without adding it to conversation history",
     },
@@ -206,6 +274,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: Some("[code]"),
         usage: "/copy [code]",
         description: "Copy the latest assistant response or fenced code blocks to clipboard",
     },
@@ -214,6 +283,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &["/ctx"],
         category: CommandCategory::Session,
+        arg_hint: None,
         usage: "/context",
         description: "Inspect session context usage breakdown and largest items (TUI)",
     },
@@ -222,6 +292,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: Some("<all|result>"),
         usage: "/dump <all|result>",
         description: "Dump session transcripts/request JSONL or main conclusion Markdown to /tmp",
     },
@@ -230,6 +301,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: None,
         usage: "/resume",
         description: "List saved sessions and resume a conversation",
     },
@@ -238,6 +310,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: Some("[name]"),
         usage: "/rename [name]",
         description: "Show or set a custom name for the current session",
     },
@@ -246,6 +319,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Model,
+        arg_hint: Some("[level]"),
         usage: "/effort [none|low|medium|high|xhigh|max]",
         description: "View or set the thinking effort level, keeping session history",
     },
@@ -254,6 +328,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Workflow,
+        arg_hint: Some("[view|prompt]"),
         usage: "/plan [view|prompt]",
         description: "Toggle Plan mode, view the current plan, or send a planning task (TUI)",
     },
@@ -262,6 +337,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Session,
+        arg_hint: None,
         usage: "/tree",
         description: "Browse current history and rewind to an earlier point (TUI)",
     },
@@ -270,6 +346,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Workflow,
+        arg_hint: None,
         usage: "/plan-list",
         description: "Manage saved plans: preview, continue, execute, rename, delete (TUI)",
     },
@@ -278,6 +355,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Workflow,
+        arg_hint: Some("[focus]"),
         usage: simplify::USAGE,
         description: simplify::DESCRIPTION,
     },
@@ -286,6 +364,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &["/theme"],
         category: CommandCategory::Config,
+        arg_hint: Some("[icon] [theme] [tool]"),
         usage: "/themes [nerd|unicode|ascii] [THEME] [TOOL_STYLE]",
         description: "Configure TUI icon style, color theme, and tool card style",
     },
@@ -295,6 +374,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-task",
         description: "Debug build: dispatch a fixed FAST/SLOW/REVIEW subagent batch",
     },
@@ -304,6 +384,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-tools",
         description: "Debug build: run every local tool display scenario",
     },
@@ -313,6 +394,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-read",
         description: "Debug build: local read tool scenarios",
     },
@@ -322,6 +404,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-write",
         description: "Debug build: typewriter write on /tmp, then bash cleanup",
     },
@@ -331,6 +414,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-edit",
         description: "Debug build: local edit tool scenarios",
     },
@@ -340,6 +424,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-rg",
         description: "Debug build: local rg tool scenarios",
     },
@@ -349,6 +434,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-glob",
         description: "Debug build: local glob tool scenarios",
     },
@@ -358,6 +444,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-bash",
         description: "Debug build: local bash tool scenarios",
     },
@@ -367,6 +454,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-bash-task",
         description: "Debug build: local background bash scenarios",
     },
@@ -376,6 +464,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-eval-py",
         description: "Debug build: local Python eval streaming, state & bridge scenarios",
     },
@@ -385,6 +474,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-eval-js",
         description: "Debug build: local JavaScript eval streaming, state & bridge scenarios",
     },
@@ -394,6 +484,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-wait",
         description: "Debug build: local wait tool scenarios",
     },
@@ -403,6 +494,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-todo",
         description: "Debug build: local todo tool scenarios",
     },
@@ -412,6 +504,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-ask",
         description: "Debug build: local ask panel scenario",
     },
@@ -421,6 +514,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-permission",
         description: "Debug build: preview the TUI permission prompt",
     },
@@ -430,6 +524,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-fail",
         description: "Debug build: two failing attempts then a retry recovery",
     },
@@ -439,6 +534,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: None,
         usage: "/test-ui",
         description: "Debug build: slow mock thinking and Markdown stream",
     },
@@ -448,6 +544,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Debug,
+        arg_hint: Some("[--provider P] [query]"),
         usage: "/test-web-search [--provider PROVIDER] [QUERY]",
         description: "Debug build: run a live web_search with current settings",
     },
@@ -456,6 +553,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: Some("[enable|disable|sources]"),
         usage: "/skills [enable NAME|disable NAME|sources [enable|disable claude|codex]]",
         description: "Manage skill sources and per-item toggles",
     },
@@ -464,6 +562,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &["/plugin"],
         category: CommandCategory::Config,
+        arg_hint: Some("[subcommand]"),
         usage: "/plugins [discover|list|install TARGET|uninstall NAME|enable NAME|disable NAME|update [NAME]|reload|marketplace ...]",
         description: "Manage installed plugins and marketplaces",
     },
@@ -472,6 +571,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
+        arg_hint: Some("[list|enable|disable]"),
         usage: hooks::USAGE,
         description: "List lifecycle hooks and enable or disable native hooks",
     },
@@ -480,6 +580,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: Some("/quit (exit)"),
         aliases: &["/exit"],
         category: CommandCategory::Session,
+        arg_hint: None,
         usage: "/quit",
         description: "Exit pp (/exit)",
     },
@@ -1062,7 +1163,11 @@ pub(crate) fn help(files: &FileCommands) -> String {
         lines.push(String::new());
         lines.push("Custom Commands".to_owned());
         for file in &files.entries {
-            let usage = format!("{} [arguments]", file.name);
+            let usage = format!(
+                "{} {}",
+                file.name,
+                file.argument_hint.as_deref().unwrap_or("[arguments]")
+            );
             let description = match &file.plugin_name {
                 Some(plugin) => format!("{} [plugin:{plugin}]", file.description),
                 None => file.description.clone(),

@@ -6,6 +6,12 @@ use unicode_width::UnicodeWidthStr;
 
 pub(crate) const USAGE: &str = "/hooks [list|enable ID|disable ID]";
 
+pub const SUBCOMMANDS: &[(&str, &str, Option<&str>)] = &[
+    ("list", "List configured lifecycle hooks", None),
+    ("enable", "Enable a native hook by ID", Some("<ID>")),
+    ("disable", "Disable a native hook by ID", Some("<ID>")),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     List,

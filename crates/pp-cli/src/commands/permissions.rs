@@ -5,6 +5,30 @@ use pp_runtime::agent::Agent;
 
 const USAGE: &str = "usage: /permissions [plan|manual|acceptEdits|auto|fullAccess|rules|allow [--prefix] <cmd...>|prompt [--prefix] <cmd...>|deny [--prefix] <cmd...>|revoke <index|rule>]";
 
+pub const SUBCOMMANDS: &[(&str, &str, Option<&str>)] = &[
+    ("rules", "List saved permission rules", None),
+    (
+        "allow",
+        "Save an allow rule for a bash command",
+        Some("[--prefix] <cmd...>"),
+    ),
+    (
+        "prompt",
+        "Save a prompt rule for a bash command",
+        Some("[--prefix] <cmd...>"),
+    ),
+    (
+        "deny",
+        "Save a deny rule for a bash command",
+        Some("[--prefix] <cmd...>"),
+    ),
+    (
+        "revoke",
+        "Revoke a saved permission rule",
+        Some("<index|rule>"),
+    ),
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PermissionCommand {
     Status,
