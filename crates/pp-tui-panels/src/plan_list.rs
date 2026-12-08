@@ -179,6 +179,7 @@ struct ConfirmDelete {
 
 pub struct Panel {
     phase: Phase,
+    loaded: bool,
     listing: PlanListing,
     tab: Tab,
     query: String,
@@ -197,6 +198,7 @@ impl Panel {
     pub fn new() -> Self {
         Self {
             phase: Phase::Loading,
+            loaded: false,
             listing: PlanListing::default(),
             tab: Tab::All,
             query: String::new(),
@@ -233,6 +235,7 @@ impl Panel {
     /// if the ID disappeared after a delete, fall back to the neighbor at the same position.
     pub fn set_listing(&mut self, listing: PlanListing) {
         self.listing = listing;
+        self.loaded = true;
         self.phase = Phase::Ready;
         self.error = None;
         self.confirm = None;
@@ -887,5 +890,45 @@ mod tests {
         t_ren.draw(|frame| p_ren.draw(frame, frame.area())).unwrap();
         let cursor = t_ren.get_cursor_position().unwrap();
         assert!(cursor.x < 20 && cursor.y < 12, "{cursor:?}");
+
+        // Initial load shows the body placeholder; once loaded, busy phases keep rows and Path visible and show status in the footer.
+        let mut initial = Panel::new();
+        let initial_term = draw(&mut initial, 100);
+        let initial_rows: Vec<String> = (0..12)
+            .map(|y| row_text(initial_term.backend().buffer(), y))
+            .collect();
+        assert!(initial_rows.iter().any(|r| r.contains("Loading plans…")));
+
+        let mut loaded = ready_panel(vec![
+            entry("a", "alpha.md", PlanLocation::Drafts, "Alpha Plan", 0, 1),
+            entry("b", "beta.md", PlanLocation::Drafts, "Beta Plan", 0, 1),
+        ]);
+        for (phase, label) in [
+            (Phase::Loading, "Loading plans…"),
+            (Phase::Reading, "Reading plan…"),
+            (Phase::Opening, "Opening plan…"),
+            (Phase::Renaming, "Renaming plan…"),
+            (Phase::Deleting, "Deleting plan…"),
+        ] {
+            loaded.set_phase(phase);
+            let term = draw(&mut loaded, 100);
+            let rows: Vec<String> = (0..12)
+                .map(|y| row_text(term.backend().buffer(), y))
+                .collect();
+            assert!(
+                rows.iter().any(|r| r.contains("Alpha Plan"))
+                    && rows.iter().any(|r| r.contains("Beta Plan")),
+                "{phase:?} should keep existing plan rows visible: {rows:?}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.contains("Path: ") && r.contains("drafts/alpha.md")),
+                "{phase:?} should keep the Path line visible: {rows:?}"
+            );
+            assert!(
+                rows.last().is_some_and(|r| r.contains(label)),
+                "{phase:?} should render {label:?} in the footer: {rows:?}"
+            );
+        }
     }
 }

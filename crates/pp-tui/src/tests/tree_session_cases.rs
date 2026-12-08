@@ -324,6 +324,58 @@ fn resume_search_guards_stale_replies_and_error_preserves_draft() {
         assert_eq!(first_id(&app), None);
         app.receive_session_search(next, current, Ok(listing("new-panel")));
         assert_eq!(first_id(&app).as_deref(), Some("new-panel"));
+
+        // Deleting a session updates the open /resume panel in place without flashing "Searching sessions…".
+        let (commands, requests) = mpsc::channel();
+        let (events, replies) = mpsc::channel();
+        app.commands = Some(commands);
+        app.events = Some(replies);
+        let del_gen = app.next_session_generation();
+        let del_req = open(&mut app, del_gen);
+        app.receive_session_search(
+            del_gen,
+            del_req,
+            Ok(pp_runtime::agent::persistence::SessionListing {
+                sessions: vec![
+                    pp_runtime::agent::persistence::SessionSummary {
+                        id: "keep-me".into(),
+                        cwd: "/project".into(),
+                        updated_at: std::time::SystemTime::now(),
+                        summary: "keep-me".into(),
+                        preview: String::new(),
+                        bytes: 0,
+                        done: true,
+                        pinned: false,
+                    },
+                    pp_runtime::agent::persistence::SessionSummary {
+                        id: "delete-me".into(),
+                        cwd: "/project".into(),
+                        updated_at: std::time::SystemTime::now(),
+                        summary: "delete-me".into(),
+                        preview: String::new(),
+                        bytes: 0,
+                        done: true,
+                        pinned: false,
+                    },
+                ],
+                diagnostics: Vec::new(),
+            }),
+        );
+        let mut dirty = false;
+        app.handle(key(KeyCode::Down), &mut dirty);
+        app.handle(key(KeyCode::Delete), &mut dirty);
+        app.handle(key(KeyCode::Enter), &mut dirty);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(WorkerCommand::DeleteSession(ref id)) if id == "delete-me"
+        ));
+        events.send(WorkerEvent::SessionDeleted(Ok(()))).unwrap();
+        app.receive();
+        let screen = draw(&mut app, 100, 30);
+        assert!(screen.contains("keep-me"));
+        assert!(!screen.contains("delete-me"));
+        assert!(!screen.contains("Searching sessions…"));
+        app.session_panel = None;
     }
 
     {

@@ -74,8 +74,8 @@ pub enum Phase {
     Ready,
     Restoring,
     ConfirmDelete(usize),
-    Deleting,
-    Pinning,
+    Deleting(Option<String>),
+    Pinning { id: String, pinned: bool },
 }
 
 pub enum Action {
@@ -100,7 +100,9 @@ pub struct Panel {
     page_size: usize,
     generation: u64,
     request_id: u64,
-    // The latest request has not answered yet: old rows stay in memory only, neither displayed nor actionable.
+    // Set after the first listing arrives so later searches keep existing rows visible while pending.
+    loaded: bool,
+    // The latest request has not answered yet: existing rows stay visible when already loaded, but are not actionable.
     pending: bool,
     // Installing results after a query/scope change resets the selection; a post-delete sync keeps and clamps it.
     reset_selection: bool,
@@ -124,6 +126,7 @@ impl Panel {
             page_size: 1,
             generation,
             request_id: 0,
+            loaded: false,
             pending: false,
             reset_selection: true,
             selected_id: None,
@@ -178,6 +181,7 @@ impl Panel {
             return false;
         }
         self.sessions = listing.sessions;
+        self.loaded = true;
         self.pending = false;
         self.error = None;
         if matches!(self.phase, Phase::Loading | Phase::Ready) {
@@ -227,11 +231,18 @@ impl Panel {
         self.phase = Phase::Ready;
     }
 
-    /// Delete finished: on success the caller immediately syncs; on failure the current rows and selection are kept.
+    /// Delete finished: on success remove the deleted row in place without wiping or rescanning the list;
+    /// on failure keep the current rows and selection.
     pub fn delete_finished(&mut self, succeeded: bool) {
-        self.phase = Phase::Ready;
+        let previous = std::mem::replace(&mut self.phase, Phase::Ready);
         if succeeded {
-            self.pending = true;
+            self.request_id = self.request_id.wrapping_add(1);
+            if let Phase::Deleting(Some(id)) = previous {
+                self.sessions.retain(|session| session.id != id);
+            }
+            self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
+            self.offset = self.offset.min(self.sessions.len().saturating_sub(1));
+            self.pending = false;
             self.error = None;
         }
     }
@@ -244,19 +255,41 @@ impl Panel {
         let session = self.sessions.get(index)?;
         let id = session.id.clone();
         let pinned = !session.pinned;
-        self.selected_id = Some(id.clone());
-        self.issue();
-        self.phase = Phase::Pinning;
+        self.request_id = self.request_id.wrapping_add(1);
+        self.error = None;
+        self.feedback = None;
+        self.phase = Phase::Pinning {
+            id: id.clone(),
+            pinned,
+        };
         Some((self.request_id, id, pinned))
     }
 
-    /// Re-query and re-sort after a successful write; on failure keep the original rows and selection.
-    pub fn pin_finished(&mut self, request_id: u64) -> bool {
-        if request_id != self.request_id || !matches!(self.phase, Phase::Pinning) {
+    /// Applies a completed pin update in place and re-sorts to match Store::search_sessions;
+    /// on failure keeps the original rows and selection.
+    pub fn pin_finished(&mut self, request_id: u64, succeeded: bool) -> bool {
+        if request_id != self.request_id || !matches!(self.phase, Phase::Pinning { .. }) {
             return false;
         }
-        self.phase = Phase::Ready;
+        let previous = std::mem::replace(&mut self.phase, Phase::Ready);
         self.pending = false;
+        if succeeded
+            && let Phase::Pinning { id, pinned } = previous
+            && let Some(session) = self.sessions.iter_mut().find(|session| session.id == id)
+        {
+            session.pinned = pinned;
+            self.sessions.sort_by(|left, right| {
+                right
+                    .pinned
+                    .cmp(&left.pinned)
+                    .then_with(|| right.updated_at.cmp(&left.updated_at))
+                    .then_with(|| right.id.cmp(&left.id))
+            });
+            if let Some(position) = self.sessions.iter().position(|session| session.id == id) {
+                self.selected = position;
+            }
+            self.offset = self.offset.min(self.sessions.len().saturating_sub(1));
+        }
         true
     }
 
@@ -285,11 +318,12 @@ impl Panel {
 
     pub fn key(&mut self, key: KeyEvent) -> Action {
         match self.phase {
-            Phase::Restoring | Phase::Deleting | Phase::Pinning => return Action::None,
+            Phase::Restoring | Phase::Deleting(_) | Phase::Pinning { .. } => return Action::None,
             Phase::ConfirmDelete(index) => {
                 return match key.code {
                     KeyCode::Enter | KeyCode::Char('y' | 'Y') => {
-                        self.phase = Phase::Deleting;
+                        let id = self.sessions.get(index).map(|session| session.id.clone());
+                        self.phase = Phase::Deleting(id);
                         Action::Delete(index)
                     }
                     KeyCode::Esc | KeyCode::Char('n' | 'N') => {
@@ -305,8 +339,11 @@ impl Panel {
         match key.code {
             KeyCode::Esc => return Action::Cancel,
             KeyCode::Char('p') if control && self.actionable() => {
-                if self.sessions.get(self.selected).is_some() {
-                    self.phase = Phase::Pinning;
+                if let Some(session) = self.sessions.get(self.selected) {
+                    self.phase = Phase::Pinning {
+                        id: session.id.clone(),
+                        pinned: !session.pinned,
+                    };
                     return Action::Pin(self.selected);
                 }
             }
@@ -402,9 +439,9 @@ impl Panel {
             Phase::ConfirmDelete(_) => {
                 "Delete selected session?  `Enter/y` delete · `Esc/n` cancel"
             }
-            Phase::Deleting => "Deleting session…",
+            Phase::Deleting(_) => "Deleting session…",
             Phase::Restoring => "Restoring session…",
-            Phase::Pinning => "Saving session pin…",
+            Phase::Pinning { .. } => "Saving session pin…",
             _ if self.pending => "Searching sessions… · `Esc` cancel",
             _ if self.error.is_some() => "[type to retry · `Esc` cancel]",
             _ if self.all_projects => {
@@ -435,7 +472,7 @@ impl Panel {
         let list_area = Rect::new(area.x, top, area.width, height);
         let message = if let Some(error) = &self.error {
             Some(error.clone())
-        } else if self.pending {
+        } else if self.pending && (!self.loaded || self.sessions.is_empty()) {
             Some("Searching sessions…".to_owned())
         } else if self.sessions.is_empty() {
             let text = if !self.query.is_empty() {
@@ -688,13 +725,15 @@ mod tests {
             );
             assert_eq!(terminal.backend().cursor_position(), (2, 2).into());
 
-            // A scope switch only sends a new search; while waiting, old rows are invisible and cannot be selected.
+            // A scope switch sends a new search; while waiting, already loaded rows stay visible so the panel does not flash blank,
+            // while footer feedback indicates the search and stale rows remain non-actionable.
             panel.key(key(KeyCode::Right));
             let (scope_request, cwd, query) = search(&mut panel);
             assert_eq!(cwd, None);
             assert!(query.is_empty());
             let screen = render(&mut panel, 100, 30).0;
             assert!(screen.contains("Searching sessions…"));
+            assert!(screen.contains("当前会话"));
             assert!(!screen.contains("其他目录"));
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::None));
             panel.key(key(KeyCode::Delete));
@@ -776,19 +815,16 @@ mod tests {
                 !panel.sessions[1].pinned,
                 "state is not updated before the write"
             );
+            let pinning_screen = render(&mut panel, 100, 20).0;
+            assert!(pinning_screen.contains("Saving session pin…"));
+            assert!(pinning_screen.contains("当前会话"));
+            assert!(!pinning_screen.contains("Searching sessions…"));
             assert!(matches!(panel.key(pin), Action::None));
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::None));
             panel.paste("ignored");
             assert!(panel.query.is_empty());
-            assert!(!panel.pin_finished(request_id - 1));
-            assert!(panel.pin_finished(request_id));
-            let (search_id, _, _) = panel.refresh_request();
-            let mut alpha = summary("alpha", "/project", "修复 Rust 测试");
-            alpha.pinned = true;
-            assert!(panel.install(
-                search_id,
-                listing(vec![alpha, summary("current", "/project", "当前会话")])
-            ));
+            assert!(!panel.pin_finished(request_id - 1, true));
+            assert!(panel.pin_finished(request_id, true));
             assert_eq!(panel.selected, 0);
             let (screen, terminal) = render(&mut panel, 100, 20);
             assert!(screen.lines().nth(4).unwrap().contains(" 修复 Rust 测试"));
@@ -800,7 +836,7 @@ mod tests {
             let (request_id, id, pinned) = panel.pin_request(0).unwrap();
             assert_eq!(id, "alpha");
             assert!(!pinned);
-            assert!(panel.pin_finished(request_id));
+            assert!(panel.pin_finished(request_id, false));
             panel.set_feedback("Could not save session pin; please retry.".into());
             assert!(
                 panel.sessions[0].pinned,
@@ -894,14 +930,24 @@ mod tests {
             panel.delete_finished(false);
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::Resume(1)));
 
-            // Sync refresh after a successful delete: old rows are not actionable before the reply, and a failure clears them.
+            // Successful delete removes the deleted row in place without flashing "Searching sessions…".
+            panel.key(key(KeyCode::Backspace));
+            assert!(matches!(panel.key(key(KeyCode::Enter)), Action::Delete(1)));
+            let deleting_screen = render(&mut panel, 100, 20).0;
+            assert!(deleting_screen.contains("Deleting session…"));
+            assert!(deleting_screen.contains("当前会话"));
             panel.delete_finished(true);
+            let after_delete = render(&mut panel, 100, 20).0;
+            assert!(after_delete.contains("当前会话"));
+            assert!(!after_delete.contains("修复 Rust 测试"));
+            assert!(!after_delete.contains("Searching sessions…"));
+            assert!(matches!(panel.key(key(KeyCode::Enter)), Action::Resume(0)));
+
+            // Explicit refresh keeps loaded rows visible while pending, blocks stale actions, and clears on failure.
             let (request_id, _, _) = panel.refresh_request();
-            assert!(
-                render(&mut panel, 100, 20)
-                    .0
-                    .contains("Searching sessions…")
-            );
+            let refreshing = render(&mut panel, 100, 20).0;
+            assert!(refreshing.contains("Searching sessions…"));
+            assert!(refreshing.contains("当前会话"));
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::None));
             assert!(!panel.install(request_id - 1, project_listing()));
             assert!(!panel.fail(request_id - 1, "stale".into()));
