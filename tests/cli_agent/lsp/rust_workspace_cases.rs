@@ -36,7 +36,7 @@ fn lsp_rust_workspace_reports_loading_then_supports_navigation_and_diagnostics()
         .to_string(),
     )
     .unwrap();
-    write_settings(dir.path(), &lsp_settings(false, false)).unwrap();
+    write_settings(dir.path(), lsp_settings(false, false)).unwrap();
     fs::write(
         config_path(dir.path(), "models.yml"),
         lsp_models(&provider, protocol),
