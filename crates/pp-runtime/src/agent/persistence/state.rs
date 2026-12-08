@@ -198,6 +198,7 @@ impl SessionJournal {
         session: SessionRef<'_>,
         workflow: &WorkflowState,
         prompt: &str,
+        title: Option<&str>,
     ) -> Result<()> {
         self.check()?;
         if self.ephemeral {
@@ -227,6 +228,9 @@ impl SessionJournal {
             self.write_state(metadata, session, workflow)?;
             if first {
                 self.write_first_records(metadata)?;
+            }
+            if let Some(title) = title.filter(|title| !title.is_empty()) {
+                self.rename(title)?;
             }
             Ok(())
         })();

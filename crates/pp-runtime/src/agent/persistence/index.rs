@@ -139,7 +139,7 @@ fn refstat(file: &File) -> Option<Fingerprint> {
 fn load_fingerprints(conn: &Connection) -> Result<HashMap<String, Fingerprint>> {
     let mut statement = conn
         .prepare(
-            "SELECT session_id,device,inode,bytes,updated_at_secs,updated_at_nanos FROM sessions",
+            "SELECT session_id,device,inode,bytes,updated_at_secs,updated_at_nanos,summary FROM sessions",
         )
         .map_err(unavailable)?;
     let rows = statement
@@ -153,34 +153,43 @@ fn load_fingerprints(conn: &Connection) -> Result<HashMap<String, Fingerprint>> 
                     secs: row.get(4)?,
                     nanos: row.get(5)?,
                 },
+                row.get::<_, String>(6)?,
             ))
         })
         .map_err(unavailable)?;
     let mut fingerprints = HashMap::new();
     for row in rows {
-        let (id, fingerprint) = row.map_err(unavailable)?;
-        fingerprints.insert(id, fingerprint);
+        let (id, fingerprint, cached_summary) = row.map_err(unavailable)?;
+        if !summary::needs_reindex(&cached_summary) {
+            fingerprints.insert(id, fingerprint);
+        }
     }
     Ok(fingerprints)
 }
 
 fn recorded_fingerprint(tx: &Transaction<'_>, id: &str) -> Result<Option<Fingerprint>> {
-    tx.query_row(
-        "SELECT device,inode,bytes,updated_at_secs,updated_at_nanos
-         FROM sessions WHERE session_id=?1",
-        [id],
-        |row| {
-            Ok(Fingerprint {
-                device: row.get(0)?,
-                inode: row.get(1)?,
-                bytes: row.get(2)?,
-                secs: row.get(3)?,
-                nanos: row.get(4)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(unavailable)
+    let row = tx
+        .query_row(
+            "SELECT device,inode,bytes,updated_at_secs,updated_at_nanos,summary
+             FROM sessions WHERE session_id=?1",
+            [id],
+            |row| {
+                Ok((
+                    Fingerprint {
+                        device: row.get(0)?,
+                        inode: row.get(1)?,
+                        bytes: row.get(2)?,
+                        secs: row.get(3)?,
+                        nanos: row.get(4)?,
+                    },
+                    row.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(unavailable)?;
+    Ok(row
+        .and_then(|(fp, cached_summary)| (!summary::needs_reindex(&cached_summary)).then_some(fp)))
 }
 
 /// Single-file result: true means the file's derived rows should stay in the directory.
@@ -1089,5 +1098,70 @@ mod tests {
     fn index_incremental_append_truncation_and_frame_layout() {
         index_incremental_append_inode_replacement_truncation_and_rebuild_case();
         index_frame_layout_and_legacy_ignores_case();
+    }
+
+    #[test]
+    fn index_reprojects_legacy_plan_stubs_and_approved_titles() {
+        let mut fixture = Fixture::new();
+        let stub_id = session(30);
+        let exec_id = session(31);
+        let stub_prompt = "Execute the selected Markdown plan below after local approval.\n\nPlan id: 0123456789abcdef0123456789abcdef\nPath: /home/u/.pp/plans/abcd/drafts/stale-stub.md\n\n[Selected Markdown snapshot]\n# Stale Stub\n\n- [ ] step\n[/Selected Markdown snapshot]";
+        let exec_prompt = "Implement the explicitly approved plan below. Normal system, current project and skill rules still apply.\n\nApproved plan: 0123456789abcdef0123456789abcdef\nPath: /home/u/.pp/plans/abcd/drafts/slim-logs.md\nRevision: 1\n\n[Approved Markdown snapshot]\n## Goals\n\n- [ ] step\n[/Approved Markdown snapshot]";
+        fixture.write_session(
+            30,
+            &format!("{}{}", header_text(&stub_id, "/project"), user(stub_prompt)),
+        );
+        fixture.write_session(
+            31,
+            &format!(
+                "{}{}{}",
+                header_text(&exec_id, "/project"),
+                user(exec_prompt),
+                stopped()
+            ),
+        );
+
+        // Seed stale legacy cached rows with the exact on-disk fingerprints to verify sync
+        // re-indexes them even without file modification.
+        for (id, path, cached_summary) in [
+            (
+                &stub_id,
+                fixture.path(30),
+                "Execute the selected Markdown plan below after local approval. Plan id: 01234567…",
+            ),
+            (
+                &exec_id,
+                fixture.path(31),
+                "Implement the explicitly approved plan below. Normal system, current project and…",
+            ),
+        ] {
+            let fp = Fingerprint::of(&fs::symlink_metadata(&path).unwrap());
+            fixture
+                .store
+                .conn
+                .execute(
+                    "INSERT INTO sessions(session_id,cwd,created_at_ms,updated_at_secs,
+                     updated_at_nanos,summary,preview,bytes,done,device,inode,
+                     summary_folded,preview_folded,cwd_folded)
+                     VALUES (?1,'/project',0,?2,?3,?4,'',?5,1,?6,?7,?8,'','/project')",
+                    rusqlite::params![
+                        id,
+                        fp.secs,
+                        fp.nanos,
+                        cached_summary,
+                        fp.bytes,
+                        fp.device,
+                        fp.inode,
+                        cached_summary.to_lowercase(),
+                    ],
+                )
+                .unwrap();
+        }
+
+        let diagnostics = fixture.sync();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(fixture.search(""), vec![exec_id.clone()]);
+        assert_eq!(fixture.summary(&exec_id).summary, "slim-logs");
+        assert_eq!(fixture.count("SELECT COUNT(*) FROM sessions"), 1);
     }
 }

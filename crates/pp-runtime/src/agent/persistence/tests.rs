@@ -1425,6 +1425,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
                 (&session).into(),
                 &workflow,
                 "implement the approved plan",
+                None,
             )
             .unwrap();
         let id = journal.id().unwrap().to_owned();
@@ -1473,6 +1474,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
                 (&session).into(),
                 &workflow,
                 "implement the approved plan",
+                None,
             )
             .unwrap();
         let forked_id = forked.id().unwrap().to_owned();
@@ -1519,6 +1521,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
                 (&session).into(),
                 &plan_workflow(),
                 "implement the approved plan",
+                None,
             )
             .unwrap_err()
             .to_string();
@@ -1552,6 +1555,7 @@ fn commit_plan_handoff_atomic_rollback_and_creation_latch() {
                 (&session).into(),
                 &plan_workflow(),
                 "implement the approved plan",
+                None,
             )
             .unwrap_err()
             .to_string();

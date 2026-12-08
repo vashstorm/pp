@@ -210,6 +210,7 @@ impl Agent {
             output_schema: None,
             auto_review: None,
             custom_title: checkpoint.custom_title,
+            pending_plan_session_id: None,
             ephemeral_subagent_dir: None,
         };
         if let Some(source) = &agent.prompt_source {
@@ -258,6 +259,14 @@ impl Agent {
 
     pub fn session_id(&self) -> Option<&str> {
         self.journal.id()
+    }
+
+    /// Session identity used to bind and verify `ReviewToken`: prefers the persisted journal ID
+    /// and falls back to the in-memory token for a listed plan opened without a disk journal yet.
+    pub(super) fn plan_token_session_id(&self) -> Option<&str> {
+        self.journal
+            .id()
+            .or(self.pending_plan_session_id.as_deref())
     }
 
     pub fn session_title(&self) -> Option<&str> {
@@ -456,6 +465,7 @@ impl Agent {
     /// eval kernel, completion reasoning, project instructions, replay/thinking, and `auto_review`
     /// synchronized across `/new`, `/resume`, tree navigation, plan handoff, and plan opening.
     pub(super) fn apply_session_transition(&mut self, transition: SessionTransition<'_>) {
+        self.pending_plan_session_id = None;
         self.reset_lsp_diagnostics();
         self.tools.permission.clear_session();
         self.tools.clear_caches();

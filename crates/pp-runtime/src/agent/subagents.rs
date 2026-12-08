@@ -340,6 +340,7 @@ impl Agent {
                 output_schema: None,
                 auto_review: None,
                 custom_title: None,
+                pending_plan_session_id: None,
                 ephemeral_subagent_dir: None,
             };
             #[cfg(debug_assertions)]

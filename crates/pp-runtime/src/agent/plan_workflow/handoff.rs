@@ -185,6 +185,15 @@ impl Agent {
             Ok((workflow, session, prompt))
         })();
         let (workflow, session, prompt) = candidate?;
+        let had_active_journal = self.journal.id().is_some();
+        let plan_title = (fresh || !had_active_journal)
+            .then(|| {
+                super::super::persistence::compact_summary(
+                    &workflow.plan.as_ref().expect("ready plan bound").title,
+                    80,
+                )
+            })
+            .filter(|title| !title.is_empty());
         let committed = (|| -> Result<_> {
             // Held in PlanLease → registry lock order until the execution task finishes.
             self.ensure_task_plan_lease()?;
@@ -192,7 +201,13 @@ impl Agent {
                 model.metadata(&self.tools, &self.base_system, self.prompt_source.as_ref());
             let mut fork = fresh.then(|| self.journal.fork_empty());
             let target = fork.as_mut().unwrap_or(&mut self.journal);
-            target.commit_plan_handoff(&metadata, (&session).into(), &workflow, &prompt)?;
+            target.commit_plan_handoff(
+                &metadata,
+                (&session).into(),
+                &workflow,
+                &prompt,
+                plan_title.as_deref(),
+            )?;
             if fresh {
                 // The source planning session stays in Plan; the approved plan is read-only in
                 // the source session.
@@ -224,6 +239,15 @@ impl Agent {
                     reset_session_start: false,
                 },
             );
+            self.custom_title = plan_title;
+        } else if !had_active_journal {
+            self.pending_plan_session_id = None;
+            if let Some(id) = self.journal.id() {
+                let _ = self.tools.artifacts.bind(self.journal.directory(), id);
+            }
+            if let Some(title) = plan_title {
+                self.custom_title = Some(title);
+            }
         }
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),
