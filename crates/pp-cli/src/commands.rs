@@ -966,10 +966,11 @@ fn find_invocable_skill<'a>(
     let raw = slash_name.strip_prefix('/')?;
     skills.iter().find(|skill| {
         skill.name == raw
-            || skill
-                .plugin_name
-                .as_deref()
-                .is_some_and(|plugin| raw == format!("{plugin}:{}", skill.name))
+            || skill.plugin_name.as_deref().is_some_and(|plugin| {
+                raw.strip_prefix(plugin)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .is_some_and(|rest| rest == skill.name)
+            })
     })
 }
 

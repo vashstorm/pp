@@ -3,6 +3,23 @@
 use super::*;
 
 impl TranscriptEntry {
+    /// A finished eval card without any output hides its body slot; every other kind keeps it.
+    fn eval_has_output(&self) -> bool {
+        self.kind != EntryKind::Eval
+            || self.status != EntryStatus::Complete
+            || !self.visible_text().is_empty()
+            || !self.stdout.is_empty()
+            || !self.stderr.is_empty()
+    }
+
+    fn has_tool_body(&self) -> bool {
+        (self.is_collapsible_tool() || self.is_file_read())
+            && !self.is_argument_preview()
+            && !(self.tool.as_deref() == Some("edit") && matches!(self.body, EntryBody::Diff(_)))
+            && !matches!(self.body, EntryBody::Lsp(_))
+            && self.eval_has_output()
+    }
+
     #[cfg(test)]
     pub(super) fn ensure_layout(&mut self, width: u16) {
         self.ensure_layout_with_worker(width, true);
@@ -282,19 +299,11 @@ impl TranscriptEntry {
         } else if self.kind != EntryKind::Lsp && !self.kind.hides_title() {
             self.add_lines(Source::Title, &mut lines);
         }
-        let eval_has_output = !eval
-            || self.status != EntryStatus::Complete
-            || !self.visible_text().is_empty()
-            || !self.stdout.is_empty()
-            || !self.stderr.is_empty();
+        let eval_has_output = self.eval_has_output();
         if bash || (eval && eval_has_output) {
             lines.push(border(Source::Divider));
         }
-        let tool_body = (self.is_collapsible_tool() || self.is_file_read())
-            && !self.is_argument_preview()
-            && !(self.tool.as_deref() == Some("edit") && matches!(self.body, EntryBody::Diff(_)))
-            && !matches!(self.body, EntryBody::Lsp(_))
-            && eval_has_output;
+        let tool_body = self.has_tool_body();
         if tool_body {
             self.push_tool_body_lines(width, &mut lines);
         } else if let EntryBody::ArgumentsPreview(state) = &self.body {
@@ -724,16 +733,7 @@ impl TranscriptEntry {
             }
         }
 
-        let eval_has_output = !eval
-            || self.status != EntryStatus::Complete
-            || !self.visible_text().is_empty()
-            || !self.stdout.is_empty()
-            || !self.stderr.is_empty();
-        let tool_body = (self.is_collapsible_tool() || self.is_file_read())
-            && !self.is_argument_preview()
-            && !(self.tool.as_deref() == Some("edit") && matches!(self.body, EntryBody::Diff(_)))
-            && !matches!(self.body, EntryBody::Lsp(_))
-            && eval_has_output;
+        let tool_body = self.has_tool_body();
 
         if tool_body {
             // The "Wrote N bytes" of a successful `write` already shows in the header meta, so only the body content (if any) is kept.

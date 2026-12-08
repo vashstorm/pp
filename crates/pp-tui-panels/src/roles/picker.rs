@@ -19,7 +19,8 @@ impl Panel {
                         .reference
                         .split_once('/')
                         .is_some_and(|(id, _)| id == p)
-                }) && (choice.reference.to_lowercase().contains(&query)
+                }) && (query.is_empty()
+                    || choice.reference.to_lowercase().contains(&query)
                     || choice.model.to_lowercase().contains(&query))
             })
             .map(|(index, _)| index)

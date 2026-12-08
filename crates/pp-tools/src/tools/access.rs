@@ -585,15 +585,13 @@ impl Tools {
                         );
                     }
                     for (local, expected) in &outside_checks {
+                        let check = policy.classify_read(local);
                         ensure!(
                             matches!(
-                                policy.classify_read(local),
-                                pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(ref current)
+                                &check,
+                                pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(current)
                                     if current == expected
-                            ) || matches!(
-                                policy.classify_read(local),
-                                pp_sandbox::ReadAccessCheck::Allowed
-                            ),
+                            ) || matches!(&check, pp_sandbox::ReadAccessCheck::Allowed),
                             "approved read path changed during permission check"
                         );
                     }

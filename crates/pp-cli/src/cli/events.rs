@@ -35,7 +35,7 @@ pub(crate) fn cli_write(
 pub(crate) fn cli_output_delta(output: &str, previous: &mut String, finished: bool) -> String {
     if let Some(delta) = output.strip_prefix(previous.as_str()) {
         let delta = delta.to_owned();
-        *previous = output.to_owned();
+        previous.push_str(&delta);
         delta
     } else if finished {
         let tail = output
@@ -418,4 +418,33 @@ pub(crate) fn run_cli_compaction(
         return Err(error).context("writing context output");
     }
     result.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_output_delta_appends_prefix_keeps_rewrites_and_shows_truncated_tail_once() {
+        // (previous, output, finished, expected delta, expected previous afterwards)
+        let cases = [
+            ("a", "ab", false, "b", "ab"),
+            ("ab", "abc\n", false, "c\n", "abc\n"),
+            ("a", "zz", false, "", "a"),
+            ("a", "zz", true, "\n[Final output preview]\nzz", "a"),
+            (
+                "abc",
+                "xyz\n[OUTPUT TRUNCATED: 10 lines]\ntail",
+                true,
+                "\n[Final output preview]\n[OUTPUT TRUNCATED: 10 lines]\ntail",
+                "abc",
+            ),
+        ];
+        for (previous, output, finished, expected_delta, expected_previous) in cases {
+            let mut previous = previous.to_owned();
+            let delta = cli_output_delta(output, &mut previous, finished);
+            assert_eq!(delta, expected_delta, "output {output:?}");
+            assert_eq!(previous, expected_previous, "output {output:?}");
+        }
+    }
 }

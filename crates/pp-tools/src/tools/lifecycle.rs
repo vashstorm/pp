@@ -79,7 +79,7 @@ pub(super) fn finalize_tool_execution(
     projection.restore(value);
     (call.emit)(AgentEvent::ToolFinished {
         id: call.call_id.to_owned(),
-        result: value.clone(),
+        result: std::mem::take(value),
     });
     (hook_context, hook_halt, serialized)
 }
