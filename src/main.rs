@@ -469,27 +469,39 @@ fn run_gc(days: u32) -> Result<()> {
         .context("cleaning log files")?;
     let prompts = sessions.prompts_removed;
     let orphans = sessions.orphans;
+    let rows = [
+        ("Logs:", (logs_total + prompts, logs_removed + prompts)),
+        ("SQLite requests:", requests),
+        ("Session locks:", sessions.locks),
+        ("Sessions:", sessions.sessions),
+    ]
+    .map(|(label, (total, removed))| (label, [total, removed, total - removed]));
+    let mut label_width = 0;
+    let mut count_widths = [1; 3];
+    for (label, counts) in rows {
+        label_width = label_width.max(label.len());
+        for (width, count) in count_widths.iter_mut().zip(counts) {
+            let digits = count.checked_ilog10().unwrap_or(0) as usize + 1;
+            *width = (*width).max(digits);
+        }
+    }
+
+    let [total_width, removed_width, remaining_width] = count_widths;
     let mut stdout = io::stdout().lock();
-    for (label, (total, removed)) in [
-        ("Logs", (logs_total + prompts, logs_removed + prompts)),
-        ("SQLite requests", requests),
-        ("Session locks", sessions.locks),
-        ("Sessions", sessions.sessions),
-    ] {
+    for (label, [total, removed, remaining]) in rows {
         writeln!(
             stdout,
-            "{label}: total={total}, removed={removed}, remaining={}",
-            total - removed
+            "{label:<label_width$} total={total:>total_width$}, removed={removed:>removed_width$}, remaining={remaining:>remaining_width$}"
         )?;
     }
     if orphans > 0 {
-        writeln!(stdout, "Orphans: sessions={orphans}")?;
+        writeln!(stdout, "{:<label_width$} sessions={orphans}", "Orphans:")?;
     }
     if sessions.recompressed_files > 0 {
         writeln!(
             stdout,
-            "Recompressed: sessions={}, files={}",
-            sessions.recompressed_sessions, sessions.recompressed_files
+            "{:<label_width$} sessions={}, files={}",
+            "Recompressed:", sessions.recompressed_sessions, sessions.recompressed_files
         )?;
     }
     Ok(())
