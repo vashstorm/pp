@@ -165,8 +165,9 @@ fn plan_exit_restore_and_override_routing() {
         let tools = Tools::new(dir.path().to_owned(), EditMode::Replace).unwrap();
         let agent = Agent::restore(models, tools, restored).unwrap();
         if has_plan_route {
-            // No override: `b` = DEFAULT role fixture/one.
+            // No override: `b` = DEFAULT role fixture/one with its configured effort (low), not PLAN's high.
             assert_eq!(agent.current_model.reference, "fixture/one");
+            assert_eq!(agent.think_level, ThinkLevel::Low);
             assert_eq!(agent.model_source(), pp_core::model::ModelSource::Default);
         } else {
             // The manual planner/one override is still the same model after restore.
@@ -615,6 +616,132 @@ fn plan_keep_and_fresh_approval_handoff() {
             PLAN_CONTENT.as_bytes()
         );
         drop(error);
+    }
+}
+
+#[test]
+fn plan_handoff_options_switch_both_default_model_and_effort() {
+    use crate::model_control::{Binding, Change, Service};
+    use pp_config::config::RoleAssignment;
+
+    enum HandoffOption {
+        Approve(ExecutionContext),
+        SaveAndLeave,
+        LeavePlan,
+    }
+
+    let install_conflicting_default = |agent: &mut Agent, root: &std::path::Path| {
+        let path = root.join("models.yml");
+        let mut models: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        // Default model declares defaultLevel: high in models.yml, while the DEFAULT role
+        // explicitly chooses low; PLAN role uses a distinct model at high.
+        models["providers"]["fixture"]["models"]["exec"] = json!({
+            "model": "exec-model",
+            "thinking": {"efforts": ["low", "high"], "defaultLevel": "high"}
+        });
+        models["providers"]["planner"] = json!({
+            "api_key": "fixture-key",
+            "protocol": "response",
+            "base_url": "http://127.0.0.1:1/v1",
+            "models": {"one": {"model": "planner-model", "thinking": {"efforts": ["low", "high"], "defaultLevel": "high"}}}
+        });
+        std::fs::write(path, models.to_string()).unwrap();
+        agent.reload_models().unwrap();
+        for (role, model, effort) in [
+            (ModelRole::Default, "fixture/exec", ThinkLevel::Low),
+            (ModelRole::Plan, "planner/one", ThinkLevel::High),
+        ] {
+            agent
+                .save_model_role(
+                    role,
+                    Some(RoleAssignment {
+                        enabled: true,
+                        model: model.into(),
+                        effort,
+                        fallback: None,
+                    }),
+                )
+                .unwrap();
+        }
+    };
+
+    for protocol in ["completion", "response"] {
+        for option in [
+            HandoffOption::Approve(ExecutionContext::Fresh),
+            HandoffOption::Approve(ExecutionContext::Keep),
+            HandoffOption::Approve(ExecutionContext::Compact),
+            HandoffOption::SaveAndLeave,
+            HandoffOption::LeavePlan,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut agent = runtime_input_agent(dir.path(), protocol, "127.0.0.1:1", "");
+            install_conflicting_default(&mut agent, dir.path());
+            let control = Service::start(agent.models()).unwrap();
+            agent.runtime_models = Some(Binding::main(control.registry.clone()));
+
+            agent.enter_plan(&CancellationToken::new()).unwrap();
+            assert_eq!(agent.current_model.reference, "planner/one");
+            assert_eq!(agent.think_level, ThinkLevel::High);
+
+            agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Ready);
+            write_plan_file(&agent, PLAN_CONTENT);
+            seed_session(&mut agent, EXPLORATION);
+
+            // Queue a stale manual effort change while still in Plan mode; the transition out
+            // of Plan must discard it so the execution model keeps DEFAULT's effort.
+            assert!(control.submit(Change::Think(ThinkLevel::High)));
+            control.flush();
+
+            let token = agent.read_plan().unwrap().token;
+            let preparation = match option {
+                HandoffOption::Approve(context) => agent
+                    .approve_plan(
+                        token,
+                        context,
+                        &crate::agent::input::InputQueue::default(),
+                        &CancellationToken::new(),
+                        &mut |_| {},
+                    )
+                    .unwrap(),
+                HandoffOption::SaveAndLeave => agent
+                    .save_plan_and_leave(
+                        token,
+                        &crate::agent::input::InputQueue::default(),
+                        &CancellationToken::new(),
+                    )
+                    .unwrap(),
+                HandoffOption::LeavePlan => {
+                    agent.leave_plan(&CancellationToken::new(), None).unwrap()
+                }
+            };
+
+            assert_eq!(preparation.workflow.mode, WorkMode::Execute);
+            assert_eq!(agent.current_model.reference, "fixture/exec");
+            assert_eq!(agent.think_level, ThinkLevel::Low);
+            assert_eq!(agent.model_source(), pp_core::model::ModelSource::Default);
+
+            // Applying runtime targets right after handoff (as run_approved_plan's turn loop
+            // does) must not resurrect the stale Plan-mode effort.
+            agent.apply_runtime_models().unwrap();
+            assert_eq!(agent.think_level, ThinkLevel::Low);
+
+            let native = serde_json::to_value(&agent.session).unwrap();
+            let wire_effort = match protocol {
+                "completion" => native["request"]["reasoning_effort"].as_str(),
+                _ => native["request"]["reasoning"]["effort"].as_str(),
+            };
+            assert_eq!(wire_effort, Some("low"));
+
+            let session_id = preparation.session_id.unwrap();
+            let sessions = agent.journal.directory().to_owned();
+            let locks = agent.journal.lock_dir().to_owned();
+            drop(agent);
+            let restored =
+                persistence::load_test(&sessions, &locks, Some(&session_id), true).unwrap();
+            assert_eq!(restored.checkpoint.model_reference, "fixture/exec");
+            assert_eq!(restored.checkpoint.think_level, ThinkLevel::Low);
+        }
     }
 }
 

@@ -75,6 +75,7 @@ impl Agent {
             .as_ref()
             .expect("validated token has a Ready plan")
             .clone();
+        self.catalog = self.models.catalog_snapshot();
         let selection = self.catalog.role_selection(
             pp_config::config::ModelRole::Review,
             &self.current_model.reference,

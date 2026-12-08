@@ -1014,14 +1014,15 @@ impl App {
                                         &cancellation,
                                     ) {
                                         // Model execution starts only after the UI acknowledges.
-                                        Ok(()) => WorkerEvent::completed(
-                                            started,
-                                            agent.run_approved_plan(
+                                        Ok(()) => {
+                                            let outcome = agent.run_approved_plan(
                                                 &cancellation,
                                                 &input,
                                                 &mut emit,
-                                            ),
-                                        ),
+                                            );
+                                            push_workflow_snapshot(&agent, &mut snapshots);
+                                            WorkerEvent::completed(started, outcome)
+                                        }
                                         Err(error) => {
                                             publish_transition_failure(&agent, &mut snapshots);
                                             WorkerEvent::WorkflowChanged(Err(error))

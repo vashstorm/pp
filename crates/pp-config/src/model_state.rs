@@ -101,12 +101,21 @@ impl ModelState {
     fn default_selection_of(catalog: &ModelCatalog) -> Result<Selection> {
         let reference = catalog.default_reference().to_owned();
         let config = catalog.resolve(&reference)?;
-        Ok(Selection {
-            reference,
-            effort: config
-                .thinking
-                .effective_default(catalog.default_think_level()),
-        })
+        let effort = catalog
+            .model_roles()
+            .get(&ModelRole::Default)
+            .filter(|assignment| {
+                assignment.enabled
+                    && assignment.model == reference
+                    && config.thinking.supports(assignment.effort)
+            })
+            .map(|assignment| assignment.effort)
+            .unwrap_or_else(|| {
+                config
+                    .thinking
+                    .effective_default(catalog.default_think_level())
+            });
+        Ok(Selection { reference, effort })
     }
 
     /// `a`: manual override; `None` means following the configuration default.
@@ -431,6 +440,50 @@ mod tests {
             assert_eq!(
                 state.resolve().unwrap(),
                 selection("fixture/one", ThinkLevel::Low)
+            );
+        }
+
+        {
+            let (_dir, state) = fixture();
+            // Enabled DEFAULT role effort must override models.yml defaultLevel (fixture/two has defaultLevel: low).
+            let mut role = RoleAssignment {
+                enabled: true,
+                model: "fixture/two".into(),
+                effort: ThinkLevel::High,
+                fallback: None,
+            };
+            state
+                .set_role(ModelRole::Default, Some(role.clone()))
+                .unwrap();
+            assert_eq!(
+                state.default_selection().unwrap(),
+                selection("fixture/two", ThinkLevel::High)
+            );
+            assert_eq!(
+                state.resolve().unwrap(),
+                selection("fixture/two", ThinkLevel::High)
+            );
+            // An override identical to the DEFAULT role (including its explicit effort) is not recorded,
+            // while an override matching models.yml defaultLevel (low != high) IS recorded.
+            assert!(
+                !state
+                    .set_override(selection("fixture/two", ThinkLevel::High))
+                    .unwrap()
+            );
+            assert_eq!(state.source(), ModelSource::Default);
+            assert!(
+                state
+                    .set_override(selection("fixture/two", ThinkLevel::Low))
+                    .unwrap()
+            );
+            assert_eq!(state.source(), ModelSource::Override);
+
+            // Disabling DEFAULT role falls back to preferences.default_model (fixture/one) / effective_default.
+            role.enabled = false;
+            state.set_role(ModelRole::Default, Some(role)).unwrap();
+            assert_eq!(
+                state.default_selection().unwrap(),
+                selection("fixture/one", ThinkLevel::None)
             );
         }
     }
