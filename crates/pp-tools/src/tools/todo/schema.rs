@@ -17,8 +17,9 @@ pub(super) const ALLOWED_FIELDS: &[&str] = &[
 ];
 
 const TODO_DESCRIPTION: &str = "\
-Manage the session task checklist. Update promptly as each item is verified or focus shifts—batch `todo` calls (multiple in one turn if needed, e.g. `done` + `start`) in parallel with real work tools; never spend a solo turn or defer all updates to the end. Identify tasks by verbatim text (`view` if forgotten, never invented IDs).
-Use `init` for 3+ steps or explicit task lists (`list` for phased, `items` for flat). Ops: `init`, `append` (`phase` + `items`), `start` (single `task`), `done` (after verification), `drop` (abandon), `rm` (delete), `block` (with `reason`, external blockers only), `unblock`, `view`. `done`/`drop`/`rm`/`block`/`unblock` accept `task` or `phase` (all items in phase). Mutations preserve other active items and auto-start the next pending item when none remain; `blocked` never auto-starts.";
+Manage the session task checklist. For long or complex tasks (multi-file, 3+ distinct steps, or explicit task lists), analyze scope first and call `init` (`list` for phased, `items` for flat) before starting implementation; skip for trivial 1-2 step tasks and never re-init an approved plan checklist.
+Update promptly as each item is verified or focus shifts—batch `todo` calls (multiple in one turn if needed, e.g. `done` + `start`) in parallel with real work tools rather than spending a solo update turn or deferring updates to the end. Identify tasks by verbatim text (`view` if forgotten, never invented IDs).
+Ops: `init`, `append` (`phase` + `items`), `start` (single `task`), `done` (after verification), `drop` (abandon), `rm` (delete), `block` (with `reason`, external blockers only), `unblock`, `view`. `done`/`drop`/`rm`/`block`/`unblock` accept `task` or `phase` (all items in phase). Mutations preserve other active items and auto-start the next pending item when none remain; `blocked` never auto-starts.";
 
 pub(in crate::tools) fn definition() -> FunctionObject {
     FunctionObject {

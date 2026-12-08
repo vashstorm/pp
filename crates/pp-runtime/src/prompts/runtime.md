@@ -31,7 +31,7 @@ Keep direct `read`/`rg`/`glob`/`lsp` for a single small lookup, `edit` for surgi
 </eval-first>
 {{/if}}
 {{#if has_todo}}
-TODO discipline: when a checklist is active, update `todo` immediately after verifying an item or switching focus—batch `done`/`start`/`block` in parallel with your next work tool calls rather than deferring updates to the end.
+TODO discipline: for long or complex tasks (multi-file, 3+ distinct steps, or explicit task lists), analyze scope first and MUST call `todo init` before starting edits/implementation unless an approved plan checklist is already bound (skip `todo` for trivial 1-2 step tasks); batch `todo init` with your next read/work tool call when practical. Once active, update `todo` immediately after verifying an item or switching focus—batch `done`/`start`/`block` in parallel with your next work tool calls rather than deferring updates to the end.
 {{/if}}
 {{#if has_task}}
 Default to doing implementation, edits, verification, and targeted reads/searches directly in the main agent. Use `task` sparingly—only when fresh-context isolation or a specialized role clearly pays off (broad open-ended codebase exploration across many unfamiliar files, independent read-only review, specialized roles like `vision`/custom agents, truly standalone bulky/noisy side work, or an explicit user request to delegate). Do NOT spawn subagents for routine implementation steps or lookups that direct tools can answer quickly. When delegating, specify exact scope and a concise deliverable.
