@@ -189,8 +189,8 @@ fn plan_list_filters_previews_and_preserves_input() {
         cancel_normalize(screen).contains("Fixconfig")
     });
 
-    // Closing restores the main input; opening the menu saved the loaded session, but browsing makes
-    // zero model requests.
+    // Closing restores the main input; browsing and previewing plans makes zero model requests
+    // and never creates an empty session file on disk.
     pty.input("\x1b");
     plan_list_wait_closed(&mut pty);
     pty.input("kept draft");
@@ -199,7 +199,10 @@ fn plan_list_filters_previews_and_preserves_input() {
     });
     no_more(&fixture);
     let sessions = home.path().join(".pp/agent/sessions");
-    assert!(std::fs::read_dir(&sessions).unwrap().next().is_some(), "opening the menu saves the selected plan session");
+    assert!(
+        !sessions.exists() || std::fs::read_dir(&sessions).unwrap().next().is_none(),
+        "previewing a listed plan must not create a stub session file"
+    );
     pty.input("\x03");
     pty.finish();
 }
@@ -372,6 +375,17 @@ fn plan_list_execution_requires_new_local_approval() {
         // Unfinished execution stays in drafts and is not archived to done.
         assert_eq!(std::fs::read_to_string(&draft_path).unwrap(), body);
         assert!(!root.join("done/listed-exec.md").exists());
+        // Opening the listed draft twice before approving must not leave empty duplicate sessions.
+        let sessions: Vec<_> = std::fs::read_dir(home.path().join(".pp/agent/sessions"))
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "zst"))
+            .collect();
+        assert_eq!(
+            sessions.len(),
+            1,
+            "expected only the single approved execution session, found {sessions:?}"
+        );
         no_more(&fixture);
         pty.input("\x03");
         pty.finish();

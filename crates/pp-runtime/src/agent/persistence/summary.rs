@@ -8,6 +8,43 @@ use super::{Header, compact_summary, parse_timestamp};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 
+const APPROVED_PLAN_PREFIX: &str = "Implement the explicitly approved plan below.";
+const LISTED_EXECUTE_PREFIX: &str =
+    "Execute the selected Markdown plan below after local approval.";
+const LISTED_CONTINUE_PREFIX: &str = "Continue planning the selected Markdown plan below.";
+
+/// Whether a cached catalog summary came from a legacy synthetic plan prompt whose derived row
+/// should be re-projected under the current listing rules.
+pub(super) fn needs_reindex(summary: &str) -> bool {
+    summary.starts_with(APPROVED_PLAN_PREFIX)
+        || summary.starts_with(LISTED_EXECUTE_PREFIX)
+        || summary.starts_with(LISTED_CONTINUE_PREFIX)
+}
+
+fn is_listed_plan_open_prompt(content: &str) -> bool {
+    (content.starts_with(LISTED_EXECUTE_PREFIX) || content.starts_with(LISTED_CONTINUE_PREFIX))
+        && content.contains("\n\nPlan id: ")
+        && content.contains("[Selected Markdown snapshot]")
+}
+
+fn extract_plan_prompt_title(content: &str, open_tag: &str, close_tag: &str) -> Option<String> {
+    let (_, after_open) = content.split_once(open_tag)?;
+    let body = after_open.strip_prefix('\n').unwrap_or(after_open);
+    let snapshot = body
+        .split_once(close_tag)
+        .map_or(body, |(snapshot, _)| snapshot);
+    let file_name = content
+        .lines()
+        .find_map(|line| line.strip_prefix("Path:"))
+        .map(str::trim)
+        .and_then(|path| path.rsplit(['/', '\\']).next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("");
+    let title = pp_core::plan::plan_display_title(snapshot, file_name);
+    let compact = compact_summary(&title, 80);
+    (!compact.is_empty()).then_some(compact)
+}
+
 /// Validate and return the session header from the first journal line (with its complete
 /// trailing newline): kind must be session, the version must be supported, id must match the
 /// file name, cwd must be absolute and the timestamp must parse.
@@ -192,6 +229,8 @@ impl Classified {
 #[derive(Default)]
 pub(super) struct Head {
     summary: Option<String>,
+    plan_open_summary: Option<String>,
+    has_activity: bool,
     title: Option<String>,
     preview: String,
 }
@@ -200,8 +239,32 @@ impl Head {
     pub(super) fn feed(&mut self, record: Classified) {
         match record {
             Classified::User(content) => {
-                self.summary
-                    .get_or_insert_with(|| compact_summary(&content, 80));
+                if self.summary.is_none()
+                    && self.plan_open_summary.is_none()
+                    && is_listed_plan_open_prompt(&content)
+                {
+                    let extracted = extract_plan_prompt_title(
+                        &content,
+                        "[Selected Markdown snapshot]",
+                        "[/Selected Markdown snapshot]",
+                    )
+                    .unwrap_or_else(|| compact_summary(&content, 80));
+                    self.plan_open_summary = Some(extracted);
+                } else {
+                    self.has_activity = true;
+                    self.summary.get_or_insert_with(|| {
+                        if content.starts_with(APPROVED_PLAN_PREFIX)
+                            && let Some(title) = extract_plan_prompt_title(
+                                &content,
+                                "[Approved Markdown snapshot]",
+                                "[/Approved Markdown snapshot]",
+                            )
+                        {
+                            return title;
+                        }
+                        compact_summary(&content, 80)
+                    });
+                }
             }
             Classified::Title(title) => {
                 let compact = compact_summary(&title, 80);
@@ -209,31 +272,42 @@ impl Head {
                     self.title = Some(compact);
                 }
             }
-            Classified::Assistant(content, _) if self.preview.is_empty() => {
-                self.preview = compact_summary(
-                    &content
-                        .iter()
-                        .filter(|part| part.kind == "text")
-                        .map(|part| part.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    200,
-                );
+            Classified::Assistant(content, _) => {
+                self.has_activity = true;
+                if self.preview.is_empty() {
+                    self.preview = compact_summary(
+                        &content
+                            .iter()
+                            .filter(|part| part.kind == "text")
+                            .map(|part| part.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                        200,
+                    );
+                }
             }
-            _ => {}
+            Classified::Other(Some(_)) => {
+                self.has_activity = true;
+            }
+            Classified::Other(None) => {}
         }
     }
 
-    /// Whether the first user message has been seen; this is the boundary for the bad-record
-    /// "whole file invalid / keep prefix" decision.
+    /// Whether the first real user message (or active plan-open session) has been seen; this is
+    /// the boundary for the bad-record "whole file invalid / keep prefix" decision.
     pub(super) fn has_summary(&self) -> bool {
-        self.summary.is_some()
+        self.summary.is_some() || (self.plan_open_summary.is_some() && self.has_activity)
     }
 
-    /// A file without a user message returns None and is not listed.
+    /// A file without a user message (or an unexecuted `/plan-list` selection stub with no
+    /// subsequent conversation) returns None and is not listed.
     pub(super) fn finish(self) -> Option<(String, String)> {
-        self.summary
-            .map(|summary| (self.title.unwrap_or(summary), self.preview))
+        let summary = self.summary.or_else(|| {
+            self.has_activity
+                .then_some(self.plan_open_summary)
+                .flatten()
+        })?;
+        Some((self.title.unwrap_or(summary), self.preview))
     }
 }
 
@@ -325,5 +399,37 @@ mod tests {
             classify("{\"type\":\"custom\",\"customType\":\"pp.title\",\"data\":{}}\n".as_bytes())
                 .is_err()
         );
+
+        // Unexecuted `/plan-list` selection stubs without follow-up activity are not listed,
+        // while active ones fall back to the follow-up prompt or plan title.
+        let stub_prompt = "Execute the selected Markdown plan below after local approval.\n\nPlan id: 0123456789abcdef0123456789abcdef\nPath: /home/u/.pp/plans/abcd/drafts/my-plan.md\n\n[Selected Markdown snapshot]\n# My Plan\n\n- [ ] step\n[/Selected Markdown snapshot]";
+        let mut head = Head::default();
+        head.feed(Classified::User(stub_prompt.into()));
+        assert!(!head.has_summary());
+        assert!(head.finish().is_none());
+
+        let mut head = Head::default();
+        head.feed(Classified::User(stub_prompt.into()));
+        head.feed(Classified::User("refine step 2".into()));
+        assert!(head.has_summary());
+        assert_eq!(head.finish().unwrap().0, "refine step 2");
+
+        let mut head = Head::default();
+        head.feed(Classified::User(stub_prompt.into()));
+        head.feed(Classified::Other(Some(false)));
+        assert!(head.has_summary());
+        assert_eq!(head.finish().unwrap().0, "My Plan");
+
+        // Legacy approved-plan executions extract the plan display title (ignoring `#` inside
+        // fenced code blocks and falling back to the filename stem when there is no H1).
+        let approved_h1 = "Implement the explicitly approved plan below. Normal system, current project and skill rules still apply.\n\nApproved plan: 0123456789abcdef0123456789abcdef\nPath: /home/u/.pp/plans/abcd/drafts/fix-dup.md\nRevision: 1\n\n[Approved Markdown snapshot]\n# Fix duplicate sessions\n\n- [ ] done\n[/Approved Markdown snapshot]";
+        let mut head = Head::default();
+        head.feed(Classified::User(approved_h1.into()));
+        assert_eq!(head.finish().unwrap().0, "Fix duplicate sessions");
+
+        let approved_no_h1 = "Implement the explicitly approved plan below. Normal system, current project and skill rules still apply.\n\nApproved plan: 0123456789abcdef0123456789abcdef\nPath: /home/u/.pp/plans/abcd/drafts/increase-backend-logging.md\nRevision: 1\n\n[Approved Markdown snapshot]\n## Goals\n```sh\n# shell comment not h1\n```\n[/Approved Markdown snapshot]";
+        let mut head = Head::default();
+        head.feed(Classified::User(approved_no_h1.into()));
+        assert_eq!(head.finish().unwrap().0, "increase-backend-logging");
     }
 }

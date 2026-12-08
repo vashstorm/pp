@@ -133,7 +133,7 @@ mod tests {
                 workflow.mode = WorkMode::Execute;
                 workflow.plan.as_mut().unwrap().status = PlanStatus::Executed;
                 journal
-                    .commit_plan_handoff(&metadata, (&session).into(), &workflow, prompt)
+                    .commit_plan_handoff(&metadata, (&session).into(), &workflow, prompt, None)
                     .unwrap();
 
                 let id = journal.id().unwrap().to_owned();

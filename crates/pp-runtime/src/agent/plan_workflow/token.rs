@@ -41,7 +41,7 @@ impl Agent {
         );
         self.journal.check()?;
         ensure!(
-            self.journal.id() == Some(token.session_id.as_str()),
+            self.plan_token_session_id() == Some(token.session_id.as_str()),
             "{NOT_CURRENT}"
         );
         ensure!(input.is_empty()?, "{PENDING}");

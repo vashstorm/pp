@@ -64,8 +64,7 @@ impl Agent {
             .clone()
             .ok_or_else(|| anyhow!("Archived plan file is missing."))?;
         let session_id = self
-            .journal
-            .id()
+            .plan_token_session_id()
             .ok_or_else(|| anyhow!("{NO_ORIGIN}"))?
             .to_owned();
         Ok(PlanReview {

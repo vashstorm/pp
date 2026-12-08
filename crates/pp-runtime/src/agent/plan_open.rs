@@ -1,17 +1,16 @@
 //! Open an existing plan from `/plan-list`: always continue a draft, or enter the pre-execution review,
-//! in a brand-new session that carries only the plan.
+//! in a brand-new in-memory session that carries only the plan.
 //!
 //! The candidate session copies no message, reasoning, summary or origin prompt from the original
 //! session: the initial sole user content is the local selection action, the plan ID, the real path and
-//! the full Markdown snapshot. The current session is replaced only after the candidate journal is fully
-//! committed; any failure keeps the original session, mode, input and files unchanged (the candidate
-//! session file may stay in the session list, matching the failure residue of a Fresh approval). Opening
-//! never calls the model: ContinueDraft waits for the user's next input, and Execute only enters local
-//! review, so execution still requires an explicit `approve_plan` approval.
+//! the full Markdown snapshot. No `.zst` journal file is created on disk until the user either approves
+//! execution or sends a real prompt, so previewing or backing out of `/plan-list` never leaves duplicate
+//! empty sessions in `/resume`. Any failure keeps the original session, mode, input and files unchanged.
+//! Opening never calls the model: ContinueDraft waits for the user's next input, and Execute only enters
+//! local review, so execution still requires an explicit `approve_plan` approval.
 
 use super::{
     Agent, ExecutionPreparation, Session,
-    persistence::Metadata,
     plan_management::{PlanOpenIntent, PlanSelection, plan_display_title},
 };
 use anyhow::{Result, bail, ensure};
@@ -50,6 +49,12 @@ fn origin_prompt(intent: PlanOpenIntent, path: &str) -> String {
             format!("Execute the selected Markdown plan at {path} after local approval.")
         }
     }
+}
+
+fn pending_plan_session_id() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("session OS random source failed"))?;
+    Ok(format!("pending-{:032x}", u128::from_be_bytes(bytes)))
 }
 
 impl Agent {
@@ -129,7 +134,7 @@ impl Agent {
         let config = catalog.resolve(&selection.reference)?;
         let client = pp_llm::OpenAiClient::new(&config)?;
         let prompt = selection_prompt(intent, &verified.id, &full_path_str, &verified.content);
-        let prepared = (|| -> Result<(Session, super::persistence::SessionJournal)> {
+        let session = (|| -> Result<Session> {
             let definitions = self.tools.all_definitions(WorkMode::Plan);
             let system = self.compose_prompt(
                 &crate::subagent::catalog::workflow_instructions(
@@ -154,31 +159,13 @@ impl Agent {
                 || super::generate_prompt_cache_key(None),
             );
             super::turn::append_user_to(&mut session, &prompt);
-            let metadata = Metadata {
-                role_route: role_route.as_ref(),
-                cwd: self.tools.cwd(),
-                model_reference: &selection.reference,
-                think_level: selection.effort,
-                edit_mode: self.tools.edit_mode(),
-                tool_limits: self.tools.limits,
-                base_system: &self.base_system,
-                prompt_source: self.prompt_source.as_ref(),
-            };
-            // The candidate journal forks independently: the target session is fully committed first, so a
-            // commit failure leaves the original session's journal never replaced.
-            let mut journal = self.journal.fork_empty();
-            journal.commit_plan_handoff(
-                &metadata,
-                (&session).into(),
-                &candidate_workflow,
-                &prompt,
-            )?;
-            Ok((session, journal))
-        })();
-        let (session, journal) = prepared?;
+            Ok(session)
+        })()?;
+        let pending_session_id = pending_plan_session_id()?;
+        let journal = self.journal.fork_empty();
         self.ensure_plan_mcp_access(cancellation)?;
-        // The current session is replaced only after the full commit; only a real switch clears the undo
-        // memory entitlement.
+        // Replace the current session with an unpersisted fork: disk journal creation waits
+        // until the user actually approves execution or sends a prompt.
         self.catalog = catalog;
         self.role_route = role_route;
         self.session = session;
@@ -202,14 +189,15 @@ impl Agent {
         self.session
             .set_tools(self.tools.all_definitions(self.workflow.mode));
         self.apply_session_transition(super::session_lifecycle::SessionTransition::Fresh {
-            bind_artifacts: true,
+            bind_artifacts: false,
             reset_session_start: false,
         });
+        self.pending_plan_session_id = Some(pending_session_id);
         let _ = self.refresh_instructions_changed();
         drop(verified);
         Ok(ExecutionPreparation {
             workflow: self.workflow.clone(),
-            session_id: self.journal.id().map(str::to_owned),
+            session_id: None,
             replay: Some(Vec::new()),
             todo_snapshot: None,
         })
@@ -221,7 +209,6 @@ mod tests {
     use super::*;
     use crate::agent::tests::{EXPLORATION, err_message, runtime_input_agent, seed_session};
     use pp_tools::plan_catalog::{PlanCatalogEntry, PlanCatalogLock, load_catalog, save_catalog};
-    use std::os::unix::fs::PermissionsExt;
 
     const LISTED_CONTENT: &str =
         "# Listed plan\n\n- [ ] First canary task.\n- [ ] Second canary task.\n";
@@ -345,10 +332,10 @@ mod tests {
                 document.origin_prompt,
                 format!("Continue planning the selected Markdown plan at {full_listed_path}.")
             );
-            // Published product: empty replay, session_id pointing at the candidate session.
+            // Published product: empty replay, no new disk session until approval or user prompt.
             assert!(matches!(&preparation.replay, Some(replay) if replay.is_empty()));
-            assert_eq!(preparation.session_id.as_deref(), agent.journal.id());
-            assert_ne!(preparation.session_id.as_deref(), None);
+            assert_eq!(preparation.session_id, None);
+            assert_eq!(agent.journal.id(), None);
             assert_eq!(preparation.workflow, agent.workflow);
             // The candidate session holds no old chat: the single user message carries the selection
             // action, the ID and the full snapshot, while the original session's exploration text never
@@ -364,11 +351,17 @@ mod tests {
                 native_entry_count(&agent),
                 if protocol == "completion" { 2 } else { 1 }
             );
-            // The original session file stays: the candidate fork produces a second session record.
-            let sessions = std::fs::read_dir(dir.path().join("sessions"))
+            // Opening a listed plan keeps the original session file and creates no empty stub file.
+            let session_files: Vec<_> = std::fs::read_dir(dir.path().join("sessions"))
                 .unwrap()
-                .count();
-            assert!(sessions >= 2, "source session must remain restorable");
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "zst"))
+                .collect();
+            assert_eq!(
+                session_files.len(),
+                1,
+                "opening must not create a duplicate stub session"
+            );
         }
 
         for protocol in ["completion", "response"] {
@@ -409,13 +402,43 @@ mod tests {
                 )
             );
             assert!(matches!(&preparation.replay, Some(replay) if replay.is_empty()));
-            // read_plan re-issues the review token on the new session, bound to the candidate session ID.
+            assert_eq!(preparation.session_id, None);
+            assert_eq!(agent.journal.id(), None);
+            // read_plan issues a review token bound to the in-memory pending session ID; opening
+            // again rotates the token so stale tokens are rejected without creating stub files.
+            let first_review = agent.read_plan().unwrap();
+            assert_eq!(first_review.token.plan_id, LISTED_ID);
+            assert_eq!(first_review.token.content, LISTED_CONTENT);
+            agent
+                .open_listed_plan(
+                    &selection,
+                    PlanOpenIntent::Execute,
+                    &CancellationToken::new(),
+                )
+                .unwrap();
             let review = agent.read_plan().unwrap();
-            assert_eq!(review.token.session_id, agent.journal.id().unwrap());
-            assert_eq!(review.token.plan_id, LISTED_ID);
-            assert_eq!(review.token.content, LISTED_CONTENT);
-            // No approval means no execution: the candidate session has no assistant reply and connects no
-            // MCP.
+            assert_ne!(review.token.session_id, first_review.token.session_id);
+            let stale = agent.approve_plan(
+                first_review.token,
+                pp_core::plan::ExecutionContext::Fresh,
+                &crate::agent::input::InputQueue::default(),
+                &CancellationToken::new(),
+                &mut |_| {},
+            );
+            assert!(
+                stale.is_err(),
+                "reopening must invalidate earlier review tokens"
+            );
+            // No approval means no execution: the candidate session has no assistant reply, connects
+            // no MCP, and created zero extra `.zst` session files.
+            let session_files = || {
+                std::fs::read_dir(dir.path().join("sessions"))
+                    .unwrap()
+                    .filter_map(|entry| entry.ok())
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "zst"))
+                    .count()
+            };
+            assert_eq!(session_files(), 1);
             assert_eq!(user_texts(&agent).len(), 1);
             let request = serde_json::to_value(&agent.session).unwrap()["request"].clone();
             let tools = request["tools"].as_array().unwrap();
@@ -425,6 +448,27 @@ mod tests {
                 .collect();
             assert!(names.contains(&"write"));
             assert!(!names.contains(&"bash"));
+            // Approving the opened plan persists exactly one execution session titled by the plan.
+            let approved = agent
+                .approve_plan(
+                    review.token,
+                    pp_core::plan::ExecutionContext::Fresh,
+                    &crate::agent::input::InputQueue::default(),
+                    &CancellationToken::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+            assert!(approved.session_id.is_some());
+            assert_eq!(session_files(), 2);
+            assert_eq!(agent.session_title(), Some("Listed plan"));
+            let listing =
+                crate::agent::persistence::indexed_listing(&dir.path().join("sessions")).unwrap();
+            let exec_summary = listing
+                .sessions
+                .iter()
+                .find(|entry| Some(entry.id.as_str()) == approved.session_id.as_deref())
+                .unwrap();
+            assert_eq!(exec_summary.summary, "Listed plan");
         }
     }
 
@@ -460,44 +504,6 @@ mod tests {
                 previous_session
             );
             assert_eq!(agent.workflow, previous_workflow);
-            assert_eq!(
-                std::fs::read_to_string(agent.tools.plan_dir().join(listed_path())).unwrap(),
-                LISTED_CONTENT
-            );
-        }
-
-        for protocol in ["completion", "response"] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut agent = runtime_input_agent(dir.path(), protocol, "127.0.0.1:1", "");
-            seed_session(&mut agent, EXPLORATION);
-            write_listed_file(&agent);
-            register_listed_entry(&agent);
-            let selection = selection();
-            let previous_session = serde_json::to_value(&agent.session).unwrap();
-            let previous_workflow = agent.workflow.clone();
-            // Read-only sessions directory: the candidate journal fails on its first file creation. A
-            // privileged environment can bypass permission bits, in which case this failure injection is
-            // skipped.
-            let sessions = dir.path().join("sessions");
-            let original = std::fs::metadata(&sessions).unwrap().permissions();
-            std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o555)).unwrap();
-            let probe = sessions.join("probe.zst");
-            let enforced = std::fs::write(&probe, b"probe").is_err();
-            if enforced {
-                let _ = std::fs::remove_file(&probe);
-                let error = err_message(agent.open_listed_plan(
-                    &selection,
-                    PlanOpenIntent::ContinueDraft,
-                    &CancellationToken::new(),
-                ));
-                assert!(!error.is_empty());
-                assert_eq!(
-                    serde_json::to_value(&agent.session).unwrap(),
-                    previous_session
-                );
-                assert_eq!(agent.workflow, previous_workflow);
-            }
-            std::fs::set_permissions(&sessions, original).unwrap();
             assert_eq!(
                 std::fs::read_to_string(agent.tools.plan_dir().join(listed_path())).unwrap(),
                 LISTED_CONTENT

@@ -295,6 +295,9 @@ pub struct Agent {
     auto_review: Option<std::sync::Arc<auto_review::AutoReviewState>>,
     /// User-assigned custom session title from `/rename`; cleared on reset and restored on load.
     custom_title: Option<String>,
+    /// In-memory token identity for a listed plan opened without creating a session file yet;
+    /// cleared on any session transition or once the journal activates on disk.
+    pending_plan_session_id: Option<String>,
     /// Declared after `tools`/`subagent` so subagents shut down before the temporary directory is cleaned up.
     ephemeral_subagent_dir: Option<tempfile::TempDir>,
 }
