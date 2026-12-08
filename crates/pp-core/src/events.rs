@@ -77,7 +77,6 @@ pub struct TodoState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoPlanState {
     pub id: String,
-    pub revision: u64,
     pub status: crate::plan::PlanStatus,
 }
 
@@ -94,7 +93,6 @@ impl TodoState {
                 .filter(|plan| workflow.todo_plan_id.as_deref() == Some(plan.id.as_str()))
                 .map(|plan| TodoPlanState {
                     id: plan.id.clone(),
-                    revision: plan.revision,
                     status: plan.status,
                 }),
         }
@@ -114,13 +112,11 @@ pub enum AgentEvent {
     },
     TodoSnapshot {
         plan_id: String,
-        revision: u64,
         phases: Vec<crate::todo::TodoPhase>,
         status: crate::plan::PlanStatus,
     },
     PlanProgressUpdated {
         plan_id: String,
-        revision: u64,
         content: String,
         /// Current value for pure state changes such as archiving; when an older event lacks the
         /// field the receiver keeps its current value.

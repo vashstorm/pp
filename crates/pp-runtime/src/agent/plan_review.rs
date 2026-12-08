@@ -1,7 +1,7 @@
 //! Standalone plan review: uses the REVIEW Role's model and effort, falling back to the main
 //! session when unconfigured.
 //! The review runs in a separate temporary context and the report is saved as a workflow record
-//! bound to the plan revision.
+//! bound to the reviewed plan content.
 //!
 //! The reviewer reuses the real SDK clients and the shared tool gate, but
 //! never touches the main session's native history, context usage, request
@@ -54,7 +54,7 @@ impl Agent {
     /// `workflow.review`.
     ///
     /// The token is validated exactly like an approval (mode, Ready status,
-    /// session, revision, queue, journal health and exact on-disk bytes); a
+    /// session, path, queue, journal health and exact on-disk bytes); a
     /// changed file fails with the shared changed message so the UI refreshes
     /// via `read_plan` and re-issues the review. On any failure or
     /// cancellation the previous report, plan document and mode stay
@@ -126,7 +126,7 @@ impl Agent {
         let content = outcome?;
         let report = PlanReviewReport {
             plan_id: document.id.clone(),
-            revision: document.revision,
+            content_hash: Some(pp_core::plan::content_hash(&document.content)),
             model_reference: models.reference,
             content,
         };
@@ -410,22 +410,21 @@ fn final_report(text: &str) -> Result<String> {
 }
 
 /// The reviewer's only user message: the original user task recorded for this
-/// plan plus the exact reviewed revision. No planning chat, native reasoning
-/// or prior tool results are attached.
+/// plan plus the exact reviewed Markdown snapshot. No planning chat, native
+/// reasoning or prior tool results are attached.
 fn review_prompt(document: &PlanDocument, plan_root: &std::path::Path) -> String {
     use std::fmt::Write;
     let mut prompt = String::new();
-    // The reviewer only reviews saved (revision>=1) plans; the path is always resolvable.
+    // The reviewer only reviews saved plans; the path is always resolvable.
     let path = document
         .path_in(plan_root)
         .expect("reviewed plan has a saved lifecycle path");
     write!(
         prompt,
-        "Review the saved implementation plan below against the current code. Report findings as specified in the review instructions; do not modify anything and do not implement the plan.\n\nOriginal user task recorded for this plan:\n{}\n\nPlan ID: {}\nPath: {}\nRevision: {}\n\n[Plan Markdown snapshot]\n{}\n[/Plan Markdown snapshot]",
+        "Review the saved implementation plan below against the current code. Report findings as specified in the review instructions; do not modify anything and do not implement the plan.\n\nOriginal user task recorded for this plan:\n{}\n\nPlan ID: {}\nPath: {}\n\n[Plan Markdown snapshot]\n{}\n[/Plan Markdown snapshot]",
         document.origin_prompt,
         document.id,
         path.display(),
-        document.revision,
         document.content
     )
     .expect("writing to String");

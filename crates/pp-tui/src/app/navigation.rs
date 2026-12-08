@@ -287,7 +287,7 @@ impl App {
     pub(crate) fn plan_list_new_plan(&mut self) {
         if self.workflow.mode == WorkMode::Plan
             && let Some(plan) = &self.workflow.plan
-            && plan.revision == 0
+            && !plan.is_saved()
             && !plan.origin_prompt.trim().is_empty()
         {
             self.request_plan_leave(true);
@@ -324,7 +324,6 @@ impl App {
         };
         let document = pp_core::plan::PlanDocument {
             id: selection.id.clone(),
-            revision: 1,
             title: file_name.trim_end_matches(".md").to_owned(),
             content: selection.content.clone(),
             status,

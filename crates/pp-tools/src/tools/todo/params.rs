@@ -17,7 +17,6 @@ pub struct TodoChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanTodoChange {
     pub plan_id: String,
-    pub revision: u64,
     pub content: Option<String>,
 }
 

@@ -21,8 +21,7 @@ impl Agent {
     /// name clashes across the three directories and active name clashes in the registry); an
     /// identical name succeeds directly, otherwise link → CAS-update the registry → sync the
     /// current binding → clean up the old-name link. Only the file name changes, never the
-    /// H1/body/checkbox/ID/body revision; the old path token naturally expires because the path
-    /// changed.
+    /// H1/body/checkbox/ID; the old path token naturally expires because the path changed.
     pub fn rename_listed_plan(
         &mut self,
         selection: PlanSelection,
@@ -340,7 +339,6 @@ mod tests {
     fn bound_workflow(id: &str, file_name: &str, content: &str) -> WorkflowState {
         let mut document = PlanDocument::new().unwrap();
         document.id = id.to_owned();
-        document.revision = 1;
         document.title = plan_display_title(content, file_name);
         document.content = content.to_owned();
         document.status = PlanStatus::Draft;

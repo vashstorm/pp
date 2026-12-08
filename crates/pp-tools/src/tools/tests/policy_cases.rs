@@ -160,7 +160,7 @@ fn policy_gates_cancel_review_plan_and_execute() {
             ("write", json!({"path":"out.txt","content":"x"}).to_string()),
             ("edit", "{}".to_owned()),
             ("bash", json!({"command":"echo hi"}).to_string()),
-            ("plan_submit", json!({"expected_revision":1}).to_string()),
+            ("plan_submit", "{}".to_owned()),
             ("unknown_mcp", "{}".to_owned()),
         ];
         for (name, arguments) in &cases {
@@ -258,7 +258,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
         assert!(execution.stop_error.is_none(), "{:?}", execution.stop_error);
         let result: Value = serde_json::from_str(&execution.output).unwrap();
         assert_eq!(result["path"].as_str(), Some(plan_path.as_str()));
-        assert_eq!(result["revision"], 1);
+        assert!(result.get("revision").is_none());
         assert!(matches!(
             execution.plan_change,
             Some(PlanChange::Written { .. })
@@ -272,12 +272,11 @@ fn plan_tools_change_reporting_and_path_isolation() {
         assert_eq!(title, "create-canary");
 
         // Simulate the caller committing the write result into the workflow snapshot.
-        document.revision = 1;
         document.title = "create-canary".into();
         document.file_name = Some("create-canary.md".into());
         document.content = content.to_owned();
 
-        // An identical body produces no change and does not bump the revision.
+        // An identical body produces no change.
         let execution = tools.execute(
             "write",
             &json!({"path":tools.plan_dir().join("drafts/./create-canary.md"),"content":content})
@@ -293,7 +292,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
         );
         assert!(execution.stop_error.is_none(), "{:?}", execution.stop_error);
         let result: Value = serde_json::from_str(&execution.output).unwrap();
-        assert_eq!(result, json!({"ok":true,"path":plan_path,"revision":1}));
+        assert_eq!(result, json!({"ok":true,"path":plan_path}));
         assert!(execution.plan_change.is_none());
 
         struct MockGate {
@@ -307,7 +306,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
 
         // Pending steering input defers the submission with an exact error.
         let deferred = MockGate { allow: false };
-        let arguments = json!({"expected_revision":1}).to_string();
+        let arguments = "{}".to_owned();
         let execution = tools.execute(
             "plan_submit",
             &arguments,
@@ -344,7 +343,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
         );
         assert!(execution.stop_error.is_none(), "{:?}", execution.stop_error);
         let result: Value = serde_json::from_str(&execution.output).unwrap();
-        assert_eq!(result, json!({"ok":true,"revision":1}));
+        assert_eq!(result, json!({"ok":true}));
         assert!(matches!(execution.plan_change, Some(PlanChange::Submitted)));
         // The file content is untouched by submission.
         assert_eq!(std::fs::read(&plan_path).unwrap(), content.as_bytes());
@@ -356,7 +355,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
         let mut tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
         tools.set_plan_home(home.path()).unwrap();
         let mut document = plan_document();
-        document.revision = 1;
+        document.content = "- [ ] task\n".into();
         document.file_name = Some("create-canary.md".into());
         let rel_path = "drafts/create-canary.md";
         let abs_path = tools.plan_dir().join(rel_path);
@@ -368,7 +367,7 @@ fn plan_tools_change_reporting_and_path_isolation() {
         assert_eq!(tools.read_plan(&document).unwrap(), "- [ ] task\n");
         // Only the exact plan path is ever touched by plan IO.
         std::fs::write(dir.path().join("canary.txt"), b"unchanged\n").unwrap();
-        // An unsaved revision-0 binding has no path.
+        // An unsaved binding has no path.
         let error = tools.read_plan(&plan_document()).unwrap_err();
         assert_eq!(error.to_string(), "No saved plan.");
         assert_eq!(

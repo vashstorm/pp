@@ -314,7 +314,6 @@ fn ready_plan_workflow() -> WorkflowState {
         mode: WorkMode::Plan,
         plan: Some(pp_core::plan::PlanDocument {
             id: "0123456789abcdef0123456789abcdef".into(),
-            revision: 2,
             title: "Plan".into(),
             content: "# Plan\n\n- [ ] step one\n- [ ] step two\n".into(),
             status: PlanStatus::Ready,
@@ -330,7 +329,6 @@ fn ready_plan_workflow() -> WorkflowState {
 fn plan_review_fixture(status: PlanStatus) -> PlanReview {
     let document = pp_core::plan::PlanDocument {
         id: "0123456789abcdef0123456789abcdef".into(),
-        revision: 2,
         title: "Plan".into(),
         content: "- [ ] step one\n- [ ] step two\n".into(),
         status,
@@ -344,7 +342,6 @@ fn plan_review_fixture(status: PlanStatus) -> PlanReview {
             session_id: "session".into(),
             plan_id: document.id.clone(),
             path: document.path().expect("fixture plan has a path"),
-            revision: document.revision,
             content: document.content.clone(),
         },
         document,
@@ -363,7 +360,7 @@ fn start_review(app: &mut App, requests: &mpsc::Receiver<WorkerCommand>) -> Work
     let WorkerCommand::ReviewPlan { token, .. } = &command else {
         panic!("expected ReviewPlan command");
     };
-    assert_eq!(token.revision, 2);
+    assert_eq!(token.plan_id, "0123456789abcdef0123456789abcdef");
     assert!(matches!(app.state, State::ReviewingPlan));
     assert!(app.plan_panel.is_none());
     assert!(app.review_transcript.is_some());

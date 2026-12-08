@@ -525,7 +525,7 @@ fn plan_keep_and_fresh_approval_handoff() {
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Ready);
         agent.workflow.review = Some(pp_core::plan::PlanReviewReport {
             plan_id: agent.workflow.plan.as_ref().unwrap().id.clone(),
-            revision: 1,
+            content_hash: Some(pp_core::plan::content_hash(PLAN_CONTENT)),
             model_reference: "fixture/one".into(),
             content: "- [ ] review finding\n".into(),
         });

@@ -762,7 +762,6 @@ mod tests {
         let mut sp = state(&[("计划任务", TodoStatus::Pending)]);
         sp.plan = Some(pp_core::events::TodoPlanState {
             id: "plan-1".into(),
-            revision: 1,
             status: PlanStatus::Draft,
         });
         p_prev.update(sp);

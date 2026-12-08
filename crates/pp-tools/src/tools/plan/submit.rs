@@ -1,4 +1,4 @@
-//! `plan_submit`: revision/task-list validation and the steering seal boundary.
+//! `plan_submit`: saved-plan/task-list validation and the steering seal boundary.
 use anyhow::{Result, ensure};
 use pp_core::plan;
 use pp_core::plan::PlanDocument;
@@ -10,21 +10,16 @@ use crate::ports::PlanSubmitGate;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PlanSubmitArgs {
-    expected_revision: u64,
-}
+pub(super) struct PlanSubmitArgs {}
 
 pub(super) fn submit(
     plan_store: &save::PlanStore,
     document: &PlanDocument,
     input: Option<&dyn PlanSubmitGate>,
-    args: PlanSubmitArgs,
+    _args: PlanSubmitArgs,
 ) -> Result<(Value, Option<PlanChange>)> {
-    ensure!(
-        document.revision >= 1 && args.expected_revision == document.revision,
-        "Plan revision changed; review the latest plan before writing."
-    );
-    // A commit likewise requires the disk bytes to match the snapshot; the handle is only used for this check.
+    ensure!(document.is_saved(), "No saved plan.");
+    // A commit requires the disk bytes to match the snapshot; the handle is only used for this check.
     let path = document
         .path()
         .ok_or_else(|| anyhow::anyhow!("No saved plan."))?;
@@ -45,10 +40,7 @@ pub(super) fn submit(
             "Apply pending input before submitting the plan."
         );
     }
-    Ok((
-        json!({"ok":true,"revision":document.revision}),
-        Some(PlanChange::Submitted),
-    ))
+    Ok((json!({"ok":true}), Some(PlanChange::Submitted)))
 }
 
 #[cfg(test)]
@@ -67,41 +59,28 @@ mod tests {
     }
 
     #[test]
-    fn submit_requires_revision_tasklist_disk_match_and_queue_seal() {
+    fn submit_requires_saved_plan_tasklist_disk_match_and_queue_seal() {
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
         let tasks = "- [ ] task\n- [x] verified\n";
 
-        // revision 0 cannot be submitted.
+        // An unsaved binding cannot be submitted.
         let error = submit(
             &plan_store,
-            &plan_document(0, "", ""),
+            &plan_document(false, "", ""),
             None,
-            PlanSubmitArgs {
-                expected_revision: 0,
-            },
+            PlanSubmitArgs {},
         )
         .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Plan revision changed; review the latest plan before writing."
-        );
+        assert_eq!(error.to_string(), "No saved plan.");
 
-        let ready = plan_document(1, "Title", tasks);
+        let ready = plan_document(true, "Title", tasks);
         let ready_path = ready.path().unwrap();
         std::fs::create_dir_all(plan_store.path().join("drafts")).unwrap();
 
         // A disk/snapshot mismatch is reported before the task-list gate.
         std::fs::write(plan_store.path().join(&ready_path), "- plain paragraph\n").unwrap();
-        let error = submit(
-            &plan_store,
-            &ready,
-            None,
-            PlanSubmitArgs {
-                expected_revision: 1,
-            },
-        )
-        .unwrap_err();
+        let error = submit(&plan_store, &ready, None, PlanSubmitArgs {}).unwrap_err();
         assert_eq!(
             error.to_string(),
             "Plan file changed externally; review it before writing."
@@ -109,74 +88,43 @@ mod tests {
         std::fs::write(plan_store.path().join(&ready_path), tasks).unwrap();
 
         // Fenced examples do not count as a task list.
-        let mut fenced = plan_document(2, "Title", "```\n- [ ] not a task\n```\n");
+        let mut fenced = plan_document(true, "Title", "```\n- [ ] not a task\n```\n");
         fenced.file_name = Some("fenced-example.md".into());
         std::fs::write(
             plan_store.path().join(fenced.path().unwrap()),
             "```\n- [ ] not a task\n```\n",
         )
         .unwrap();
-        let error = submit(
-            &plan_store,
-            &fenced,
-            None,
-            PlanSubmitArgs {
-                expected_revision: 2,
-            },
-        )
-        .unwrap_err();
+        let error = submit(&plan_store, &fenced, None, PlanSubmitArgs {}).unwrap_err();
         assert_eq!(
             error.to_string(),
             "Plan must contain at least one Markdown TODO item."
         );
 
-        let (value, change) = submit(
-            &plan_store,
-            &ready,
-            None,
-            PlanSubmitArgs {
-                expected_revision: 1,
-            },
-        )
-        .unwrap();
-        assert_eq!(value, json!({"ok":true,"revision":1}));
+        let (value, change) = submit(&plan_store, &ready, None, PlanSubmitArgs {}).unwrap();
+        assert_eq!(value, json!({"ok":true}));
         assert!(matches!(change, Some(PlanChange::Submitted)));
 
         // Submitting seals the queue: deferred pending input refuses, an allowed gate proceeds.
         let dir = tempfile::tempdir().unwrap();
         let plan_store = save::PlanStore::from_root(dir.path()).unwrap();
         let tasks = "- [ ] task\n";
-        let ready = plan_document(1, "Title", tasks);
+        let ready = plan_document(true, "Title", tasks);
         let ready_path = ready.path().unwrap();
         std::fs::create_dir_all(plan_store.path().join("drafts")).unwrap();
         std::fs::write(plan_store.path().join(&ready_path), tasks).unwrap();
 
         let deferred = MockGate { allow: false };
-        let error = submit(
-            &plan_store,
-            &ready,
-            Some(&deferred),
-            PlanSubmitArgs {
-                expected_revision: 1,
-            },
-        )
-        .unwrap_err();
+        let error = submit(&plan_store, &ready, Some(&deferred), PlanSubmitArgs {}).unwrap_err();
         assert_eq!(
             error.to_string(),
             "Apply pending input before submitting the plan."
         );
 
         let allowed = MockGate { allow: true };
-        let (value, change) = submit(
-            &plan_store,
-            &ready,
-            Some(&allowed),
-            PlanSubmitArgs {
-                expected_revision: 1,
-            },
-        )
-        .unwrap();
-        assert_eq!(value, json!({"ok":true,"revision":1}));
+        let (value, change) =
+            submit(&plan_store, &ready, Some(&allowed), PlanSubmitArgs {}).unwrap();
+        assert_eq!(value, json!({"ok":true}));
         assert!(matches!(change, Some(PlanChange::Submitted)));
     }
 }

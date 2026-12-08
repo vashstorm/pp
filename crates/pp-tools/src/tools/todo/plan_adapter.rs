@@ -49,7 +49,6 @@ pub(in crate::tools) fn run_plan(
             plan_failure(
                 document,
                 plan_root,
-                document.revision,
                 op,
                 TASKS_CHANGED.to_owned(),
                 content,
@@ -67,7 +66,6 @@ pub(in crate::tools) fn run_plan(
                 plan_failure(
                     document,
                     plan_root,
-                    document.revision,
                     op,
                     message.clone(),
                     message,
@@ -85,7 +83,6 @@ pub(in crate::tools) fn run_plan(
             plan_failure(
                 document,
                 plan_root,
-                document.revision,
                 Some(params.op.as_str()),
                 error,
                 content,
@@ -105,7 +102,6 @@ pub(in crate::tools) fn run_plan(
             plan_failure(
                 document,
                 plan_root,
-                document.revision,
                 Some(params.op.as_str()),
                 PLAN_STRUCTURE_LOCKED.to_owned(),
                 content,
@@ -161,7 +157,6 @@ pub(in crate::tools) fn run_plan(
             plan_failure(
                 document,
                 plan_root,
-                document.revision,
                 Some(params.op.as_str()),
                 error,
                 content,
@@ -177,16 +172,7 @@ pub(in crate::tools) fn run_plan(
         // Pure read of the synced projection: no activation, no write-back.
         let content = format_summary(current, &[], true);
         return Ok((
-            plan_success(
-                document,
-                plan_root,
-                document.revision,
-                "view",
-                content,
-                current,
-                false,
-                None,
-            ),
+            plan_success(document, plan_root, "view", content, current, false, None),
             None,
         ));
     }
@@ -204,7 +190,7 @@ pub(in crate::tools) fn run_plan(
         .iter()
         .zip(&checked)
         .any(|(task, &state)| task.completed != state);
-    let (revision, content, warning) = if checkbox_changed {
+    let (content, warning) = if checkbox_changed {
         match write_plan_progress(plan_store, document, &tasks, &checked) {
             Ok(committed) => committed,
             Err(error) => {
@@ -214,7 +200,6 @@ pub(in crate::tools) fn run_plan(
                 let failure = plan_failure(
                     document,
                     plan_root,
-                    document.revision,
                     Some(params.op.as_str()),
                     message.clone(),
                     message,
@@ -225,15 +210,14 @@ pub(in crate::tools) fn run_plan(
             }
         }
     } else {
-        // Runtime-only transition: current revision, no file copy, no save.
-        (document.revision, None, None)
+        // Runtime-only transition: no file copy, no save.
+        (None, None)
     };
 
     let change = TodoChange {
         phases: next.clone(),
         plan: Some(PlanTodoChange {
             plan_id: document.id.clone(),
-            revision,
             content,
         }),
     };
@@ -241,7 +225,6 @@ pub(in crate::tools) fn run_plan(
     let value = plan_success(
         document,
         plan_root,
-        revision,
         params.op.as_str(),
         summary,
         &next,
@@ -251,21 +234,20 @@ pub(in crate::tools) fn run_plan(
     Ok((value, Some(change)))
 }
 
-/// One conditional plan-file commit: patch exactly the changed status bytes,
-/// check the next revision before saving, and write through the shared plan
-/// save boundary. The caller (the agent's Execute+Executed loop) holds the
-/// task's PlanLease; no lease is reacquired here.
+/// One conditional plan-file commit: patch exactly the changed status bytes
+/// and write through the shared plan save boundary. The caller (the agent's
+/// Execute+Executed loop) holds the task's PlanLease; no lease is reacquired
+/// here.
 fn write_plan_progress(
     plan_store: &save::PlanStore,
     document: &PlanDocument,
     tasks: &[pp_core::plan::PlanTask],
     checked: &[bool],
-) -> anyhow::Result<(u64, Option<String>, Option<String>)> {
+) -> anyhow::Result<(Option<String>, Option<String>)> {
     let content = patch_task_checks(&document.content, tasks, checked)?
         .ok_or_else(|| anyhow::anyhow!("No checkbox changed; plan progress was not saved."))?;
-    let revision = document.next_revision()?;
     let warning = plan::save_progress(plan_store, document, &content)?;
-    Ok((revision, Some(content), warning))
+    Ok((Some(content), warning))
 }
 
 /// Read-only projection still bound to the plan in execute mode; only `view` is allowed, with no file or runtime state change.
@@ -283,16 +265,7 @@ pub(in crate::tools) fn run_readonly(
             let op = identifiable_op(arguments);
             let content = format_summary(&phases, std::slice::from_ref(&message), true);
             return Ok((
-                plan_failure(
-                    document,
-                    plan_root,
-                    document.revision,
-                    op,
-                    message,
-                    content,
-                    &phases,
-                    true,
-                ),
+                plan_failure(document, plan_root, op, message, content, &phases, true),
                 None,
             ));
         }
@@ -303,7 +276,6 @@ pub(in crate::tools) fn run_readonly(
             plan_failure(
                 document,
                 plan_root,
-                document.revision,
                 Some(params.op.as_str()),
                 mutation_error.to_owned(),
                 content,
@@ -320,7 +292,6 @@ pub(in crate::tools) fn run_readonly(
             plan_failure(
                 document,
                 plan_root,
-                document.revision,
                 Some(params.op.as_str()),
                 error,
                 content,
@@ -332,25 +303,16 @@ pub(in crate::tools) fn run_readonly(
     }
     let content = format_summary(&phases, &[], true);
     Ok((
-        plan_success(
-            document,
-            plan_root,
-            document.revision,
-            "view",
-            content,
-            &phases,
-            true,
-            None,
-        ),
+        plan_success(document, plan_root, "view", content, &phases, true, None),
         None,
     ))
 }
 
 /// File-authoritative read-only projection: unchecked → pending, checked →
-/// completed, no active/blocker. A revision-0 document has no saved bytes, so
+/// completed, no active/blocker. An unsaved document has no saved bytes, so
 /// its preview is empty rather than a projection of unsaved draft content.
 fn readonly_projection(document: &PlanDocument) -> anyhow::Result<Vec<TodoPhase>> {
-    if document.revision == 0 {
+    if !document.is_saved() {
         return Ok(Vec::new());
     }
     project_plan_todos(document, &[], false)
@@ -466,27 +428,19 @@ fn append_plan_target_hints(mut content: String, phases: &[TodoPhase]) -> String
 }
 
 /// `plan` metadata attached to plan adapter results; `path` is `null` while
-/// the document has no saved lifecycle path (revision 0).
-fn plan_object(
-    document: &PlanDocument,
-    plan_root: &std::path::Path,
-    revision: u64,
-    readonly: bool,
-) -> Value {
+/// the document has no saved lifecycle path.
+fn plan_object(document: &PlanDocument, plan_root: &std::path::Path, readonly: bool) -> Value {
     json!({
         "id": document.id,
         "path": document.path_in(plan_root).map(|path| path.display().to_string()),
-        "revision": revision,
         "status": serde_json::to_value(document.status).unwrap_or_default(),
         "readonly": readonly,
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_success(
     document: &PlanDocument,
     plan_root: &std::path::Path,
-    revision: u64,
     op: &str,
     content: String,
     phases: &[TodoPhase],
@@ -494,18 +448,16 @@ fn plan_success(
     warning: Option<String>,
 ) -> Value {
     let mut value = success_value(op, append_plan_target_hints(content, phases), phases);
-    value["plan"] = plan_object(document, plan_root, revision, readonly);
+    value["plan"] = plan_object(document, plan_root, readonly);
     if let Some(warning) = warning {
         value["warning"] = json!(warning);
     }
     value
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_failure(
     document: &PlanDocument,
     plan_root: &std::path::Path,
-    revision: u64,
     op: Option<&'static str>,
     error: String,
     content: String,
@@ -513,6 +465,6 @@ fn plan_failure(
     readonly: bool,
 ) -> Value {
     let mut value = failure_value(phases, op, error, append_plan_target_hints(content, phases));
-    value["plan"] = plan_object(document, plan_root, revision, readonly);
+    value["plan"] = plan_object(document, plan_root, readonly);
     value
 }

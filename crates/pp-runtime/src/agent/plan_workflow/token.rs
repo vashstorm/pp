@@ -10,7 +10,7 @@ use pp_core::plan::ReviewToken;
 use pp_core::plan::WorkMode;
 
 impl Agent {
-    /// Verify a review token against the current session, plan revision,
+    /// Verify a review token against the current session, plan path,
     /// queue and exact on-disk bytes. Returns the on-disk content when it
     /// differs from the token; the caller decides whether that is an error
     /// (`validate_plan_token`) or an import before the same error
@@ -29,7 +29,6 @@ impl Agent {
         ensure!(
             document.status == PlanStatus::Ready
                 && token.plan_id == document.id
-                && token.revision == document.revision
                 && token.content == document.content,
             "{NOT_CURRENT}"
         );
@@ -63,10 +62,10 @@ impl Agent {
         Ok(())
     }
 
-    /// Approval variant of the token check: a changed file is imported as the
-    /// next revision before the exact changed message is returned, so the
-    /// worker has regenerated the current token state and the UI only needs
-    /// to read the refreshed snapshot.
+    /// Approval variant of the token check: a changed file is imported before
+    /// the exact changed message is returned, so the worker has regenerated
+    /// the current token state and the UI only needs to read the refreshed
+    /// snapshot.
     pub(super) fn check_plan_token_for_approval(
         &mut self,
         token: &ReviewToken,
@@ -81,7 +80,7 @@ impl Agent {
                 .expect("plan bound")
                 .title
                 .clone();
-            self.import_plan_revision(content, &title)?;
+            self.import_plan_content(content, &title)?;
             bail!("{CHANGED}");
         }
         Ok(())

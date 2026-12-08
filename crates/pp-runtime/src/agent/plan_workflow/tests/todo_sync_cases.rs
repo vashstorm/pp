@@ -221,7 +221,7 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         assert_eq!(states[1].1, pp_core::todo::TodoStatus::Blocked);
         assert_eq!(states[1].2.as_deref(), Some("waiting on CI"));
 
-        // The first item is checked externally: body and revision sync, the first item becomes
+        // The first item is checked externally: body syncs, the first item becomes
         // completed, the second keeps blocked and its reason; blocked is not started
         // automatically.
         let progress = agent
@@ -242,7 +242,7 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         .unwrap();
         assert!(matches!(
             published.as_slice(),
-            [pp_core::events::AgentEvent::PlanProgressUpdated { revision: 2, .. }]
+            [pp_core::events::AgentEvent::PlanProgressUpdated { content, .. }] if content == &progress
         ));
         let states = task_states(&agent);
         assert_eq!(
@@ -251,7 +251,6 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         );
         assert_eq!(states[1].1, pp_core::todo::TodoStatus::Blocked);
         assert_eq!(states[1].2.as_deref(), Some("waiting on CI"));
-        assert_eq!(agent.workflow.plan.as_ref().unwrap().revision, 2);
         assert_eq!(agent.workflow.plan.as_ref().unwrap().content, progress);
         assert_eq!(journal_workflow(dir.path(), &session_id), agent.workflow);
     }
@@ -261,14 +260,14 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         let (mut agent, first, second) = executed_todo_fixture(dir.path(), protocol);
         seed_session(&mut agent, EXPLORATION);
         let document = agent.workflow.plan.as_ref().unwrap();
-        let trusted = (document.content.clone(), document.revision);
+        let trusted = document.content.clone();
         let trusted_path = document
             .path_in(agent.tools.plan_dir())
             .expect("saved plan path");
         let trusted_todos = agent.workflow.todos.clone();
 
         // Rewrites, additions, deletions and reordering (even with nothing checked) are rejected
-        // immediately at the sync point; the last trusted body, revision and runtime state are
+        // immediately at the sync point; the last trusted body and runtime state are
         // kept as-is and the disk is not overwritten.
         let drifted = [
             format!("# Create hello\n\n- [ ] Rewritten task.\n- [ ] {second}\n"),
@@ -286,8 +285,7 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
                 false,
             ));
             assert!(error.contains(TASKS_CHANGED), "{error}");
-            assert_eq!(agent.workflow.plan.as_ref().unwrap().content, trusted.0);
-            assert_eq!(agent.workflow.plan.as_ref().unwrap().revision, trusted.1);
+            assert_eq!(agent.workflow.plan.as_ref().unwrap().content, trusted);
             assert_eq!(agent.workflow.todos, trusted_todos);
             assert_eq!(
                 agent.workflow.todo_plan_id.as_deref(),
@@ -296,7 +294,7 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         }
 
         // Sync returns to normal once the approved task set is restored.
-        std::fs::write(&trusted_path, trusted.0.as_bytes()).unwrap();
+        std::fs::write(&trusted_path, trusted.as_bytes()).unwrap();
         sync_plan_todos(
             &agent.tools,
             &mut agent.journal,
@@ -351,7 +349,6 @@ fn plan_todo_sync_checkboxes_drift_journal_failure_and_readonly() {
         {
             let document = agent.workflow.plan.as_mut().unwrap();
             document.location = PlanLocation::Done;
-            document.revision = 2;
             document.file_name = Some(done_file.clone());
         }
         agent.workflow.todo_plan_id = Some(plan_id.clone());
@@ -508,7 +505,7 @@ fn todo_resume_syncs_checkboxes_and_carries_snapshot_once() {
         );
         assert!(matches!(
             &preparation.todo_snapshot,
-            Some(pp_core::events::AgentEvent::TodoSnapshot { plan_id: snapshot_plan, revision: 2, phases, status: PlanStatus::Executed })
+            Some(pp_core::events::AgentEvent::TodoSnapshot { plan_id: snapshot_plan, phases, status: PlanStatus::Executed })
                 if snapshot_plan == &plan_id && phases == &agent.workflow.todos
         ));
         assert_eq!(agent.workflow.plan.as_ref().unwrap().content, progress);

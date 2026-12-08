@@ -223,11 +223,10 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
         let id = agent.workflow.plan.as_ref().unwrap().id.clone();
 
         // First registration of an unregistered Draft binding: keep the name in place under
-        // Drafts, preserving bytes exactly; a pure path/name sync does not bump the revision.
+        // Drafts, preserving bytes exactly.
         agent.reconcile_plan_location().unwrap();
         {
             let document = agent.workflow.plan.as_ref().unwrap();
-            assert_eq!(document.revision, 1);
             assert_eq!(document.content, PLAN_CONTENT);
             assert_eq!(
                 document.file_name.as_deref(),
@@ -257,7 +256,6 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
             session_id: agent.session_id().unwrap().to_owned(),
             plan_id: id.clone(),
             path: "drafts/other-name.md".into(),
-            revision: 1,
             content: PLAN_CONTENT.to_owned(),
         };
         let error = err_message(agent.validate_plan_token(&stale, &InputQueue::default()));
@@ -297,7 +295,6 @@ fn plan_reconcile_migrations_adoption_and_fail_closed() {
             assert_eq!(document.location, PlanLocation::Drafts);
             assert_eq!(document.status, PlanStatus::Executed);
             assert_eq!(document.content, PLAN_CONTENT);
-            assert_eq!(document.revision, 1);
         }
         // The same-inode leftover is cleaned up; the registry entry stays as-is.
         assert!(!drafts.join(format!("{id}.md")).exists());

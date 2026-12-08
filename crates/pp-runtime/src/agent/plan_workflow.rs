@@ -29,7 +29,7 @@ use pp_mcp::Access;
 use pp_tools::project_instructions;
 
 const NOT_CURRENT: &str = "Plan review is no longer current.";
-const CHANGED: &str = "Plan changed; review the new revision before executing.";
+const CHANGED: &str = "Plan changed; review the updated plan before executing.";
 const NO_TASKS: &str = "Plan must contain at least one Markdown TODO item.";
 const PENDING: &str = "Apply pending input before approving the plan.";
 const NOT_PLAN: &str = "Plan mode is not active.";
@@ -316,9 +316,8 @@ impl Agent {
 /// be established for the first time, or the two already agree.
 ///
 /// Coordinate plan identity by ID: the registry always wins and the bound document is synced
-/// to the canonical name/location; a pure path/status change does not bump the body revision
-/// but invalidates the old path token. Unregistered legacy bindings with revision>=1 are
-/// registered for the first time under the migration rules: Draft/Ready legacy Plans
+/// to the canonical name/location; a pure path/status change invalidates the old path token.
+/// Unregistered legacy saved bindings are registered for the first time under the migration rules: Draft/Ready legacy Plans
 /// bindings keep their old name and move back to Drafts (a safe relocation), Executed stays
 /// in Plans, Abandoned keeps its location read-only, and a historical Executed registration
 /// in Done syncs Completed read-only without re-authorizing. Tombstones and missing
@@ -340,7 +339,7 @@ impl Agent {
 /// Startup restore and interactive resume share the same file-sync and snapshot-dedup
 /// boundary.
 ///
-/// Register on-disk plan bytes as a new revision against the bound workflow.
+/// Register on-disk plan bytes against the bound workflow.
 /// Returns `false` when the file matches the registered snapshot. Draft/Ready
 /// documents become Ready only when the imported content has a genuine
 /// Markdown task list; Executed/Abandoned documents remain read-only after

@@ -23,7 +23,7 @@ use pp_core::plan::PlanStatus;
 use pp_core::plan::WorkMode;
 use pp_core::plan::WorkflowState;
 
-/// A draft that already has committed tasks but whose revision-0 was never first-saved must not be
+/// A draft that already has committed tasks but was never first-saved must not be
 /// silently dropped by "open another session".
 const UNSAVED_DRAFT: &str = "Leave the current Plan mode before opening another plan.";
 
@@ -77,10 +77,10 @@ impl Agent {
     ) -> Result<ExecutionPreparation> {
         cancellation::check(cancellation)?;
         self.journal.check()?;
-        // An unsaved revision-0 draft has no work to save; save or discard it first so that "open
+        // An unsaved draft has no work to save; save or discard it first so that "open
         // another session" cannot look like an implicit discard.
         if let Some(plan) = &self.workflow.plan
-            && plan.revision == 0
+            && !plan.is_saved()
             && !plan.origin_prompt.trim().is_empty()
         {
             bail!("{UNSAVED_DRAFT}");
@@ -105,7 +105,6 @@ impl Agent {
         let full_path_str = full_path.display().to_string();
         let document = PlanDocument {
             id: verified.id.clone(),
-            revision: 1,
             title: plan_display_title(&verified.content, &verified.file_name),
             content: verified.content.clone(),
             status: match intent {
@@ -311,14 +310,14 @@ mod tests {
                     &CancellationToken::new(),
                 )
                 .unwrap();
-            // Candidate workflow: Plan/Draft, same ID/name, revision=1, no frozen approval.
+            // Candidate workflow: Plan/Draft, same ID/name, saved, no frozen approval.
             let document = agent.workflow.plan.as_ref().unwrap();
             assert_eq!(agent.workflow.mode, WorkMode::Plan);
             assert_eq!(document.status, PlanStatus::Draft);
             assert_eq!(document.id, LISTED_ID);
             assert_eq!(document.file_name.as_deref(), Some(LISTED_FILE));
             assert_eq!(document.location, PlanLocation::Drafts);
-            assert_eq!(document.revision, 1);
+            assert!(document.is_saved());
             assert_eq!(document.content, LISTED_CONTENT);
             assert_eq!(document.approved_tasks, None);
             assert_eq!(document.title, "Listed plan");
@@ -565,7 +564,7 @@ mod tests {
                 PlanStatus::Draft
             );
             assert_eq!(preparation.workflow.mode, WorkMode::Plan);
-            // A never-saved revision-0 draft refuses "open another session" so it cannot be dropped
+            // A never-saved draft refuses "open another session" so it cannot be dropped
             // silently.
             let mut document = PlanDocument::new().unwrap();
             document.origin_prompt = "pending first save".to_owned();

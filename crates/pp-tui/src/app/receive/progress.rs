@@ -117,12 +117,11 @@ impl App {
             // the whole body is not appended to Transcript.
             AgentEvent::PlanProgressUpdated {
                 plan_id,
-                revision,
                 content,
                 file_name,
                 location,
                 status,
-            } => self.apply_plan_progress(&plan_id, revision, content, file_name, location, status),
+            } => self.apply_plan_progress(&plan_id, content, file_name, location, status),
             event => self.conversation.progress(event),
         }
         true

@@ -13,7 +13,7 @@ fn scenario_tui_todo_snapshots_and_tool_results_avoid_duplicate_cards() {
             pp_core::plan::PlanStatus::Draft,
             pp_core::plan::PlanStatus::Completed,
         ] {
-            transcript.progress(todo_snapshot_event(3, todo_phases(), status));
+            transcript.progress(todo_snapshot_event(todo_phases(), status));
         }
         transcript.progress(AgentEvent::TodoStateUpdated {
             state: pp_core::events::TodoState {
@@ -23,7 +23,6 @@ fn scenario_tui_todo_snapshots_and_tool_results_avoid_duplicate_cards() {
         });
         assert!(transcript.entries.is_empty());
         transcript.replay(vec![ReplayRecord::Event(todo_snapshot_event(
-            1,
             todo_phases(),
             pp_core::plan::PlanStatus::Executed,
         ))]);

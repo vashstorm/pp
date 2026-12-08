@@ -307,17 +307,16 @@ const PLAN_WRITE_DESC: &str = concat!(
     "<plan-drafts-dir>/<descriptive-kebab-case-name>.md inside the Plan drafts directory from the ",
     "system instructions (`~/.pp/plans/<hash_id>/drafts/`). For later saves, reuse the exact path ",
     "returned by write. Only this plan may be written in Plan mode. The display title derives from ",
-    "the file name (use H2/H3 headings; omit H1). The runtime registers the plan, advances its ",
-    "revision, refuses name collisions and external changes, and returns path and revision. ",
+    "the file name (use H2/H3 headings; omit H1). The runtime registers the plan, refuses name ",
+    "collisions and external changes, and returns path. ",
     "Renaming is only possible through /plan-list.",
 );
 const PLAN_SUBMIT_DESC: &str = concat!(
     "Submit the current plan for user review and approval. The submitted draft stays in ",
     "`~/.pp/plans/<hash_id>/drafts/`; only the local review actions authorize execution, and ",
-    "completed plans are archived to `done/`. expected_revision must equal the current plan ",
-    "revision. After a successful submission no further tools run in this batch; the user reviews ",
-    "the plan before any execution starts. Never ask the user to approve in chat; only plan_submit ",
-    "requests review.",
+    "completed plans are archived to `done/`. After a successful submission no further tools run ",
+    "in this batch; the user reviews the plan before any execution starts. Never ask the user to ",
+    "approve in chat; only plan_submit requests review.",
 );
 // Reject stale handles from old tool results before they can be interpreted as local paths.
 const LEGACY_PIPE_URI: &str = "pipe://";
@@ -818,10 +817,7 @@ impl Tools {
         vec![tool_def(
             "plan_submit",
             PLAN_SUBMIT_DESC,
-            object_schema(
-                json!({"expected_revision": {"type": "integer", "minimum": 1}}),
-                &["expected_revision"],
-            ),
+            object_schema(json!({}), &[]),
         )]
     }
 

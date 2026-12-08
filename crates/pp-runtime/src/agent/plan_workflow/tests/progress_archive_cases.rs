@@ -16,7 +16,7 @@ fn plan_progress_refresh_and_archive_completion() {
             .refresh_plan_progress(&mut |event| published.push(event))
             .unwrap();
         assert!(
-            matches!(published.as_slice(), [pp_core::events::AgentEvent::PlanProgressUpdated { revision: 2, content, .. }] if content == &progress)
+            matches!(published.as_slice(), [pp_core::events::AgentEvent::PlanProgressUpdated { content, .. }] if content == &progress)
         );
         let previous = agent.workflow.clone();
         let path = agent
@@ -54,26 +54,22 @@ fn plan_progress_refresh_and_archive_completion() {
         let document = agent.workflow.plan.as_ref().unwrap();
         assert_eq!(document.status, PlanStatus::Completed);
         assert_eq!(document.location, PlanLocation::Done);
-        assert_eq!(document.revision, 2);
         assert_eq!(document.file_name.as_deref(), Some(CANARY_FILE));
         // The progress import does not overwrite the task set frozen at approval.
         assert_eq!(
             document.approved_tasks.as_deref(),
             Some(approved.as_slice())
         );
-        // Body sync event + pure status archival event; archival does not bump the body
-        // revision.
+        // Body sync event + pure status archival event.
         assert!(matches!(
             published.as_slice(),
             [
                 pp_core::events::AgentEvent::PlanProgressUpdated {
-                    revision: 2,
                     status: Some(PlanStatus::Executed),
                     location: Some(PlanLocation::Drafts),
                     ..
                 },
                 pp_core::events::AgentEvent::PlanProgressUpdated {
-                    revision: 2,
                     status: Some(PlanStatus::Completed),
                     location: Some(PlanLocation::Done),
                     file_name: Some(name),
@@ -106,7 +102,6 @@ fn plan_progress_refresh_and_archive_completion() {
         let mut agent = archive_fixture(dir.path(), protocol, &progress, Some(approved.clone()));
         {
             let document = agent.workflow.plan.as_mut().unwrap();
-            document.revision = 2;
             document.content = progress.clone();
         }
         let mut published = Vec::new();
@@ -117,17 +112,11 @@ fn plan_progress_refresh_and_archive_completion() {
         let (drafts, done) = archive_paths(&agent);
         assert!(!drafts.exists());
         assert!(done.exists());
-        assert_eq!(
-            agent.workflow.plan.as_ref().unwrap().revision,
-            2,
-            "archival does not bump the body revision"
-        );
         // The progress refresh has already synced and nothing else changed: only archival's
         // pure status event.
         assert!(matches!(
             published.as_slice(),
             [pp_core::events::AgentEvent::PlanProgressUpdated {
-                revision: 2,
                 status: Some(PlanStatus::Completed),
                 ..
             }]
@@ -301,7 +290,7 @@ fn plan_archive_drift_rejections_and_legacy_baselines() {
         }
         assert!(matches!(
             published.as_slice(),
-            [pp_core::events::AgentEvent::PlanProgressUpdated { revision: 2, .. }]
+            [pp_core::events::AgentEvent::PlanProgressUpdated { .. }]
         ));
 
         let archived = agent

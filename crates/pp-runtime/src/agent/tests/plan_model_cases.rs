@@ -43,7 +43,7 @@ mod integration {
                     .unwrap();
                 let _: Value = request.json().unwrap();
                 let calls = [
-                    ("submit", "plan_submit", json!({"expected_revision":1})),
+                    ("submit", "plan_submit", json!({})),
                     ("shell", "bash", json!({"command":"touch forbidden"})),
                     (
                         "rewrite",
@@ -89,7 +89,7 @@ mod integration {
                 assert_eq!(result["error"], "Not executed: plan submitted for review.");
             }
             let plan = agent.workflow.plan.as_ref().unwrap();
-            assert_eq!(plan.revision, 1);
+            assert!(plan.is_saved());
             assert_eq!(plan.status, pp_core::plan::PlanStatus::Ready);
             assert_eq!(plan.file_name.as_deref(), Some("create-canary.md"));
             assert_eq!(
@@ -145,7 +145,7 @@ mod integration {
         // The first non-blank task creates the binding and records the origin.
         agent.prepare_plan_task("Research the toggle flow").unwrap();
         let plan = agent.workflow.plan.as_ref().unwrap();
-        assert_eq!(plan.revision, 0);
+        assert!(!plan.is_saved());
         assert_eq!(plan.origin_prompt, "Research the toggle flow");
         // Later empty tasks keep the current binding, creating nothing and never resetting the origin.
         agent.prepare_plan_task("").unwrap();

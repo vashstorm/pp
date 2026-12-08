@@ -210,12 +210,7 @@ fn plan_drive_ready_with_mcp(
                 "write",
                 json!({"path":&draft_path,"content":content})
             ),
-            plan_call(
-                protocol,
-                "plan-submit",
-                "plan_submit",
-                json!({"expected_revision":1})
-            ),
+            plan_call(protocol, "plan-submit", "plan_submit", json!({})),
             plan_call(
                 protocol,
                 "sealed-shell",

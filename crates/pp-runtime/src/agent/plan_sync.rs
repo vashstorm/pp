@@ -37,12 +37,12 @@ enum PlanReconciliation {
 }
 
 /// Reconcile plan identity by ID: the catalog always wins, so the bound document is synced to the
-/// canonical name/location. Pure path/status changes do not bump the body revision, but they invalidate
-/// the old path token. An unregistered legacy binding with revision>=1 registers in place under its
-/// current location (`Drafts` or `Done`); a historical Executed registered into Done read-only syncs
-/// to Completed. When the file of a Done registration is missing the session binding is detached and
-/// the project registration is kept. Tombstones and any other missing path/body still error out;
-/// never rebuild a file from a historical snapshot or downgrade a lifecycle location.
+/// canonical name/location. Pure path/status changes invalidate the old path token. An unregistered
+/// legacy saved binding registers in place under its current location (`Drafts` or `Done`); a
+/// historical Executed registered into Done read-only syncs to Completed. When the file of a Done
+/// registration is missing the session binding is detached and the project registration is kept.
+/// Tombstones and any other missing path/body still error out; never rebuild a file from a
+/// historical snapshot or downgrade a lifecycle location.
 pub(super) fn reconcile_plan_state(
     plan_store: &pp_workspace::save::PlanStore,
     journal: &mut SessionJournal,
@@ -51,14 +51,14 @@ pub(super) fn reconcile_plan_state(
     let Some(document) = workflow.plan.as_ref() else {
         return Ok(());
     };
-    if document.revision == 0 {
+    if !document.is_saved() {
         return Ok(());
     }
     let id = document.id.clone();
     let previous_file_name = document.file_name.clone();
     let previous_location = document.location;
     let previous_status = document.status;
-    // A revision>=1 binding always has a resolvable path (the legacy <id>.md fallback or an explicit name).
+    // A saved binding always has a resolvable path (the legacy <id>.md fallback or an explicit name).
     let previous_path = document.path().expect("saved plan has a lifecycle path");
 
     let Some(workspace) = plan_store.open_existing()? else {
@@ -249,7 +249,7 @@ fn readonly_phases(document: &PlanDocument) -> Result<Vec<pp_core::todo::TodoPha
 }
 
 /// Safely import the real Markdown of a bound plan; execution mode also syncs the task projection.
-/// Plan only updates body, revision and status, and clears the previous version's TODO preview.
+/// Plan only updates body and status, and clears any stale TODO preview.
 /// Execute+Executed freezes the approval baseline from the old record before reading disk, rejects task
 /// set drift and keeps legitimate active/blocked entries; finished plans are read-only and a plain list
 /// that got detached is never overwritten. All state is persisted before it is published, and a failure
@@ -318,7 +318,7 @@ pub(super) fn sync_plan_todos(
         }
     }
     let document = workflow.plan.as_ref().expect("plan bound");
-    let content = if document.revision == 0 {
+    let content = if !document.is_saved() {
         None
     } else {
         let content = match tools.read_plan(document) {
@@ -342,7 +342,6 @@ pub(super) fn sync_plan_todos(
     let content_changed = content.is_some();
     let previous_document = if let Some(content) = content {
         let document = workflow.plan.as_mut().expect("plan bound");
-        let revision = document.next_revision()?;
         let previous_status = document.status;
         if matches!(document.status, PlanStatus::Draft | PlanStatus::Ready) {
             plan::validate_content(&content)?;
@@ -354,7 +353,6 @@ pub(super) fn sync_plan_todos(
         }
         Some((
             std::mem::replace(&mut document.content, content),
-            std::mem::replace(&mut document.revision, revision),
             previous_status,
         ))
     } else {
@@ -373,10 +371,9 @@ pub(super) fn sync_plan_todos(
     let phases = match projected {
         Ok(phases) => phases,
         Err(error) => {
-            if let Some((content, revision, status)) = previous_document {
+            if let Some((content, status)) = previous_document {
                 let document = workflow.plan.as_mut().expect("plan bound");
                 document.content = content;
-                document.revision = revision;
                 document.status = status;
             }
             return Err(error);
@@ -391,10 +388,9 @@ pub(super) fn sync_plan_todos(
         if let Err(error) = journal.write_workflow(workflow) {
             workflow.todos = previous_phases;
             workflow.todo_plan_id = previous_source;
-            if let Some((content, revision, status)) = previous_document {
+            if let Some((content, status)) = previous_document {
                 let document = workflow.plan.as_mut().expect("plan bound");
                 document.content = content;
-                document.revision = revision;
                 document.status = status;
             }
             return Err(error.context(
@@ -421,7 +417,6 @@ fn resume_todo_snapshot(
     let event = super::turn::todo_snapshot(workflow)?;
     let pp_core::events::AgentEvent::TodoSnapshot {
         plan_id,
-        revision,
         phases,
         status,
     } = &event
@@ -433,11 +428,9 @@ fn resume_todo_snapshot(
             record,
             super::persistence::ReplayRecord::Event(pp_core::events::AgentEvent::TodoSnapshot {
                 plan_id: replayed_plan,
-                revision: replayed_revision,
                 phases: replayed_phases,
                 status: replayed_status,
             }) if replayed_plan == plan_id
-                && replayed_revision == revision
                 && replayed_phases == phases
                 && replayed_status == status
         )
@@ -456,7 +449,11 @@ pub(super) fn sync_restored_todos(
         sync_plan_todos(tools, journal, workflow, &mut |_| {}, false)?;
         return Ok(None);
     };
-    let previous_plan = (document.id.clone(), document.revision, document.status);
+    let previous_plan = (
+        document.id.clone(),
+        document.content.clone(),
+        document.status,
+    );
     let previous_todos = workflow.todos.clone();
     let previous_source = workflow.todo_plan_id.clone();
     reconcile_plan_state(tools.plan_store(), journal, workflow)?;
@@ -466,7 +463,12 @@ pub(super) fn sync_restored_todos(
     };
     let changed = previous_todos != workflow.todos
         || previous_source != workflow.todo_plan_id
-        || previous_plan != (document.id.clone(), document.revision, document.status);
+        || previous_plan
+            != (
+                document.id.clone(),
+                document.content.clone(),
+                document.status,
+            );
     let snapshot = changed
         .then(|| resume_todo_snapshot(workflow, replay))
         .flatten();
@@ -477,7 +479,7 @@ pub(super) fn sync_restored_todos(
     Ok(snapshot)
 }
 
-/// Register on-disk plan bytes as a new revision against the bound workflow.
+/// Register on-disk plan bytes against the bound workflow.
 /// Returns `false` when the file matches the registered snapshot. Draft/Ready
 /// documents become Ready only when the imported content has a genuine
 /// Markdown task list; Executed/Abandoned documents remain read-only after
@@ -490,22 +492,20 @@ pub(super) fn import_plan_content(
     new_title: &str,
 ) -> Result<bool> {
     plan::validate_content(&content)?;
-    let revision = {
+    {
         let bound = workflow.plan.as_ref().expect("plan bound");
         if bound.content == content {
             return Ok(false);
         }
-        if bound.revision == 0 {
+        if !bound.is_saved() {
             plan::validate_title(new_title)?;
         }
-        bound.next_revision()?
-    };
+    }
     let previous = workflow.clone();
     let document = workflow.plan.as_mut().expect("plan bound");
-    if document.revision == 0 {
+    if !document.is_saved() {
         document.title = new_title.to_owned();
     }
-    document.revision = revision;
     let (_, total) = plan::task_progress(&content);
     document.content = content;
     if matches!(document.status, PlanStatus::Draft | PlanStatus::Ready) {
