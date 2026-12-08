@@ -217,6 +217,98 @@ fn hub_close(pty: &mut Pty) {
 }
 
 #[test]
+fn agent_hub_detail_shows_retry_and_model_error() {
+    let protocol = "response";
+    let fixture = server();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config_path(home.path(), "settings.yml"),
+        json!({
+            "default_model": "fixture/primary",
+            "rate_limit_retry_budget_seconds": 4,
+            "model_roles": {"fast": {"model": "fixture/primary", "effort": "none"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        config_path(home.path(), "models.yml"),
+        response_models(&fixture, Some(protocol)),
+    )
+    .unwrap();
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
+    pty.ready();
+    pty.input("delegate retry task\r");
+    let task = "check provider failure";
+    let child = hub_dispatch(
+        &mut pty,
+        &fixture,
+        protocol,
+        json!({"context":"provider retry probe","tasks":[
+            {"role":"fast","name":"RetryProbe","task":task}
+        ]}),
+        &[task],
+    )
+    .remove(0);
+    pty.input("/agents\r");
+    pty.text("Roster ·");
+    pty.text("RetryProbe");
+    pty.input("\r");
+    pty.text("Esc back");
+    child
+        .respond(
+            Response::builder()
+                .status(429)
+                .header("Retry-After", "4")
+                .body(Body::from("private-provider-body fixture-key"))
+                .unwrap(),
+        )
+        .unwrap();
+    pty.wait_for("child retry box shows the status and countdown", |screen| {
+        let text = screen.contents();
+        text.contains("Retrying")
+            && text.contains("retrying in")
+            && text.contains("Responses HTTP status 429")
+            && text.contains("Esc back")
+            && !text.contains("Esc cancels")
+    });
+
+    let (retry, body) = pty.request_at(&fixture, api_path(protocol));
+    assert!(hub_is_child(&body));
+    pty.wait_for("retry box disappears when the request resumes", |screen| {
+        !screen.contents().contains("Retrying")
+    });
+    retry
+        .respond(
+            Response::builder()
+                .status(401)
+                .body(Body::from("private-provider-body fixture-key"))
+                .unwrap(),
+        )
+        .unwrap();
+    pty.wait_for("child model failure appears as a redacted transcript card", |screen| {
+        let text = screen.contents();
+        text.contains("╭ Error ")
+            && text.contains("Responses HTTP status 401")
+            && !text.contains("private-provider-body")
+            && !text.contains("fixture-key")
+    });
+    let (parent, body) = pty.request_at(&fixture, api_path(protocol));
+    assert!(!hub_is_child(&body));
+    ask_final_reply(parent, protocol, "parent-ack");
+    hub_escape(&mut pty, "Roster ·");
+    pty.input("\r");
+    pty.text("Responses HTTP status 401");
+    assert_eq!(hub_count(&pty.contents(), "Responses HTTP status 401"), 1);
+    assert!(!pty.contents().contains("Retrying"));
+    hub_escape(&mut pty, "Roster ·");
+    hub_close(&mut pty);
+    pty.input("\x03");
+    pty.finish();
+}
+
+#[test]
 fn agent_hub_streams_and_anchors_activity() {
     let protocol = "response";
         let fixture = server();

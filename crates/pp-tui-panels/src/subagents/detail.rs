@@ -14,6 +14,7 @@ use pp_runtime::subagent::EventPage;
 use pp_runtime::subagent::HubEvent;
 use pp_runtime::subagent::ObservedEntry;
 use pp_runtime::subagent::Run;
+use pp_tui_render::retry_notice::RetryNotice;
 use pp_tui_render::statusline;
 use pp_tui_render::transcript::Transcript;
 use pp_tui_render::transcript_style::{accent, activity, dim, removed};
@@ -26,6 +27,7 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 /// Fixed editing hint shown when there is no notice; matches the newline semantics of the main input box.
 const HINT: &str = "`Enter` send · `Shift+Enter` newline · `Ctrl+J` newline · `PgUp/PgDn` scroll · `Ctrl+O` tools · `Esc` back";
@@ -42,6 +44,7 @@ pub(super) struct Detail {
     pub agent: String,
     pub view: u64,
     transcript: Transcript,
+    retry_notice: RetryNotice,
     token_speed: statusline::TokenSpeed,
     /// Worker generation and starting event sequence number of the current model request.
     speed_request: Option<(u64, u64)>,
@@ -68,6 +71,7 @@ pub(super) struct Detail {
 struct Terminal {
     status: String,
     timestamp_ms: Option<u64>,
+    error_shown: bool,
 }
 
 impl Detail {
@@ -102,6 +106,7 @@ impl Detail {
             agent: agent.to_owned(),
             view,
             transcript,
+            retry_notice: RetryNotice::default(),
             token_speed: Default::default(),
             speed_request: None,
             by_run: BTreeMap::new(),
@@ -132,9 +137,10 @@ impl Detail {
         *self = fresh;
     }
 
-    pub(super) fn tick(&mut self, now: std::time::Instant) -> bool {
+    pub(super) fn tick(&mut self, now: Instant) -> bool {
         let speed_changed = self.token_speed.tick(now);
-        self.transcript.tick(now) || speed_changed
+        let retry_changed = self.retry_notice.tick(now);
+        self.transcript.tick(now) || speed_changed || retry_changed
     }
 
     pub(super) fn history_failed(&mut self, message: String) {
@@ -159,7 +165,7 @@ impl Detail {
         settled: &BTreeSet<String>,
         now_ms: u64,
     ) {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         self.history_error = None;
         self.caught_up = false;
         for entry in &page.entries {
@@ -177,20 +183,18 @@ impl Detail {
             if let Some(run) = runs.iter().find(|run| {
                 self.active_run.as_deref() == Some(&run.id) && settled.contains(&run.id)
             }) {
-                self.apply_terminal(&run.id, &run.status, None);
+                self.apply_terminal(&run.id, &run.status, None, runs);
             }
+        }
+        // The terminal event can arrive before the result snapshot.
+        for run in runs {
+            self.show_terminal_error(run);
         }
         self.refresh_terminal(runs);
         self.resolve_pending();
     }
 
-    fn consume(
-        &mut self,
-        entry: &ObservedEntry,
-        runs: &[Run],
-        now_ms: u64,
-        now: std::time::Instant,
-    ) {
+    fn consume(&mut self, entry: &ObservedEntry, runs: &[Run], now_ms: u64, now: Instant) {
         let record = &entry.record;
         let run = record.run_id.clone().unwrap_or_default();
         if !run.is_empty()
@@ -202,9 +206,10 @@ impl Detail {
                 self.active_run.as_deref() == Some(&candidate.id)
                     && !matches!(candidate.status.as_str(), "queued" | "running")
             }) {
-                self.apply_terminal(&previous.id, &previous.status, None);
+                self.apply_terminal(&previous.id, &previous.status, None, runs);
             }
             self.active_run = Some(run.clone());
+            self.retry_notice.clear();
             self.speed_request = None;
             self.token_speed.clear();
             self.transcript
@@ -237,7 +242,7 @@ impl Detail {
                 if (record.run_id.is_none() || record.run_id == self.active_run)
                     && !self.terminal.contains_key(&run)
                 {
-                    self.observe_speed(event, record, now_ms, now);
+                    self.observe_request(event, record, now_ms, now);
                 }
                 let before = self.transcript.entry_count();
                 self.transcript
@@ -266,33 +271,32 @@ impl Detail {
                             .begin_recorded_run(label, start, now_ms, now);
                     }
                     "queued" | "running" => {}
-                    _ => self.apply_terminal(&run, status, record.timestamp_ms),
+                    _ => self.apply_terminal(&run, status, record.timestamp_ms, runs),
                 }
             }
             _ => {}
         }
     }
 
-    fn observe_speed(
+    fn observe_request(
         &mut self,
         event: &AgentEvent,
         record: &pp_runtime::subagent::ObservedRecord,
         now_ms: u64,
-        now: std::time::Instant,
+        now: Instant,
     ) {
         // Old logs are replayed by event time for sampling so a slow paged read is not mistaken for model speed.
         let recorded_at = || {
             record
                 .timestamp_ms
                 .and_then(|timestamp| {
-                    now.checked_sub(std::time::Duration::from_millis(
-                        now_ms.saturating_sub(timestamp),
-                    ))
+                    now.checked_sub(Duration::from_millis(now_ms.saturating_sub(timestamp)))
                 })
                 .unwrap_or(now)
         };
         match event {
             AgentEvent::ModelRequestStarted => {
+                self.retry_notice.clear();
                 self.speed_request = record
                     .run_id
                     .as_ref()
@@ -310,6 +314,7 @@ impl Detail {
                 usage,
                 success,
             } => {
+                self.retry_notice.clear();
                 self.speed_request = None;
                 self.token_speed.finish(
                     *elapsed_ms,
@@ -321,12 +326,34 @@ impl Detail {
                 self.speed_request = None;
                 self.token_speed.clear();
             }
+            AgentEvent::AssistantStarted | AgentEvent::ModelRouteChanged { .. } => {
+                self.retry_notice.clear();
+            }
+            AgentEvent::RequestRetrying {
+                reason,
+                detail,
+                attempt,
+                wait_ms,
+            } => {
+                // Use the original wait window when opening or paging through older events.
+                let remaining_ms = record
+                    .timestamp_ms
+                    .map(|timestamp| wait_ms.saturating_sub(now_ms.saturating_sub(timestamp)))
+                    .unwrap_or(0);
+                self.retry_notice.start(
+                    *reason,
+                    detail.clone(),
+                    *attempt,
+                    Duration::from_millis(remaining_ms),
+                    now,
+                );
+            }
             _ => {}
         }
     }
 
     /// Apply the terminal state only once the corresponding Run was fully read (or reached a terminal lifecycle).
-    fn apply_terminal(&mut self, run: &str, status: &str, timestamp_ms: Option<u64>) {
+    fn apply_terminal(&mut self, run: &str, status: &str, timestamp_ms: Option<u64>, runs: &[Run]) {
         if let Some(terminal) = self.terminal.get_mut(run) {
             // After the snapshot is completed, a late lifecycle can still restore the real completion time.
             terminal.timestamp_ms = terminal.timestamp_ms.or(timestamp_ms);
@@ -337,9 +364,11 @@ impl Detail {
             Terminal {
                 status: status.into(),
                 timestamp_ms,
+                error_shown: false,
             },
         );
         if self.active_run.as_deref() == Some(run) {
+            self.retry_notice.clear();
             self.speed_request = None;
             if self.token_speed.is_active() {
                 self.token_speed.clear();
@@ -349,6 +378,26 @@ impl Detail {
                 "failed" | "interrupted" => self.transcript.stop_recorded_run(false),
                 _ => {}
             }
+        }
+        if let Some(result) = runs.iter().find(|candidate| candidate.id == run) {
+            self.show_terminal_error(result);
+        }
+    }
+
+    fn show_terminal_error(&mut self, run: &Run) {
+        if !matches!(run.status.as_str(), "failed" | "interrupted") {
+            return;
+        }
+        if let Some(terminal) = self.terminal.get_mut(&run.id)
+            && !terminal.error_shown
+            && terminal.status == run.status
+            && let Some(result) = &run.result
+            && let Some(error) = result["error"]
+                .as_str()
+                .or_else(|| result["output"].as_str())
+        {
+            self.transcript.append_error(error);
+            terminal.error_shown = true;
         }
     }
 
@@ -373,18 +422,9 @@ impl Detail {
             .map(|time| time.with_timezone(&chrono::Local));
         self.transcript.finish_run_with_timing(
             label,
-            run.map(|run| std::time::Duration::from_millis(run.duration_ms)),
+            run.map(|run| Duration::from_millis(run.duration_ms)),
             finished_at,
         );
-        if matches!(terminal.status.as_str(), "failed" | "interrupted")
-            && let Some(error) = run.and_then(|run| run.result.as_ref()).and_then(|result| {
-                result["error"]
-                    .as_str()
-                    .or_else(|| result["output"].as_str())
-            })
-        {
-            self.notice = Some(error.to_owned());
-        }
     }
 
     pub(super) fn anchor(&mut self, anchor: Anchor) {
@@ -566,10 +606,15 @@ impl Detail {
         let input_height = (editor_rows + border_height).min(input_space);
         let activity_height =
             u16::from(input_space > input_height && self.transcript.has_live_activity());
-        let activity_spacing =
-            u16::from(activity_height > 0 && input_space > input_height + activity_height + 1);
-        let transcript_height =
-            input_space.saturating_sub(input_height + activity_height + activity_spacing);
+        let notice_budget = input_space.saturating_sub(input_height + activity_height + 1);
+        let retry_height = if self.caught_up && notice_budget >= 3 {
+            self.retry_notice.height(area.width).min(notice_budget)
+        } else {
+            0
+        };
+        let activity_spacing = u16::from(activity_height > 0 && notice_budget > retry_height);
+        let transcript_height = input_space
+            .saturating_sub(input_height + retry_height + activity_height + activity_spacing);
         // Single-line identity and real status; model, effort and usage are carried by the input metric row and the bottom status bar.
         let status_color = super::status_color(view.status);
         let status_icon = super::status_icon(view.status, now_ms);
@@ -629,9 +674,10 @@ impl Detail {
         }
         let body = Rect::new(area.x, area.y + header_height, area.width, input_space);
         let transcript_area = Rect::new(body.x, body.y, body.width, transcript_height);
+        let retry_area = Rect::new(body.x, transcript_area.bottom(), body.width, retry_height);
         let activity_area = Rect::new(
             body.x,
-            transcript_area.bottom() + activity_spacing,
+            retry_area.bottom() + activity_spacing,
             body.width,
             activity_height,
         );
@@ -660,6 +706,7 @@ impl Detail {
             }
             frame.render_widget(Paragraph::new(lines), transcript_area);
         }
+        self.retry_notice.draw(frame, retry_area);
         self.transcript.draw_live_activity(frame, activity_area);
         if hint_height > 0 {
             let notice = self.history_error.as_ref().or(self.notice.as_ref());

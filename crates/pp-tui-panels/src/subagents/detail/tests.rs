@@ -670,18 +670,20 @@ fn scenario_detail_lifecycle_pages_queue_and_late_metadata() {
     assert!(text(&mut late.transcript).contains("Failed ·"));
     assert_eq!(late.transcript.task_duration(), None);
     let mut failed = run("r1", "failed");
-    failed.result = Some(json!({"error":"failure explanation"}));
-    late.ingest(
-        &page(vec![], false),
-        &[failed],
-        &BTreeSet::from(["r1".into()]),
-        10_000,
-    );
+    failed.result = Some(json!({"error":"failure explanation\nprovider rejected the request"}));
+    for _ in 0..2 {
+        late.ingest(
+            &page(vec![], false),
+            std::slice::from_ref(&failed),
+            &BTreeSet::from(["r1".into()]),
+            10_000,
+        );
+    }
     let screen = text(&mut late.transcript);
     assert!(screen.contains("partial answer") && screen.contains("Failed ·"));
     assert_eq!(late.transcript.task_duration().as_deref(), Some("12s"));
-    assert!(!screen.contains("failure explanation"));
-    assert_eq!(late.notice.as_deref(), Some("failure explanation"));
+    assert_eq!(screen.matches("failure explanation").count(), 1, "{screen}");
+    assert!(screen.contains("provider rejected the request"), "{screen}");
 }
 
 fn scenario_detail_unknown_timing_and_cancel_keep_partial_output_without_duplicates() {

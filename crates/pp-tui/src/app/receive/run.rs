@@ -61,7 +61,7 @@ impl App {
                 self.ask_panel = None;
                 self.desktop_notifications.dialog_closed();
                 self.active_cancellation = None;
-                self.retry_finished();
+                self.retry_notice.clear();
                 self.subagent_autowake = false;
                 let succeeded = matches!(&result, Ok(RunOutcome::Completed));
                 if !succeeded {
@@ -152,7 +152,7 @@ impl App {
                 self.task_status = self.task_status_view.snapshot();
                 self.todo_panel = Default::default();
                 self.close_ask_on_exit();
-                self.retry_finished();
+                self.retry_notice.clear();
                 self.history_browser = false;
                 self.conversation = self.conversation.fresh();
                 self.clear_input();

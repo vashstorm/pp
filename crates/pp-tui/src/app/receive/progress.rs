@@ -1,7 +1,7 @@
 //! Progress events for the main conversation and the standalone review tab: usage, token
 //! speed, retries and the plan progress cache.
 
-use crate::{AgentEvent, App, Instant, ModelSource, Selection};
+use crate::{AgentEvent, App, Duration, Instant, ModelSource, Selection};
 
 impl App {
     /// Main conversation progress: App caches usage and token speed, everything else goes to
@@ -76,7 +76,7 @@ impl App {
                 usage,
                 success,
             } => {
-                self.retry_finished();
+                self.retry_notice.clear();
                 self.token_speed.finish(
                     elapsed_ms,
                     usage.map(|usage| usage.output_tokens),
@@ -97,7 +97,13 @@ impl App {
                 detail,
                 attempt,
                 wait_ms,
-            } => self.retry_started(reason, detail, attempt, wait_ms),
+            } => self.retry_notice.start(
+                reason,
+                detail,
+                attempt,
+                Duration::from_millis(wait_ms),
+                Instant::now(),
+            ),
             // Input acceptance is echoed directly by App; it never enters Transcript progress and
             // records no duplicate history.
             AgentEvent::UserInputAccepted { text, .. } => {

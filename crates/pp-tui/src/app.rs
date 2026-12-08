@@ -11,7 +11,6 @@ mod panels;
 pub(super) mod permissions;
 mod receive;
 mod resources;
-pub(super) mod retry;
 mod roles;
 mod session_panel;
 pub(super) mod settings;

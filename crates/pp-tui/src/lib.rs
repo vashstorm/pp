@@ -256,7 +256,7 @@ pub fn run(
         dirty |= app.hub_tick();
         dirty |= app.review_transcript_tick(Instant::now());
         dirty |= app.token_speed.tick(Instant::now());
-        dirty |= app.retry_tick(Instant::now());
+        dirty |= app.retry_notice.tick(Instant::now());
         dirty |= app.mcp_tip_tick();
         if quit {
             drop(desktop_notifier);
@@ -715,7 +715,7 @@ struct App {
     token_speed: statusline::TokenSpeed,
     // Fixed notice box during automatic retry waits; never enters the conversation or
     // the history.
-    retry_notice: Option<app::retry::Notice>,
+    retry_notice: pp_tui_render::retry_notice::RetryNotice,
     // Startup MCP connect hints: multi-line below the welcome page, yielding after the
     // first task.
     mcp_tip: Vec<String>,

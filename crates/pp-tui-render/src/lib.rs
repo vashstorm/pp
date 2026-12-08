@@ -10,6 +10,7 @@ pub mod markdown;
 pub mod menu;
 pub mod notification;
 pub mod render_worker;
+pub mod retry_notice;
 pub mod scrollback;
 pub mod statusline;
 pub mod stream_buffer;
