@@ -237,7 +237,7 @@ impl App {
             match report {
                 Report::Cleared { role, revision: _ } => {
                     if role == pp_config::config::ModelRole::Default {
-                        // Override cleared: the pending target, source and the `/roles`
+                        // Override cleared: the pending target, source and the `/agents`
                         // read-only row all return to their defaults.
                         self.pending_model = None;
                         self.current_source = None;
@@ -303,7 +303,7 @@ impl App {
                     self.default_model_reference = Some(default.clone());
                     self.default_think_level = effort;
                     // Saving the default model makes `ModelState` drop the override when
-                    // `a == b`; the UI mirrors that step so `/roles` never shows an Override
+                    // `a == b`; the UI mirrors that step so `/agents` never shows an Override
                     // that no longer exists.
                     let cleared_override = self.override_selection.as_ref().is_some_and(|s| {
                         s.reference == default

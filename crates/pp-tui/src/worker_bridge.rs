@@ -418,7 +418,7 @@ pub(super) struct ModelListing {
     pub(super) default_reference: String,
     pub(super) favorites: Vec<String>,
     pub(super) usage: BTreeMap<String, u64>,
-    /// `a`: manual override snapshot, used to restore the `/roles` read-only row and the source tag.
+    /// `a`: manual override snapshot, used to restore the `/agents` read-only row and the source tag.
     pub(super) override_selection: Option<Selection>,
     /// Currently effective model source; the override may be corrected by `ModelState` after the catalog is reloaded.
     pub(super) source: ModelSource,

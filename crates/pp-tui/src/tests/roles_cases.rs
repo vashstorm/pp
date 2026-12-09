@@ -60,11 +60,15 @@ fn scenario_roles_command_favorites_and_saved_preferences() {
     hub.choices = favorite_model_choices();
     hub.current_model = Some(hub.choices[0].clone());
     hub.input = editor();
-    hub.input.insert_str("/Roles");
+    hub.input.insert_str("/roles");
     hub.submit(PendingKind::Steering);
     assert!(hub.roles_panel().is_none());
     hub.input = editor();
-    hub.input.insert_str("/roles");
+    hub.input.insert_str("/Agents");
+    hub.submit(PendingKind::Steering);
+    assert!(hub.roles_panel().is_none());
+    hub.input = editor();
+    hub.input.insert_str("/agents");
     hub.submit(PendingKind::Steering);
     assert!(hub.roles_panel().is_some() && hub.model_panel.is_none() && hub.needs_alternate());
     assert!(draw(&mut hub, 130, 30).contains("DEFAULT"));

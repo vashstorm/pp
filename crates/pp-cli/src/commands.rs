@@ -162,21 +162,21 @@ pub const COMMANDS: &[CommandSpec] = &[
         description: "Show sandbox status or override mode for this session",
     },
     CommandSpec {
-        name: "/roles",
+        name: "/agents",
         display_label: None,
         aliases: &[],
         category: CommandCategory::Model,
         arg_hint: None,
-        usage: "/roles",
+        usage: "/agents",
         description: "Configure model and effort for each model role (TUI)",
     },
     CommandSpec {
-        name: "/agents",
+        name: "/tasks",
         display_label: None,
         aliases: &[],
         category: CommandCategory::Workflow,
         arg_hint: None,
-        usage: "/agents",
+        usage: "/tasks",
         description: "View, follow up, and control subagents",
     },
     CommandSpec {
@@ -641,8 +641,8 @@ pub enum Command<'a> {
     Tree,
     Setting(SettingTab),
     FirstSetting,
-    Roles,
     Agents,
+    Tasks,
     PlanList,
     Themes(ThemeCommand),
     #[cfg(debug_assertions)]
@@ -757,8 +757,8 @@ pub fn parse_with_skills<'a>(
             };
             return Ok(Some(Command::Setting(tab)));
         }
-        "/roles" => Command::Roles,
         "/agents" => Command::Agents,
+        "/tasks" => Command::Tasks,
         "/login" | "/logout" => {
             ensure!(argument.is_empty(), "usage: {name}");
             if name == "/login" {
@@ -1093,10 +1093,10 @@ fn spec_order(name: &str) -> usize {
         "/quit" => 7,
         "/model" => 0,
         "/effort" => 1,
-        "/roles" => 2,
+        "/agents" => 2,
         "/plan" => 0,
         "/plan-list" => 1,
-        "/agents" => 2,
+        "/tasks" => 2,
         simplify::NAME => 3,
         "/permissions" => 4,
         "/setting" => 0,

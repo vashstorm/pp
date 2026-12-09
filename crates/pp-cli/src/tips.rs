@@ -32,7 +32,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: "Commands",
         tips: &[
-            tip("/agents", "open Agent Hub"),
+            tip("/agents", "role model/effort"),
             tip("/compact", "summarize context"),
             tip("/context", "inspect context"),
             tip("/dump", "dump session to /tmp"),
@@ -52,11 +52,11 @@ pub const SECTIONS: &[Section] = &[
             tip("/plugins", "manage plugins"),
             tip("/quit", "quit pp"),
             tip("/resume", "reopen a session"),
-            tip("/roles", "role model/effort"),
             tip("/sandbox", "view/set sandbox"),
             tip("/setting", "settings (config)"),
             tip("/simplify", "review & simplify"),
             tip("/skills", "toggle skills"),
+            tip("/tasks", "open Agent Hub"),
             #[cfg(debug_assertions)]
             tip("/test-ask", "debug ask panel"),
             #[cfg(debug_assertions)]

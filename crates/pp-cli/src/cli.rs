@@ -258,7 +258,7 @@ fn next_line(
     }
 }
 
-/// Local `/command` stage: `/agents`, command normalization and every command that needs no
+/// Local `/command` stage: `/tasks`, command normalization and every command that needs no
 /// model request. Handled commands return `Flow::Continue`/`Flow::Quit`; anything this stage
 /// does not own comes back in `Flow::Agent` for the agent stage.
 #[allow(clippy::too_many_arguments)]
@@ -277,7 +277,7 @@ fn handle_local_command<'a>(
     mut stderr: &mut io::Stderr,
 ) -> Result<Flow<'a>> {
     let agent_dir = bootstrap.map(|bootstrap| bootstrap.dir.as_path());
-    if matches!(command, Some(commands::Command::Agents)) {
+    if matches!(command, Some(commands::Command::Tasks)) {
         if let Ok(agent) = agent.as_mut() {
             agent.ensure_subagents()?;
             if let Some(binding) = agent.subagents() {
@@ -289,7 +289,7 @@ fn handle_local_command<'a>(
             } else {
                 writeln!(
                     stderr,
-                    "No subagents; use /roles or configured .pp/agents and ~/.pp/agent/agents definitions."
+                    "No subagents; use /agents or configured .pp/agents and ~/.pp/agent/agents definitions."
                 )?;
             }
         }
@@ -307,7 +307,7 @@ fn handle_local_command<'a>(
             Some(commands::Command::Skills(commands::SkillCommand::List))
         }
         Some(commands::Command::Setting(commands::SettingTab::Roles)) => {
-            Some(commands::Command::Roles)
+            Some(commands::Command::Agents)
         }
         Some(commands::Command::Setting(commands::SettingTab::Hooks)) => {
             Some(commands::Command::Hooks(commands::hooks::Action::List))
@@ -326,10 +326,10 @@ fn handle_local_command<'a>(
             )?;
             return Ok(Flow::Continue);
         }
-        Some(commands::Command::Roles) => {
+        Some(commands::Command::Agents) => {
             writeln!(
                 stderr,
-                "/roles requires an interactive terminal; configure model_roles in settings.yml instead."
+                "/agents requires an interactive terminal; configure model_roles in settings.yml instead."
             )?;
             return Ok(Flow::Continue);
         }
@@ -792,8 +792,8 @@ fn run_agent_command(
             | commands::Command::Resume
             | commands::Command::Tree
             | commands::Command::Context
-            | commands::Command::Roles
             | commands::Command::Agents
+            | commands::Command::Tasks
             | commands::Command::Setting(_)
             | commands::Command::FirstSetting
             | commands::Command::PlanList

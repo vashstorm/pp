@@ -575,7 +575,7 @@ struct App {
     // Where the currently effective model came from; `Default` adds no status-line
     // noise.
     current_source: Option<ModelSource>,
-    // Manual override snapshot for `a`; used only for `/roles` read-only display and
+    // Manual override snapshot for `a`; used only for `/agents` read-only display and
     // clearing, never for resolution.
     override_selection: Option<Selection>,
     // Desired effort: `0` means submitted but not yet acknowledged by the control
