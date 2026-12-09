@@ -20,6 +20,10 @@ fn scenario_agent_hub_shortcut_opens_over_completion_and_preserves_draft() {
     app.handle(toggle, &mut false);
     assert!(app.subagent_panel.is_none());
     assert_eq!(app.input_text(), "/ag");
+    app.input = editor();
+    app.input.insert_str("/tasks");
+    app.submit(PendingKind::Steering);
+    assert!(app.subagent_panel.is_some() && app.roles_panel().is_none());
 }
 
 fn scenario_agent_hub_shortcut_only_accepts_option_a_press() {

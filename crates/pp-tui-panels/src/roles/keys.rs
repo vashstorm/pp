@@ -1,4 +1,4 @@
-//! Key and mouse event routing: the single input entry point of the /roles panel.
+//! Key and mouse event routing: the single input entry point of the /agents panel.
 
 use super::*;
 

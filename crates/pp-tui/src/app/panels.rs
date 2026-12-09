@@ -260,7 +260,7 @@ impl App {
                     self.open_model_picker();
                     return false;
                 }
-                Some(Command::Roles) => {
+                Some(Command::Agents) => {
                     self.remember_input();
                     self.clear_input();
                     self.open_roles();
@@ -320,7 +320,7 @@ impl App {
         {
             return false;
         }
-        if matches!(command, Some(Command::Agents)) {
+        if matches!(command, Some(Command::Tasks)) {
             self.remember_input();
             self.clear_input();
             self.open_hub();
@@ -706,12 +706,12 @@ impl App {
                 }
             }
             State::Ready => match command {
-                Some(Command::Roles) => {
+                Some(Command::Agents) => {
                     self.remember_input();
                     self.clear_input();
                     self.open_roles();
                 }
-                Some(Command::Agents | Command::Setting(_) | Command::FirstSetting) => {
+                Some(Command::Tasks | Command::Setting(_) | Command::FirstSetting) => {
                     unreachable!("handled above")
                 }
                 Some(Command::Shell(_)) => unreachable!("handled before the state match"),

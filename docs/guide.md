@@ -46,7 +46,7 @@ printf '说明当前项目的构建方式\n' | ./target/debug/pp
 
 ## 配置
 
-声明式应用设置保存在 `~/.pp/agent/settings.yml`（可通过 `/setting` 或 `/config` 面板可视化修改常用配置），手动模型保存在 `models.yml`，发现模型保存在 `models-sub.yml`。默认模型、TUI 收藏、七项模型 Role、全局默认 effort、模型请求次数与订阅授权统一保存在 `~/.pp/agent/agent.db`；持久输入历史、会话置顶偏好与会话搜索索引保存在 `~/.pp/agent/history.db`。这两个库由 TUI 菜单、`/effort`、`/roles`、`/login` 和 `/resume` 维护，不通过编辑 YAML 修改。YAML 配置使用块映射、列表和 `#` 注释，启动目录中的同名文件不读取。`models.yml` 内同一供应商的模型共享凭证、接口地址和协议；发现的 Copilot 模型按各自支持的接口选择协议。跨文件同名供应商按完整模型引用合并，保留各模型所属来源的配置。`settings.yml` 可省略；未指定有效默认模型时使用目录中的首个模型。所有设置保存入口都在首次读取前取得同目录 `settings.lock`，持锁完成解析、更新、冲突比较与原子替换，避免跨进程保存互相覆盖。[系统提示词](#系统提示词)独立支持项目 `.pp/` 文件，不改变这些配置的加载规则。
+声明式应用设置保存在 `~/.pp/agent/settings.yml`（可通过 `/setting` 或 `/config` 面板可视化修改常用配置），手动模型保存在 `models.yml`，发现模型保存在 `models-sub.yml`。默认模型、TUI 收藏、七项模型 Role、全局默认 effort、模型请求次数与订阅授权统一保存在 `~/.pp/agent/agent.db`；持久输入历史、会话置顶偏好与会话搜索索引保存在 `~/.pp/agent/history.db`。这两个库由 TUI 菜单、`/effort`、`/agents`、`/login` 和 `/resume` 维护，不通过编辑 YAML 修改。YAML 配置使用块映射、列表和 `#` 注释，启动目录中的同名文件不读取。`models.yml` 内同一供应商的模型共享凭证、接口地址和协议；发现的 Copilot 模型按各自支持的接口选择协议。跨文件同名供应商按完整模型引用合并，保留各模型所属来源的配置。`settings.yml` 可省略；未指定有效默认模型时使用目录中的首个模型。所有设置保存入口都在首次读取前取得同目录 `settings.lock`，持锁完成解析、更新、冲突比较与原子替换，避免跨进程保存互相覆盖。[系统提示词](#系统提示词)独立支持项目 `.pp/` 文件，不改变这些配置的加载规则。
 
 ### 本地数据库
 
@@ -165,7 +165,7 @@ tools:
     # allowRead: ["~/.pp/agent/skills"]
 ```
 
-`settings.yml` 会静默忽略顶层和各小节中的未知字段。YAML 格式、重复键和已支持字段的值仍会校验。`default_model`、`favorite_models`、`model_roles` 与 `think_level` 在首次迁移时导入 `agent.db`，之后重新写入 YAML 时会被忽略。默认模型与收藏通过 `/model` 的 Ctrl + S、Ctrl + F 保存，全局默认 effort 在 `/effort ` 菜单中用 ⌥ + S / Ctrl + S 保存。单独执行 `/effort LEVEL` 只切换当前会话档位。七项 Role 通过 `/roles` 配置。修改默认模型后，跟随默认值的 TUI 会话立即应用新模型。全局默认 effort 在新启动时生效。
+`settings.yml` 会静默忽略顶层和各小节中的未知字段。YAML 格式、重复键和已支持字段的值仍会校验。`default_model`、`favorite_models`、`model_roles` 与 `think_level` 在首次迁移时导入 `agent.db`，之后重新写入 YAML 时会被忽略。默认模型与收藏通过 `/model` 的 Ctrl + S、Ctrl + F 保存，全局默认 effort 在 `/effort ` 菜单中用 ⌥ + S / Ctrl + S 保存。单独执行 `/effort LEVEL` 只切换当前会话档位。七项 Role 通过 `/agents` 配置。修改默认模型后，跟随默认值的 TUI 会话立即应用新模型。全局默认 effort 在新启动时生效。
 
 会话费用默认以 USD 显示。可在 `settings.yml` 的顶层 `cost` 段设置 `currency` 和 `exchange_rate`，重启后生效。配置该段时两个字段均必填。`currency` 支持 `USD`、`EUR`、`JPY`、`KRW`、`CNY`、`BRL`：`nerd` 模式自动选用 Material Design 系列图标（依次为 `f01c1`、`f01ad`、`f07bc`、`f07bd`、`f07ba`、`f0b85`），`unicode` 模式使用标准货币符号（`$`、`€`、`¥`、`₩`、`¥`、`$`），`ascii` 模式使用纯 ASCII 字符（`$`、`E`、`Y`、`W`、`Y`、`$`）。`exchange_rate` 必须为正有限数，表示 1 USD 对应的目标货币金额。下面的汇率仅作示例。
 
@@ -179,21 +179,21 @@ cost:
 
 ### 模型 Roles
 
-在 TUI 输入 `/roles`（或 `/setting roles`），打开统一设置面板的 Roles 配置页；`/model` 仍只切换当前会话的模型。配置页采用深色双栏布局：左侧为 Roles、全部模型和供应商导航，右侧为角色、模型或 effort 选择区。
+在 TUI 输入 `/agents`（或 `/setting roles`），打开统一设置面板的 Roles 配置页；`/model` 仍只切换当前会话的模型。配置页采用深色双栏布局：左侧为 Roles、全部模型和供应商导航，右侧为角色、模型或 effort 选择区。
 
 角色为 `DEFAULT`、`FAST`、`SLOW`、`VISION`、`PLAN`、`REVIEW`、`EXPLORER`，直接列出全部七项，暂不分类。每项可保存一个主模型和一个 fallback，各自使用独立的 `provider/model` 与 effort；`FAST` 对应参考界面中的 SMOL。启用状态用角色行前的 Nerd Font Material Design 圆形图标表示（实心圆启用／空心圆停用）；方向箭头仅表示键盘焦点。已启用的 Role 主备模型均高亮，禁用时整行灰显，光标移动不会改变启用状态。Space 或点击圆形图标切换启用状态，取消选中会保留 model/effort。Enter 配置模型及受支持的 effort；首次配置默认启用，修改已取消选中的配置不会重新启用。主模型和备用模型名后紧跟各自的 effort，备用行只显示缩进箭头。`↑/↓` 在主模型行与备用模型行之间选择，Enter 修改当前行；`f` 设置当前角色的 fallback，`t`（兼容 `e`）单独调整当前行 thinking，`x` 清除当前行，Delete／Backspace 删除整个角色配置，Esc 逐级返回。主备模型允许相同，effort 仍独立保存；清空主模型会禁用角色并保留 fallback，补齐后仍需手动启用。修改已启用角色的模型或 effort 后，配置提交到 `agent.db` 才发布待生效修订。绑定内置角色的子 Agent 在各自的下一次请求前应用最新模型和 effort。自定义角色的子 Agent 使用派发时选定的模型和 effort。仅 Main 可以派发子 Agent；所有 child 均无 `task` 工具及其自动委托提示，恢复旧任务或配置 `spawns: ["*"]` 也不能开启递归。已有的无角色子 Agent 保持创建时的配置；禁用或清除角色不取消、也不重新绑定正在运行的 child，它保留最后一次已应用的模型。运行中子 Agent 数量上限默认为 4，每个 Run 从初始化到结果收尾持续占用名额，等待名额时保持 queued；可在 `~/.pp/agent/settings.yml` 或 `/setting` 设置 `task.max_concurrency: 0` 至 `32`（`0` 禁用 `task` 工具与子 Agent 派发/追问，TUI 修改即时生效），Main 不占名额；详见[子 Agent 使用说明](subagents.md)。
 
-内置 Role 的模型绑定和启用状态保存在 `~/.pp/agent/agent.db`，通过 TUI 的 `/roles` 面板修改；面板的每次启用、选模和 effort 修改都在数据库事务中提交，提交成功才更新目录快照。取消选中与重新选中都会保留已配置的 model/effort，`settings.yml` 中的旧 `model_roles` 只在首次迁移时读取。
+内置 Role 的模型绑定和启用状态保存在 `~/.pp/agent/agent.db`，通过 TUI 的 `/agents` 面板修改；面板的每次启用、选模和 effort 修改都在数据库事务中提交，提交成功才更新目录快照。取消选中与重新选中都会保留已配置的 model/effort，`settings.yml` 中的旧 `model_roles` 只在首次迁移时读取。
 
 已启用的 `DEFAULT` 优先用于新启动会话；未设置或未选中时沿用已保存的默认模型与全局默认 effort（同样存于 `agent.db`）。DEFAULT 供主 Agent 默认选模，PLAN 仅用于主 Agent 的 Plan 模式。子任务的内置角色包括 FAST、SLOW、VISION、REVIEW、EXPLORER，启用后进入 `task` 的可选列表。没有可用内置角色或已加载的自定义角色时，`task` 工具会隐藏。自动 Plan/Review 路由未启用时保留原有模型及 effort。迁移自旧配置的 Role 条目省略 `enabled` 时按已选中读取。显式配置的模型不可用或 effort 不受支持时返回错误，不悄悄替换；已移除模型或禁用 Role 的引用仍可保留。修改或清除 DEFAULT 后，跟随默认值的主会话立即应用新模型并更新状态栏。正在进行的模型请求会用新模型重新发出，已提交的历史与已启动的工具调用继续保留。手动 Override 优先，已生效的角色路由继续使用对应的角色模型。
 
 - `task.tasks[]` 的每项必须通过 `role` 选择一个可用角色，例如 `role: "fast"` 或 `role: "api-auditor"`。缺失或无效的角色会在启动前拒绝整批。旧调用中的 `agent` 改为 `role`。`readonly: true` 可将普通任务限制为只读。
-- 采用已启用 PLAN 的模型和 effort 的时机包括从 Execute 进入 Plan、从 `/plan-list` 打开新的规划会话，以及在 Plan 模式下通过 `/roles` 保存 PLAN 配置。空闲时保存成功后即更新当前模型和状态栏，任务运行中在下一次安全边界切换。手动模型覆盖优先。同一 Plan 内继续讨论保留用户手动选择的模型和 effort。退出 Plan、批准执行或从 Plan 恢复到 Execute 会话时，按启动默认规则切换模型和 effort，已启用的 DEFAULT 主备路由随之恢复。启动时恢复的旧 Execute 会话若仍绑定 PLAN，也按同一规则切换。
+- 采用已启用 PLAN 的模型和 effort 的时机包括从 Execute 进入 Plan、从 `/plan-list` 打开新的规划会话，以及在 Plan 模式下通过 `/agents` 保存 PLAN 配置。空闲时保存成功后即更新当前模型和状态栏，任务运行中在下一次安全边界切换。手动模型覆盖优先。同一 Plan 内继续讨论保留用户手动选择的模型和 effort。退出 Plan、批准执行或从 Plan 恢复到 Execute 会话时，按启动默认规则切换模型和 effort，已启用的 DEFAULT 主备路由随之恢复。启动时恢复的旧 Execute 会话若仍绑定 PLAN，也按同一规则切换。
 - 计划面板的独立审阅使用已启用的 REVIEW；代码审查通过 `role: "review"` 创建只读子任务，并使用 REVIEW 的 model、effort 和 fallback。独立计划审阅不会改变主会话模型。角色配置本身不自动发起审查。
 - `VISION` 是可选模型角色，不改变模型自身的图像输入能力。
 - `EXPLORER` 始终只读：内置工具仅保留 read、rg、glob、lsp 与已授权的只读 MCP，不提供写入、shell 或继续委托，用于快速探索代码结构和定位实现。
 
-运行时 `/model` 与别名 `/models` 只修改主 Agent 的会话模型；`/roles` 修改角色配置并保存。控制线程负责读取、校验和持久化，UI 不做这些 I/O。安全边界是当前回复及整批工具调用／结果已经提交，且尚未领取下一批 Steering、检查新模型容量和发送下一请求；空闲 Agent 立即应用，任务已完成则只更新模型，不额外请求模型。压缩和 Plan 审批交接期间延后，待事务完成再应用。切换在构造并发送下一次请求之前领取；轮询之后到 socket 写出之间到达的变更落到下一轮。只改 effort 时下一请求仅替换 `reasoning_effort`／`reasoning` 参数，不重写消息、工具或指令前缀；改 model 会让主 Agent 与绑定该角色的运行中子 Agent 各自冷启动前缀缓存，运行中优先只调 effort。切换复用同一 Agent 和任务，不重置预算、TODO 或文件变更快照；后台进程与其他角色的子 Agent 继续运行。
+运行时 `/model` 与别名 `/models` 只修改主 Agent 的会话模型；`/agents` 修改角色配置并保存。控制线程负责读取、校验和持久化，UI 不做这些 I/O。安全边界是当前回复及整批工具调用／结果已经提交，且尚未领取下一批 Steering、检查新模型容量和发送下一请求；空闲 Agent 立即应用，任务已完成则只更新模型，不额外请求模型。压缩和 Plan 审批交接期间延后，待事务完成再应用。切换在构造并发送下一次请求之前领取；轮询之后到 socket 写出之间到达的变更落到下一轮。只改 effort 时下一请求仅替换 `reasoning_effort`／`reasoning` 参数，不重写消息、工具或指令前缀；改 model 会让主 Agent 与绑定该角色的运行中子 Agent 各自冷启动前缀缓存，运行中优先只调 effort。切换复用同一 Agent 和任务，不重置预算、TODO 或文件变更快照；后台进程与其他角色的子 Agent 继续运行。
 
 通过 ⌥ + P / Ctrl + P 或 `/model` 确认的模型是当前会话的持续选择，直到再次切换；进入并退出会话树、回退历史或关闭其他 TUI 面板都不会恢复启动默认模型。模型状态按切换版本更新，迟到的旧 worker 快照不会覆盖已生效的选择。普通切换不修改 `agent.db` 中的默认模型偏好；只有在模型菜单显式按 Ctrl + S 才保存下次启动的默认值。
 
@@ -281,8 +281,8 @@ chmod 600 ~/.pp/agent/models.yml
 | `/model [provider/model]` | 选择模型，保留历史 | TUI / 行模式 |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | 打开统一设置面板（菜单显示 `/setting (config)`，标题下方排列带图标的 `General · Roles · Themes · Skills · Hooks` 页签，选中页签高亮，支持 `←/→` 与顶部点击切换，`/config`、`/settings` 为别名）。行模式按子页提示或复用现有列表 | TUI（部分行模式） |
 | `/setup` | 打开全屏外观设置向导，逐项预览并统一保存 | 仅 TUI |
-| `/roles` | 打开统一设置面板的 Roles 页配置七个模型 Role 的 model 和 effort，不改变当前模型 | 仅 TUI |
-| `/agents` | 打开 Agent Hub 查看、跟随和控制子 Agent（`⌥ + A / Alt + A`），行模式输出快照 | TUI / 行模式 |
+| `/agents` | 打开统一设置面板的 Roles 页配置七个模型 Role 的 model 和 effort，不改变当前模型 | 仅 TUI |
+| `/tasks` | 打开 Agent Hub 查看、跟随和控制子 Agent（`⌥ + A / Alt + A`），行模式输出快照 | TUI / 行模式 |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | 查看或切换当前模型允许的思考档位，`/think` 为别名 | TUI / 行模式 |
 | `/new`、`/clear` | 开始新会话，保留模型和思考档位。TUI 菜单显示 `/new (clear)`，两个名称均可补全为 `/new` | TUI / 行模式 |
 | `/init` | 使用当前模型创建或更新项目 `AGENTS.md` | TUI / 行模式 |
@@ -916,7 +916,7 @@ cargo nextest run --locked --workspace lsp_
 ## 上下文用量与压缩
 
 - **用量可见，不增加查询命令。** TUI 输入栏上沿右对齐，依次显示速度、任务短标题、上下文、输入/输出、缓存读/写、费用、耗时，各组使用 Nerd Font 图标并以 ` · ` 分隔，不显示 In/Out/CRead/CWrite 等文字标签。上下文图标（Nerd Font `U+E62A`）和数值均为白色，已知容量显示 ` 81.6%/500K`，容量未知时显示当前估算量和 `?`。数量达到千/百万使用 K/M，保留一位小数并去掉无意义的 `.0`（如 `999`、`1K`、`12.3K`、`1M`）；速度始终保留一位小数（如 `30.2 tok/s`、`1.0K tok/s`）。CLI 的完整整数用量与输出协议保持不变。读取用量快照不发送网络请求。
-- **子 Agent 详情速度。** `/agents` 的详情页在 `subagent` 标识后显示 speed，复用主会话的速度图标、配色和计算方式；按事件时间戳回放采样，成功请求完成后用服务端用量校正，缺少数据时显示 `— tok/s`。窄屏按缓存、I/O、速度、费用、耗时、上下文的顺序整组隐藏指标，保留 `subagent` 标识。
+- **子 Agent 详情速度。** `/tasks` 的详情页在 `subagent` 标识后显示 speed，复用主会话的速度图标、配色和计算方式；按事件时间戳回放采样，成功请求完成后用服务端用量校正，缺少数据时显示 `— tok/s`。窄屏按缓存、I/O、速度、费用、耗时、上下文的顺序整组隐藏指标，保留 `subagent` 标识。
 - **实时请求指标。** 速度为粉色，图标按速度分三档：低于 60 tok/s 为低速档 `f0f86`，60 到 120 为中速档 `f0f85`，120 及以上为高速档 `f04c5`，缺少速率数据时用低速档；输入/输出两侧分别蓝色/绿色，缓存读/写两侧分别紫色/橙色，末尾耗时图标与数值为白色。速度保留现有约 2 秒窗口、250ms 刷新的 UTF-8 字节除以 3 估算，首个输出开始计时；成功完成后使用服务端 output tokens / 完整请求耗时校正。工具执行、请求间隙和下一请求等待期间保留上一笔速度。`out` 累计整个会话所有已完成普通请求的服务端 output tokens：生成中的本次请求还没有 usage 时，在累计值上叠加已接收输出字节除以 3 的实时估算，请求完成后随服务端 usage 一起刷新（失败或取消只丢弃本次估算），所以该数字只会增长；`in` 和缓存量仍只表示最近一次完成的普通请求，始终不是本次请求的估算值。input 包含缓存读写，缓存只是明细。未知显示 `—`，明确的零显示 `0`。失败或取消清除速度、保留最近成功计数；新会话、切模型/effort、恢复、树导航和成功压缩清空最近请求指标，其中切模型/effort 与成功压缩保留本会话累计 `out`，新会话、恢复、树导航和 Plan 交接连累计一起归零。压缩流不会覆盖这些指标。空间不足先缩短或隐藏标题，再依次整组隐藏缓存、I/O、速度、费用、耗时，最后保留 Ctx；按显示列计算，不拆开图标。队列与临时状态保留上下文字段所需空间。
 - **任务短标题。** TUI 主 Agent 在每次独立任务开始时后台生成标题，优先使用已启用的 `fast` 角色及其备用模型。角色未启用时使用当前主模型。批准计划并开始执行时，根据已批准的计划标题生成新的任务短标题。提示词要求使用用户任务的语言，输出一行最多 128 个 token 的纯文本。生成请求省略输出 token 上限，状态栏按可用空间最多显示 48 列。后续轮次、Steering 和继续任务沿用标题。每次独立任务、新建、恢复或树导航都会清空上一个标题。任务结束时取消尚未完成的标题请求。标题请求使用独立的无工具上下文，以 `task_title` 用途写入统计。
 - **会话费用。** 状态栏显示主模型、备用模型、子 Agent、压缩、计划审阅与标题请求的已结算金额之和。跨任务、切模型、切档位、Shell 命令和同一会话的树导航保留费用，新会话重新累计。请求落定后按服务端 usage 累加可计价金额，即使统计库写入失败也会累计。费用字段只显示 `cost.currency` 对应的图标和按 `cost.exchange_rate` 换算后的金额。金额大于 10 时保留两位小数，其余保留三位。没有可显示的小计时隐藏费用字段。
@@ -1376,6 +1376,6 @@ cargo nextest run --locked --workspace -E 'test(tools::read::) | test(read_pagin
 
 ## 子 Agent
 
-pp 支持批量异步委托、持续追问、驻留恢复、结构化结果和可选 worktree 隔离。用 `/roles` 配置模型角色，`/agents`（也可用 `⌥ + A / Alt + A`）打开 Agent Hub 查看和控制运行实例。TUI 输入框上沿的状态栏先显示金色的运行数，再显示灰色的子 Agent 会话总数。子 Agent 沿用父会话审批规则，并保留适用的项目指令。
+pp 支持批量异步委托、持续追问、驻留恢复、结构化结果和可选 worktree 隔离。用 `/agents` 配置模型角色，`/tasks`（也可用 `⌥ + A / Alt + A`）打开 Agent Hub 查看和控制运行实例。TUI 输入框上沿的状态栏先显示金色的运行数，再显示灰色的子 Agent 会话总数。子 Agent 沿用父会话审批规则，并保留适用的项目指令。
 
 完整配置、工具协议、权限与恢复行为见[子 Agent 使用说明](subagents.md)。

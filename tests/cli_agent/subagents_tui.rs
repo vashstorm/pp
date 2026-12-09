@@ -251,7 +251,7 @@ fn agent_hub_detail_shows_retry_and_model_error() {
         &[task],
     )
     .remove(0);
-    pty.input("/agents\r");
+    pty.input("/tasks\r");
     pty.text("Roster ·");
     pty.text("RetryProbe");
     pty.input("\r");
@@ -386,7 +386,7 @@ fn agent_hub_streams_and_anchors_activity() {
         cancel_assert_no_request(&fixture);
         // Send the first chunk, then enter the detail view: it must be visible without any extra key.
         streaming_delta(&mut live, protocol, "hub-stream-first");
-        pty.input("/agents\r");
+        pty.input("/tasks\r");
         pty.wait_for("a spinner is shown before the running subagent name", |screen| {
             let text = screen.contents();
             "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"

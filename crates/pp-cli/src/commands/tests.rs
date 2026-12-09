@@ -72,8 +72,8 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ("/settings themes", Command::Setting(SettingTab::Themes)),
         ("/setting skills", Command::Setting(SettingTab::Skills)),
         ("/setting hooks", Command::Setting(SettingTab::Hooks)),
-        ("/roles", Command::Roles),
         ("/agents", Command::Agents),
+        ("/tasks", Command::Tasks),
         (
             "/themes",
             Command::Themes(ThemeCommand {
@@ -210,7 +210,9 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ("/Help", Command::Unknown),
         ("/modelx", Command::Unknown),
         ("/task-test", Command::Unknown),
+        ("/roles", Command::Unknown),
         ("/Roles", Command::Unknown),
+        ("/Agents", Command::Unknown),
         ("/subagents", Command::Unknown),
         ("/Config", Command::Unknown),
     ] {
@@ -237,8 +239,8 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         "/skills sources enable claude extra",
         "/settings unknown",
         "/config general extra",
-        "/roles extra",
         "/agents extra",
+        "/tasks extra",
         "/themes unknown",
         "/themes ascii nerd",
         "/themes nord dracula",
@@ -471,8 +473,8 @@ fn slash_help_and_think_sandbox_dump_args() {
         "/help",
         "/tips",
         "/setting",
-        "/roles",
         "/agents",
+        "/tasks",
         "/simplify",
         "/plan-list",
         "/quit",
@@ -485,7 +487,7 @@ fn slash_help_and_think_sandbox_dump_args() {
             "{name}\n{text}"
         );
     }
-    for removed in ["/Roles", "/subagents", "/config"] {
+    for removed in ["/roles", "/Roles", "/subagents", "/config"] {
         assert!(
             !lines
                 .iter()

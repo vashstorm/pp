@@ -65,7 +65,7 @@ impl Binding {
                         .is_some_and(|assignment| assignment.enabled)
                 {
                     return format!(
-                        "model role {} is not selected; enable it in /roles first",
+                        "model role {} is not selected; enable it in /agents first",
                         role.name()
                     );
                 }

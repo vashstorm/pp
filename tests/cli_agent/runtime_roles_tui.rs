@@ -1,5 +1,5 @@
 fn runtime_role_save(pty: &mut Pty, role: usize, model: &str) {
-    pty.input("/roles\r");
+    pty.input("/agents\r");
     pty.text("Override none");
     pty.input("\t");
     for _ in 0..role {
@@ -92,7 +92,7 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
         pty.text("parent complete safely");
         pty.completed();
         pty.ready_model("fixture/three");
-        pty.input("/agents\r");
+        pty.input("/tasks\r");
         pty.text("parked");
         pty.input("e");
         // Type only after the detail view finished loading asynchronously, so the body keys do not go to the roster.
