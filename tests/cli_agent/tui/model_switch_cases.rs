@@ -1,6 +1,64 @@
 use super::*;
 
 #[test]
+fn tui_saving_default_restarts_the_in_flight_request_from_the_model_picker() {
+    let server = server();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config_path(home.path(), "settings.yml"),
+        "default_model: fixture/one\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config_path(home.path(), "models.yml"),
+        json!({"providers":{"fixture":slash_provider(&server, "fixture", "completion", json!({
+            "one":{"model":"one"}, "two":{"model":"two"}
+        }))}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut pty = Pty::start_with_existing_files(home.path());
+    pty.ready_model("fixture/one");
+    pty.input("keep this prompt\r");
+    let (pending, original) = pty.request(&server);
+    assert_eq!(original["model"], "one");
+    let mut partial = pending.start_sse().unwrap();
+    partial
+        .event(&chat_chunk(
+            json!({"role":"assistant","content":"unfinished answer from the old model"}),
+            None,
+        ))
+        .unwrap();
+    pty.text("unfinished answer from the old model");
+
+    pty.function_key('p');
+    pty.text("fixture/two");
+    pty.input("fixture/two");
+    pty.model_search("fixture/two");
+    pty.input("\x13");
+    let (request, restarted) = pty.request(&server);
+    assert_eq!(restarted["model"], "two");
+    assert_eq!(restarted["messages"], original["messages"]);
+    drop(partial);
+    pty.wait_for(
+        "running status line shows the new default model",
+        |screen| {
+            screen
+                .contents()
+                .lines()
+                .last()
+                .is_some_and(|line| line.contains("fixture/two"))
+        },
+    );
+    pty.input("\x1b");
+    final_reply(request, "default switch finished the same task");
+    pty.completed_after("default switch finished the same task");
+    pty.input("\x03");
+    pty.finish();
+}
+
+#[test]
 fn tui_model_switch_safe_boundary_and_failure() {
     let a = server();
     let b = server();

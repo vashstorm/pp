@@ -155,11 +155,17 @@ impl App {
         }
     }
 
-    /// Saves the global default model (writes config default `b`): always goes through the
-    /// worker, keeping the existing save state, failure notice and `ModelsReloaded` snapshot
-    /// chain; `ModelState` serializes with a write lock, so the two write paths never
-    /// overwrite each other.
+    /// Save through model control while the agent worker is busy running a task.
     pub(crate) fn request_save_default(&mut self, reference: String) -> bool {
+        if !matches!(self.state, State::Ready) {
+            let accepted = self.model_control.as_ref().is_some_and(|control| {
+                control.submit(pp_runtime::model_control::Change::SaveDefault(reference))
+            });
+            if !accepted {
+                self.notify(Level::Error, "Model control unavailable".into());
+            }
+            return accepted;
+        }
         self.send(
             WorkerCommand::SaveDefaultModel(reference),
             State::SavingModelSettings,
@@ -290,6 +296,7 @@ impl App {
                     roles,
                     default,
                     effort,
+                    follow_default,
                 } => {
                     let roles_changed = roles != self.model_roles;
                     self.model_roles = roles;
@@ -323,10 +330,16 @@ impl App {
                     if cleared_override {
                         self.override_selection = None;
                     }
+                    if follow_default && let Some(commands) = &self.commands {
+                        let _ = commands.send(WorkerCommand::ApplyModelTargets);
+                    }
                     let override_sel = self.override_selection.clone();
                     if let Some(panel) = self.roles_panel_mut() {
                         panel.saved();
                         panel.update_override(override_sel);
+                    }
+                    if follow_default && self.model_panel.is_some() {
+                        self.refresh_candidates(false);
                     }
                     if roles_changed {
                         self.notify(
@@ -334,10 +347,7 @@ impl App {
                             "Role configuration saved; applying at safe boundaries".into(),
                         );
                     } else {
-                        self.notify(
-                            Level::Normal,
-                            format!("Default model saved: {default} (takes effect next launch)"),
-                        );
+                        self.notify(Level::Normal, format!("Default model saved: {default}"));
                     }
                 }
                 Report::Applied {
@@ -374,6 +384,9 @@ impl App {
                             }
                         }
                         self.usage = None;
+                        if self.model_panel.is_some() {
+                            self.refresh_candidates(false);
+                        }
                         if self
                             .pending_model
                             .as_ref()

@@ -467,6 +467,8 @@ pub(super) fn run_agent_worker(
             WorkerCommand::SaveDefaultModel(reference) => {
                 let result = agent.save_default_model(&reference).map(|()| reference);
                 if result.is_ok() {
+                    let event = follow_default_model(&mut agent, &mut snapshots);
+                    snapshots.insert(0, event);
                     snapshots.push(WorkerEvent::ModelsReloaded(
                         crate::ModelListing::from_agent(&agent),
                     ));
@@ -474,13 +476,18 @@ pub(super) fn run_agent_worker(
                 WorkerEvent::DefaultModelSaved(result)
             }
             WorkerCommand::SaveModelRole(role, assignment) => {
-                WorkerEvent::ModelRolesSaved(agent.save_model_role(role, assignment).map(|()| {
+                let result = agent.save_model_role(role, assignment).map(|()| {
                     (
                         agent.model_roles().clone(),
                         agent.default_model_reference().to_owned(),
                         agent.default_think_level(),
                     )
-                }))
+                });
+                if result.is_ok() && role == pp_config::config::ModelRole::Default {
+                    let event = follow_default_model(&mut agent, &mut snapshots);
+                    snapshots.insert(0, event);
+                }
+                WorkerEvent::ModelRolesSaved(result)
             }
             WorkerCommand::ToggleFavoriteModel(reference) => {
                 WorkerEvent::FavoriteModelsSaved(agent.toggle_favorite_model(&reference))
@@ -685,5 +692,17 @@ pub(super) fn run_agent_worker(
             }
         }
         agent.publish_context_snapshot();
+    }
+}
+
+fn follow_default_model(agent: &mut Agent, snapshots: &mut Vec<WorkerEvent>) -> WorkerEvent {
+    match agent.follow_default_model() {
+        Ok(changed) => {
+            if changed && let Some(usage) = usage_snapshot(agent) {
+                snapshots.push(usage);
+            }
+            WorkerEvent::model_state(agent)
+        }
+        Err(error) => WorkerEvent::DefaultModelApplyFailed(error),
     }
 }

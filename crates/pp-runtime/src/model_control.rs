@@ -12,6 +12,7 @@ use pp_config::config::RoleAssignment;
 use pp_config::config::RoleRoute;
 use pp_config::model_state::ModelState;
 use pp_config::model_state::Selection;
+use pp_core::cancellation::CancellationToken;
 use pp_core::model::ModelSource;
 use pp_core::model::ThinkLevel;
 use std::{
@@ -43,12 +44,29 @@ struct State {
     catalog: Option<Arc<ModelCatalog>>,
     /// Manual override target for the root agent; `selection == None` clears the override and follows the default.
     main: Option<Target>,
+    default: Option<(String, Target)>,
+    default_request: Option<(String, CancellationToken)>,
     /// PLAN is taken by the root agent while planning; other roles are taken by their bound subagents.
     roles: BTreeMap<ModelRole, Target>,
     /// Written only by `Change::Think`; consumed by the root agent only.
     think: Option<ThinkTarget>,
     reports: VecDeque<Report>,
     applied: BTreeMap<String, (u64, bool)>,
+}
+
+pub(crate) struct DefaultRequest<'a> {
+    registry: &'a Registry,
+    pub(crate) cancellation: CancellationToken,
+}
+
+impl Drop for DefaultRequest<'_> {
+    fn drop(&mut self) {
+        self.registry
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .default_request = None;
+    }
 }
 
 #[derive(Clone, Default)]
@@ -59,7 +77,7 @@ pub enum Change {
     Override(Selection),
     /// Clears the manual override and returns to the configured default.
     ClearOverride,
-    /// Saves the global default model: writes `b` without switching the running session.
+    /// Saves the global default model and retargets the main session when it follows `b`.
     SaveDefault(String),
     /// Role target, writes the `roles` slot only (DEFAULT goes through `b` and never enters `roles`).
     Role(ModelRole, Option<RoleAssignment>),
@@ -84,6 +102,7 @@ pub enum Report {
         roles: ModelRoles,
         default: String,
         effort: ThinkLevel,
+        follow_default: bool,
     },
     Applied {
         agent: Option<String>,
@@ -123,9 +142,9 @@ pub struct Binding {
 
 impl Binding {
     /// Only checks for targets awaiting application, keeping the current take progress.
-    pub fn pending(&self, follow_plan: bool) -> bool {
+    pub fn pending(&self, follow_plan: bool, follow_default: bool) -> bool {
         let mut probe = self.clone();
-        probe.take_targets(follow_plan).0.is_some()
+        probe.take_targets(follow_plan, follow_default).0.is_some()
     }
 
     pub fn main(registry: Registry) -> Self {
@@ -149,17 +168,26 @@ impl Binding {
     }
 
     /// Takes both slots under a single lock so the two revisions are comparable within the same snapshot.
-    pub fn take_targets(&mut self, follow_plan: bool) -> (Option<Target>, Option<ThinkTarget>) {
+    pub fn take_targets(
+        &mut self,
+        follow_plan: bool,
+        follow_default: bool,
+    ) -> (Option<Target>, Option<ThinkTarget>) {
         let state = self.registry.0.lock().unwrap_or_else(|e| e.into_inner());
         // The root agent also takes the PLAN role target in plan mode without a manual override.
         let picked = if self.agent.is_none() {
             let plan = follow_plan
                 .then(|| state.roles.get(&ModelRole::Plan))
                 .flatten();
+            let default = state
+                .default
+                .as_ref()
+                .filter(|_| follow_default && plan.is_none());
             state
                 .main
                 .iter()
                 .chain(plan)
+                .chain(default.map(|(_, target)| target))
                 .max_by_key(|target| target.revision)
         } else {
             self.role.and_then(|role| state.roles.get(&role))
@@ -184,6 +212,28 @@ impl Binding {
             self.seen_think = think.revision;
         }
         (target, think)
+    }
+
+    /// A default change can interrupt the model stream, but never the task or its tools.
+    pub(crate) fn watch_default_request(
+        &self,
+        reference: &str,
+        task: &CancellationToken,
+    ) -> DefaultRequest<'_> {
+        let cancellation = task.child_token();
+        let mut state = self.registry.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state
+            .default
+            .as_ref()
+            .is_some_and(|(model, target)| target.revision > self.seen && model != reference)
+        {
+            cancellation.cancel();
+        }
+        state.default_request = Some((reference.to_owned(), cancellation.clone()));
+        DefaultRequest {
+            registry: &self.registry,
+            cancellation,
+        }
     }
 
     /// Advances `seen_think` past any currently queued manual effort target so a
@@ -392,18 +442,24 @@ fn apply(models: &Arc<ModelState>, registry: &Registry, change: Change) -> Resul
             Ok(())
         }
         Change::SaveDefault(reference) => {
+            let previous = models.default_selection().ok();
             models.set_default(&reference)?;
             let mut state = registry.0.lock().unwrap_or_else(|e| e.into_inner());
             state.catalog = Some(Arc::new(models.catalog_snapshot()));
             state.revision += 1;
+            publish_default(models, &mut state, previous);
             state.reports.push_back(Report::Saved {
                 roles: models.model_roles(),
                 default: models.catalog_snapshot().default_reference().to_owned(),
                 effort: models.default_think_level(),
+                follow_default: true,
             });
             Ok(())
         }
         Change::Role(role, assignment) => {
+            let previous = (role == ModelRole::Default)
+                .then(|| models.default_selection().ok())
+                .flatten();
             let roles = models.set_role(role, assignment.clone())?;
             let catalog = models.catalog_snapshot();
             let plan_route = (role == ModelRole::Plan)
@@ -416,10 +472,11 @@ fn apply(models: &Arc<ModelState>, registry: &Registry, change: Change) -> Resul
                 roles,
                 default: catalog.default_reference().to_owned(),
                 effort: catalog.default_think_level(),
+                follow_default: role == ModelRole::Default,
             });
             state.catalog = Some(Arc::new(catalog));
-            // The DEFAULT role is `b`: change the configured default only, without switching the running main session.
             if role == ModelRole::Default {
+                publish_default(models, &mut state, previous);
                 return Ok(());
             }
             match assignment.filter(|assignment| assignment.enabled) {
@@ -454,6 +511,29 @@ fn apply(models: &Arc<ModelState>, registry: &Registry, change: Change) -> Resul
         #[cfg(test)]
         Change::Barrier(_) => unreachable!("barrier handled before applying"),
     }
+}
+
+fn publish_default(models: &ModelState, state: &mut State, previous: Option<Selection>) {
+    let Ok(selection) = models.default_selection() else {
+        return;
+    };
+    if models.override_selection().is_some() || previous.as_ref() == Some(&selection) {
+        return;
+    }
+    if let Some((active, cancellation)) = &state.default_request
+        && active != &selection.reference
+    {
+        cancellation.cancel();
+    }
+    state.default = Some((
+        selection.reference,
+        Target {
+            revision: state.revision,
+            selection: None,
+            source: ModelSource::Default,
+            plan_route: None,
+        },
+    ));
 }
 
 fn publish_override(models: &Arc<ModelState>, registry: &Registry) {

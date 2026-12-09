@@ -43,6 +43,7 @@ impl RequestUpdate<'_> {
 
 // Both protocols share the same synchronous dependencies within one model/tool turn.
 pub(super) struct TurnResources<'a> {
+    pub(super) default_model_binding: Option<&'a crate::model_control::Binding>,
     pub(super) skills: &'a [pp_config::skills::SkillHeader],
     pub(super) client: &'a mut OpenAiClient,
     pub(super) last_request: &'a mut Option<TokenUsage>,
@@ -81,6 +82,9 @@ fn tool_policy<'a>(
 
 pub(super) enum TurnOutcome {
     Continue,
+    RestartForDefault {
+        request_sent: bool,
+    },
     Completed {
         awaiting_user_answer: bool,
         /// Final assistant text of this turn; the Stop hook's `last_assistant_message` uses it directly.
@@ -174,6 +178,7 @@ fn run_protocol_turn<R: TurnProtocol>(
     emit: &mut dyn FnMut(AgentEvent),
 ) -> Result<TurnOutcome> {
     let TurnResources {
+        default_model_binding,
         client,
         skills,
         last_request,
@@ -198,6 +203,8 @@ fn run_protocol_turn<R: TurnProtocol>(
     tools.project_request_sent();
     let mut turn_thinking = String::new();
     let mut turn_summary = String::new();
+    let mut request_sent = false;
+    let mut partial_output = false;
     let (mut output, text, usage, has_calls) = {
         let journal = RefCell::new(&mut *journal);
         let emit = RefCell::new(&mut *emit);
@@ -214,6 +221,15 @@ fn run_protocol_turn<R: TurnProtocol>(
         client.set_stats_context(stats_context);
         let outcome = {
             let mut progress = |event| {
+                match &event {
+                    AgentEvent::AssistantStarted | AgentEvent::ModelAttemptFailed { .. } => {
+                        partial_output = false;
+                    }
+                    AgentEvent::AssistantDelta { .. }
+                    | AgentEvent::ThinkingDelta { .. }
+                    | AgentEvent::ReasoningSummaryDelta { .. } => partial_output = true,
+                    _ => {}
+                }
                 collect_thinking_event(
                     &event,
                     &mut thinking_buf.borrow_mut(),
@@ -252,14 +268,40 @@ fn run_protocol_turn<R: TurnProtocol>(
                     update.record_prompt(request.as_session_ref(), metadata, id);
                 }
                 journal.event(&AgentEvent::AssistantStarted);
-                journal.check()
+                journal.check()?;
+                request_sent = true;
+                Ok(())
             };
-            request.send_request(client, cancellation, &mut sent, &mut progress)
+            let guard = default_model_binding.map(|binding| {
+                binding.watch_default_request(metadata.model_reference, cancellation)
+            });
+            let model_cancellation = guard
+                .as_ref()
+                .map_or(cancellation, |guard| &guard.cancellation);
+            let outcome =
+                request.send_request(client, model_cancellation, &mut sent, &mut progress);
+            let switched = model_cancellation.is_cancelled() && !cancellation.is_cancelled();
+            drop(guard);
+            let restart = switched && outcome.as_ref().is_err_and(|error| error.is::<Cancelled>());
+            (outcome, restart)
         };
+        let (outcome, restart) = outcome;
         journal
             .borrow_mut()
             .track_stats(client.take_stats_key(), outcome.is_ok());
         log_model_request_finished(R::LOG_LABEL, request_started, &outcome);
+        if restart {
+            if partial_output {
+                let event = AgentEvent::ModelAttemptFailed {
+                    attempt: 1,
+                    model: metadata.model_reference.to_owned(),
+                    error: "Default model changed.".into(),
+                };
+                journal.borrow_mut().event(&event);
+                (*emit.borrow_mut())(event);
+            }
+            return Ok(TurnOutcome::RestartForDefault { request_sent });
+        }
         outcome?
     };
     cancellation::check(cancellation)?;

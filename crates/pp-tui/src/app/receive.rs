@@ -289,6 +289,7 @@ impl App {
             | WorkerEvent::ModelRolesSaved(_)
             | WorkerEvent::DefaultThinkLevelSaved(_)
             | WorkerEvent::DefaultModelSaved(_)
+            | WorkerEvent::DefaultModelApplyFailed(_)
             | WorkerEvent::FavoriteModelsSaved(_) => self.on_model_event(event),
             WorkerEvent::ShellCompleted(_)
             | WorkerEvent::Completed { .. }

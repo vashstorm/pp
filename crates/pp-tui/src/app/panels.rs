@@ -147,7 +147,12 @@ impl App {
                     State::SavingModelSettings,
                 );
             }
-            model::Action::Default(index) if matches!(self.state, State::Ready) => {
+            model::Action::Default(index)
+                if matches!(
+                    self.state,
+                    State::Ready | State::Running | State::ReviewingPlan
+                ) =>
+            {
                 self.request_save_default(self.choices[index].reference.clone());
             }
             _ => {}

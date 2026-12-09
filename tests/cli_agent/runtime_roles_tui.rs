@@ -59,8 +59,14 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
             }
         }
         runtime_role_save(&mut pty, 0, "three");
-        // Saving DEFAULT only changes the configuration default `b`: nothing is cancelled or restarted, and the running
-        // session and subagents are not switched.
+        // The parent's current request is replaced while the child keeps streaming.
+        let (request, body) = pty.request_at(&fixture, api_path(protocol));
+        assert_eq!(body["model"], "three");
+        assert!(body.to_string().contains("parent task"));
+        drop(parent.replace(request));
+        pty.wait_for("running status line follows the new default", |screen| {
+            screen.contents().lines().last().is_some_and(|line| line.contains("fixture/three"))
+        });
         no_more(&fixture);
         runtime_role_save(&mut pty, 1, "two");
         no_more(&fixture);
@@ -80,12 +86,12 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
         ask_final_reply(request, protocol, "child changed safely");
         ask_final_reply(parent.take().unwrap(), protocol, "Waiting for child.");
         let (request, body) = pty.request_at(&fixture, api_path(protocol));
-        assert_eq!(body["model"], "one");
+        assert_eq!(body["model"], "three");
         assert!(body.to_string().contains("child changed safely"));
         ask_final_reply(request, protocol, "parent complete safely");
         pty.text("parent complete safely");
         pty.completed();
-        pty.ready_model("fixture/one");
+        pty.ready_model("fixture/three");
         pty.input("/agents\r");
         pty.text("parked");
         pty.input("e");
@@ -98,7 +104,7 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
         assert!(body.to_string().contains("resume saved child"));
         ask_final_reply(request, protocol, "child resumed safely");
         let (request, body) = pty.request_at(&fixture, api_path(protocol));
-        assert_eq!(body["model"], "one");
+        assert_eq!(body["model"], "three");
         assert!(body.to_string().contains("child resumed safely"));
         ask_final_reply(request, protocol, "parent resumed safely");
         // The detail view is now its own layer: Esc returns to the roster first, then closes the Hub.

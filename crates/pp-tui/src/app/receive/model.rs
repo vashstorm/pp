@@ -60,6 +60,14 @@ impl App {
                 source,
             } => {
                 if revision >= self.model_revision {
+                    if self
+                        .current_model
+                        .as_ref()
+                        .is_none_or(|current| current.reference != model.reference)
+                    {
+                        self.usage = None;
+                        self.token_speed.clear();
+                    }
                     self.model_revision = revision;
                     self.current_model = Some(model.clone());
                     self.think_level = effort;
@@ -164,10 +172,7 @@ impl App {
             WorkerEvent::DefaultModelSaved(result) => {
                 match result {
                     Ok(reference) => {
-                        self.notify(
-                            Level::Normal,
-                            format!("Default model saved: {reference} (takes effect next launch)"),
-                        );
+                        self.notify(Level::Normal, format!("Default model saved: {reference}"));
                         self.default_model_reference = Some(reference);
                     }
                     Err(error) => self.notify(
@@ -176,6 +181,13 @@ impl App {
                     ),
                 }
                 self.state = State::Ready;
+                changed = true;
+            }
+            WorkerEvent::DefaultModelApplyFailed(error) => {
+                self.notify(
+                    Level::Error,
+                    format!("Could not apply the default model: {error:#}"),
+                );
                 changed = true;
             }
             _ => {}
