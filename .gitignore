@@ -6,7 +6,6 @@
 /models.yml
 /settings.yml
 /docs/research/
-/Makefile.toml
 
 # Project-local scratch files created by tools at runtime
 /.pp-tmp-*/
