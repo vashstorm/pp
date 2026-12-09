@@ -196,12 +196,12 @@ mod integration {
         let service = control(&agent);
         agent.runtime_models = Some(Binding::main(service.registry.clone()));
 
-        // No override: saving the default only changes `b`, the running session does not switch actively, but resolve() follows.
+        // Without an override, the main agent applies the saved default.
         assert!(service.submit(Change::SaveDefault("fixture/spare".into())));
         service.flush();
         service.registry.reports();
         agent.apply_runtime_models().unwrap();
-        assert_eq!(agent.current_model.reference, "fixture/one");
+        assert_eq!(agent.current_model.reference, "fixture/spare");
         assert_eq!(
             agent.models().default_selection().unwrap().reference,
             "fixture/spare"
@@ -218,6 +218,7 @@ mod integration {
         assert!(service.submit(Change::SaveDefault("fixture/one".into())));
         service.flush();
         agent.apply_runtime_models().unwrap();
+        assert!(!agent.follow_default_model().unwrap());
         assert_eq!(agent.current_model.reference, "other/two");
         assert_eq!(agent.models().resolve().unwrap(), override_selection);
 
@@ -227,6 +228,7 @@ mod integration {
         )));
         service.flush();
         agent.apply_runtime_models().unwrap();
+        assert!(!agent.follow_default_model().unwrap());
         assert_eq!(agent.current_model.reference, "other/two");
         assert_eq!(agent.model_source(), ModelSource::Override);
         assert_eq!(agent.models().resolve().unwrap(), override_selection);
@@ -244,7 +246,7 @@ mod integration {
         service.flush();
         agent.apply_runtime_models().unwrap();
         assert_eq!(agent.models().resolve().unwrap().reference, "fixture/one");
-        assert_eq!(agent.current_model.reference, "fixture/spare");
+        assert_eq!(agent.current_model.reference, "fixture/one");
     }
 
     #[test]
@@ -271,17 +273,18 @@ mod integration {
                     .child(Some(ModelRole::Fast), "a3".into()),
             );
 
-            // The DEFAULT role only writes the configured default `b`: no model target is published to the main session or subagents.
+            // The DEFAULT target updates the root session without changing subagent routes.
             assert!(service.submit(Change::Role(ModelRole::Default, role())));
             service.flush();
-            for agent in [&mut main, &mut child, &mut inherited, &mut nested] {
+            main.apply_runtime_models().unwrap();
+            for agent in [&mut child, &mut inherited, &mut nested] {
                 agent.apply_runtime_models().unwrap();
                 assert_eq!(agent.current_model.reference, "fixture/one");
                 assert_eq!(agent.model_source(), ModelSource::Default);
             }
-            // `b` has changed (the next decision uses other/two) but the running session's model is unchanged.
+            // The main session follows the configured default.
             assert_eq!(main.models().resolve().unwrap().reference, "other/two");
-            assert_eq!(main.current_model.reference, "fixture/one");
+            assert_eq!(main.current_model.reference, "other/two");
 
             // A FAST role target reaches only FAST subagents (including their nested subagents).
             assert!(service.submit(Change::Role(ModelRole::Fast, role())));
@@ -296,7 +299,7 @@ mod integration {
             assert_eq!(nested.current_model.reference, "other/two");
             assert_eq!(nested.think_level, ThinkLevel::Low);
             assert_eq!(inherited.current_model.reference, "fixture/one");
-            assert_eq!(main.current_model.reference, "fixture/one");
+            assert_eq!(main.current_model.reference, "other/two");
             for agent in [&main, &child, &nested, &inherited] {
                 assert!(
                     serde_json::to_string(&agent.session)
@@ -314,7 +317,7 @@ mod integration {
                     .runtime_models
                     .as_mut()
                     .unwrap()
-                    .take_targets(false)
+                    .take_targets(false, false)
                     .0
                     .is_none()
             );
@@ -419,7 +422,7 @@ mod integration {
         std::fs::create_dir(dir.path().join("agent.db")).unwrap();
         assert!(service.submit(Change::Role(ModelRole::Fast, role())));
         service.flush();
-        assert!(fast.take_targets(false).0.is_none());
+        assert!(fast.take_targets(false, false).0.is_none());
         assert!(
             service
                 .registry
@@ -618,7 +621,7 @@ mod integration {
         assert!(service.submit(Change::Override(selection("other/two", ThinkLevel::None))));
         service.flush();
         let mut main = Binding::main(registry.clone());
-        let (target, think) = main.take_targets(false);
+        let (target, think) = main.take_targets(false, false);
         let target = target.expect("manual selection is visible to the main agent");
         assert_eq!(
             target
@@ -635,14 +638,14 @@ mod integration {
         let mut fast_child = main.child(Some(ModelRole::Fast), "child-fast".into());
         let mut custom_child = main.child(None, "child-custom".into());
         assert!(
-            default_child.take_targets(false).0.is_none(),
+            default_child.take_targets(false, false).0.is_none(),
             "DEFAULT is no longer a subagent role slot and does not inherit the manual override"
         );
         assert!(
-            fast_child.take_targets(false).0.is_none(),
+            fast_child.take_targets(false, false).0.is_none(),
             "FAST child must not inherit the main override"
         );
-        assert!(custom_child.take_targets(false).0.is_none());
+        assert!(custom_child.take_targets(false, false).0.is_none());
 
         // A FAST role target writes only roles[Fast]: neither the main Agent nor other children see it.
         assert!(service.submit(Change::Role(
@@ -650,20 +653,20 @@ mod integration {
             role_with("other/two", ThinkLevel::Medium)
         )));
         service.flush();
-        let (target, _) = fast_child.take_targets(false);
+        let (target, _) = fast_child.take_targets(false, false);
         let target = target.expect("FAST child follows the FAST role");
         let chosen = target.selection.expect("role target carries a selection");
         assert_eq!(chosen.reference, "other/two");
         assert_eq!(chosen.effort, ThinkLevel::Medium);
         assert_eq!(target.source, ModelSource::Role);
         assert!(
-            main.take_targets(false).0.is_none(),
+            main.take_targets(false, false).0.is_none(),
             "role targets never enter the main slot"
         );
-        assert!(default_child.take_targets(false).0.is_none());
-        assert!(custom_child.take_targets(false).0.is_none());
+        assert!(default_child.take_targets(false, false).0.is_none());
+        assert!(custom_child.take_targets(false, false).0.is_none());
 
-        // The DEFAULT role is the configured default `b`: it only saves config and publishes no model target.
+        // An active override prevents a DEFAULT save from publishing a replacement target.
         assert!(service.submit(Change::Role(
             ModelRole::Default,
             role_with("fixture/one", ThinkLevel::High)
@@ -671,15 +674,15 @@ mod integration {
         service.flush();
         // Reuse the same main Binding: a new Binding would see the previous manual target that has not expired yet.
         assert!(
-            main.take_targets(false).0.is_none(),
-            "DEFAULT role only writes b; it must not publish a main target"
+            main.take_targets(false, true).0.is_none(),
+            "a DEFAULT save must leave the active override in place"
         );
-        assert!(fast_child.take_targets(false).0.is_none());
+        assert!(fast_child.take_targets(false, false).0.is_none());
 
         // Only the main Binding gets the think target, and it does not masquerade as a model target that would make `pending()` true.
         assert!(service.submit(Change::Think(ThinkLevel::High)));
         service.flush();
-        let (target, think) = main.take_targets(false);
+        let (target, think) = main.take_targets(false, false);
         assert!(
             target.is_none(),
             "a think change must not publish a model target"
@@ -688,7 +691,7 @@ mod integration {
             think.expect("the main agent receives think targets").effort,
             ThinkLevel::High
         );
-        let (target, think) = default_child.take_targets(false);
+        let (target, think) = default_child.take_targets(false, false);
         assert!(target.is_none() && think.is_none());
 
         // `apply_think_target` must not make `pending()` true: with only the think slot registered it stays false.
@@ -698,12 +701,15 @@ mod integration {
         let mut probe = Binding::main(think_only.registry.clone());
         assert!(think_only.submit(Change::Think(ThinkLevel::High)));
         think_only.flush();
-        assert!(!probe.pending(false), "pending() only tracks model targets");
-        let (target, think) = probe.take_targets(false);
+        assert!(
+            !probe.pending(false, true),
+            "pending() only tracks model targets"
+        );
+        let (target, think) = probe.take_targets(false, false);
         assert!(target.is_none());
         assert_eq!(think.expect("think target").effort, ThinkLevel::High);
         // The same revision is not claimed twice.
-        assert!(probe.take_targets(false).1.is_none());
+        assert!(probe.take_targets(false, false).1.is_none());
 
         // Application side: the main Agent consumes no role slot; the source stays Override after the override target switches.
         let route_dir = tempfile::tempdir().unwrap();

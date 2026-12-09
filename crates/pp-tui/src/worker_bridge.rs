@@ -243,6 +243,7 @@ pub(super) enum WorkerEvent {
     ModelSwitched(Result<(ModelChoice, ThinkLevel)>),
     DefaultThinkLevelSaved(Result<ThinkLevel>),
     DefaultModelSaved(Result<String>),
+    DefaultModelApplyFailed(anyhow::Error),
     ModelRolesSaved(Result<(pp_config::config::ModelRoles, String, ThinkLevel)>),
     ModelState {
         revision: u64,

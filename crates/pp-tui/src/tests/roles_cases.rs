@@ -256,6 +256,7 @@ fn scenario_roles_model_switch_report_and_clear_override() {
         roles,
         default: "fixture/two".into(),
         effort: ThinkLevel::Low,
+        follow_default: true,
     });
     events
         .send(WorkerEvent::ModelState {

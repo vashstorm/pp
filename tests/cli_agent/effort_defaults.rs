@@ -148,7 +148,7 @@ fn sqlite_default_model_picker_keeps_draft_and_persists_across_restart() {
         pty.text("gateway/team/secondary");
         pty.input("\x13");
         model_wait_saved(&mut pty, home.path(), "gateway/team/secondary");
-        pty.ready_model("fixture/primary");
+        pty.ready_model("gateway/team/secondary");
         pty.ready_effort("high");
         pty.model_search("second");
         pty.text("gateway/team/secondary ");
@@ -171,10 +171,10 @@ fn sqlite_default_model_picker_keeps_draft_and_persists_across_restart() {
         no_more(&server);
         pty.input("verify current model\r");
         let (request, body) = receive_at(&server, api_path(protocol));
-        assert_eq!(body["model"], "first-model");
+        assert_eq!(body["model"], "second-model");
         super::think::assert_level(&body, protocol, "high");
         super::think::finish_request(request, protocol);
-        pty.ready_model("fixture/primary");
+        pty.ready_model("gateway/team/secondary");
         pty.input("\x03");
         pty.finish();
 
@@ -200,13 +200,12 @@ fn sqlite_default_model_picker_keeps_draft_and_persists_across_restart() {
         restarted.model_search("fixture/primary");
         restarted.input("\x13");
         model_wait_saved(&mut restarted, home.path(), "fixture/primary");
-        restarted.ready_model("gateway/team/secondary");
+        restarted.ready_model("fixture/primary");
         restarted.text("fixture/primary ");
         restarted.input("\x01\x0b");
         restarted.model_search("");
-        restarted.input("\x1b[B");
-        // Down moves from the current model to the end of the list; read the real highlighted model
-        // before verifying Tab completion.
+        restarted.input("\x1b[F");
+        // Read the highlighted model after End before verifying Tab completion.
         restarted.wait_for("model list highlight moves to the last entry", |screen| {
             picker_selected(screen) == picker_row_order(screen).last().copied()
         });

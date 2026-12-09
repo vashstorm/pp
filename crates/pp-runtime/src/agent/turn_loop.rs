@@ -214,8 +214,10 @@ impl Agent {
             }
             request_count += 1;
             emit(AgentEvent::AssistantStarted);
+            let follow_default = self.follows_default_model();
+            let pending_user = user.take();
             let update = RequestUpdate {
-                user: user.take(),
+                user: pending_user,
                 instructions: self.pending_instructions.as_deref(),
                 debug: &mut self.debug,
                 pending_project_load: &mut self.pending_project_load,
@@ -223,6 +225,10 @@ impl Agent {
             };
             let mut plan_dirty = false;
             let resources = TurnResources {
+                default_model_binding: self
+                    .runtime_models
+                    .as_ref()
+                    .filter(|binding| binding.agent.is_none() && follow_default),
                 client: &mut self.client,
                 skills: &self.request_skills,
                 last_request: &mut self.last_request,
@@ -248,6 +254,16 @@ impl Agent {
                 emit,
             );
             let finished = match finished {
+                Ok(TurnOutcome::RestartForDefault { request_sent }) => {
+                    if !request_sent {
+                        self.persist_pending_input(pending_user)?;
+                        request_count -= 1;
+                    }
+                    self.pending_instructions = None;
+                    claim_boundary = false;
+                    cached_usage = None;
+                    continue;
+                }
                 Ok(finished) => {
                     self.last_request_raw_tokens =
                         self.last_request.map(|_| pre_request_raw_tokens);

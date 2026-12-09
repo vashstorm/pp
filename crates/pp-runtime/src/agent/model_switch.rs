@@ -11,13 +11,23 @@ use pp_llm::OpenAiClient;
 
 impl Agent {
     pub(super) fn runtime_model_pending(&self) -> bool {
-        self.runtime_models
-            .as_ref()
-            .is_some_and(|binding| binding.pending(self.follows_plan_role()))
+        self.runtime_models.as_ref().is_some_and(|binding| {
+            binding.pending(self.follows_plan_role(), self.follows_default_model())
+        })
     }
 
     fn follows_plan_role(&self) -> bool {
         self.workflow.mode == WorkMode::Plan && self.models.override_selection().is_none()
+    }
+
+    pub(super) fn follows_default_model(&self) -> bool {
+        self.model_source != ModelSource::Role
+            && self.models.override_selection().is_none()
+            && (self.workflow.mode != WorkMode::Plan
+                || self
+                    .catalog
+                    .role_route(pp_config::config::ModelRole::Plan)
+                    .is_none())
     }
 
     pub fn apply_runtime_models(&mut self) -> Result<()> {
@@ -25,12 +35,34 @@ impl Agent {
         Ok(())
     }
 
+    /// Follow a saved default at an idle worker boundary, preserving configured role routes.
+    pub fn follow_default_model(&mut self) -> Result<bool> {
+        if !self.follows_default_model() {
+            return Ok(false);
+        }
+        let selection = self.models.default_selection()?;
+        if selection.reference == self.current_model.reference {
+            let source_changed = self.model_source != ModelSource::Default;
+            self.model_source = ModelSource::Default;
+            return Ok(source_changed);
+        }
+        self.catalog = self.models.catalog_snapshot();
+        self.switch_model_with_effort_result(&selection, ModelSource::Default)?;
+        if let Some(binding) = &mut self.subagent {
+            binding.model = self.current_model.reference.clone();
+            binding.thinking = self.think_level;
+        }
+        Ok(true)
+    }
+
     pub(in crate::agent) fn apply_runtime_models_changed(&mut self) -> Result<bool> {
-        if let Some(catalog) = self
-            .runtime_models
-            .as_ref()
-            .and_then(|binding| binding.registry.catalog())
-        {
+        if let Some(catalog) = self.runtime_models.as_ref().and_then(|binding| {
+            if binding.agent.is_none() {
+                Some(self.models.catalog_snapshot())
+            } else {
+                binding.registry.catalog()
+            }
+        }) {
             self.catalog = catalog;
             if self.task_status.view.is_some() && self.task_status.accounting.is_some() {
                 self.continue_task_status();
@@ -48,10 +80,11 @@ impl Agent {
             }
         }
         let follow_plan = self.follows_plan_role();
+        let follow_default = self.follows_default_model();
         let Some((model, think)) = self
             .runtime_models
             .as_mut()
-            .map(|binding| binding.take_targets(follow_plan))
+            .map(|binding| binding.take_targets(follow_plan, follow_default))
         else {
             return Ok(false);
         };
