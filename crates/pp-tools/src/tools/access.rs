@@ -467,6 +467,7 @@ impl Tools {
         };
         let is_read_checked_tool = matches!(name, "read" | "rg" | "glob" | "lsp");
         let mut read_policy: Option<std::sync::Arc<pp_sandbox::Policy>> = None;
+        let mut plan_glob_scope = None;
         let mut approved_session_read = None;
 
         if matches!(call.policy, ToolPolicy::Review)
@@ -557,6 +558,15 @@ impl Tools {
                             }
                         }
                         pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(path) => {
+                            // Glob can start at the shared plans directory in Plan mode, but the
+                            // walker must stay within the current project's subtree.
+                            if name == "glob"
+                                && matches!(call.policy, ToolPolicy::Plan { .. })
+                                && self.plan_dir().parent() == Some(path.as_path())
+                            {
+                                plan_glob_scope = Some(self.plan_dir());
+                                continue;
+                            }
                             outside_checks.push((local, path.clone()));
                             if !outside_reads.contains(&path) {
                                 outside_reads.push(path);
@@ -630,6 +640,7 @@ impl Tools {
             permissions,
             sandbox,
             read_policy,
+            plan_glob_scope,
             hook_ask,
             resolved_mcp_call,
             approved_session_read,
@@ -643,6 +654,7 @@ pub(super) struct AuthorizedAccess<'a> {
     pub(super) permissions: PermissionMode,
     pub(super) sandbox: pp_sandbox::SandboxView<'a>,
     pub(super) read_policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    pub(super) plan_glob_scope: Option<&'a Path>,
     pub(super) hook_ask: Option<&'a str>,
     pub(super) resolved_mcp_call: Option<super::mcp_proxy::ResolvedMcpCall>,
     pub(super) approved_session_read: Option<(super::read::Target, PathBuf)>,
