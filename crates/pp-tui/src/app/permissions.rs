@@ -169,21 +169,23 @@ impl App {
         use pp_config::config::PermissionMode;
         use pp_core::plan::WorkMode;
 
-        if self.workflow.mode == WorkMode::Plan
-            || self.permission.snapshot() == PermissionMode::Plan
-        {
-            if !self.plan_transition_ready("Apply pending input before leaving Plan mode.") {
-                return;
-            }
-            self.pending_permission_after_plan_leave = Some(PermissionMode::Manual);
-            self.request_plan_leave(false);
+        if matches!(self.state, State::ChangingPlan | State::PreparingExecution) {
             return;
         }
-        let can_enter_plan = matches!(self.state, State::Ready)
+        let can_switch_plan = matches!(self.state, State::Ready)
             && !self.has_pending()
             && !self.has_blocking_plan_panel()
             && self.commands.is_some();
-        let target = self.permission.next_mode(can_enter_plan);
+        if self.workflow.mode == WorkMode::Plan
+            || self.permission.snapshot() == PermissionMode::Plan
+        {
+            if can_switch_plan {
+                self.pending_permission_after_plan_leave = Some(PermissionMode::Manual);
+                self.request_plan_leave(false);
+            }
+            return;
+        }
+        let target = self.permission.next_mode(can_switch_plan);
         if target == PermissionMode::Plan {
             self.apply_plan_command(crate::commands::PlanCommand::Toggle);
         } else {

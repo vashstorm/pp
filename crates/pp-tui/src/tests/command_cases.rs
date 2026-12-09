@@ -729,11 +729,34 @@ fn scenario_permission_switches_independently_across_states_queues_and_panels() 
         requests.try_recv(),
         Ok(WorkerCommand::EnterPlan { .. })
     ));
-    app.state = State::Ready;
-    app.workflow.mode = pp_core::plan::WorkMode::Plan;
-    unlocked.enter_plan_mode();
-    app.permission_mode = Some(unlocked.snapshot());
     app.handle(key(KeyCode::BackTab), &mut false);
+    assert_eq!(unlocked.snapshot(), PermissionMode::FullAccess);
+    assert!(requests.try_recv().is_err());
+
+    unlocked.enter_plan_mode();
+    app.receive_event_for_test(WorkerEvent::WorkflowChanged(Ok(WorkflowState {
+        mode: WorkMode::Plan,
+        ..Default::default()
+    })));
+    app.insert_input("draft".into());
+    let cursor = app.input.cursor();
+    app.state = State::Running;
+    app.handle(key(KeyCode::BackTab), &mut false);
+    app.state = State::Ready;
+    let queued = app
+        .input_queue
+        .enqueue(PendingKind::Steering, "queued".into(), None, true)
+        .unwrap();
+    app.handle(key(KeyCode::BackTab), &mut false);
+    assert_eq!(unlocked.snapshot(), PermissionMode::Plan);
+    assert!(requests.try_recv().is_err());
+    let screen = draw(&mut app, 100, 30);
+    assert!(!screen.contains("Error"), "{screen}");
+
+    assert!(app.input_queue.recall(queued).unwrap().is_some());
+    app.handle(key(KeyCode::BackTab), &mut false);
+    assert_eq!(app.input.lines(), &["draft"]);
+    assert_eq!(app.input.cursor(), cursor);
     assert_eq!(app.pending_permission_after_plan_leave, None);
     assert!(matches!(
         requests.try_recv(),
