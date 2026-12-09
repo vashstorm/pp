@@ -28,6 +28,89 @@ mod integration {
     }
 
     #[test]
+    fn plan_glob_lists_only_current_project_from_plans_root() {
+        use pp_config::config::PermissionMode;
+
+        let workspace = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().canonicalize().unwrap();
+        let mut tools = tools_with_sandbox(
+            &workspace,
+            &home,
+            SandboxMode::WorkspaceWrite,
+            ProbeResult::Available,
+        );
+        tools.set_plan_home(&home).unwrap();
+        tools.set_permission(pp_permission::Gate::for_process(
+            &home.join(".pp/agent"),
+            Some(PermissionMode::Plan),
+            false,
+        ));
+        let plans = tools.plan_dir().parent().unwrap();
+        let own = tools.plan_dir().join("drafts");
+        let other = plans.join("other-project/drafts");
+        for (dir, file) in [(&own, "current-plan.md"), (&other, "other-plan.md")] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join(file), "").unwrap();
+        }
+        let credential = home.join(".ssh/id_ed25519");
+        fs::create_dir_all(credential.parent().unwrap()).unwrap();
+        fs::write(&credential, "").unwrap();
+        std::os::unix::fs::symlink(&credential, own.join("external-link.md")).unwrap();
+
+        let document = plan_document();
+        let glob = |args: Value, policy| {
+            let execution = tools.execute(
+                "glob",
+                &args.to_string(),
+                "plan-glob",
+                policy,
+                &CancellationToken::new(),
+                &mut |_| {},
+            );
+            assert!(execution.stop_error.is_none());
+            serde_json::from_str::<Value>(&execution.output).unwrap()
+        };
+        let plan = ToolPolicy::Plan {
+            document: &document,
+            sealed: false,
+            input: None,
+        };
+        for args in [
+            json!({"path": plans, "pattern": "**/*.md"}),
+            json!({"pattern": format!("{}/*/drafts/*.md", plans.display())}),
+        ] {
+            let result = glob(args, plan);
+            assert_eq!(result["ok"], true, "{result}");
+            let content = result["content"].as_str().unwrap();
+            assert!(content.contains("current-plan.md"), "{result}");
+            assert!(!content.contains("other-plan.md"), "{result}");
+            assert!(!content.contains("external-link.md"), "{result}");
+        }
+
+        let workflow = WorkflowState::default();
+        for (path, policy) in [
+            (other.as_path(), plan),
+            (
+                plans,
+                ToolPolicy::Execute {
+                    workflow: &workflow,
+                },
+            ),
+        ] {
+            let result = glob(json!({"path": path, "pattern": "**/*.md"}), policy);
+            assert_eq!(result["ok"], false, "{result}");
+            assert!(
+                result["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no interactive UI"),
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
     fn sandbox_session_read_and_credential_denylist() {
         {
             let root = tempfile::tempdir().unwrap();

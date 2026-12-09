@@ -318,7 +318,13 @@ impl Tools {
             "glob" => {
                 let policy =
                     self.effective_read_policy(access.permissions, access.read_policy, sandbox)?;
-                glob::run_with_policy(&self.cwd, call.arguments, call.cancellation, policy)
+                glob::run_with_policy(
+                    &self.cwd,
+                    call.arguments,
+                    call.cancellation,
+                    policy,
+                    access.plan_glob_scope,
+                )
             }
             "web_search" => {
                 return self.run_web_search(

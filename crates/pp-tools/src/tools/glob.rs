@@ -267,8 +267,9 @@ pub(in crate::tools) fn run_with_policy(
     arguments: &str,
     token: &CancellationToken,
     policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    plan_scope: Option<&Path>,
 ) -> Result<Value> {
-    run_with_timeout(cwd, arguments, token, TIMEOUT, policy)
+    run_with_timeout(cwd, arguments, token, TIMEOUT, policy, plan_scope)
 }
 
 #[cfg(test)]
@@ -278,11 +279,11 @@ pub(super) fn run_with_sandbox(
     token: &CancellationToken,
     sandbox: pp_sandbox::SandboxView<'_>,
 ) -> Result<Value> {
-    run_with_timeout(cwd, arguments, token, TIMEOUT, sandbox.policy()?)
+    run_with_policy(cwd, arguments, token, sandbox.policy()?, None)
 }
 #[cfg(test)]
 fn run(cwd: &Path, arguments: &str, token: &CancellationToken) -> Result<Value> {
-    run_with_policy(cwd, arguments, token, None)
+    run_with_policy(cwd, arguments, token, None, None)
 }
 fn run_with_timeout(
     cwd: &Path,
@@ -290,6 +291,7 @@ fn run_with_timeout(
     token: &CancellationToken,
     timeout: Duration,
     policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    plan_scope: Option<&Path>,
 ) -> Result<Value> {
     cancellation::check(token)?;
     let args: Args = serde_json::from_str(arguments).context("invalid glob arguments")?;
@@ -326,6 +328,7 @@ fn run_with_timeout(
         requested,
         limit,
         policy,
+        plan_scope,
         || Instant::now() >= deadline,
     )
 }
@@ -343,7 +346,7 @@ fn search(
     expired: impl FnMut() -> bool,
 ) -> Result<Value> {
     search_with_matcher(
-        cwd, args, target, None, token, requested, limit, policy, expired,
+        cwd, args, target, None, token, requested, limit, policy, None, expired,
     )
 }
 
@@ -357,6 +360,7 @@ fn search_with_matcher(
     requested: f64,
     limit: usize,
     policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    plan_scope: Option<&Path>,
     mut expired: impl FnMut() -> bool,
 ) -> Result<Value> {
     let mut results = Results::new(limit);
@@ -378,7 +382,12 @@ fn search_with_matcher(
             None => compile(&target.pattern)?,
         };
         let walk_root = fs::canonicalize(&root).context("cannot resolve glob search path")?;
-        if let Some(policy) = &policy {
+        if let Some(project) = plan_scope {
+            ensure!(
+                project.parent() == Some(walk_root.as_path()),
+                "plan search path changed during permission check"
+            );
+        } else if let Some(policy) = &policy {
             policy.check_read(&walk_root)?;
         }
         let can_contain_denied = policy
@@ -413,6 +422,7 @@ fn search_with_matcher(
         let allow_node_modules = target.pattern.contains("node_modules")
             || root.components().any(|c| c.as_os_str() == "node_modules");
         let respect = args.gitignore.unwrap_or(true);
+        let plan_scope = plan_scope.map(Path::to_path_buf);
         let mut builder = ignore::WalkBuilder::new(&walk_root);
         builder
             .hidden(!args.hidden.unwrap_or(true))
@@ -428,6 +438,11 @@ fn search_with_matcher(
                 entry.depth() == 0
                     || (entry.file_name() != ".git"
                         && (allow_node_modules || entry.file_name() != "node_modules")
+                        && plan_scope.as_ref().is_none_or(|project| {
+                            entry.path().starts_with(project)
+                                && (entry.depth() > 1
+                                    || entry.file_type().is_some_and(|kind| kind.is_dir()))
+                        })
                         && !sandbox_denied_entry(
                             filter_policy.as_deref(),
                             can_contain_denied,
@@ -675,6 +690,7 @@ mod tests {
                 r#"{"pattern":"**/*"}"#,
                 &CancellationToken::new(),
                 Duration::ZERO,
+                None,
                 None,
             )
             .unwrap();

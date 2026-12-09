@@ -463,6 +463,8 @@ Execute 终答时仍有 pending/in_progress、且不是等待用户回答时，�
 
 Plan 主 Agent 可使用 `read`、`rg`、`glob`、TUI `ask`、`write`、`plan_submit`、只读 LSP、子 Agent 工具，以及已启用且连接成功的 MCP 工具。未列入 `read_only_tools` 的 MCP 工具沿用 Execute 的写档审批。`write` 仅接受 `path` 和完整 Markdown `content`：首次保存使用当前项目对应的 `~/.pp/plans/<hash_id>/drafts/<英文 kebab-case 名称>.md`（其中 `<hash_id>` 为项目规范化绝对路径的 SHA-256 前 64 位，按 `xxxx-xxxx-xxxx-xxxx` 格式化为 16 位小写十六进制并用 `-` 分成 4 组），后续使用工具返回的绑定路径；标题从首个一级标题提取（缺失时使用文件名），保留登记、同名冲突和外部修改校验并返回路径。技能同样通过 `read` 读取。Plan 在执行层拒绝所有 todo 调用（包括 view），独立 reviewer 同样不暴露 todo；提交后同批剩余调用全部拒绝。执行层拒绝内置 shell、edit、旧 find 和未发现的 MCP 工具。进入与恢复 Plan 都会连接已启用的 MCP 服务，并复用当前进程已建立的连接。MCP 进程回收失败会阻止模型请求，可重试 `/plan`。
 
+默认沙盒读取范围下，Plan 模式可用 `glob({"pattern":"**/*.md","path":"~/.pp/plans/"})` 免审批查找当前项目的计划。直接搜索其他项目的计划目录仍需审批。
+
 Execute／Plan／Review 共用只读进程内 `rg` 和 `glob`。`glob` 使用必填匹配表达式 `pattern` 和可选目录 `path`（默认当前工作目录），另支持 `hidden`、`gitignore`、`limit`；`path` 只接受单个字面目录，不能传 glob 或多个范围。默认包含隐藏文件并遵守忽略规则；无分页，结果按修改时间排序，最多 200 项和 50 KiB。裸 `*.rs` 递归匹配，`src/*.rs` 仅匹配直接子项；五秒协作式超时返回部分结果及提示。read/skill 仍沿用现有读取权限，**不是凭据访问沙箱**。
 
 计划正文由 AI 选定的英文 kebab-case 文件名保存在用户级 `~/.pp/plans/<hash_id>/drafts/<file_name>.md`，首次保存才创建目录／文件，不写入项目工作区，也不修改 `.gitignore`。正文须为非空 UTF-8、无 NUL、最多 262,144 字节，新计划只使用 H2 分组和 H3 任务标题，两级标题都不编号，例如 `### [] 实现接口`。任务依赖用完整标题引用。可并行的任务划分独立写入范围，并明确实际依赖。旧式 `- [ ]`／`- [x]` 列表任务仍可执行，代码围栏中的示例不计入清单。保存使用目录句柄、NOFOLLOW 和原子提交，拒绝符号链接／特殊文件；同名首次创建不覆盖。后续写入要求已登记磁盘字节与当前快照匹配，避免覆盖外部编辑。
