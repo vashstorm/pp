@@ -34,6 +34,46 @@ fn cache_write_tokens(usage: &serde_json::Value, details: &str) -> Option<u64> {
         .or_else(|| usage["cache_creation_input_tokens"].as_u64())
 }
 
+// DeepSeek-style providers report the cache split as top-level `prompt_cache_hit_tokens` /
+// `prompt_cache_miss_tokens`, which the SDK drops. When the details field is absent, fold the
+// reported hit count into it; `prompt_tokens` equals hit + miss, so a lone miss count still
+// yields the hit count exactly. Anything unreported stays unknown.
+fn fold_cache_hit_tokens(chunk: &mut serde_json::Value) {
+    let Some(usage) = chunk
+        .get_mut("usage")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if usage
+        .get("prompt_tokens_details")
+        .and_then(|details| details.get("cached_tokens"))
+        .is_some_and(|cached| !cached.is_null())
+    {
+        return;
+    }
+    let hit = usage
+        .get("prompt_cache_hit_tokens")
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            let miss = usage
+                .get("prompt_cache_miss_tokens")
+                .and_then(serde_json::Value::as_u64)?;
+            usage
+                .get("prompt_tokens")
+                .and_then(serde_json::Value::as_u64)?
+                .checked_sub(miss)
+        });
+    let Some(hit) = hit else { return };
+    if let Some(details) = usage
+        .entry("prompt_tokens_details")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+    {
+        details.insert("cached_tokens".into(), hit.into());
+    }
+}
+
 #[derive(Deserialize)]
 struct ResponseUsage<'a> {
     #[serde(borrow)]
@@ -248,6 +288,7 @@ impl ChatChunk {
             })
             .collect::<String>();
         let cache_write_tokens = cache_write_tokens(&value["usage"], "prompt_tokens_details");
+        fold_cache_hit_tokens(&mut value);
         let mut termination = None;
         if let Some(choices) = value
             .get_mut("choices")

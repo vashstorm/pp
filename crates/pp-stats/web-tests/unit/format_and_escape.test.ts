@@ -45,8 +45,9 @@ describe("format & escape utilities", () => {
     expect(money(input)).toBe(expected);
   });
 
-  test("uncached() returns null for missing, negative, or overflowing cache counts", () => {
+  test("uncached() keeps unknown cache reads null and tolerates unreported cache writes", () => {
     expect(uncached({ input_tokens: 100, cached_tokens: 40, cache_write_tokens: 10 })).toBe(50);
+    expect(uncached({ input_tokens: 100, cached_tokens: 40, cache_write_tokens: null })).toBe(60);
     expect(uncached({ input_tokens: 100, cached_tokens: null, cache_write_tokens: 10 })).toBeNull();
     expect(uncached({ input_tokens: 100, cached_tokens: 60, cache_write_tokens: 41 })).toBeNull();
     expect(uncached({ input_tokens: 100, cached_tokens: -1, cache_write_tokens: 0 })).toBeNull();

@@ -229,7 +229,8 @@ mod tests {
             ] {
                 assert_eq!(group["cache_write_tokens"], 10);
                 assert_eq!(group["cache_write_known"], 2);
-                assert_eq!(group["uncached_tokens"], 30);
+                // The row with an unreported cache-write volume keeps its 20 tokens in plain input.
+                assert_eq!(group["uncached_tokens"], 50);
                 assert_eq!(group["tokens"], 360);
                 assert_eq!(group["priced"], 2);
                 assert_eq!(group["unpriced"], 1);
