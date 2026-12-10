@@ -53,13 +53,13 @@ impl Aggregate {
             &mut self.tokens,
             r.input_tokens.zip(r.output_tokens).map(|(i, o)| i + o),
         );
+        // An unreported cache-write volume (providers without the field) stays in plain input.
         add(
             &mut self.uncached,
-            r.input_tokens
-                .zip(r.cached_tokens)
-                .zip(r.cache_write_tokens)
-                .filter(|((i, c), w)| *c >= 0 && *w >= 0 && c <= i && *w <= i - c)
-                .map(|((i, c), w)| i - c - w),
+            r.input_tokens.zip(r.cached_tokens).and_then(|(i, c)| {
+                let w = r.cache_write_tokens.unwrap_or(0);
+                (c >= 0 && w >= 0 && c <= i && w <= i - c).then_some(i - c - w)
+            }),
         );
         self.usage_known += u64::from(r.input_tokens.is_some() && r.output_tokens.is_some());
         self.cache_known += u64::from(r.cached_tokens.is_some());

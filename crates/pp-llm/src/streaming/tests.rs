@@ -907,6 +907,47 @@ fn streaming_chat_tool_aggregation_refusals_and_role_completion() {
 }
 
 #[test]
+fn streaming_chat_folds_deepseek_cache_split_into_cached_tokens() {
+    for (usage, cached_tokens) in [
+        // The details field is optional; the top-level split alone carries the cache read.
+        (
+            json!({"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}),
+            Some(80),
+        ),
+        // `prompt_tokens` equals hit + miss, so a lone miss count still yields the hit count.
+        (
+            json!({"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_miss_tokens":20}),
+            Some(80),
+        ),
+        // The details field stays authoritative when both shapes are present.
+        (
+            json!({"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":70},"prompt_cache_hit_tokens":80}),
+            Some(70),
+        ),
+        // Nothing reported and a miss count larger than the prompt both stay unknown.
+        (
+            json!({"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}),
+            None,
+        ),
+        (
+            json!({"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_miss_tokens":101}),
+            None,
+        ),
+    ] {
+        let chunk = usage_chunk(usage);
+        assert_eq!(
+            chunk
+                .native
+                .usage
+                .unwrap()
+                .prompt_tokens_details
+                .and_then(|details| details.cached_tokens),
+            cached_tokens
+        );
+    }
+}
+
+#[test]
 fn streaming_responses_ordering_and_completed_turn_flags() {
     let usage = json!({
         "input_tokens":12000, "output_tokens":300, "total_tokens":12300,

@@ -231,21 +231,22 @@ export const total = (r) =>
   r.input_tokens == null || r.output_tokens == null ? null : r.input_tokens + r.output_tokens;
 
 /**
- * Computes plain input tokens that neither hit nor wrote the cache (null when any component is
- * unknown or out of range).
+ * Computes input tokens that were neither read from nor written to the cache (null when input or
+ * cache read is unknown, or when the reported counts are negative or overflow the input). An
+ * unreported cache-write volume counts as plain input.
  * @param {Pick<RequestRow, "input_tokens" | "cached_tokens" | "cache_write_tokens">} r
  * @returns {number | null}
  */
-export const uncached = (r) =>
-  r.input_tokens != null &&
-  r.cached_tokens != null &&
-  r.cache_write_tokens != null &&
-  r.cached_tokens >= 0 &&
-  r.cache_write_tokens >= 0 &&
-  r.cached_tokens <= r.input_tokens &&
-  r.cache_write_tokens <= r.input_tokens - r.cached_tokens
-    ? r.input_tokens - r.cached_tokens - r.cache_write_tokens
+export const uncached = (r) => {
+  if (r.input_tokens == null || r.cached_tokens == null) return null;
+  const written = r.cache_write_tokens ?? 0;
+  return r.cached_tokens >= 0 &&
+    written >= 0 &&
+    r.cached_tokens <= r.input_tokens &&
+    written <= r.input_tokens - r.cached_tokens
+    ? r.input_tokens - r.cached_tokens - written
     : null;
+};
 
 /**
  * Sums the known values; returns null when all are null/undefined and the array is not empty.
