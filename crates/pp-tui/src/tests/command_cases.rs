@@ -357,10 +357,7 @@ fn scenario_task_cancel_waits_and_committed_token_isolation() {
     );
     assert!(app.model_panel.is_some());
     app.handle(key(KeyCode::Esc), &mut dirty);
-    app.handle(
-        Event::Key(KeyEvent::new(KeyCode::Char('e'), FUNCTION_MODIFIER)),
-        &mut dirty,
-    );
+    app.handle(key(KeyCode::F(2)), &mut dirty);
     assert!(requests.try_recv().is_err());
     assert_eq!(app.input.lines(), &["保留草稿"]);
     assert_eq!(app.input.cursor(), cursor);

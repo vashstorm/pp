@@ -237,7 +237,7 @@ Enter `!command` to run a local, non-interactive bash command in the project dir
 | Toggle Agent Hub | ⌥ + A | Alt + A |
 | Toggle favorite for the highlighted model | Ctrl + F | Ctrl + F |
 | Cycle permission modes | Shift + Tab | Shift + Tab |
-| Cycle reasoning levels | ⌥ + E | Ctrl + E |
+| Cycle reasoning levels | F2 | F2 |
 | Expand / collapse tool output | Ctrl + O | Ctrl + O |
 | Expand / collapse the fixed TODO area | ⌥ + T | Ctrl + T |
 | Page through expanded TODO tasks | ⌥ + PgUp/PgDn | Ctrl + PgUp/PgDn |

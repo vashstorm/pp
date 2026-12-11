@@ -222,7 +222,7 @@ pp /stats --host 127.0.0.1 --port 0 --no-open
 | 打开／关闭 Agent Hub | ⌥ + A | Alt + A |
 | 收藏／取消收藏高亮模型 | Ctrl + F | Ctrl + F |
 | 循环权限模式 | Shift + Tab | Shift + Tab |
-| 循环思考档位 | ⌥ + E | Ctrl + E |
+| 循环思考档位 | F2 | F2 |
 | 展开／折叠工具输出 | Ctrl + O | Ctrl + O |
 | 展开／收起固定 TODO 区 | ⌥ + T | Ctrl + T |
 | 翻页浏览展开的 TODO 区 | ⌥ + PgUp/PgDn | Ctrl + PgUp/PgDn |

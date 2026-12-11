@@ -297,11 +297,10 @@ impl Pty {
         writer.flush().unwrap();
     }
 
-    /// E/P/S/Q/R/T send Option or Ctrl depending on the platform; O always uses Ctrl.
+    /// P/S/Q/R/T send Option or Ctrl depending on the platform; O always uses Ctrl.
     pub(super) fn function_key(&mut self, character: char) {
         let bytes: &str = if cfg!(target_os = "macos") {
             match character {
-                'e' => "\x1be",
                 'p' => "\x1bp",
                 's' => "\x1bs",
                 'o' => "\x0f",
@@ -312,7 +311,6 @@ impl Pty {
             }
         } else {
             match character {
-                'e' => "\x05",
                 'p' => "\x10",
                 's' => "\x13",
                 'o' => "\x0f",

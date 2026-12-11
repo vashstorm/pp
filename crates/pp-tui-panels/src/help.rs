@@ -299,7 +299,7 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
         "Models",
         &[
             (platform_text("⌥ + P", "Ctrl + P"), "choose model"),
-            (platform_text("⌥ + E", "Ctrl + E"), "cycle thinking"),
+            ("F2", "cycle thinking"),
             ("Shift + Tab", "cycle permissions"),
             ("Ctrl + F", "favorite model"),
             ("Ctrl + S", "save model default"),
@@ -328,10 +328,7 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("@", "local resources"),
             ("Ctrl + V", "paste"),
             ("Ctrl + U", "undo"),
-            (
-                platform_text("Ctrl + A / Ctrl + E", "Ctrl + A"),
-                platform_text("line start/end", "line start"),
-            ),
+            ("Ctrl + A / Ctrl + E", "line start/end"),
             ("Ctrl + K", "delete to end"),
             ("↑ / ↓", "move/history/menu"),
             ("Wheel / PgUp/PgDn", "scroll"),

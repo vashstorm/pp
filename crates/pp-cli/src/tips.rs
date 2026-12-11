@@ -114,9 +114,8 @@ pub const SECTIONS: &[Section] = &[
             tip("Ctrl + O", "toggle tool output"),
             platform_tip("⌥ + A", "Alt + A", "toggle Agent Hub"),
             tip("Ctrl + A", "jump to line start"),
-            #[cfg(target_os = "macos")]
             tip("Ctrl + E", "jump to line end"),
-            platform_tip("⌥ + E", "Ctrl + E", "cycle thinking level"),
+            tip("F2", "cycle thinking level"),
             tip("Ctrl + K", "delete to line end"),
             tip("Ctrl + C", "quit pp"),
             platform_tip("⌥ + P", "Ctrl + P", "open model picker"),
