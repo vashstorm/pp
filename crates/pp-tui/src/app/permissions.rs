@@ -17,14 +17,7 @@ pub(super) fn is_shift_tab(key: KeyEvent) -> bool {
 }
 
 pub(super) fn is_effort_shortcut(key: KeyEvent) -> bool {
-    if key.code != KeyCode::Char('e') {
-        return false;
-    }
-    if cfg!(target_os = "macos") {
-        key.modifiers == KeyModifiers::ALT || key.modifiers == KeyModifiers::META
-    } else {
-        key.modifiers == KeyModifiers::CONTROL
-    }
+    key.code == KeyCode::F(2) && key.modifiers.is_empty()
 }
 
 impl App {

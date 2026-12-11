@@ -787,26 +787,26 @@ fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
         app.navigate_history(true);
         let cursor = app.input.cursor();
         let mut dirty = false;
-        let encodings = if cfg!(target_os = "macos") {
-            vec![
-                KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT),
-                KeyEvent::new(KeyCode::Char('e'), KeyModifiers::META),
-            ]
-        } else {
-            vec![KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL)]
-        };
-        for (index, (level, label)) in [
+        // Legacy Alt+E and modified F2 must not cycle thinking level.
+        for ignored in [
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT),
+            KeyEvent::new(KeyCode::F(2), KeyModifiers::SHIFT),
+        ] {
+            app.handle(Event::Key(ignored), &mut dirty);
+            assert_eq!(app.pending_think, None);
+            assert_eq!(app.think_level, ThinkLevel::None);
+            assert_eq!(app.input.lines(), &["已提交"]);
+            assert_eq!(app.input.cursor(), cursor);
+        }
+        let pressed = KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE);
+        for (level, label) in [
             (ThinkLevel::Low, "low"),
             (ThinkLevel::Medium, "med"),
             (ThinkLevel::High, "hig"),
             (ThinkLevel::Xhigh, "xhi"),
             (ThinkLevel::Max, "max"),
             (ThinkLevel::None, "off"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let pressed = encodings[index % encodings.len()];
+        ] {
             let previous = app.think_level;
             app.handle(Event::Key(pressed), &mut dirty);
             // Only a desired value is recorded: State is unchanged, the applied level is unchanged, and no worker command is sent.
@@ -1001,18 +1001,18 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
             State::Unavailable,
         ] {
             app.state = state;
-            app.handle(function_key('e'), &mut dirty);
+            app.handle(key(KeyCode::F(2)), &mut dirty);
             app.handle(function_key('p'), &mut dirty);
             assert_eq!(app.input.lines(), &["草稿🙂"]);
             assert!(app.model_picker_draft.is_none());
         }
         app.state = State::Ready;
         app.skills_pending = true;
-        app.handle(function_key('e'), &mut dirty);
+        app.handle(key(KeyCode::F(2)), &mut dirty);
         app.handle(function_key('p'), &mut dirty);
         app.skills_pending = false;
         for mut ev in [
-            KeyEvent::new(KeyCode::Char('e'), FUNCTION_MODIFIER),
+            KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Char('p'), FUNCTION_MODIFIER),
             KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
         ] {
@@ -1025,7 +1025,7 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
         assert!(app.model_picker_draft.is_none());
         app.clear_input();
         app.handle(Event::Paste("/effort ".into()), &mut dirty);
-        app.handle(function_key('e'), &mut dirty);
+        app.handle(key(KeyCode::F(2)), &mut dirty);
         assert_eq!(app.input.lines(), &["/effort "]);
         assert!(app.menu.is_some() && requests.try_recv().is_err() && app.input_history.is_empty());
 
@@ -1047,11 +1047,7 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
         }
         let screen = draw(&mut help_app, 180, 40);
         assert!(screen.contains("Shift + Tab"));
-        assert!(screen.contains(if cfg!(target_os = "macos") {
-            "⌥ + E"
-        } else {
-            "Ctrl + E"
-        }));
+        assert!(screen.contains("F2"));
         assert!(screen.contains(if cfg!(target_os = "macos") {
             "⌥ + P"
         } else {

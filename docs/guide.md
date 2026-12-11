@@ -323,7 +323,7 @@ chmod 600 ~/.pp/agent/models.yml
 | 保存菜单高亮模型为默认值 | Ctrl + S | Ctrl + S |
 | 保存菜单高亮思考档位为全局默认值 | ⌥ + S | Ctrl + S |
 | 循环权限模式（含从 `plan` 切换退出） | Shift + Tab | Shift + Tab |
-| 循环允许的思考档位 | ⌥ + E | Ctrl + E |
+| 循环允许的思考档位 | F2 | F2 |
 | 全局展开／折叠工具输出（ask 除外） | Ctrl + O | Ctrl + O |
 | 展开／收起固定 TODO 区 | ⌥ + T | Ctrl + T |
 | 翻页浏览展开的 TODO 区 | ⌥ + PgUp/PgDn | Ctrl + PgUp/PgDn |

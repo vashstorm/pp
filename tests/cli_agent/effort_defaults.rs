@@ -306,10 +306,10 @@ fn model_thinking_tui_effort_menu_follows_model_policy_across_switches() {
     // Effort shortcut only cycles between the allowed levels and keeps the Chinese draft (wide characters
     // plus an emoji) intact.
     pty.input("草稿🙂");
-    pty.function_key('e');
+    pty.input("\x1bOQ");
     pty.ready_effort("low");
     pty.draft("草稿🙂");
-    pty.function_key('e');
+    pty.input("\x1bOQ");
     pty.ready_effort("high");
     pty.draft("草稿🙂");
 

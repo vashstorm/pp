@@ -10,7 +10,7 @@ fn tui_effort_and_shortcut_apply_to_each_continuation_while_busy() {
     pty.ready();
     pty.input("/effort ");
     pty.text("Highest level the model supports");
-    pty.draft("/effort");
+    pty.draft("/effort [none|low|medium|high|xhigh|max]");
     assert!(server.try_recv().unwrap().is_none());
     pty.input("\u{1b}[B\u{1b}[B\u{1b}[B\u{1b}[B\r");
     pty.ready_effort("xhigh");
@@ -49,7 +49,7 @@ fn tui_effort_and_shortcut_apply_to_each_continuation_while_busy() {
         },
     );
     // Effort shortcut registers only the expected level too, while the same task's next round is streaming.
-    pty.function_key('e');
+    pty.input("\x1bOQ");
     pty.wait_for(
         "Effort shortcut while running registers a pending level",
         |screen| screen.contents().contains("pending next request"),
