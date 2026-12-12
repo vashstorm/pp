@@ -271,7 +271,7 @@ impl Panel {
                         status_dot(enabled)
                     };
                     let label = if is_fallback {
-                        format!("         {marker} ")
+                        format!("           {marker} ")
                     } else {
                         format!("{marker} {:<8} ", role.name())
                     };
