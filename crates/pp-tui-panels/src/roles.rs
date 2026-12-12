@@ -389,25 +389,32 @@ mod tests {
         assert_eq!(
             (
                 b2[(x + 2, y)].symbol(),
-                b2[(x + 11, y + 1)].symbol(),
-                b2[(x + 11, y + 1)].fg
+                b2[(x + 13, y)].symbol(),
+                b2[(x + 13, y + 1)].symbol(),
+                b2[(x + 13, y + 1)].fg,
+                b2[(x + 15, y + 1)].symbol(),
             ),
             (
                 pp_tui_render::transcript_style::status_dot(true),
+                "f",
                 fallback_icon(),
                 muted(),
+                "f",
             )
         );
         assert!(!t2.contains("FALLBACK"));
-        p2.roles.get_mut(&ModelRole::Default).unwrap().model =
-            format!("fixture/{}", "long-model".repeat(10));
+        let assignment = p2.roles.get_mut(&ModelRole::Default).unwrap();
+        assignment.model = format!("fixture/{}", "long-model".repeat(10));
+        assignment.fallback.as_mut().unwrap().model = assignment.model.clone();
         for width in [42, 80, 140] {
             let bw = draw(&mut p2, width, 24);
             let yw = p2.body.y + p2.content_offset();
-            let row: String = (p2.body.x..p2.body.right())
-                .map(|c| bw[(c, yw)].symbol())
-                .collect();
-            assert!(row.ends_with("high"));
+            for (row_y, effort) in [(yw, "high"), (yw + 1, "none")] {
+                let row: String = (p2.body.x..p2.body.right())
+                    .map(|c| bw[(c, row_y)].symbol())
+                    .collect();
+                assert!(row.ends_with(effort), "width {width}: {row}");
+            }
         }
         draw(&mut p2, 140, 24);
         let Action::Save(ModelRole::Default, Some(off)) =
