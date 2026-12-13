@@ -464,26 +464,16 @@ impl Panel {
     }
 }
 
-type CachedGrid = (
-    u64,
-    pp_config::config::Theme,
-    pp_config::config::IconMode,
-    Vec<Line<'static>>,
-);
-
 fn draw_grid(
     frame: &mut Frame,
     area: Rect,
     report: &ContextReport,
     report_rev: u64,
-    cache: &mut Option<CachedGrid>,
+    cache: &mut GridCache,
     p: &Palette,
 ) {
     let (theme, icons) = themes::current();
-    let valid = cache
-        .as_ref()
-        .is_some_and(|(rev, t, i, _)| *rev == report_rev && *t == theme && *i == icons);
-    if !valid {
+    let lines = cache.get_or_insert_with((report_rev, theme, icons), || {
         let cells = build_grid_cells(report);
         let ascii = themes::is_ascii();
         let filled_glyph = if ascii { "#" } else { "⛁" };
@@ -510,10 +500,9 @@ fn draw_grid(
             }
             lines.push(Line::from(spans));
         }
-        *cache = Some((report_rev, theme, icons, lines));
-    }
-    let lines = cache.as_ref().expect("cached context grid").3.clone();
-    frame.render_widget(Paragraph::new(lines), area);
+        lines
+    });
+    frame.render_widget(Paragraph::new(lines.clone()), area);
 }
 
 fn build_grid_cells(report: &ContextReport) -> [GridCell; GRID_CELLS] {
