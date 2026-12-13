@@ -116,7 +116,7 @@ impl App {
     /// layout and active attachments precomputed by `paint_surface`.
     #[cfg(test)]
     pub(crate) fn draw(&mut self, frame: &mut Frame, context: &StatusContext) {
-        self.draw_with_layout(frame, context, None, None, false);
+        self.draw_with_layout(frame, context, None, None, false, false);
     }
 
     /// Reuses `layout` and `images` when `paint_surface` computed them first, so the input box
@@ -129,9 +129,10 @@ impl App {
         context: &StatusContext,
         known: Option<&MainLayout>,
         images: Option<&[Image]>,
+        native_prepared: bool,
         exiting: bool,
     ) {
-        self.draw_base_layout(frame, context, known, images, exiting);
+        self.draw_base_layout(frame, context, known, images, native_prepared, exiting);
     }
 
     fn draw_base_layout(
@@ -140,6 +141,7 @@ impl App {
         context: &StatusContext,
         known: Option<&MainLayout>,
         images: Option<&[Image]>,
+        native_prepared: bool,
         exiting: bool,
     ) {
         self.conversation.set_terminal_rows(frame.area().height);
@@ -174,15 +176,16 @@ impl App {
                     return;
                 }
                 Some(super::settings::SettingsView::Roles(panel)) => {
-                    panel.update_roles(
-                        self.model_roles.clone(),
-                        self.current_model
-                            .as_ref()
-                            .map(|model| model.reference.clone())
-                            .unwrap_or_default(),
+                    let default_model = self
+                        .current_model
+                        .as_ref()
+                        .map_or("", |model| model.reference.as_str());
+                    panel.sync_runtime_state(
+                        &self.model_roles,
+                        default_model,
                         self.think_level,
+                        self.override_selection.as_ref(),
                     );
-                    panel.update_override(self.override_selection.clone());
                     panel.draw(frame, area);
                     return;
                 }
@@ -390,7 +393,11 @@ impl App {
             ..conversation
         };
         if self.native_render {
-            self.conversation.draw_native(frame, conversation);
+            if native_prepared {
+                self.conversation.draw_native_prepared(frame, conversation);
+            } else {
+                self.conversation.draw_native(frame, conversation);
+            }
         } else if let Some(panel) = &mut self.help_panel {
             panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.btw_panel {
@@ -406,6 +413,7 @@ impl App {
         }
         self.input_transcript().draw_live_activity(frame, activity);
         self.retry_notice.draw(frame, retry);
+        let slash_hint = self.slash_argument_hint();
         let editor_area = if bordered {
             let block = Block::default()
                 .borders(Borders::TOP | Borders::BOTTOM)
@@ -430,7 +438,11 @@ impl App {
                 );
             let inner = block.inner(input);
             frame.render_widget(block, input);
-            self.draw_input_status(frame, Rect::new(input.x, input.y, input.width, 1));
+            self.draw_input_status_with_hint(
+                frame,
+                Rect::new(input.x, input.y, input.width, 1),
+                slash_hint.as_ref(),
+            );
             inner
         } else {
             input
@@ -451,6 +463,13 @@ impl App {
         if editor_area.width > 0 && editor_area.height > 0 {
             frame.render_widget(&self.input, editor_area);
             if !self.resources.bindings.is_empty() {
+                let input_lines = self.input.lines();
+                let mut line_starts = Vec::with_capacity(input_lines.len());
+                let mut acc = 0usize;
+                for line in input_lines {
+                    line_starts.push(acc);
+                    acc += line.len() + 1;
+                }
                 let (top, left) = self.input.scroll_offset();
                 for row in 0..editor_area.height {
                     for col in 0..editor_area.width {
@@ -458,7 +477,16 @@ impl App {
                             usize::from(row) + usize::from(top),
                             usize::from(col) + usize::from(left),
                         );
-                        let byte = crate::attachment_edit::offset(&self.input, cursor);
+                        let line = &input_lines[cursor.0];
+                        let col_bytes = if line.is_ascii() {
+                            cursor.1.min(line.len())
+                        } else {
+                            line.chars()
+                                .take(cursor.1)
+                                .map(char::len_utf8)
+                                .sum::<usize>()
+                        };
+                        let byte = line_starts[cursor.0] + col_bytes;
                         if self
                             .resources
                             .bindings
@@ -480,6 +508,15 @@ impl App {
                 cursor.col.checked_sub(usize::from(left)),
             ) && self.ask_panel.is_none()
                 && self.model_panel.is_none()
+                && self.btw_panel.is_none()
+                && self
+                    .plugin_panel
+                    .as_ref()
+                    .is_none_or(|panel| panel.allows_input())
+                && self
+                    .mcp_panel
+                    .as_ref()
+                    .is_none_or(|panel| panel.allows_input())
                 && self
                     .plan_panel
                     .as_ref()
@@ -491,14 +528,14 @@ impl App {
                     && self.input.lines().len() == 1
                     && self.input.cursor()
                         == ratatui_textarea::DataCursor(0, self.input.lines()[0].chars().count())
-                    && let Some(hint) = self.slash_argument_hint()
+                    && let Some(hint) = &slash_hint
                     && !hint.placeholder.is_empty()
                 {
                     let avail = editor_area.width.saturating_sub(column as u16);
                     if avail > 0 {
                         let ghost = key_hint::fit(
                             Line::styled(
-                                hint.placeholder,
+                                hint.placeholder.clone(),
                                 Style::default().fg(transcript_style::muted()),
                             ),
                             avail,
@@ -614,7 +651,18 @@ impl App {
         );
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn draw_input_status(&self, frame: &mut Frame, area: Rect) {
+        let hint = self.slash_argument_hint();
+        self.draw_input_status_with_hint(frame, area, hint.as_ref());
+    }
+
+    pub(crate) fn draw_input_status_with_hint(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        slash_hint: Option<&super::slash_hint::SlashArgumentHint>,
+    ) {
         let usage_style = Style::default().bg(statusline::input_status_bg());
         let mut right = area.right();
         let speed = self.token_speed.value();
@@ -684,7 +732,7 @@ impl App {
             frame.render_widget(line, Rect::new(left, area.y, width, 1));
             left += width;
         } else if self.menu.is_none()
-            && let Some(hint) = self.slash_argument_hint()
+            && let Some(hint) = slash_hint
             && !hint.usage.is_empty()
         {
             let budget = (right - left)

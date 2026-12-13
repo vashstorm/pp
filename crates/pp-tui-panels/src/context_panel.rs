@@ -28,6 +28,13 @@ pub enum RowKind {
 
 pub struct Panel {
     report: Option<ContextReport>,
+    report_rev: u64,
+    cached_grid: Option<(
+        u64,
+        pp_config::config::Theme,
+        pp_config::config::IconMode,
+        Vec<ratatui::text::Line<'static>>,
+    )>,
     expanded: [bool; CategoryKey::ALL.len()],
     cursor: usize,
     scroll: usize,
@@ -42,6 +49,8 @@ impl Panel {
     pub fn new() -> Self {
         Self {
             report: None,
+            report_rev: 0,
+            cached_grid: None,
             expanded: [false; CategoryKey::ALL.len()],
             cursor: 0,
             scroll: 0,
@@ -74,15 +83,22 @@ impl Panel {
             }
         }
         self.report = Some(report);
+        self.report_rev = self.report_rev.wrapping_add(1);
+        self.cached_grid = None;
         self.loading = false;
         self.error = None;
         self.clamp_cursor();
     }
 
     pub fn update_compaction_policy(&mut self, auto_compact: bool, threshold_percent: u8) {
-        if let Some(report) = &mut self.report {
+        if let Some(report) = &mut self.report
+            && (report.auto_compact != auto_compact
+                || report.threshold_percent != threshold_percent)
+        {
             report.auto_compact = auto_compact;
             report.threshold_percent = threshold_percent;
+            self.report_rev = self.report_rev.wrapping_add(1);
+            self.cached_grid = None;
         }
     }
 

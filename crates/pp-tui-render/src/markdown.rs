@@ -669,12 +669,27 @@ fn expand_tabs(line: &str, tabstop: usize) -> String {
         if part.is_empty() {
             continue;
         }
-        for g in Span::raw(part).styled_graphemes(Style::new()) {
-            out.push_str(g.symbol);
-            col += Span::raw(g.symbol).width();
+        if part.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            out.push_str(part);
+            col += part.len();
+        } else {
+            for g in Span::raw(part).styled_graphemes(Style::new()) {
+                out.push_str(g.symbol);
+                col += Span::raw(g.symbol).width();
+            }
         }
     }
     out
+}
+
+fn push_slice(cur: &mut Vec<Span<'static>>, style: Style, slice: &str) {
+    if slice.is_empty() {
+        return;
+    }
+    match cur.last_mut() {
+        Some(last) if last.style == style => last.content.to_mut().push_str(slice),
+        _ => cur.push(Span::styled(slice.to_owned(), style)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -704,6 +719,87 @@ fn wrap(
     let mut prev_space = false;
 
     for span in spans {
+        let raw = span.content.as_ref();
+        if raw.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            if mode == WrapMode::Char {
+                let mut pos = 0usize;
+                let bytes = raw.as_bytes();
+                while pos < bytes.len() {
+                    let avail = if out.is_empty() {
+                        first_avail
+                    } else {
+                        rest_avail
+                    };
+                    if cur_w >= avail && cur_w > 0 {
+                        out.push(std::mem::take(&mut cur));
+                        cur_w = 0;
+                        continue;
+                    }
+                    let take = (avail.saturating_sub(cur_w)).min(bytes.len() - pos).max(1);
+                    push_slice(&mut cur, span.style, &raw[pos..pos + take]);
+                    cur_w += take;
+                    pos += take;
+                    prev_space = bytes[pos - 1] == b' ';
+                }
+                continue;
+            }
+            let bytes = raw.as_bytes();
+            let mut run_start = 0usize;
+            for (idx, &b) in bytes.iter().enumerate() {
+                let is_space = b == b' ';
+                let avail = if out.is_empty() {
+                    first_avail
+                } else {
+                    rest_avail
+                };
+                if cur_w > 0 && cur_w + 1 > avail {
+                    push_slice(&mut cur, span.style, &raw[run_start..idx]);
+                    run_start = idx;
+                    if is_space {
+                        out.push(std::mem::take(&mut cur));
+                        cur_w = 0;
+                        brk = None;
+                        prev_space = false;
+                        run_start = idx + 1;
+                        continue;
+                    }
+                    let mut broke = false;
+                    if let Some((si, off)) = brk {
+                        let mut tail = split_spans(&mut cur, si, off);
+                        trim_leading_spaces(&mut tail);
+                        out.push(std::mem::take(&mut cur));
+                        cur = tail;
+                        cur_w = spans_width(&cur);
+                        broke = true;
+                    }
+                    if !broke {
+                        out.push(std::mem::take(&mut cur));
+                        cur_w = 0;
+                    }
+                    brk = None;
+                    prev_space = false;
+                }
+                if is_space && cur.is_empty() && run_start == idx {
+                    prev_space = true;
+                    run_start = idx + 1;
+                    continue;
+                }
+                if is_space && !prev_space {
+                    push_slice(&mut cur, span.style, &raw[run_start..idx]);
+                    run_start = idx;
+                    brk = Some(match cur.last() {
+                        Some(last) if last.style == span.style => {
+                            (cur.len() - 1, last.content.len())
+                        }
+                        _ => (cur.len(), 0),
+                    });
+                }
+                cur_w += 1;
+                prev_space = is_space;
+            }
+            push_slice(&mut cur, span.style, &raw[run_start..]);
+            continue;
+        }
         for g in span.styled_graphemes(Style::new()) {
             let avail = if out.is_empty() {
                 first_avail

@@ -21,27 +21,68 @@ pub fn write_rows(writer: &mut impl Write, buffer: &Buffer, area: Rect) -> io::R
 }
 
 pub fn write_row(writer: &mut impl Write, buffer: &Buffer, area: Rect) -> io::Result<()> {
-    let y = area.y;
-    let mut end = area.right();
-    while end > area.x && buffer[(end - 1, y)] == Cell::EMPTY {
-        end -= 1;
+    if area.width == 0 {
+        return Ok(());
     }
-    let mut x = area.x;
-    let mut style = Style::default();
+    let start = buffer.index_of(area.x, area.y);
+    let cells = &buffer.content[start..start + usize::from(area.width)];
     let mut text = String::new();
-    while x < end {
-        let cell = &buffer[(x, y)];
+    write_cells(writer, cells, area.width, &mut text)
+}
+
+/// Write a single native-history cell slice clipped to `width`, reusing `scratch` to avoid
+/// per-row buffer and string allocations.
+pub fn write_cells(
+    writer: &mut impl Write,
+    cells: &[Cell],
+    width: u16,
+    scratch: &mut String,
+) -> io::Result<()> {
+    let limit = cells.len().min(usize::from(width));
+    let mut x = 0usize;
+    let mut style = Style::default();
+    let mut pending_empty = 0usize;
+    scratch.clear();
+    while x < limit {
+        let cell = &cells[x];
+        if *cell == Cell::EMPTY {
+            pending_empty += 1;
+            x += 1;
+            continue;
+        }
+        let symbol = cell.symbol();
+        let cell_width = if symbol.len() == 1 && !symbol.as_bytes()[0].is_ascii_control() {
+            1
+        } else {
+            Span::raw(symbol).width().max(1)
+        };
+        if x + cell_width > usize::from(width) {
+            break;
+        }
+        if pending_empty > 0 {
+            let default_style = Style::default();
+            if style != default_style {
+                write_run(writer, style, scratch)?;
+                scratch.clear();
+                style = default_style;
+            }
+            scratch.extend(std::iter::repeat_n(' ', pending_empty));
+            pending_empty = 0;
+        }
         if cell.style() != style {
-            write_run(writer, style, &text)?;
-            text.clear();
+            write_run(writer, style, scratch)?;
+            scratch.clear();
             style = cell.style();
         }
         // Terminal control characters inside a cell are never replayed, and wide-character placeholder cells are not emitted twice.
-        text.extend(cell.symbol().chars().filter(|ch| !ch.is_control()));
-        let width = Span::raw(cell.symbol()).width().max(1);
-        x = x.saturating_add(u16::try_from(width).unwrap_or(u16::MAX));
+        if symbol.len() == 1 && !symbol.as_bytes()[0].is_ascii_control() {
+            scratch.push_str(symbol);
+        } else {
+            scratch.extend(symbol.chars().filter(|ch| !ch.is_control()));
+        }
+        x = x.saturating_add(cell_width);
     }
-    write_run(writer, style, &text)?;
+    write_run(writer, style, scratch)?;
     Ok(())
 }
 

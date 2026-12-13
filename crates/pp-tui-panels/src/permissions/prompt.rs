@@ -33,6 +33,12 @@ pub struct Prompt {
     details_limit: usize,
     area: Rect,
     details_area: Rect,
+    cached_details: Option<(
+        u16,
+        pp_config::config::Theme,
+        pp_config::config::IconMode,
+        Vec<Line<'static>>,
+    )>,
 }
 
 impl Prompt {
@@ -44,6 +50,7 @@ impl Prompt {
             details_limit: 0,
             area: Rect::default(),
             details_area: Rect::default(),
+            cached_details: None,
         }
     }
 
@@ -117,26 +124,33 @@ impl Prompt {
         true
     }
 
-    fn detail_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let palette = themes::palette();
-        let Some(question) = self.question() else {
-            return Vec::new();
-        };
-        let mut lines = Vec::new();
-        if let Some(tool) = question.header.as_ref().filter(|tool| !tool.is_empty()) {
-            // The tool name is highlighted as a badge; over-wide names fall back to the generic wrapping logic.
-            let chip = Style::new()
-                .fg(palette.panel_bg)
-                .bg(palette.plan_mode)
-                .bold();
-            lines.extend(wrap_block(
-                Line::from(Span::styled(format!(" {} ", tool_label(tool)), chip)),
-                width,
-                "",
-            ));
+    fn detail_lines(&mut self, width: u16) -> &[Line<'static>] {
+        let (theme, icons) = themes::current();
+        let valid = self
+            .cached_details
+            .as_ref()
+            .is_some_and(|(w, t, i, _)| *w == width && *t == theme && *i == icons);
+        if !valid {
+            let palette = themes::palette();
+            let mut lines = Vec::new();
+            if let Some(question) = self.question() {
+                if let Some(tool) = question.header.as_ref().filter(|tool| !tool.is_empty()) {
+                    // The tool name is highlighted as a badge; over-wide names fall back to the generic wrapping logic.
+                    let chip = Style::new()
+                        .fg(palette.panel_bg)
+                        .bg(palette.plan_mode)
+                        .bold();
+                    lines.extend(wrap_block(
+                        Line::from(Span::styled(format!(" {} ", tool_label(tool)), chip)),
+                        width,
+                        "",
+                    ));
+                }
+                lines.extend(super::reason::render(&question.question, width));
+            }
+            self.cached_details = Some((width, theme, icons, lines));
         }
-        lines.extend(super::reason::render(&question.question, width));
-        lines
+        &self.cached_details.as_ref().expect("cached details").3
     }
 
     /// The gap between detail and options is kept only when the detail fits fully; a compact height gives priority to content.
@@ -144,7 +158,7 @@ impl Prompt {
         usize::from(details > 0 && details < budget)
     }
 
-    pub fn height(&self, available: Rect, screen_height: u16) -> u16 {
+    pub fn height(&mut self, available: Rect, screen_height: u16) -> u16 {
         if available.is_empty() {
             return 0;
         }
@@ -198,11 +212,11 @@ impl Prompt {
             (inner, footer)
         };
 
-        let details = self.detail_lines(inner.width);
+        let detail_count = self.detail_lines(inner.width).len();
         let body = usize::from(inner.height - footer);
         let detail_budget = body.saturating_sub(count.max(1));
-        let gap = Self::gap(details.len(), detail_budget);
-        let detail_rows = details.len().min(detail_budget);
+        let gap = Self::gap(detail_count, detail_budget);
+        let detail_rows = detail_count.min(detail_budget);
         self.details_area = Rect {
             height: detail_rows as u16,
             ..inner
@@ -210,12 +224,14 @@ impl Prompt {
         self.details_limit = if detail_rows == 0 {
             0
         } else {
-            details.len() - detail_rows
+            detail_count - detail_rows
         };
         self.details_offset = self.details_offset.min(self.details_limit);
-        for (row, line) in details
+        let details_offset = self.details_offset;
+        for (row, line) in self
+            .detail_lines(inner.width)
             .iter()
-            .skip(self.details_offset)
+            .skip(details_offset)
             .take(detail_rows)
             .enumerate()
         {

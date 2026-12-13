@@ -42,4 +42,8 @@ fn mcp_list_preserves_draft_and_viewport_and_subcommands_complete() {
     assert_eq!(app.menu.as_ref().unwrap().items()[0].label, "context7");
     app.apply_menu_action(MenuAction::McpServer(0), false);
     assert_eq!(app.input.lines()[0], "/mcp reconnect context7");
+
+    assert!(cursor_visible(&mut app, 110, 28));
+    app.mcp_panel = Some(crate::mcp::Panel::help());
+    assert_modal_ignores_noise_and_hides_cursor(&mut app);
 }

@@ -56,6 +56,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
     assert!(matches!(app.state, State::Ready));
     assert!(app.plugin_panel.is_some());
     assert!(app.needs_alternate());
+    assert_modal_ignores_noise_and_hides_cursor(&mut app);
     let panel_screen = draw(&mut app, 100, 30);
     assert!(
         panel_screen.contains("Discover")

@@ -63,14 +63,27 @@ impl Panel {
                 .as_ref()
                 .map_or("", |report| report.content.as_str()),
         };
+        let appearance = pp_tui_render::theme::current();
         let slot = &mut self.layouts[tab.index()];
-        if slot.as_ref().is_none_or(|cached| cached.width != width) {
-            let (lines, headings) = markdown::parse(content).layout_with_headings(width);
-            *slot = Some(BodyLayout {
-                width,
-                lines,
-                headings,
-            });
+        match slot {
+            Some(cached) if cached.appearance == appearance && cached.width == width => {}
+            Some(cached) if cached.appearance == appearance => {
+                let (lines, headings) = cached.document.layout_with_headings(width);
+                cached.width = width;
+                cached.lines = lines;
+                cached.headings = headings;
+            }
+            _ => {
+                let document = markdown::parse(content);
+                let (lines, headings) = document.layout_with_headings(width);
+                *slot = Some(BodyLayout {
+                    width,
+                    appearance,
+                    document,
+                    lines,
+                    headings,
+                });
+            }
         }
         slot.as_ref().expect("body layout is initialized")
     }
@@ -492,5 +505,51 @@ mod tests {
                 .any(|row| row.contains("❯ Save draft and leave Plan mode"))
         );
         assert!(rows.last().unwrap().starts_with('╰'));
+    }
+
+    #[test]
+    fn plan_panel_rehighlights_and_updates_layout_across_theme_changes() {
+        let prev = crate::themes::current();
+        crate::themes::set_active(
+            pp_config::config::Theme::Default,
+            pp_config::config::IconMode::Nerd,
+        );
+        let default_kw = pp_tui_render::transcript_style::syntax_keyword();
+        crate::themes::set_active(
+            pp_config::config::Theme::TokyoNight,
+            pp_config::config::IconMode::Nerd,
+        );
+        let night_kw = pp_tui_render::transcript_style::syntax_keyword();
+        assert_ne!(default_kw, night_kw);
+
+        let mut panel = Panel::progress(document(
+            PlanStatus::Executed,
+            "# Plan\n\n```rust\nlet token = 1;\n```\n",
+        ));
+        crate::themes::set_active(
+            pp_config::config::Theme::Default,
+            pp_config::config::IconMode::Nerd,
+        );
+        let keyword_fg = |panel: &mut Panel| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 14)).unwrap();
+            terminal
+                .draw(|frame| panel.draw(frame, frame.area(), (0, 0), None))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .find(|cell| cell.symbol() == "l" && (cell.fg == default_kw || cell.fg == night_kw))
+                .map(|cell| cell.fg)
+        };
+        assert_eq!(keyword_fg(&mut panel), Some(default_kw));
+        crate::themes::set_active(
+            pp_config::config::Theme::TokyoNight,
+            pp_config::config::IconMode::Nerd,
+        );
+        assert_eq!(keyword_fg(&mut panel), Some(night_kw));
+        crate::themes::set_active(prev.0, prev.1);
     }
 }

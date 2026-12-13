@@ -216,25 +216,13 @@ impl Panel {
         let selected = self.selection.selected().unwrap_or(0);
         self.list_scroll = crate::viewport::offset_for(self.list_scroll, selected, visible, count);
 
-        let longest_description = self
-            .matches
-            .iter()
-            .map(|&index| self.entries[index].description.len())
-            .max()
-            .unwrap_or(0);
-        let max_tokens = estimate_tokens_from_bytes(longest_description as u64);
+        let max_tokens = estimate_tokens_from_bytes(self.longest_description as u64);
         let metadata_width = Span::raw(format!("plugin · ~{max_tokens} tokens")).width();
         let width = usize::from(area.width);
         let show_metadata = width >= 4 + 12 + 2 + metadata_width;
         let available = width.saturating_sub(4);
         let name_width = if show_metadata {
-            let longest = self
-                .matches
-                .iter()
-                .map(|&index| Span::raw(skill_label(&self.entries[index])).width())
-                .max()
-                .unwrap_or(0);
-            longest.min(available - metadata_width - 2)
+            self.longest_label_width.min(available - metadata_width - 2)
         } else {
             available
         };

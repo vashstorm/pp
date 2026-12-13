@@ -25,6 +25,41 @@ fn draw_buffer(app: &mut App, width: u16, height: u16) -> ratatui::buffer::Buffe
     terminal.backend().buffer().clone()
 }
 
+fn cursor_visible(app: &mut App, width: u16, height: u16) -> bool {
+    let mut terminal = Terminal::new(CaptureBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| {
+            app.draw(
+                frame,
+                &StatusContext {
+                    workdir: "fixture-cwd".into(),
+                    ..StatusContext::default()
+                },
+            )
+        })
+        .unwrap();
+    terminal.backend().cursor_visible
+}
+
+fn assert_modal_ignores_noise_and_hides_cursor(app: &mut App) {
+    assert!(!cursor_visible(app, 110, 28));
+    let mut dirty = false;
+    app.handle(
+        Event::Mouse(MouseEvent {
+            kind: crossterm::event::MouseEventKind::Moved,
+            column: 5,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut dirty,
+    );
+    assert!(!dirty);
+    let mut release = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+    release.kind = crossterm::event::KeyEventKind::Release;
+    app.handle(Event::Key(release), &mut dirty);
+    assert!(!dirty);
+}
+
 fn draw(app: &mut App, width: u16, height: u16) -> String {
     let buffer = draw_buffer(app, width, height);
     (0..height)

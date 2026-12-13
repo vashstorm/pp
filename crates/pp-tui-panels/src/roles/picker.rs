@@ -9,6 +9,8 @@ impl Panel {
             .checked_sub(2)
             .and_then(|index| self.providers.get(index));
         let query = self.query.to_lowercase();
+        let favs: std::collections::HashSet<&str> =
+            self.favorites.iter().map(String::as_str).collect();
         let mut indices: Vec<_> = self
             .choices
             .iter()
@@ -26,8 +28,28 @@ impl Panel {
             .map(|(index, _)| index)
             .collect();
         // Stable sort: favorite models first, and each group keeps catalog order.
-        indices.sort_by_key(|&index| !self.favorites.contains(&self.choices[index].reference));
+        indices.sort_by_key(|&index| !favs.contains(self.choices[index].reference.as_str()));
         indices
+    }
+
+    pub(super) fn ensure_model_indices(&mut self) {
+        let valid = self
+            .cached_indices
+            .as_ref()
+            .is_some_and(|(sidebar, query, _)| *sidebar == self.sidebar && *query == self.query);
+        if !valid {
+            let indices = self.model_indices();
+            self.cached_indices = Some((self.sidebar, self.query.clone(), indices));
+        }
+    }
+
+    pub(super) fn model_indices_cached(&mut self) -> &[usize] {
+        self.ensure_model_indices();
+        &self
+            .cached_indices
+            .as_ref()
+            .expect("cached model indices")
+            .2
     }
 
     pub(super) fn begin_models(&mut self) {
@@ -36,8 +58,12 @@ impl Panel {
         self.sidebar_focus = false;
         self.view = View::Models;
         self.query.clear();
+        self.ensure_model_indices();
         self.selected = self
-            .model_indices()
+            .cached_indices
+            .as_ref()
+            .expect("cached model indices")
+            .2
             .iter()
             .position(|&index| self.choices[index].reference == selected)
             .unwrap_or(0);
@@ -125,7 +151,7 @@ impl Panel {
         } else {
             match self.view {
                 View::Roles => self.rows().len(),
-                View::Models => self.model_indices().len(),
+                View::Models => self.model_indices_cached().len(),
                 View::Effort => self.efforts().len(),
             }
         };

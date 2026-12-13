@@ -16,7 +16,6 @@ pub(super) fn draw(
     area: Rect,
     p: &Palette,
     appearance: Appearance,
-    category: Category,
     scroll: &mut PreviewScroll,
     cache: &mut Option<PreviewCache>,
 ) {
@@ -101,15 +100,27 @@ pub(super) fn draw(
 
     let body = Rect::new(viewport.x, viewport.y, viewport.width, body_h);
     if !body.is_empty() {
-        let needs_rebuild = !cache.as_ref().is_some_and(|c| {
-            c.category == category && c.appearance == appearance && c.width == body.width
-        });
-        if needs_rebuild {
-            let buffer = build_theme_preview_buffer(body.width, p, appearance);
+        let same_model = cache
+            .as_ref()
+            .is_some_and(|c| !c.tools && c.appearance == appearance);
+        if same_model {
+            if let Some(cached) = cache.as_mut()
+                && cached.width != body.width
+            {
+                let _guard = AppearanceGuard::push(appearance);
+                cached.buffer =
+                    render_theme_preview_buffer(&mut cached.transcript, body.width, p, appearance);
+                cached.width = body.width;
+            }
+        } else {
+            let _guard = AppearanceGuard::push(appearance);
+            let mut transcript = build_preview_transcript(appearance.theme);
+            let buffer = render_theme_preview_buffer(&mut transcript, body.width, p, appearance);
             *cache = Some(PreviewCache {
-                category,
+                tools: false,
                 appearance,
                 width: body.width,
+                transcript,
                 buffer,
             });
         }
@@ -302,9 +313,12 @@ pub(super) fn draw_header_bar(
     paint_row(frame, area, p.panel_bg, spans);
 }
 
-fn build_theme_preview_buffer(width: u16, p: &Palette, appearance: Appearance) -> Buffer {
-    let _guard = AppearanceGuard::push(appearance);
-    let mut transcript = build_preview_transcript(appearance.theme);
+fn render_theme_preview_buffer(
+    transcript: &mut Transcript,
+    width: u16,
+    p: &Palette,
+    appearance: Appearance,
+) -> Buffer {
     let transcript_h = transcript.measure_height_sync(width);
     let extra_h = super::widgets_preview::height(width);
     let total_h = (transcript_h + extra_h).max(1).min(usize::from(u16::MAX)) as u16;

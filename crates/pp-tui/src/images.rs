@@ -588,6 +588,10 @@ impl View {
     pub fn preview_overlaps(&self, area: Rect) -> bool {
         self.popup.is_some_and(|popup| popup.intersects(area))
     }
+
+    pub fn has_pending_or_hover(&self) -> bool {
+        !self.pending.is_empty() || (self.hover.is_some() && !self.open)
+    }
 }
 
 fn card_frame(frame: &mut Frame, area: Rect, image: &Image) {

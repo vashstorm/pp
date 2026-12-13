@@ -259,6 +259,7 @@ pub struct Projection {
     scanned: BTreeSet<String>,
     sorted: bool,
     needs_finalize: bool,
+    revision: u64,
 }
 
 impl Projection {
@@ -283,6 +284,10 @@ impl Projection {
         &self.rows
     }
 
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Treated as loading before the first snapshot; the empty state must not flash first.
     pub(super) fn loading(&self) -> bool {
         self.snapshot.is_none()
@@ -295,12 +300,21 @@ impl Projection {
         self.scanned.remove(agent);
         self.reindex();
         self.sorted = false;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Once-per-second clock refresh: recompute age and the elapsed time of active Runs.
-    pub(super) fn refresh(&mut self, now_ms: u64) {
-        if self.snapshot.is_some() {
+    pub(super) fn refresh(&mut self, now_ms: u64) -> bool {
+        if self.snapshot.is_some()
+            && self
+                .agents
+                .iter()
+                .any(|agent| agent.has_active_run || agent.status.is_active())
+        {
             self.rebuild(now_ms);
+            true
+        } else {
+            false
         }
     }
 
@@ -353,6 +367,7 @@ impl Projection {
         if !self.sorted {
             self.sort_rows();
         }
+        self.revision = self.revision.wrapping_add(1);
     }
 }
 

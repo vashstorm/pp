@@ -24,7 +24,7 @@ pub struct Panel {
     state: TodoState,
     pub expanded: bool,
     scroll: usize,
-    width: Option<u16>,
+    layout_key: Option<(u16, pp_config::config::Theme, pp_config::config::IconMode)>,
     rows: Vec<Line<'static>>,
     task_rows: Vec<usize>,
     focus_pending: bool,
@@ -41,7 +41,7 @@ impl Panel {
             self.reset_view();
         }
         self.state = state;
-        self.width = None;
+        self.layout_key = None;
         self.rows.clear();
         self.task_rows.clear();
         self.focus_pending = true;
@@ -95,11 +95,13 @@ impl Panel {
     }
 
     fn prepare(&mut self, width: u16) {
-        if self.width != Some(width) {
+        let (theme, icons) = pp_tui_render::theme::current();
+        let key = (width, theme, icons);
+        if self.layout_key != Some(key) {
             let checklist = tool_display::todo_checklist(&self.state.phases, width);
             self.rows = checklist.rows;
             self.task_rows = checklist.task_rows;
-            self.width = Some(width);
+            self.layout_key = Some(key);
             self.focus_pending = true;
         }
     }
@@ -812,5 +814,12 @@ mod tests {
         assert!(t2.contains("phase \"验证阶段\" occurrence 1"));
         assert!(t2.contains("phase \"验证阶段\" occurrence 2"));
         assert!(t2.contains("已放弃 (dropped)") && t2.contains("[\u{f00c}] 已完成"));
+
+        let prev = crate::themes::current();
+        crate::themes::set_active(prev.0, pp_config::config::IconMode::Ascii);
+        let ascii = render(&mut p2, 100, 10);
+        assert!(!ascii.contains('\u{f00c}'));
+        assert!(ascii.contains("[+] 已完成"));
+        crate::themes::set_active(prev.0, prev.1);
     }
 }

@@ -153,9 +153,10 @@ pub enum Action {
 pub use crate::viewport::ScrollViewport as PreviewScroll;
 
 pub struct PreviewCache {
-    pub category: Category,
+    pub tools: bool,
     pub appearance: Appearance,
     pub width: u16,
+    pub transcript: pp_tui_render::transcript::Transcript,
     pub buffer: Buffer,
 }
 

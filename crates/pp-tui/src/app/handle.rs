@@ -7,12 +7,23 @@ mod plan_keys;
 use crate::{
     App, Event, FUNCTION_MODIFIER, Instant, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind,
 };
+use crossterm::event::{MouseButton, MouseEventKind};
+
+pub(super) fn is_ignored_modal_event(event: &Event) -> bool {
+    match event {
+        Event::Mouse(mouse) => !matches!(
+            mouse.kind,
+            MouseEventKind::Down(MouseButton::Left)
+                | MouseEventKind::ScrollUp
+                | MouseEventKind::ScrollDown
+        ),
+        Event::Key(key) => key.kind == KeyEventKind::Release,
+        _ => false,
+    }
+}
 
 pub(super) fn filter_fullscreen_modal_event(event: &Event) -> Option<bool> {
-    if matches!(
-        event,
-        Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved)
-    ) {
+    if is_ignored_modal_event(event) {
         return Some(false);
     }
     if let Event::Key(key) = event

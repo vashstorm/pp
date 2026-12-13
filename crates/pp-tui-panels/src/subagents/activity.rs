@@ -91,8 +91,32 @@ impl Panel {
             ])),
             header,
         );
-        let rows = self.activity_rows();
-        if rows.is_empty() {
+        let anchor = (self.activity.scope != Scope::All)
+            .then(|| self.selected_agent().map(|agent| agent.id.clone()))
+            .flatten();
+        let key = ActivityCacheKey {
+            revision: self.projection.revision(),
+            category: self.activity.category,
+            scope: self.activity.scope,
+            anchor: anchor.clone(),
+            query: self.activity.query.clone(),
+            width: body.width,
+            theme: pp_tui_render::theme::current_theme(),
+            icons: crate::themes::current_icons(),
+        };
+        if self.activity.cache.key.as_ref() != Some(&key) {
+            let rows =
+                self.projection
+                    .activity(key.category, key.scope, anchor.as_deref(), &key.query);
+            let heights = rows
+                .iter()
+                .map(|index| lines_height(self.activity_lines(*index), body.width))
+                .collect::<Vec<u16>>();
+            self.activity.cache.rows = rows;
+            self.activity.cache.heights = heights;
+            self.activity.cache.key = Some(key);
+        }
+        if self.activity.cache.rows.is_empty() {
             let message = match self.activity.scope {
                 Scope::Selected | Scope::Subtree if self.selected.is_none() => {
                     "No agent selected for this scope"
@@ -109,32 +133,27 @@ impl Panel {
             );
             return;
         }
-        let heights = rows
-            .iter()
-            .map(|index| {
-                let lines = self.activity_lines(*index);
-                lines_height(&lines, body.width)
-            })
-            .collect::<Vec<u16>>();
-        let selected = self.activity_index(&rows);
+        let selected = self.activity_index(&self.activity.cache.rows);
+        let row_count = self.activity.cache.rows.len();
         let start = if self.activity.follow {
-            tail_start(&heights, body.height)
+            tail_start(&self.activity.cache.heights, body.height)
         } else {
-            let offset = self.activity.offset.min(rows.len().saturating_sub(1));
-            visible_start(&heights, Some(offset), body.height)
+            let offset = self.activity.offset.min(row_count.saturating_sub(1));
+            visible_start(&self.activity.cache.heights, Some(offset), body.height)
         };
         let mut y = body.y;
-        for (slot, index) in rows.iter().enumerate().skip(start) {
-            let height = heights[slot];
+        for slot in start..row_count {
+            let index = self.activity.cache.rows[slot];
+            let height = self.activity.cache.heights[slot];
             if y >= body.bottom() {
                 break;
             }
             let height = height.min(body.bottom() - y);
             let rect = Rect::new(body.x, y, body.width, height);
             let is_selected = selected == Some(slot);
-            let lines = style_row(self.activity_lines(*index), is_selected);
+            let lines = style_row(self.activity_lines(index), is_selected);
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), rect);
-            self.activity_hits.push((rect, *index));
+            self.activity_hits.push((rect, index));
             y += height;
         }
     }

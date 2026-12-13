@@ -403,7 +403,7 @@ impl Ticket {
                 self.snapshot_revision = self.revision;
             }
             self.fallback = None;
-            if self.width != width || appearance_changed {
+            if appearance_changed {
                 self.displayed = None;
             }
             self.width = width;
@@ -418,7 +418,7 @@ impl Ticket {
             self.spawn(muted);
         }
         if let Some(result) = &self.displayed {
-            self.exact = result.version == self.version;
+            self.exact = result.version == self.version && result.width == width;
             if self.exact && result.table_tail_start.is_none() {
                 return result.layout.clone();
             }
@@ -429,7 +429,12 @@ impl Ticket {
         // The already-laid-out stable prefix shares an Arc with zero copies, and the active tail uses the same Markdown
         // layout rules so preview and background write-back do not keep refreshing between differing wrap/indent/newline rules.
         let layout: Arc<EntryLayout> = match &self.displayed {
-            Some(result) if is_streaming_table_tail(result, text) => {
+            Some(result) if result.width != width && text.len() > PREVIEW_MARKDOWN_LIMIT => {
+                // Keep the already-highlighted layout clipped to the new width while the worker
+                // reflows from its cached document, preventing white-flash or height collapse on resize.
+                Arc::new(EntryLayout::with_width(result.layout.clone(), width))
+            }
+            Some(result) if result.width == width && is_streaming_table_tail(result, text) => {
                 // The table layout holds only fully collected rows; the preview always occupies a separate row.
                 let start = result.table_tail_start.unwrap_or(result.source.len());
                 match table_tail_preview(&text[start..], width, muted) {
@@ -444,7 +449,7 @@ impl Ticket {
                     None => result.layout.clone(),
                 }
             }
-            Some(result) if text.starts_with(result.source.as_ref()) => {
+            Some(result) if result.width == width && text.starts_with(result.source.as_ref()) => {
                 append_preview(result, text, width, muted, streaming)
             }
             _ if text.len() <= PREVIEW_MARKDOWN_LIMIT => Arc::new(prepared(
@@ -464,19 +469,14 @@ impl Ticket {
         }
         let result = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(result) = result.as_ref().filter(|result| {
-            result.epoch == self.epoch
-                && result.width == width
-                && result.theme == self.theme
-                && result.icons == self.icons
-        }) && self
-            .displayed
-            .as_ref()
-            .is_none_or(|old| result.version >= old.version)
-        {
+            result.epoch == self.epoch && result.theme == self.theme && result.icons == self.icons
+        }) && self.displayed.as_ref().is_none_or(|old| {
+            result.version > old.version || (result.version == old.version && result.width == width)
+        }) {
             if self
                 .displayed
                 .as_ref()
-                .is_none_or(|old| old.version != result.version)
+                .is_none_or(|old| old.version != result.version || old.width != result.width)
             {
                 self.fallback = None;
             }
@@ -496,7 +496,7 @@ impl Ticket {
     fn unrendered(&self) -> bool {
         self.displayed
             .as_ref()
-            .is_none_or(|result| result.version < self.version)
+            .is_none_or(|result| result.version < self.version || result.width != self.width)
     }
 
     fn spawn(&mut self, muted: bool) {

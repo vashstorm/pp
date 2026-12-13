@@ -4,8 +4,8 @@ use super::activity::activity_icon;
 use super::*;
 
 impl Panel {
-    pub(super) fn draw_inspector(&mut self, frame: &mut Frame, area: Rect) {
-        let Some(agent) = self.selected_agent() else {
+    pub(super) fn draw_inspector(&mut self, frame: &mut Frame, area: Rect, rows: &[TreeRow]) {
+        let Some(agent) = self.selected_agent_in(rows) else {
             draw_line(
                 frame,
                 area,

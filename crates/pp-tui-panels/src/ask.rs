@@ -91,6 +91,22 @@ pub struct Panel {
     review_scroll: usize,
     overlay: Option<Rect>,
     review: Option<(u16, Vec<Line<'static>>)>,
+    cached_questions: Option<(
+        u16,
+        pp_config::config::Theme,
+        pp_config::config::IconMode,
+        Vec<Vec<Line<'static>>>,
+    )>,
+    cached_content_height: Option<ContentHeightCache>,
+}
+
+struct ContentHeightCache {
+    width: u16,
+    editor: Option<(usize, u16)>,
+    review_ready: bool,
+    theme: pp_config::config::Theme,
+    icons: pp_config::config::IconMode,
+    height: u16,
 }
 
 impl Panel {
@@ -107,6 +123,8 @@ impl Panel {
             review_scroll: 0,
             overlay: None,
             review: None,
+            cached_questions: None,
+            cached_content_height: None,
         }
     }
 }

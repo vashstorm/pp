@@ -138,6 +138,25 @@ pub enum Command {
     Refresh,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct ActivityCacheKey {
+    revision: u64,
+    category: Category,
+    scope: Scope,
+    anchor: Option<String>,
+    query: String,
+    width: u16,
+    theme: pp_config::config::Theme,
+    icons: pp_config::config::IconMode,
+}
+
+#[derive(Default)]
+struct ActivityLayoutCache {
+    key: Option<ActivityCacheKey>,
+    rows: Vec<usize>,
+    heights: Vec<u16>,
+}
+
 struct ActivityView {
     category: Category,
     scope: Scope,
@@ -146,6 +165,7 @@ struct ActivityView {
     follow: bool,
     selected: Option<String>,
     offset: usize,
+    cache: ActivityLayoutCache,
 }
 
 impl Default for ActivityView {
@@ -158,6 +178,7 @@ impl Default for ActivityView {
             follow: true,
             selected: None,
             offset: 0,
+            cache: ActivityLayoutCache::default(),
         }
     }
 }
@@ -406,12 +427,27 @@ impl Panel {
             detail.tick(instant)
         });
         // age/elapsed refresh once per second instead of re-reading the whole file for the clock.
-        if now_ms.saturating_sub(self.rendered) >= 1000 {
+        let sec_changed = if now_ms.saturating_sub(self.rendered) >= 1000 {
+            let prev = self.rendered;
             self.rendered = now_ms;
-            self.projection.refresh(now_ms);
-            return true;
-        }
-        clock_changed || detail_changed
+            if self.page == Page::Activity {
+                false
+            } else if self.projection.refresh(now_ms) {
+                true
+            } else if self.detail.is_none() {
+                self.projection.agents().iter().any(|agent| {
+                    agent.last_activity.is_some_and(|timestamp| {
+                        format_age_bucket(prev.saturating_sub(timestamp))
+                            != format_age_bucket(now_ms.saturating_sub(timestamp))
+                    })
+                })
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        clock_changed || detail_changed || sec_changed
     }
 }
 
@@ -504,8 +540,25 @@ fn indented(text: &str, indent: usize, width: usize, color: Color) -> Line<'stat
     )
 }
 
-fn lines_height(lines: &[Line<'static>], width: u16) -> u16 {
-    Paragraph::new(lines.to_vec())
+fn format_age_bucket(ms: u64) -> (u8, u64) {
+    let seconds = ms / 1000;
+    if seconds < 5 {
+        (0, 0)
+    } else if seconds < 60 {
+        (1, seconds)
+    } else if seconds < 3600 {
+        (2, seconds / 60)
+    } else if seconds < 86_400 {
+        (3, seconds / 3600)
+    } else if seconds < 604_800 {
+        (4, seconds / 86_400)
+    } else {
+        (5, seconds / 604_800)
+    }
+}
+
+fn lines_height(lines: Vec<Line<'static>>, width: u16) -> u16 {
+    Paragraph::new(lines)
         .wrap(Wrap { trim: false })
         .line_count(width.max(1))
         .max(1) as u16
@@ -783,5 +836,32 @@ mod tests {
         let mut panel = panel(vec![], vec![]);
         render(&mut panel, &mut drafts, 0, 0);
         render(&mut panel, &mut drafts, 1, 1);
+    }
+
+    #[test]
+    fn idle_panel_tick_returns_false_after_settled_minute_and_on_activity_page() {
+        let now = 200_000u64;
+        let instant = std::time::Instant::now();
+        let mut empty = Panel::default();
+        assert!(!empty.tick(now, instant, None));
+        assert!(!empty.tick(now + 1_000, instant, None));
+        assert!(!empty.tick(now + 2_000, instant, None));
+
+        // Agent last updated at 100ms is already >2m old at now=200_000ms; once rendered advances to
+        // `now`, subsequent 1s ticks stay false without rebuilding projection.
+        let mut settled = panel(vec![record("a1", "Main", "idle")], vec![]);
+        let _ = settled.tick(now, instant, None);
+        assert!(!settled.tick(now + 1_000, instant, None));
+        assert!(!settled.tick(now + 2_000, instant, None));
+
+        let mut drafts = Drafts::default();
+        settled.handle(
+            crossterm::event::Event::Key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Char('2'),
+            )),
+            &mut drafts,
+        );
+        assert_eq!(settled.page, Page::Activity);
+        assert!(!settled.tick(now + 2_000, instant, None));
     }
 }

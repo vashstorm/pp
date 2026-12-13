@@ -210,34 +210,48 @@ impl super::Panel {
 
     pub(super) fn refresh_discover_matches(&mut self, preserve_key: Option<&str>) {
         let query = self.discover_query.trim().to_owned();
-        let mut matches: Vec<usize> = self
-            .marketplace_plugins
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| {
-                self.marketplace_filter
-                    .as_deref()
-                    .is_none_or(|mkt| entry.marketplace == mkt)
-                    && (query.is_empty() || {
-                        let tags_joined = entry.tags.join(" ");
-                        matches_query(
-                            &[
-                                Some(entry.name.as_str()),
-                                entry.display_name.as_deref(),
-                                entry.description.as_deref(),
-                                entry.category.as_deref(),
-                                entry.author.as_deref(),
-                                Some(entry.marketplace.as_str()),
-                                (!tags_joined.is_empty()).then_some(tags_joined.as_str()),
-                            ],
-                            &query,
-                        )
-                    })
-            })
-            .map(|(idx, _)| idx)
-            .collect();
+        let mut all_count = 0usize;
+        let mut mkt_counts = vec![0usize; self.marketplaces.len()];
+        let mut matches = Vec::new();
+        for (idx, entry) in self.marketplace_plugins.iter().enumerate() {
+            let query_ok = query.is_empty() || {
+                let tags_joined = entry.tags.join(" ");
+                matches_query(
+                    &[
+                        Some(entry.name.as_str()),
+                        entry.display_name.as_deref(),
+                        entry.description.as_deref(),
+                        entry.category.as_deref(),
+                        entry.author.as_deref(),
+                        Some(entry.marketplace.as_str()),
+                        (!tags_joined.is_empty()).then_some(tags_joined.as_str()),
+                    ],
+                    &query,
+                )
+            };
+            if !query_ok {
+                continue;
+            }
+            all_count += 1;
+            if let Some(mkt_idx) = self
+                .marketplaces
+                .iter()
+                .position(|mkt| mkt.name == entry.marketplace)
+            {
+                mkt_counts[mkt_idx] += 1;
+            }
+            if self
+                .marketplace_filter
+                .as_deref()
+                .is_none_or(|mkt| entry.marketplace == mkt)
+            {
+                matches.push(idx);
+            }
+        }
         sort_discover_indices(&self.marketplace_plugins, &mut matches);
         self.discover_matches = matches;
+        self.discover_all_count = all_count;
+        self.discover_marketplace_counts = mkt_counts;
         self.discover_selected = preserve_key
             .and_then(|key| {
                 self.discover_matches
@@ -307,31 +321,6 @@ impl super::Panel {
         } else {
             self.marketplaces.get(self.marketplaces_selected - 1)
         }
-    }
-
-    pub(super) fn discover_count_for_marketplace(&self, marketplace: Option<&str>) -> usize {
-        let query = self.discover_query.trim();
-        self.marketplace_plugins
-            .iter()
-            .filter(|entry| {
-                marketplace.is_none_or(|mkt| entry.marketplace == mkt)
-                    && (query.is_empty() || {
-                        let tags_joined = entry.tags.join(" ");
-                        matches_query(
-                            &[
-                                Some(entry.name.as_str()),
-                                entry.display_name.as_deref(),
-                                entry.description.as_deref(),
-                                entry.category.as_deref(),
-                                entry.author.as_deref(),
-                                Some(entry.marketplace.as_str()),
-                                (!tags_joined.is_empty()).then_some(tags_joined.as_str()),
-                            ],
-                            query,
-                        )
-                    })
-            })
-            .count()
     }
 
     pub(super) fn cycle_marketplace_filter(&mut self) {

@@ -27,13 +27,13 @@ impl App {
 
     pub(crate) fn open_themes(&mut self) {
         self.dismiss_completion();
-        self.replace_settings_view(Some(super::settings::SettingsView::Themes(
+        self.replace_settings_view(Some(super::settings::SettingsView::Themes(Box::new(
             themes::Panel::new(themes::Appearance {
                 theme: self.theme,
                 icons: self.icons,
                 tools: self.tool_style,
             }),
-        )));
+        ))));
     }
 
     pub(crate) fn open_first_setting(&mut self, first_launch: bool) {

@@ -108,6 +108,8 @@ pub struct Panel {
     query: String,
     searching: bool,
     matches: Vec<usize>,
+    longest_description: usize,
+    longest_label_width: usize,
     detail: Option<Detail>,
     detail_scroll: u16,
     list_scroll: usize,
@@ -141,6 +143,8 @@ impl Panel {
             query: String::new(),
             searching: false,
             matches: Vec::new(),
+            longest_description: 0,
+            longest_label_width: 0,
             detail: None,
             detail_scroll: 0,
             list_scroll: 0,
@@ -224,6 +228,18 @@ impl Panel {
                     .then_some(index)
             })
             .collect();
+        self.longest_description = self
+            .matches
+            .iter()
+            .map(|&index| self.entries[index].description.len())
+            .max()
+            .unwrap_or(0);
+        self.longest_label_width = self
+            .matches
+            .iter()
+            .map(|&index| ratatui::text::Span::raw(skill_label(&self.entries[index])).width())
+            .max()
+            .unwrap_or(0);
         self.selection
             .select((!self.matches.is_empty()).then(|| selected.min(self.matches.len() - 1)));
     }
