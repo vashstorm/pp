@@ -172,6 +172,7 @@ pub(super) fn gc(
     dir: &Path,
     cutoff: SystemTime,
     deleted_sessions: &HashSet<String>,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<(u64, u64)> {
     let metadata = match fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
@@ -182,8 +183,7 @@ pub(super) fn gc(
         metadata.is_dir(),
         "session lock directory must be a directory, not a symlink"
     );
-    let mut total = 0;
-    let mut removed = 0;
+    let mut candidates = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -193,50 +193,65 @@ pub(super) fn gc(
         if validate_id(id).is_err() {
             continue;
         }
-        let path = entry.path();
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).context("reading session lock metadata"),
-        };
-        if !metadata.is_file() {
-            continue;
-        }
-        total += 1;
-        if !deleted_sessions.contains(id) && metadata.modified()? >= cutoff {
-            continue;
-        }
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-            .open(&path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).context("opening expired session lock"),
-        };
-        if !try_lock(&file)? {
-            continue;
-        }
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || (!deleted_sessions.contains(id) && metadata.modified()? >= cutoff)
-        {
-            continue;
-        }
-        let current = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).context("checking expired session lock"),
-        };
-        if current.is_file() && current.dev() == metadata.dev() && current.ino() == metadata.ino() {
-            match fs::remove_file(path) {
-                Ok(()) => removed += 1,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error).context("removing expired session lock"),
-            }
+        if entry.file_type()?.is_file() {
+            candidates.push(id.to_owned());
         }
     }
+    let total = candidates.len() as u64;
+    let mut removed = 0;
+    for (index, id) in candidates.into_iter().enumerate() {
+        let path = dir.join(format!("{id}.lock"));
+        removed += u64::from(remove_idle_lock(
+            &path,
+            cutoff,
+            deleted_sessions.contains(&id),
+        )?);
+        progress(index as u64 + 1, total);
+    }
     Ok((total, removed))
+}
+
+fn remove_idle_lock(path: &Path, cutoff: SystemTime, deleted: bool) -> Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("reading session lock metadata"),
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    if !deleted && metadata.modified()? >= cutoff {
+        return Ok(false);
+    }
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("opening expired session lock"),
+    };
+    if !try_lock(&file)? {
+        return Ok(false);
+    }
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || (!deleted && metadata.modified()? >= cutoff) {
+        return Ok(false);
+    }
+    let current = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("checking expired session lock"),
+    };
+    if current.is_file() && current.dev() == metadata.dev() && current.ino() == metadata.ino() {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("removing expired session lock"),
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -256,7 +271,7 @@ mod tests {
     }
 
     fn gc_in(dir: &Path, cutoff: SystemTime) -> Result<(u64, u64)> {
-        gc(dir, cutoff, &HashSet::new())
+        gc(dir, cutoff, &HashSet::new(), |_, _| {})
     }
 
     #[test]

@@ -119,7 +119,7 @@ fn logs_dir() -> anyhow::Result<PathBuf> {
 
 /// Returns (total before cleanup, removed) for recognized regular log files.
 /// Session journals, symlinks, directories, and foreign files are not counted or removed.
-pub fn gc(cutoff: NaiveDate) -> anyhow::Result<(u64, u64)> {
+pub fn gc(cutoff: NaiveDate, mut progress: impl FnMut(u64, u64)) -> anyhow::Result<(u64, u64)> {
     let dir = logs_dir()?;
     let metadata = match fs::symlink_metadata(&dir) {
         Ok(metadata) => metadata,
@@ -132,17 +132,55 @@ pub fn gc(cutoff: NaiveDate) -> anyhow::Result<(u64, u64)> {
     );
     let lock = Arc::new(open_regular(&dir.join(".lock"), false, true)?);
     let _lock = FileLock::acquire(&lock)?;
-    gc_locked(&dir, cutoff)
+    let mut logs = Vec::new();
+    visit_logs(&dir, |entry, date| {
+        logs.push((entry.file_name(), date));
+        Ok(())
+    })?;
+    let total = logs.len() as u64;
+    let mut removed = 0;
+    for (index, (name, date)) in logs.into_iter().enumerate() {
+        if date < cutoff {
+            let path = dir.join(name);
+            if regular_file_exists(&path)? {
+                removed += remove_log(path)?;
+            }
+        }
+        progress(index as u64 + 1, total);
+    }
+    Ok((total, removed))
 }
 
 pub(super) fn gc_locked(dir: &Path, cutoff: NaiveDate) -> anyhow::Result<(u64, u64)> {
+    let mut total = 0;
+    let mut removed = 0;
+    visit_logs(dir, |entry, date| {
+        total += 1;
+        if date < cutoff {
+            removed += remove_log(entry.path())?;
+        }
+        Ok(())
+    })?;
+    Ok((total, removed))
+}
+
+fn remove_log(path: PathBuf) -> io::Result<u64> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(1),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
+}
+
+fn visit_logs(
+    dir: &Path,
+    mut visit: impl FnMut(fs::DirEntry, NaiveDate) -> io::Result<()>,
+) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(dir)?;
     ensure!(
         metadata.is_dir(),
         "log directory must be a directory, not a symlink"
     );
-    let mut total = 0;
-    let mut removed = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -155,17 +193,10 @@ pub(super) fn gc_locked(dir: &Path, cutoff: NaiveDate) -> anyhow::Result<(u64, u
         if let Some(date) = date
             && entry.file_type()?.is_file()
         {
-            total += 1;
-            if date < cutoff {
-                match fs::remove_file(entry.path()) {
-                    Ok(()) => removed += 1,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
-                }
-            }
+            visit(entry, date)?;
         }
     }
-    Ok((total, removed))
+    Ok(())
 }
 
 /// Remove the first-turn prompt log of a deleted session, reusing the cross-process lock used by

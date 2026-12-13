@@ -29,9 +29,15 @@ fn gc_reports_progress_before_log_cleanup_finishes() {
     let mut cli = LiveCli::new(Cli::spawn(home.path(), &["gc"], &[]));
     cli.wait_for(Pipe::Stderr, "[6/6] Cleaning logs");
     let progress = cli.text(Pipe::Stderr);
-    for (line, stage) in progress.lines().zip(1..=6) {
-        assert!(line.starts_with(&format!("[{stage}/6]")), "{progress}");
+    let mut lines = progress.lines();
+    for stage in 1..=5 {
+        for percent in ["0%", "100%"] {
+            let line = lines.next().unwrap();
+            assert!(line.starts_with(&format!("[{stage}/6]")), "{progress}");
+            assert_eq!(line.split_whitespace().last(), Some(percent), "{progress}");
+        }
     }
+    assert!(!lines.any(|line| line.contains("100%")), "{progress}");
     assert!(expired.is_file());
 
     drop(lock);
@@ -42,7 +48,39 @@ fn gc_reports_progress_before_log_cleanup_finishes() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!expired.exists());
+    let progress = String::from_utf8_lossy(&output.stderr);
+    assert!(!progress.contains(['\r', '\x1b']));
+    assert!(progress.trim_end().ends_with("100%  1/1"), "{progress}");
     assert_eq!(gc_counts(&output)[0], [1, 1, 0]);
+}
+
+#[test]
+fn gc_reports_orphan_progress_and_stops_at_a_failed_stage() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join(".pp/agent/sessions");
+    for index in 1..=2 {
+        fs::create_dir_all(sessions.join(format!("2026-10-17T01-02-03-{index:032x}"))).unwrap();
+    }
+    let target = home.path().join("other-logs");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(target, home.path().join(".pp/logs")).unwrap();
+
+    let output = Cli::spawn(home.path(), &["gc"], &[]).finish();
+    assert!(!output.status.success());
+    let progress = String::from_utf8_lossy(&output.stderr);
+    let orphans = progress
+        .lines()
+        .filter(|line| line.starts_with("[3/6]"))
+        .collect::<Vec<_>>();
+    assert_eq!(orphans.len(), 3, "{progress}");
+    assert!(orphans[1].ends_with("50%  1/2"), "{progress}");
+    assert!(orphans[2].ends_with("100%  2/2"), "{progress}");
+    let logs = progress
+        .lines()
+        .filter(|line| line.starts_with("[6/6]"))
+        .collect::<Vec<_>>();
+    assert_eq!(logs.len(), 1, "{progress}");
+    assert_eq!(logs[0].split_whitespace().last(), Some("0%"));
 }
 
 #[test]
@@ -185,6 +223,30 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    let progress = String::from_utf8_lossy(&output.stderr);
+    for (stage, expected) in [
+        (2, &[0, 33, 66, 100][..]),
+        (4, &[0, 50, 100][..]),
+        (5, &[0, 16, 33, 50, 66, 83, 100][..]),
+        (6, &[0, 50, 100][..]),
+    ] {
+        let percentages = progress
+            .lines()
+            .filter(|line| line.starts_with(&format!("[{stage}/6]")))
+            .map(|line| {
+                line.split_whitespace()
+                    .find_map(|word| word.strip_suffix('%'))
+                    .unwrap()
+                    .parse::<u8>()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(percentages, expected, "{progress}");
+    }
+    assert!(
+        progress.contains("100%  3/3  removed=1 recompressed=1"),
+        "{progress}"
     );
     assert_eq!(
         gc_counts(&output),

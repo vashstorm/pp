@@ -202,7 +202,7 @@ impl GarbageCollection {
     }
 
     /// Removes time-expired stats and reclaims space once at the end of this GC.
-    pub fn finish(self, cutoff: i64) -> Result<(u64, u64)> {
+    pub fn finish(self, cutoff: i64, mut progress: impl FnMut(u64, u64)) -> Result<(u64, u64)> {
         let Some(mut store) = self.store else {
             return Ok((0, 0));
         };
@@ -212,11 +212,17 @@ impl GarbageCollection {
         let total = tx.query_row("SELECT COUNT(*) FROM requests", [], |row| {
             row.get::<_, i64>(0)
         })? as u64;
-        let (removed, changed) = delete_records(&tx, "timestamp < ?1", [cutoff])?;
+        // Five table deletes, followed by commit and any required vacuum.
+        let mut completed = 0;
+        let (removed, changed) = delete_records(&tx, "timestamp < ?1", [cutoff], || {
+            completed += 1;
+            progress(completed, 6);
+        })?;
         tx.commit()?;
         if self.changed || changed {
             store.conn.execute_batch("VACUUM;")?;
         }
+        progress(6, 6);
         Ok((
             total + self.requests_removed,
             removed + self.requests_removed,
@@ -230,6 +236,7 @@ fn remove_session_in(conn: &mut Connection, scope: &SessionScope) -> Result<(u64
         &tx,
         "session_file = ?1 OR (session_file >= ?2 AND session_file < ?3)",
         params![scope.root, scope.prefix, scope.upper],
+        || {},
     )?;
     tx.commit()?;
     Ok(result)
@@ -249,6 +256,7 @@ fn delete_records(
     tx: &Transaction<'_>,
     filter: &str,
     parameters: impl Params + Copy,
+    mut table_done: impl FnMut(),
 ) -> Result<(u64, bool)> {
     for table in ["request_tools", "request_contexts"] {
         tx.execute(
@@ -257,13 +265,17 @@ fn delete_records(
             ),
             parameters,
         )?;
+        table_done();
     }
     let removed = tx.execute(&format!("DELETE FROM requests WHERE {filter}"), parameters)?;
+    table_done();
     let tools_removed = tx.execute(
         &format!("DELETE FROM tool_calls WHERE {filter}"),
         parameters,
     )?;
+    table_done();
     let hooks_removed = tx.execute(&format!("DELETE FROM hook_runs WHERE {filter}"), parameters)?;
+    table_done();
     Ok((
         removed as u64,
         removed > 0 || tools_removed > 0 || hooks_removed > 0,
@@ -319,7 +331,7 @@ mod tests {
 
             let (total, removed) = GarbageCollection::open_at(&db_path)
                 .unwrap()
-                .finish(1000)
+                .finish(1000, |_, _| {})
                 .unwrap();
             assert_eq!((total, removed), (2, 1));
             let store = open_store(&db_path).unwrap();

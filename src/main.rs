@@ -426,47 +426,106 @@ fn session_titles() -> impl FnMut() -> Vec<(String, String)> {
     }
 }
 
+struct GcDisplay {
+    terminal: bool,
+    stage: &'static str,
+    percent: u64,
+}
+
+impl GcDisplay {
+    fn start(&mut self, stage: &'static str) {
+        self.finish();
+        self.stage = stage;
+        self.render(0, format_args!(""));
+    }
+
+    fn update(&mut self, checked: u64, total: u64, details: std::fmt::Arguments<'_>) {
+        let percent = checked * 100 / total;
+        if self.terminal || self.percent != percent {
+            self.render(percent, format_args!("  {checked}/{total}{details}"));
+        }
+    }
+
+    fn finish(&mut self) {
+        if self.percent < 100 {
+            self.render(100, format_args!(""));
+        }
+    }
+
+    fn render(&mut self, percent: u64, details: std::fmt::Arguments<'_>) {
+        // A closed stderr must not interrupt cleanup.
+        let prefix = if self.terminal && self.percent < 100 {
+            "\r"
+        } else {
+            ""
+        };
+        let end = if self.terminal && percent < 100 {
+            ""
+        } else {
+            "\n"
+        };
+        let line = format!("{prefix}{:<26} {percent:>3}%{details}{end}", self.stage);
+        let _ = io::stderr().lock().write_all(line.as_bytes());
+        self.percent = percent;
+    }
+}
+
+impl Drop for GcDisplay {
+    fn drop(&mut self) {
+        if self.terminal && self.percent < 100 {
+            let _ = writeln!(io::stderr().lock());
+        }
+    }
+}
+
 fn run_gc(days: u32) -> Result<()> {
     use agent::persistence::GcProgress;
-    use std::time::Instant;
 
-    // Progress is best-effort so a closed stderr does not interrupt cleanup.
-    let progress = |message: std::fmt::Arguments<'_>| {
-        let _ = writeln!(io::stderr().lock(), "{message}");
+    let mut progress = GcDisplay {
+        terminal: io::stderr().is_terminal(),
+        stage: "",
+        percent: 100,
     };
     let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
-    progress(format_args!("[1/6] Opening statistics database..."));
+    progress.start("[1/6] Statistics database");
     let mut statistics =
         stats::GarbageCollection::open().context("opening statistics database for cleanup")?;
-    progress(format_args!("[2/6] Cleaning and recompressing sessions..."));
-    let mut last_session_update = Instant::now();
+    progress.start("[2/6] Sessions");
     let sessions = agent::persistence::gc(cutoff.into(), &mut statistics, |event| match event {
         GcProgress::SessionProcessed {
             checked,
+            total,
             removed,
             recompressed,
-        } if last_session_update.elapsed().as_secs() >= 1 => {
-            progress(format_args!(
-                "[2/6] Sessions: checked={checked}, removed={removed}, recompressed={recompressed}"
-            ));
-            last_session_update = Instant::now();
+        } => progress.update(
+            checked,
+            total,
+            format_args!("  removed={removed} recompressed={recompressed}"),
+        ),
+        GcProgress::SweepingOrphans => progress.start("[3/6] Orphans and index"),
+        GcProgress::CleaningLocks => progress.start("[4/6] Session locks"),
+        GcProgress::ItemProcessed { checked, total } => {
+            progress.update(checked, total, format_args!(""))
         }
-        GcProgress::SessionProcessed { .. } => {}
-        GcProgress::SweepingOrphans => {
-            progress(format_args!(
-                "[3/6] Cleaning orphaned session data and compacting the session index..."
-            ));
-        }
-        GcProgress::CleaningLocks => progress(format_args!("[4/6] Cleaning session locks...")),
     })
     .context("cleaning saved sessions")?;
-    progress(format_args!("[5/6] Cleaning SQLite requests..."));
+    progress.start("[5/6] SQLite cleanup steps");
     let requests = statistics
-        .finish(cutoff.timestamp_millis())
+        .finish(cutoff.timestamp_millis(), |checked, total| {
+            progress.update(checked, total, format_args!(""))
+        })
         .context("cleaning statistics database")?;
-    progress(format_args!("[6/6] Cleaning logs..."));
-    let (logs_total, logs_removed) = logging::gc(cutoff.with_timezone(&chrono::Local).date_naive())
-        .context("cleaning log files")?;
+    progress.start("[6/6] Cleaning logs");
+    let (logs_total, logs_removed) = logging::gc(
+        cutoff.with_timezone(&chrono::Local).date_naive(),
+        |checked, total| progress.update(checked, total, format_args!("")),
+    )
+    .context("cleaning log files")?;
+    progress.finish();
+    if progress.terminal && io::stdout().is_terminal() {
+        return Ok(());
+    }
+
     let prompts = sessions.prompts_removed;
     let orphans = sessions.orphans;
     let rows = [
