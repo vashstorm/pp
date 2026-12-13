@@ -1,3 +1,4 @@
+use crate::render_cache::{LayoutKey, RenderCache};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
 use pp_cli::{
     commands::{
@@ -26,9 +27,7 @@ pub enum Action {
 pub struct Panel {
     content: Content,
     viewport: crate::viewport::ScrollViewport,
-    cached_width: u16,
-    cached_appearance: Option<(pp_config::config::Theme, pp_config::config::IconMode)>,
-    wrapped: Vec<Line<'static>>,
+    wrapped: RenderCache<LayoutKey, Vec<Line<'static>>>,
 }
 
 enum Content {
@@ -65,9 +64,7 @@ impl Panel {
         Self {
             content,
             viewport: crate::viewport::ScrollViewport::default(),
-            cached_width: 0,
-            cached_appearance: None,
-            wrapped: Vec::new(),
+            wrapped: RenderCache::default(),
         }
     }
 
@@ -169,21 +166,20 @@ impl Panel {
             (inner, None)
         };
 
-        let appearance = crate::themes::current();
-        if self.cached_width != body.width || self.cached_appearance != Some(appearance) {
-            self.wrapped = body_lines(body.width, &self.content)
-                .into_iter()
-                .flat_map(|line| pp_tui_render::transcript::wrap_block(line, body.width, ""))
-                .collect();
-            self.cached_width = body.width;
-            self.cached_appearance = Some(appearance);
-        }
+        let wrapped = self
+            .wrapped
+            .get_or_insert_with(LayoutKey::current(body.width), || {
+                body_lines(body.width, &self.content)
+                    .into_iter()
+                    .flat_map(|line| pp_tui_render::transcript::wrap_block(line, body.width, ""))
+                    .collect()
+            });
         self.viewport
-            .set_bounds(self.wrapped.len(), usize::from(body.height));
+            .set_bounds(wrapped.len(), usize::from(body.height));
 
         frame.render_widget(
             Paragraph::new(
-                self.wrapped
+                wrapped
                     .iter()
                     .skip(self.viewport.offset)
                     .take(self.viewport.visible)

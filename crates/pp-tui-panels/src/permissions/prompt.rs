@@ -15,7 +15,11 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Padding},
 };
 
-use crate::{dialog::Action, themes};
+use crate::{
+    dialog::Action,
+    render_cache::{LayoutKey, RenderCache},
+    themes,
+};
 use pp_tui_render::{transcript::wrap_block, transcript_style::tool_label};
 
 const TITLE: &str = "Permission required";
@@ -33,12 +37,7 @@ pub struct Prompt {
     details_limit: usize,
     area: Rect,
     details_area: Rect,
-    cached_details: Option<(
-        u16,
-        pp_config::config::Theme,
-        pp_config::config::IconMode,
-        Vec<Line<'static>>,
-    )>,
+    cached_details: RenderCache<LayoutKey, Vec<Line<'static>>>,
 }
 
 impl Prompt {
@@ -50,7 +49,7 @@ impl Prompt {
             details_limit: 0,
             area: Rect::default(),
             details_area: Rect::default(),
-            cached_details: None,
+            cached_details: RenderCache::default(),
         }
     }
 
@@ -125,32 +124,27 @@ impl Prompt {
     }
 
     fn detail_lines(&mut self, width: u16) -> &[Line<'static>] {
-        let (theme, icons) = themes::current();
-        let valid = self
-            .cached_details
-            .as_ref()
-            .is_some_and(|(w, t, i, _)| *w == width && *t == theme && *i == icons);
-        if !valid {
-            let palette = themes::palette();
-            let mut lines = Vec::new();
-            if let Some(question) = self.question() {
-                if let Some(tool) = question.header.as_ref().filter(|tool| !tool.is_empty()) {
-                    // The tool name is highlighted as a badge; over-wide names fall back to the generic wrapping logic.
-                    let chip = Style::new()
-                        .fg(palette.panel_bg)
-                        .bg(palette.plan_mode)
-                        .bold();
-                    lines.extend(wrap_block(
-                        Line::from(Span::styled(format!(" {} ", tool_label(tool)), chip)),
-                        width,
-                        "",
-                    ));
+        self.cached_details
+            .get_or_insert_with(LayoutKey::current(width), || {
+                let palette = themes::palette();
+                let mut lines = Vec::new();
+                if let Some(question) = self.args.questions.first() {
+                    if let Some(tool) = question.header.as_ref().filter(|tool| !tool.is_empty()) {
+                        // The tool name is highlighted as a badge; over-wide names fall back to the generic wrapping logic.
+                        let chip = Style::new()
+                            .fg(palette.panel_bg)
+                            .bg(palette.plan_mode)
+                            .bold();
+                        lines.extend(wrap_block(
+                            Line::from(Span::styled(format!(" {} ", tool_label(tool)), chip)),
+                            width,
+                            "",
+                        ));
+                    }
+                    lines.extend(super::reason::render(&question.question, width));
                 }
-                lines.extend(super::reason::render(&question.question, width));
-            }
-            self.cached_details = Some((width, theme, icons, lines));
-        }
-        &self.cached_details.as_ref().expect("cached details").3
+                lines
+            })
     }
 
     /// The gap between detail and options is kept only when the detail fits fully; a compact height gives priority to content.

@@ -14,6 +14,7 @@ pub mod plan;
 pub mod plan_leave;
 pub mod plan_list;
 pub mod plugins;
+mod render_cache;
 pub mod roles;
 pub mod sessions;
 pub mod settings;

@@ -1,6 +1,7 @@
 //! Standalone `/context` context-diagnostics TUI panel:
 //! a three-row capacity summary on top, a 25x16 grid on the left and a 12-row category/capacity list on the right, with in-place expand/collapse of inner entries.
 
+use crate::render_cache::RenderCache;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -26,15 +27,15 @@ pub enum RowKind {
     FreeSpace,
 }
 
+type GridCache = RenderCache<
+    (u64, pp_config::config::Theme, pp_config::config::IconMode),
+    Vec<ratatui::text::Line<'static>>,
+>;
+
 pub struct Panel {
     report: Option<ContextReport>,
     report_rev: u64,
-    cached_grid: Option<(
-        u64,
-        pp_config::config::Theme,
-        pp_config::config::IconMode,
-        Vec<ratatui::text::Line<'static>>,
-    )>,
+    cached_grid: GridCache,
     expanded: [bool; CategoryKey::ALL.len()],
     cursor: usize,
     scroll: usize,
@@ -50,7 +51,7 @@ impl Panel {
         Self {
             report: None,
             report_rev: 0,
-            cached_grid: None,
+            cached_grid: RenderCache::default(),
             expanded: [false; CategoryKey::ALL.len()],
             cursor: 0,
             scroll: 0,
@@ -84,7 +85,7 @@ impl Panel {
         }
         self.report = Some(report);
         self.report_rev = self.report_rev.wrapping_add(1);
-        self.cached_grid = None;
+        self.cached_grid.clear();
         self.loading = false;
         self.error = None;
         self.clamp_cursor();
@@ -98,7 +99,7 @@ impl Panel {
             report.auto_compact = auto_compact;
             report.threshold_percent = threshold_percent;
             self.report_rev = self.report_rev.wrapping_add(1);
-            self.cached_grid = None;
+            self.cached_grid.clear();
         }
     }
 

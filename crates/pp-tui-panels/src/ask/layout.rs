@@ -89,7 +89,7 @@ impl Panel {
     /// page; multi-line input therefore still grows the panel, but no page shrinks just
     /// because another page is shorter.
     fn max_content_height(&mut self, width: u16) -> u16 {
-        let (theme, icons) = crate::themes::current();
+        let layout = LayoutKey::current(width);
         let editor_key = self
             .editor
             .as_ref()
@@ -100,28 +100,21 @@ impl Panel {
                 .as_ref()
                 .is_some_and(|(cached_width, _)| *cached_width == width);
         if let Some(cached) = &self.cached_content_height
-            && cached.width == width
+            && cached.layout == layout
             && cached.editor == editor_key
             && cached.review_ready
             && review_ready
-            && cached.theme == theme
-            && cached.icons == icons
         {
             return cached.height;
         }
-        self.ensure_question_lines(width);
+        let pages = question_pages(&mut self.cached_questions, &self.questions, layout);
         let mut height = 0;
-        for index in 0..self.questions.questions.len() {
-            let page = self
-                .cached_questions
-                .as_ref()
-                .expect("question lines cached")
-                .3[index]
-                .len()
-                .min(usize::from(u16::MAX)) as u16;
-            let choices = self.states[index]
-                .menu
-                .choices_height(width, self.editor_height(index));
+        for (index, lines) in pages.iter().enumerate() {
+            let page = lines.len().min(usize::from(u16::MAX)) as u16;
+            let editor_height = editor_key
+                .filter(|(owner, _)| *owner == index)
+                .map(|(_, height)| height);
+            let choices = self.states[index].menu.choices_height(width, editor_height);
             height = height.max(page.saturating_add(choices));
         }
         if self.has_review() {
@@ -136,11 +129,9 @@ impl Panel {
             height = height.max(review);
         }
         self.cached_content_height = Some(ContentHeightCache {
-            width,
+            layout,
             editor: editor_key,
             review_ready: true,
-            theme,
-            icons,
             height,
         });
         height
@@ -153,37 +144,12 @@ impl Panel {
             .map(|(_, editor)| editor.lines().len().clamp(1, 5) as u16)
     }
 
-    fn ensure_question_lines(&mut self, width: u16) {
-        let (theme, icons) = crate::themes::current();
-        let valid = self
-            .cached_questions
-            .as_ref()
-            .is_some_and(|(w, t, i, _)| *w == width && *t == theme && *i == icons);
-        if !valid {
-            let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
-            let pages = self
-                .questions
-                .questions
-                .iter()
-                .map(|question| {
-                    pp_tui_render::transcript::wrap_block(
-                        Line::styled(menu_text(&question.question), style),
-                        width,
-                        "",
-                    )
-                })
-                .collect();
-            self.cached_questions = Some((width, theme, icons, pages));
-        }
-    }
-
     pub(super) fn question_lines(&mut self, index: usize, width: u16) -> &[Line<'static>] {
-        self.ensure_question_lines(width);
-        &self
-            .cached_questions
-            .as_ref()
-            .expect("question lines cached")
-            .3[index]
+        &question_pages(
+            &mut self.cached_questions,
+            &self.questions,
+            LayoutKey::current(width),
+        )[index]
     }
 
     pub(super) fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
@@ -243,4 +209,25 @@ impl Panel {
         }
         frame.render_widget(Line::from(spans), area);
     }
+}
+
+fn question_pages<'a>(
+    cache: &'a mut QuestionCache,
+    questions: &AskArgs,
+    layout: LayoutKey,
+) -> &'a [Vec<Line<'static>>] {
+    cache.get_or_insert_with(layout, || {
+        let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
+        questions
+            .questions
+            .iter()
+            .map(|question| {
+                pp_tui_render::transcript::wrap_block(
+                    Line::styled(menu_text(&question.question), style),
+                    layout.width,
+                    "",
+                )
+            })
+            .collect()
+    })
 }

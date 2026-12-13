@@ -19,6 +19,7 @@ use ratatui::{
 use ratatui_textarea::TextArea;
 
 use crate::dialog::Action;
+use crate::render_cache::{LayoutKey, RenderCache};
 use pp_core::interaction::AskAnswer;
 use pp_core::interaction::AskArgs;
 use pp_core::interaction::AskRequest;
@@ -91,21 +92,16 @@ pub struct Panel {
     review_scroll: usize,
     overlay: Option<Rect>,
     review: Option<(u16, Vec<Line<'static>>)>,
-    cached_questions: Option<(
-        u16,
-        pp_config::config::Theme,
-        pp_config::config::IconMode,
-        Vec<Vec<Line<'static>>>,
-    )>,
+    cached_questions: QuestionCache,
     cached_content_height: Option<ContentHeightCache>,
 }
 
+type QuestionCache = RenderCache<LayoutKey, Vec<Vec<Line<'static>>>>;
+
 struct ContentHeightCache {
-    width: u16,
+    layout: LayoutKey,
     editor: Option<(usize, u16)>,
     review_ready: bool,
-    theme: pp_config::config::Theme,
-    icons: pp_config::config::IconMode,
     height: u16,
 }
 
@@ -123,7 +119,7 @@ impl Panel {
             review_scroll: 0,
             overlay: None,
             review: None,
-            cached_questions: None,
+            cached_questions: RenderCache::default(),
             cached_content_height: None,
         }
     }
