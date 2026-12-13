@@ -275,13 +275,26 @@ impl Transcript {
     }
 
     pub fn draw_native(&mut self, frame: &mut Frame, area: Rect) {
+        self.draw_native_inner(frame, area, true);
+    }
+
+    /// Renders native history when `next_native_batch` already ran `prepare_native_layout` for
+    /// `area.width` in the same frame, avoiding a duplicate layout pass over all tail entries.
+    pub fn draw_native_prepared(&mut self, frame: &mut Frame, area: Rect) {
+        let needs_prepare = self.native.width != area.width;
+        self.draw_native_inner(frame, area, needs_prepare);
+    }
+
+    fn draw_native_inner(&mut self, frame: &mut Frame, area: Rect, prepare: bool) {
         self.viewport_width = area.width;
         self.viewport_bottom = area.bottom();
         self.viewport_height = usize::from(area.height);
         if area.width == 0 || area.height == 0 {
             return;
         }
-        self.prepare_native_layout(area.width);
+        if prepare {
+            self.prepare_native_layout(area.width);
+        }
         let state = self.native_preview.as_ref().unwrap_or(&self.native);
         let live = self.native_height(state);
         let retained = state
@@ -342,13 +355,22 @@ fn cell_line(cells: &[ratatui::buffer::Cell]) -> Line<'static> {
         .iter()
         .rposition(|cell| !cell.symbol().trim().is_empty())
         .map_or(0, |index| index + 1);
-    let mut spans = Vec::new();
+    let mut spans: Vec<Span<'static>> = Vec::new();
     let mut index = 0;
     while index < end {
         let cell = &cells[index];
         let text = cell.symbol();
-        let columns = Span::raw(text).width().max(1);
-        spans.push(Span::styled(text.to_owned(), cell.style()));
+        let style = cell.style();
+        let columns = if text.len() == 1 && !text.as_bytes()[0].is_ascii_control() {
+            1
+        } else {
+            Span::raw(text).width().max(1)
+        };
+        if let Some(last) = spans.last_mut().filter(|last| last.style == style) {
+            last.content.to_mut().push_str(text);
+        } else {
+            spans.push(Span::styled(text.to_owned(), style));
+        }
         index += columns;
     }
     Line::from(spans).style(

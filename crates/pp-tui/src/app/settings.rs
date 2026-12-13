@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 pub(crate) enum SettingsView {
     General(Box<settings::Panel>),
     Roles(roles::Panel),
-    Themes(themes::Panel),
+    Themes(Box<themes::Panel>),
     Skills(skills::Panel),
     Hooks(settings::hooks::Panel),
 }

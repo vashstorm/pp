@@ -136,6 +136,7 @@ fn slash_compact_focus_copy_rename_and_btw_panel_lifecycle() {
         streaming_screen.contains("BTW · Side Question"),
         "{streaming_screen}"
     );
+    assert_modal_ignores_noise_and_hides_cursor(&mut app);
 
     // Esc while loading cancels the active side question.
     app.handle(key(KeyCode::Esc), &mut false);
@@ -161,4 +162,87 @@ fn slash_compact_focus_copy_rename_and_btw_panel_lifecycle() {
     let after_close = draw(&mut app, 120, 30);
     assert!(!after_close.contains("Final side answer"), "{after_close}");
     assert!(!after_close.contains("Port 8080"), "{after_close}");
+}
+
+#[test]
+fn tips_f1_leaves_alternate_screen_in_surface() {
+    #[derive(Clone, Default)]
+    struct Buf(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut app = app();
+    app.state = State::Ready;
+    let buf = Buf::default();
+    let mut surface = crate::surface::Surface::new(buf.clone());
+    let mut canvas = ratatui::Terminal::new(CaptureBackend::new(100, 30)).unwrap();
+    let context = StatusContext::default();
+    let mut paint = |app: &mut App, surface: &mut crate::surface::Surface<Buf>| {
+        let area = Rect::new(0, 0, 100, 30);
+        if canvas.backend().area != area {
+            canvas.backend_mut().resize(100, 30);
+            canvas.resize(area).unwrap();
+        }
+        let alternate = app.needs_alternate();
+        app.native_render = !alternate;
+        let layout = (!alternate).then(|| app.main_layout(area, 0));
+        let rendered = draw_frame(
+            app,
+            &mut canvas,
+            surface,
+            &context,
+            layout.as_ref(),
+            Some(&[]),
+            false,
+            false,
+        )
+        .unwrap();
+        let cursor = canvas
+            .backend()
+            .cursor_visible()
+            .then(|| canvas.backend().cursor_position());
+        surface
+            .paint_images(rendered.unwrap(), cursor, alternate, &[], &[])
+            .unwrap();
+    };
+    paint(&mut app, &mut surface);
+    let mut dirty = false;
+    for ch in "/tips".chars() {
+        app.handle(key(KeyCode::Char(ch)), &mut dirty);
+    }
+    app.handle(key(KeyCode::Enter), &mut dirty);
+    assert!(app.needs_alternate());
+    paint(&mut app, &mut surface);
+    app.handle(Event::Paste("draft from tips".into()), &mut dirty);
+    paint(&mut app, &mut surface);
+    app.handle(
+        Event::Mouse(MouseEvent {
+            kind: crossterm::event::MouseEventKind::ScrollDown,
+            column: 20,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+        &mut dirty,
+    );
+    paint(&mut app, &mut surface);
+    for _ in 0..10 {
+        app.handle(key(KeyCode::PageDown), &mut dirty);
+    }
+    paint(&mut app, &mut surface);
+    for _ in 0..10 {
+        app.handle(key(KeyCode::PageUp), &mut dirty);
+    }
+    paint(&mut app, &mut surface);
+    app.handle(key(KeyCode::F(1)), &mut dirty);
+    assert!(!app.needs_alternate());
+    let start = buf.0.borrow().len();
+    paint(&mut app, &mut surface);
+    let out = String::from_utf8_lossy(&buf.0.borrow()[start..]).into_owned();
+    assert!(out.contains("\x1b[?1049l"), "missing 1049l: {out:?}");
 }

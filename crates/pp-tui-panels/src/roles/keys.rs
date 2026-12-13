@@ -44,7 +44,8 @@ impl Panel {
                                 }
                             }
                         } else if self.view == View::Models {
-                            self.selected = row.min(self.model_indices().len().saturating_sub(1));
+                            let len = self.model_indices_cached().len();
+                            self.selected = row.min(len.saturating_sub(1));
                         }
                     }
                 } else if matches!(
@@ -73,10 +74,12 @@ impl Panel {
                     && !self.sidebar_focus
                     && key.kind == KeyEventKind::Press
                 {
+                    let slot = self.selected;
                     return self
-                        .model_indices()
-                        .get(self.selected)
-                        .map(|&index| Action::Favorite(self.choices[index].reference.clone()))
+                        .model_indices_cached()
+                        .get(slot)
+                        .copied()
+                        .map(|index| Action::Favorite(self.choices[index].reference.clone()))
                         .unwrap_or(Action::None);
                 }
                 if !key.modifiers.is_empty() && key.modifiers != KeyModifiers::SHIFT {
@@ -117,7 +120,8 @@ impl Panel {
                             self.begin_models();
                         }
                         View::Models => {
-                            if let Some(&index) = self.model_indices().get(self.selected) {
+                            let slot = self.selected;
+                            if let Some(&index) = self.model_indices_cached().get(slot) {
                                 self.begin_effort(self.choices[index].reference.clone());
                             }
                         }

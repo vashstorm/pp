@@ -20,6 +20,7 @@ use ratatui::{
     backend::{Backend, CrosstermBackend},
     buffer::{Buffer, Cell, CellDiffOption},
     layout::{Position, Rect},
+    style::{Color, Modifier},
     text::Span,
 };
 use std::{
@@ -255,12 +256,171 @@ pub fn restore() {
     let _ = terminal::disable_raw_mode();
 }
 
+const VISIBLE_ON_BLANK: Modifier = Modifier::REVERSED
+    .union(Modifier::UNDERLINED)
+    .union(Modifier::SLOW_BLINK)
+    .union(Modifier::RAPID_BLINK)
+    .union(Modifier::CROSSED_OUT);
+
+#[inline]
+#[allow(deprecated)]
+const fn cell_is_skip(cell: &Cell) -> bool {
+    matches!(cell.diff_option, CellDiffOption::Skip)
+        || (cell.skip && matches!(cell.diff_option, CellDiffOption::None))
+}
+
+#[inline]
+fn cell_display_width(cell: &Cell) -> usize {
+    if let CellDiffOption::ForcedWidth(width) = cell.diff_option {
+        return usize::from(width.get());
+    }
+    let symbol = cell.symbol();
+    if symbol.len() == 1 {
+        1
+    } else {
+        let base = Span::raw(symbol).width();
+        let sound_marks = symbol
+            .chars()
+            .filter(|&c| matches!(c, '\u{FF9E}' | '\u{FF9F}'))
+            .count();
+        base.saturating_add(sound_marks)
+    }
+}
+
+/// Zero-copy diff supporting vertical scroll shifts, erased graphics rectangles, and forced full
+/// redraws without cloning the previous or next `Buffer`.
+fn diff_shifted_into(
+    prev: Option<&Buffer>,
+    next: &Buffer,
+    y_shift: usize,
+    cleared: &[Rect],
+    force_all: bool,
+    out: &mut Vec<(u16, u16, usize)>,
+) {
+    out.clear();
+    let area = next.area;
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    if width == 0 || height == 0 {
+        return;
+    }
+    let prev_cell_at = |x: usize, y: usize| -> &Cell {
+        let Some(prev) = prev else {
+            return &Cell::EMPTY;
+        };
+        let Some(old_y) = y.checked_add(y_shift).filter(|&row| row < height) else {
+            return &Cell::EMPTY;
+        };
+        if !cleared.is_empty() {
+            let px = area.x + x as u16;
+            let py = area.y + old_y as u16;
+            if cleared.iter().any(|rect| {
+                px >= rect.left() && px < rect.right() && py >= rect.top() && py < rect.bottom()
+            }) {
+                return &Cell::EMPTY;
+            }
+        }
+        &prev.content[old_y * width + x]
+    };
+
+    let trim_empty = prev.is_none() && !force_all;
+    for y in 0..height {
+        let row_start = y * width;
+        let row_end = if trim_empty {
+            match (0..width).rposition(|x| {
+                let cell = &next.content[row_start + x];
+                !cell_is_skip(cell)
+                    && (cell != &Cell::EMPTY || !matches!(cell.diff_option, CellDiffOption::None))
+            }) {
+                Some(last) => last + 1,
+                None => continue,
+            }
+        } else {
+            width
+        };
+        let py = area.y + y as u16;
+        let mut x = 0usize;
+        while x < row_end {
+            let idx = row_start + x;
+            let current = &next.content[idx];
+            if cell_is_skip(current) {
+                x += 1;
+                continue;
+            }
+            let previous = prev_cell_at(x, y);
+            if let CellDiffOption::ForcedWidth(fw) = current.diff_option {
+                let px = area.x + x as u16;
+                x += usize::from(fw.get()).max(1);
+                if force_all || trim_empty || current != previous {
+                    out.push((px, py, idx));
+                }
+                continue;
+            }
+            let cell_width = cell_display_width(current);
+            if !force_all
+                && !trim_empty
+                && matches!(current.diff_option, CellDiffOption::None)
+                && current == previous
+            {
+                x += cell_width.max(1);
+                continue;
+            }
+            out.push((area.x + x as u16, py, idx));
+            let previous_width = cell_display_width(previous);
+            let contains_vs16 = cell_width > 1 && current.symbol().contains('\u{FE0F}');
+            if contains_vs16 {
+                let mut next_index = x + 1;
+                let mut end = (x + cell_width).min(width);
+                while next_index < end {
+                    let j = next_index;
+                    let j_cell = &next.content[row_start + j];
+                    let jw = cell_display_width(j_cell).max(1);
+                    next_index += jw;
+                    end = end.max(next_index).min(width);
+                    if !cell_is_skip(j_cell)
+                        && (trim_empty || prev_cell_at(j, y).symbol() != j_cell.symbol())
+                    {
+                        out.push((area.x + j as u16, py, row_start + j));
+                    }
+                }
+                x = end;
+            } else if cell_width > 1 {
+                x += cell_width;
+            } else if previous_width > cell_width
+                && (previous.bg != Color::Reset || previous.modifier.intersects(VISIBLE_ON_BLANK))
+            {
+                let mut next_index = x + 1;
+                let mut end = (x + previous_width).min(width);
+                while next_index < end {
+                    let j = next_index;
+                    let j_cell = &next.content[row_start + j];
+                    let jw = cell_display_width(j_cell).max(1);
+                    next_index += jw;
+                    end = end.max(next_index).min(width);
+                    if !cell_is_skip(j_cell) {
+                        out.push((area.x + j as u16, py, row_start + j));
+                    }
+                }
+                x = end;
+            } else {
+                x += 1;
+            }
+        }
+    }
+}
+
 /// A width change only clips frozen rows still on screen; rows already in native scrollback are not resent.
 pub fn copy_row(cells: &[Cell], target: &mut Buffer, x: u16, y: u16, width: u16) {
     let mut column = 0;
-    while column < cells.len().min(usize::from(width)) {
+    let limit = cells.len().min(usize::from(width));
+    while column < limit {
         let cell = &cells[column];
-        let span = Span::raw(cell.symbol()).width().max(1);
+        let symbol = cell.symbol();
+        let span = if symbol.len() == 1 && !symbol.as_bytes()[0].is_ascii_control() {
+            1
+        } else {
+            Span::raw(symbol).width().max(1)
+        };
         if column + span > usize::from(width) {
             break;
         }
@@ -286,6 +446,9 @@ pub struct Surface<W: Write> {
     graphics: Vec<Rect>,
     graphics_cleanup: GraphicsCleanup,
     output_buf: Vec<u8>,
+    row_scratch: String,
+    diff_scratch: Vec<(u16, u16, usize)>,
+    spare_buffer: Option<Buffer>,
 }
 
 impl<W: Write> Surface<W> {
@@ -301,6 +464,19 @@ impl<W: Write> Surface<W> {
             graphics: Vec::new(),
             graphics_cleanup: GraphicsCleanup::default(),
             output_buf: Vec::new(),
+            row_scratch: String::new(),
+            diff_scratch: Vec::new(),
+            spare_buffer: None,
+        }
+    }
+
+    pub fn take_spare_buffer(&mut self, area: Rect) -> Buffer {
+        if let Some(mut buffer) = self.spare_buffer.take() {
+            buffer.reset();
+            buffer.resize(area);
+            buffer
+        } else {
+            Buffer::empty(area)
         }
     }
 
@@ -355,36 +531,40 @@ impl<W: Write> Surface<W> {
                 .previous
                 .as_ref()
                 .is_none_or(|old| old.area != buffer.area);
-        let mut removed: Vec<_> = self
-            .graphics
-            .iter()
-            .copied()
-            .filter(|area| {
-                clear_all
-                    || !graphics.contains(area)
+        let mut removed = Vec::new();
+        if !self.graphics.is_empty() {
+            for &area in &self.graphics {
+                let stale = clear_all
+                    || !graphics.contains(&area)
                     || self.previous.as_ref().is_none_or(|old| {
                         old.cell((area.x, area.y)) != buffer.cell((area.x, area.y))
-                    })
-            })
-            .collect();
-        // Old images covered by the erased area must be repainted too; a new overlay must not delete or resend unchanged thumbnails.
-        loop {
-            let before = removed.len();
-            for area in &self.graphics {
-                if !removed.contains(area) && removed.iter().any(|old| old.intersects(*area)) {
-                    removed.push(*area);
+                    });
+                if stale {
+                    removed.push(area);
                 }
             }
-            if removed.len() == before {
-                break;
+            // Old images covered by the erased area must be repainted too; a new overlay must not delete or resend unchanged thumbnails.
+            loop {
+                let before = removed.len();
+                for &area in &self.graphics {
+                    if !removed.contains(&area) && removed.iter().any(|old| old.intersects(area)) {
+                        removed.push(area);
+                    }
+                }
+                if removed.len() == before {
+                    break;
+                }
             }
         }
-        let cleanup = self
-            .previous
-            .as_ref()
-            .map(|old| GraphicsCleanup::from_frame(old, &removed))
-            .unwrap_or_default();
         let clear_graphics = !removed.is_empty();
+        let cleanup = if clear_graphics {
+            self.previous
+                .as_ref()
+                .map(|old| GraphicsCleanup::from_frame(old, &removed))
+                .unwrap_or_default()
+        } else {
+            GraphicsCleanup::default()
+        };
         let previous: Option<&Buffer> = if reset {
             None
         } else if switch && !alternate {
@@ -395,62 +575,50 @@ impl<W: Write> Surface<W> {
             self.previous.as_deref()
         };
         let previous = previous.filter(|old| old.area == buffer.area);
-        // Graphics are erased from the physical screen first, then scrolling and diffing are computed from the same state.
-        let cleaned = previous.filter(|_| clear_graphics && !switch).map(|old| {
-            let mut cleaned = old.clone();
-            for area in &removed {
-                let area = area.intersection(cleaned.area);
-                for row in area.top()..area.bottom() {
-                    for x in area.left()..area.right() {
-                        cleaned[(x, row)].reset();
-                    }
-                }
-            }
-            cleaned
-        });
-        let previous = cleaned.as_ref().or(previous);
         let cursor_known = self.started && !reset && !switch && previous.is_some();
-        // Every history commit shifts the whole visible screen up one row, leaving a default-styled blank row at the bottom.
-        // The diff must be based on the physically scrolled screen, not on pre-scroll coordinates or a forced repaint of every row.
-        let scrolled = previous.filter(|_| !history.is_empty()).map(|old| {
-            let mut scrolled = Buffer::empty(buffer.area);
-            let offset =
-                history.len().min(usize::from(buffer.area.height)) * usize::from(buffer.area.width);
-            let retained = old.content.len() - offset;
-            scrolled.content[..retained].clone_from_slice(&old.content[offset..]);
-            scrolled
-        });
-        let previous = scrolled.as_ref().or(previous);
-        let forced = previous.is_none().then(|| {
-            let mut next = (*buffer).clone();
-            for cell in &mut next.content {
-                if cell.diff_option == CellDiffOption::None {
-                    cell.set_diff_option(CellDiffOption::AlwaysUpdate);
-                }
-            }
-            next
-        });
-        let unknown = previous.is_none().then(|| Buffer::empty(buffer.area));
-        let previous = previous
-            .or(unknown.as_ref())
-            .expect("empty buffer exists whenever previous is absent");
-        let next = forced.as_ref().unwrap_or(&buffer);
         let was_alternate = self.alternate;
         let started = self.started;
-        let changes = previous.diff(next);
-        let redraw = !changes.is_empty();
+        let cleared_to_empty = reset || (alternate && !was_alternate);
+        let force_all = previous.is_none() && !cleared_to_empty;
+        let y_shift = if previous.is_some() {
+            history.len().min(usize::from(buffer.area.height))
+        } else {
+            0
+        };
+        let cleared_areas: &[Rect] = if clear_graphics && !switch {
+            &removed
+        } else {
+            &[]
+        };
+        let mut diff_scratch = std::mem::take(&mut self.diff_scratch);
+        diff_shifted_into(
+            previous,
+            &buffer,
+            y_shift,
+            cleared_areas,
+            force_all,
+            &mut diff_scratch,
+        );
+        let redraw = !diff_scratch.is_empty();
         let structural = !started || reset || switch || !history.is_empty();
         let visibility_changed = !cursor_known || self.cursor.is_some() != cursor.is_some();
+        // Hide an already-visible cursor around structural operations (scrolling, screen switch,
+        // reset, or clearing graphics) so terminals without DEC 2026 never flash a jumping caret.
+        let structural_hide = cursor_known
+            && cursor.is_some()
+            && self.cursor.is_some()
+            && (clear_graphics || !history.is_empty() || switch || reset);
         if clear_graphics || structural || redraw || !cursor_known || self.cursor != cursor {
             // The backend's positioning and visibility methods flush; write to memory first so the synchronous-update
             // end sequence and the full frame commit together, avoiding several real writer flushes mid-frame.
             let mut output = std::mem::take(&mut self.output_buf);
             output.clear();
+            let mut row_scratch = std::mem::take(&mut self.row_scratch);
             let frame_write = output.sync_update(|writer| -> io::Result<()> {
                 if clear_graphics {
                     cleanup.clear(writer)?;
                 }
-                if cursor.is_none() && visibility_changed {
+                if (cursor.is_none() && visibility_changed) || structural_hide {
                     // Hide first, then scroll, clear or position, so rebuilding never exposes an intermediate position.
                     queue!(writer, Hide)?;
                 }
@@ -467,21 +635,26 @@ impl<W: Write> Surface<W> {
                 if reset {
                     queue!(
                         writer,
+                        ResetColor,
+                        SetAttribute(Attribute::Reset),
                         Clear(ClearType::Purge),
                         Clear(ClearType::All),
                         MoveTo(0, 0)
                     )?;
                 }
                 if alternate && (!was_alternate || reset) {
-                    queue!(writer, EnterAlternateScreen, Clear(ClearType::All))?;
+                    queue!(
+                        writer,
+                        EnterAlternateScreen,
+                        ResetColor,
+                        SetAttribute(Attribute::Reset),
+                        Clear(ClearType::All)
+                    )?;
                     if cursor.is_none() {
                         queue!(writer, Hide)?;
                     }
                 }
                 for cells in history {
-                    let area = Rect::new(0, 0, buffer.area.width, 1);
-                    let mut row = Buffer::empty(area);
-                    copy_row(cells, &mut row, 0, 0, area.width);
                     queue!(
                         writer,
                         ResetColor,
@@ -489,7 +662,12 @@ impl<W: Write> Surface<W> {
                         MoveTo(0, 0),
                         Clear(ClearType::CurrentLine)
                     )?;
-                    crate::scrollback::write_row(writer, &row, area)?;
+                    crate::scrollback::write_cells(
+                        writer,
+                        cells,
+                        buffer.area.width,
+                        &mut row_scratch,
+                    )?;
                     queue!(
                         writer,
                         ResetColor,
@@ -502,14 +680,15 @@ impl<W: Write> Surface<W> {
                 if redraw {
                     // The graphics protocol may move the cursor or change styles; the next text batch must reposition explicitly.
                     let mut text = Vec::new();
-                    for cell in changes {
-                        if cell.2.symbol().contains('\x1b') {
+                    for &(x, y, idx) in &diff_scratch {
+                        let cell = &buffer.content[idx];
+                        if cell.symbol().contains('\x1b') {
                             if !text.is_empty() {
                                 backend.draw(text.drain(..))?;
                             }
-                            backend.draw(std::iter::once(cell))?;
+                            backend.draw(std::iter::once((x, y, cell)))?;
                         } else {
-                            text.push(cell);
+                            text.push((x, y, cell));
                         }
                     }
                     if !text.is_empty() {
@@ -521,12 +700,13 @@ impl<W: Write> Surface<W> {
                     if structural || redraw || !cursor_known || self.cursor != Some(cursor) {
                         backend.set_cursor_position(cursor)?;
                     }
-                    if visibility_changed {
+                    if visibility_changed || structural_hide {
                         backend.show_cursor()?;
                     }
                 }
                 Backend::flush(&mut backend)
             });
+            self.row_scratch = row_scratch;
             let result = (|| -> io::Result<()> {
                 frame_write??;
                 if alternate {
@@ -541,34 +721,53 @@ impl<W: Write> Surface<W> {
                 output.shrink_to(256 * 1024);
             }
             self.output_buf = output;
-            result?;
+            if let Err(err) = result {
+                diff_scratch.clear();
+                self.diff_scratch = diff_scratch;
+                return Err(err);
+            }
         }
+        diff_scratch.clear();
+        self.diff_scratch = diff_scratch;
         // The main-screen frame's diff baseline shares the same full-frame buffer as main, so it is copied once.
         let main_area = buffer.area;
-        let snapshot = buffer.clone();
-        self.previous = Some(snapshot.clone());
-        if reset
+        let old_prev = self.previous.replace(buffer.clone());
+        let drop_main = reset
             || clear_graphics
             || self
                 .main
                 .as_ref()
-                .is_some_and(|main| main.area != main_area)
+                .is_some_and(|main| main.area != main_area);
+        let old_main = if !alternate {
+            self.main.replace(buffer.clone())
+        } else if drop_main {
+            self.main.take()
+        } else {
+            None
+        };
+        drop(old_main);
+        if let Some(prev) = old_prev
+            && let Ok(reclaimed) = Arc::try_unwrap(prev)
         {
-            // Cleanup or resize during the alternate screen also changes the main screen, so the old diff baseline cannot be reused.
-            self.main = None;
-        }
-        if !alternate {
-            self.main = Some(snapshot);
+            self.spare_buffer = Some(reclaimed);
         }
         self.alternate = alternate;
         ALTERNATE_ACTIVE.store(alternate, Ordering::SeqCst);
         self.reset_pending = false;
         self.started = true;
         self.cursor = cursor;
-        self.graphics = graphics.to_vec();
-        self.graphics_cleanup = GraphicsCleanup::from_frame(&buffer, graphics);
-        if let Ok(mut graphics) = GRAPHICS.lock() {
-            *graphics = self.graphics_cleanup.clone();
+        let had_graphics = !self.graphics.is_empty();
+        self.graphics.clear();
+        self.graphics.extend_from_slice(graphics);
+        self.graphics_cleanup = if graphics.is_empty() {
+            GraphicsCleanup::default()
+        } else {
+            GraphicsCleanup::from_frame(&buffer, graphics)
+        };
+        if (had_graphics || !graphics.is_empty())
+            && let Ok(mut global) = GRAPHICS.lock()
+        {
+            *global = self.graphics_cleanup.clone();
         }
         Ok(())
     }
@@ -1039,5 +1238,111 @@ mod tests {
                 .unwrap();
             assert_eq!(surface.graphics, [area]);
         }
+    }
+
+    #[test]
+    fn reset_sgr_clears_bce_and_diff_shifted_matches_reference() {
+        let mut parser = vt100::Parser::new(6, 24, 0);
+        let mut surface = Surface::new(Vec::new());
+        let mut colored = Buffer::empty(Rect::new(0, 0, 24, 6));
+        colored.set_string(
+            0,
+            0,
+            "red-bg",
+            ratatui::style::Style::default().bg(Color::Red),
+        );
+        surface
+            .paint(&colored, Some(Position::new(1, 0)), false, &[])
+            .unwrap();
+        parser.process(&surface.writer);
+
+        let start = surface.writer.len();
+        surface.reset_pending = true;
+        let blank = Buffer::empty(Rect::new(0, 0, 24, 6));
+        surface
+            .paint(&blank, Some(Position::new(0, 0)), false, &[])
+            .unwrap();
+        let reset_bytes = &surface.writer[start..];
+        parser.process(reset_bytes);
+        let reset_text = String::from_utf8_lossy(reset_bytes);
+        let sgr_reset = reset_text.find("\x1b[0m").expect("SGR reset emitted");
+        let clear = reset_text.find("\x1b[2J").expect("full clear emitted");
+        assert!(
+            sgr_reset < clear,
+            "SGR reset must precede erase to prevent BCE bleed: {reset_text:?}"
+        );
+        // After Clear(All), untouched blank cells must not be written as full-screen space filler.
+        assert!(
+            reset_text.matches(' ').count() < 12,
+            "unexpected blank filler written after Clear(All): {reset_text:?}"
+        );
+        for y in 0..6 {
+            for x in 0..24 {
+                assert_eq!(
+                    parser.screen().cell(y, x).unwrap().bgcolor(),
+                    vt100::Color::Default
+                );
+            }
+        }
+
+        // Non-empty history with an already visible cursor wraps the structural scroll with Hide/Show.
+        let history = NativeRow::from(vec![Cell::new("h"); 4]);
+        let start = surface.writer.len();
+        surface
+            .paint(
+                &frame("after"),
+                Some(Position::new(2, 0)),
+                false,
+                &[history],
+            )
+            .unwrap();
+        let commit_text = String::from_utf8_lossy(&surface.writer[start..]);
+        let hide_pos = commit_text.find("\x1b[?25l").expect("cursor hidden");
+        let nl_pos = commit_text.find("\r\n").expect("history newline");
+        let show_pos = commit_text.rfind("\x1b[?25h").expect("cursor restored");
+        assert!(hide_pos < nl_pos && nl_pos < show_pos);
+
+        // Zero-copy diff_shifted_into must match Buffer::diff on shifted/skip/cleared cells.
+        let area = Rect::new(0, 0, 8, 4);
+        let mut prev = Buffer::empty(area);
+        prev.set_string(0, 1, "keep", ratatui::style::Style::default());
+        prev.set_string(0, 2, "old!", ratatui::style::Style::default());
+        prev.set_string(4, 2, "pic", ratatui::style::Style::default());
+        let mut next = Buffer::empty(area);
+        next.set_string(0, 0, "keep", ratatui::style::Style::default());
+        next.set_string(0, 1, "diff", ratatui::style::Style::default());
+        next.set_string(4, 1, "pic", ratatui::style::Style::default());
+        next[(1, 2)].set_diff_option(CellDiffOption::Skip);
+        let cleared = [Rect::new(4, 2, 3, 1)];
+        let mut actual = Vec::new();
+        diff_shifted_into(Some(&prev), &next, 1, &cleared, false, &mut actual);
+        let actual_coords: Vec<(u16, u16)> = actual.iter().map(|&(x, y, _)| (x, y)).collect();
+        // Row 0 matches prev row 1 ("keep"), row 1 cols 0..4 differ ("diff" vs "old!"),
+        // row 1 cols 4..7 equal prev row 2 ("pic") but fall in `cleared`, and row 2 col 1 is Skip.
+        for x in 0..4 {
+            assert!(!actual_coords.contains(&(x, 0)));
+            assert!(actual_coords.contains(&(x, 1)));
+        }
+        assert!(!actual_coords.contains(&(1, 2)));
+        assert!(
+            actual_coords.contains(&(4, 1))
+                && actual_coords.contains(&(5, 1))
+                && actual_coords.contains(&(6, 1))
+        );
+
+        let mut plain_diff = Vec::new();
+        diff_shifted_into(Some(&prev), &next, 0, &[], false, &mut plain_diff);
+        let expected: Vec<(u16, u16)> = prev
+            .diff(&next)
+            .into_iter()
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        assert_eq!(
+            plain_diff
+                .iter()
+                .map(|&(x, y, _)| (x, y))
+                .collect::<Vec<_>>(),
+            expected
+        );
     }
 }

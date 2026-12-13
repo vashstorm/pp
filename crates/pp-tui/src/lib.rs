@@ -120,7 +120,7 @@ pub fn run(
     surface::enable_focus_reporting().context("enabling terminal focus reporting")?;
     themes::set_active_appearance(options.theme, options.icons, options.tool_style);
     let mut surface = surface::Surface::new(io::stdout());
-    let mut canvas = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1))?;
+    let mut canvas = ratatui::Terminal::new(CaptureBackend::new(1, 1))?;
     // Persistent input history lives next to the agent config directory; when no such
     // directory is locatable, recall is explicitly limited to this process.
     let history_path = bootstrap
@@ -205,6 +205,7 @@ pub fn run(
             clock = frame_clock::FrameClock::new(fps);
         }
         let mut quit = initial_quit;
+        let mut processed_events = initial_events.len();
         for event in initial_events.drain(..) {
             quit |= app.handle(event, &mut dirty);
         }
@@ -217,6 +218,7 @@ pub fn run(
                 break;
             }
             let event = event::read().context("reading terminal input")?;
+            processed_events += 1;
             quit |= app.handle(event, &mut input_changed);
             if quit {
                 break;
@@ -228,13 +230,17 @@ pub fn run(
                 .copy_path(&path)
                 .context("writing clipboard request")?;
         }
+        let mut ran_external_edit = false;
         if let Some(path) = app.pending_external_edit.take() {
             let result =
                 external_editor::edit_file(&mut surface, app.external_editor.as_deref(), &path);
             app.finish_external_plan_edit(result);
             dirty = true;
+            ran_external_edit = true;
         }
-        dirty |= app.receive();
+        if processed_events > 0 || ran_external_edit {
+            dirty |= app.receive();
+        }
         // Use the focus updated by this terminal input batch and drop conversations
         // closed within the same batch.
         if !quit {
@@ -280,7 +286,7 @@ pub fn run(
             )
             .context("finishing terminal transcript")?;
             surface
-                .finish(canvas.backend().buffer().area.height)
+                .finish(canvas.backend().area.height)
                 .context("restoring shell cursor")?;
             drop(_guard);
             crate::cli::write_resume_hint(&mut io::stderr(), app.session_id.as_deref())?;
@@ -309,20 +315,142 @@ pub fn run(
                 pp_core::logging::perf::mark("first_frame");
             }
         }
-        let wait = if dirty {
-            clock
-                .remaining(Instant::now())
-                .min(Duration::from_millis(5))
-        } else if app
-            .renderer
-            .as_ref()
-            .is_some_and(render_worker::Worker::pending)
-        {
-            Duration::from_millis(5)
-        } else {
-            Duration::from_millis(10)
-        };
+        let wait = next_poll_timeout(&app, dirty, &clock, Instant::now());
         let _ = event::poll(wait).context("polling terminal input")?;
+    }
+}
+
+/// Zero-buffer backend for `ratatui::Terminal` so each frame hands its `Buffer` straight to
+/// `Surface` via `mem::replace` without `TestBackend`'s shadow buffer, redundant diff, or clone.
+struct CaptureBackend {
+    area: Rect,
+    cursor: ratatui::layout::Position,
+    cursor_visible: bool,
+}
+
+impl CaptureBackend {
+    fn new(width: u16, height: u16) -> Self {
+        Self {
+            area: Rect::new(0, 0, width, height),
+            cursor: ratatui::layout::Position::ORIGIN,
+            cursor_visible: false,
+        }
+    }
+
+    fn resize(&mut self, width: u16, height: u16) {
+        self.area = Rect::new(0, 0, width, height);
+    }
+
+    fn cursor_visible(&self) -> bool {
+        self.cursor_visible
+    }
+
+    fn cursor_position(&self) -> ratatui::layout::Position {
+        self.cursor
+    }
+}
+
+impl ratatui::backend::Backend for CaptureBackend {
+    type Error = io::Error;
+
+    fn draw<'a, I>(&mut self, _content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        Ok(())
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        self.cursor_visible = false;
+        Ok(())
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.cursor_visible = true;
+        Ok(())
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<ratatui::layout::Position> {
+        Ok(self.cursor)
+    }
+
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+        &mut self,
+        position: P,
+    ) -> io::Result<()> {
+        self.cursor = position.into();
+        Ok(())
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn clear_region(&mut self, _clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn size(&self) -> io::Result<ratatui::layout::Size> {
+        Ok(self.area.as_size())
+    }
+
+    fn window_size(&mut self) -> io::Result<ratatui::backend::WindowSize> {
+        Ok(ratatui::backend::WindowSize {
+            columns_rows: self.area.as_size(),
+            pixels: ratatui::layout::Size::ZERO,
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn next_poll_timeout(
+    app: &App,
+    dirty: bool,
+    clock: &frame_clock::FrameClock,
+    now: Instant,
+) -> Duration {
+    if dirty {
+        return clock.remaining(now);
+    }
+    if app
+        .renderer
+        .as_ref()
+        .is_some_and(render_worker::Worker::pending)
+    {
+        return Duration::from_millis(5);
+    }
+    let active = !matches!(app.state, State::Ready | State::Unavailable)
+        || app.conversation.has_live_activity()
+        || app
+            .review_transcript
+            .as_ref()
+            .is_some_and(Transcript::has_live_activity)
+        || app.token_speed.is_active()
+        || app.retry_notice.is_active()
+        || app.image_view.has_pending_or_hover()
+        || app.resources.job.is_some()
+        || app.files_pending
+        || app.skills_pending
+        || app.auth_pending
+        || app.clipboard_copy_reply.is_some()
+        || app.stats_worker.is_some()
+        || app.subagent_panel.is_some()
+        || app
+            .hub_bound
+            .as_ref()
+            .is_some_and(pp_runtime::subagent::Binding::has_agents)
+        || (app.show_welcome && !app.mcp_tip_dismissed && !app.mcp_tip_settled)
+        || app.active_settings_tab().is_some()
+        || app.session_panel.is_some()
+        || app.model_refresh_pending
+        || app.history_page_pending.is_some();
+    if active {
+        Duration::from_millis(10)
+    } else {
+        Duration::from_millis(50)
     }
 }
 
@@ -353,7 +481,7 @@ pub(crate) struct MainLayout {
 fn paint_surface(
     app: &mut App,
     context: &StatusContext,
-    canvas: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    canvas: &mut ratatui::Terminal<CaptureBackend>,
     surface: &mut surface::Surface<impl io::Write>,
     rebuilding_history: &mut bool,
     exiting: bool,
@@ -364,12 +492,13 @@ fn paint_surface(
     }
     let (width, height) = crossterm::terminal::size()?;
     let area = Rect::new(0, 0, width.max(1), height.max(1));
-    if canvas.backend().buffer().area != area {
+    if canvas.backend().area != area {
         canvas.backend_mut().resize(area.width, area.height);
         canvas.resize(area)?;
     }
     let alternate = !exiting && app.needs_alternate();
     app.native_render = !alternate;
+    app.conversation.set_terminal_rows(area.height);
     // Input box and panel layout run once per frame: native batches and the full-frame draw
     // share the same geometry and the same active image attachments.
     let active_images = (!alternate && !app.resources.images.is_empty())
@@ -380,12 +509,14 @@ fn paint_surface(
     });
     let images: Option<&[Image]> =
         (!alternate).then(|| active_images.as_deref().unwrap_or_default());
+    let mut native_prepared = false;
     if !alternate {
         let conversation_height = layout.as_ref().expect("native layout").conversation.height;
+        native_prepared = area.width > 0 && conversation_height > 0;
         loop {
             let Some(batch) =
                 app.conversation
-                    .next_native_batch(width, conversation_height, exiting)
+                    .next_native_batch(area.width, conversation_height, exiting)
             else {
                 if exiting && app.conversation.render_pending() {
                     thread::park_timeout(Duration::from_millis(1));
@@ -399,7 +530,16 @@ fn paint_surface(
                 break;
             };
             app.conversation.preview_native_batch(&batch);
-            let rendered = draw_frame(app, canvas, context, layout.as_ref(), images, exiting)?;
+            let rendered = draw_frame(
+                app,
+                canvas,
+                surface,
+                context,
+                layout.as_ref(),
+                images,
+                true,
+                exiting,
+            )?;
             let buffer = if exiting {
                 app.normal_snapshot.as_ref().expect("normal frame").clone()
             } else {
@@ -416,7 +556,16 @@ fn paint_surface(
             }
         }
     }
-    let rendered = draw_frame(app, canvas, context, layout.as_ref(), images, exiting)?;
+    let rendered = draw_frame(
+        app,
+        canvas,
+        surface,
+        context,
+        layout.as_ref(),
+        images,
+        native_prepared,
+        exiting,
+    )?;
     let cursor = (canvas.backend().cursor_visible() && (alternate || !*rebuilding_history))
         .then(|| canvas.backend().cursor_position());
     let buffer = if exiting {
@@ -428,21 +577,29 @@ fn paint_surface(
     Ok(false)
 }
 
-/// Draws one frame: the exit path writes a full-frame snapshot, other paths keep a
-/// single copy.
+/// Draws one frame: the exit path writes a full-frame snapshot, other paths hand ownership of
+/// the rendered buffer directly to `Surface` via `mem::replace` using a recycled spare buffer.
+#[allow(clippy::too_many_arguments)]
 fn draw_frame(
     app: &mut App,
-    canvas: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+    canvas: &mut ratatui::Terminal<CaptureBackend>,
+    surface: &mut surface::Surface<impl io::Write>,
     context: &StatusContext,
     layout: Option<&MainLayout>,
     images: Option<&[Image]>,
+    native_prepared: bool,
     exiting: bool,
 ) -> Result<Option<std::sync::Arc<Buffer>>> {
     let mut rendered = None;
+    let mut spare = (!exiting).then(|| surface.take_spare_buffer(canvas.backend().area));
     canvas.draw(|frame| {
-        app.draw_with_layout(frame, context, layout, images, exiting);
-        if !exiting {
-            rendered = Some(std::sync::Arc::new(frame.buffer_mut().clone()));
+        app.draw_with_layout(frame, context, layout, images, native_prepared, exiting);
+        if !exiting && let Some(mut empty) = spare.take() {
+            if empty.area != frame.area() {
+                empty.resize(frame.area());
+            }
+            let buffer = std::mem::replace(frame.buffer_mut(), empty);
+            rendered = Some(std::sync::Arc::new(buffer));
         }
     })?;
     Ok(rendered)
@@ -737,6 +894,7 @@ struct App {
     // first task.
     mcp_tip: Vec<String>,
     mcp_tip_dismissed: bool,
+    mcp_tip_settled: bool,
     task_status_view: pp_config::task_status::View,
     task_status: Option<pp_config::task_status::Snapshot>,
     cost_display: pp_config::config::CostDisplay,

@@ -3,6 +3,7 @@
 
 use crate::viewport::ScrollViewport;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
+use pp_config::config::{IconMode, Theme};
 use pp_core::text::display_text;
 use pp_tui_render::{input::MOUSE_SCROLL_LINES, markdown};
 use ratatui::{
@@ -31,6 +32,9 @@ pub struct Panel {
     cached_version: u64,
     version: u64,
     cached_lines: Vec<Line<'static>>,
+    parsed_source: String,
+    markdown: Option<markdown::MarkdownDocument>,
+    parsed_theme: Option<(Theme, IconMode)>,
 }
 
 impl Panel {
@@ -46,6 +50,9 @@ impl Panel {
             cached_version: u64::MAX,
             version: 0,
             cached_lines: Vec::new(),
+            parsed_source: String::new(),
+            markdown: None,
+            parsed_theme: None,
         }
     }
 
@@ -207,7 +214,11 @@ impl Panel {
     }
 
     fn ensure_layout(&mut self, width: u16) {
-        if self.cached_width == width && self.cached_version == self.version {
+        let appearance = pp_tui_render::theme::current();
+        if self.cached_width == width
+            && self.cached_version == self.version
+            && self.parsed_theme == Some(appearance)
+        {
             return;
         }
         let palette = crate::themes::palette();
@@ -243,7 +254,29 @@ impl Panel {
                 Style::default().fg(palette.muted),
             ));
         } else {
-            lines.extend(markdown::parse(&self.answer).layout(width));
+            if self.parsed_theme != Some(appearance) || self.markdown.is_none() {
+                self.markdown = Some(markdown::parse_streaming(&self.answer, self.loading));
+                self.parsed_source = self.answer.clone();
+                self.parsed_theme = Some(appearance);
+            } else if self.parsed_source != self.answer {
+                if let Some(doc) = &mut self.markdown {
+                    doc.update(&self.parsed_source, &self.answer, self.loading);
+                }
+                self.parsed_source = self.answer.clone();
+            }
+            if let Some(doc) = &mut self.markdown {
+                let (md_lines, _) = doc.layout_cached_with_meta(width);
+                lines.extend(md_lines);
+                if let Some(start) = doc.table_tail_start
+                    && let Some(line) = pp_tui_render::render_worker::table_tail_preview(
+                        &self.answer[start..],
+                        width,
+                        false,
+                    )
+                {
+                    lines.push(line);
+                }
+            }
             if self.loading {
                 lines.push(Line::styled("▍", Style::default().fg(palette.muted)));
             }
@@ -252,6 +285,7 @@ impl Panel {
         self.cached_lines = lines;
         self.cached_width = width;
         self.cached_version = self.version;
+        self.parsed_theme = Some(appearance);
     }
 }
 
@@ -330,6 +364,46 @@ mod tests {
                 KeyModifiers::NONE
             ))),
             Action::Close
+        );
+    }
+
+    #[test]
+    fn btw_panel_incremental_updates_and_resizes_match_fresh_render() {
+        let answer = "Summary line\n\n```rust\nlet port = 8080;\n```\n\nTrailing wrapped detail that extends past fifty columns easily.";
+        let mut streamed = Panel::loading("port check".into());
+        let mut term_wide =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 14)).unwrap();
+        for chunk in answer.as_bytes().chunks(17) {
+            streamed.push_delta(std::str::from_utf8(chunk).unwrap());
+            term_wide
+                .draw(|frame| streamed.draw(frame, frame.area()))
+                .unwrap();
+        }
+        streamed.finish(answer.to_owned());
+
+        let mut fresh = Panel::loading("port check".into());
+        fresh.finish(answer.to_owned());
+        let home = Event::Key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        fresh.handle(&home);
+        streamed.handle(&home);
+
+        let render_text = |panel: &mut Panel, width: u16, height: u16| -> String {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| panel.draw(frame, frame.area()))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect()
+        };
+        assert_eq!(
+            render_text(&mut streamed, 48, 16),
+            render_text(&mut fresh, 48, 16)
         );
     }
 }

@@ -54,20 +54,12 @@ impl Panel {
                     ),
                     _ => {
                         let provider = &self.providers[index - 2];
+                        let count = self.provider_counts.get(index - 2).copied().unwrap_or(0);
                         (
                             provider_icon(),
                             green(),
                             pp_core::text::display_text(provider).into_owned(),
-                            self.choices
-                                .iter()
-                                .filter(|choice| {
-                                    choice
-                                        .reference
-                                        .split_once('/')
-                                        .is_some_and(|(id, _)| id == provider)
-                                })
-                                .count()
-                                .to_string(),
+                            count.to_string(),
                         )
                     }
                 };
@@ -314,19 +306,30 @@ impl Panel {
                     ),
                     Rect::new(self.body.x, subheader_y, self.body.width, 1),
                 );
-                let indices = self.model_indices();
-                self.selected = self.selected.min(indices.len().saturating_sub(1));
+                self.ensure_model_indices();
+                let indices_len = self
+                    .cached_indices
+                    .as_ref()
+                    .expect("cached model indices")
+                    .2
+                    .len();
+                self.selected = self.selected.min(indices_len.saturating_sub(1));
                 self.scroll = crate::viewport::offset_for(
                     self.scroll,
                     self.selected,
                     usize::from(content.height),
-                    indices.len(),
+                    indices_len,
                 );
+                let indices = &self
+                    .cached_indices
+                    .as_ref()
+                    .expect("cached model indices")
+                    .2;
                 if indices.is_empty() {
                     frame.render_widget("No matching models", content);
                 }
-                for (row, index) in indices
-                    .into_iter()
+                for (row, &index) in indices
+                    .iter()
                     .skip(self.scroll)
                     .take(usize::from(content.height))
                     .enumerate()

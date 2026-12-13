@@ -99,6 +99,10 @@ impl RetryNotice {
         self.backoff = None;
     }
 
+    pub fn is_active(&self) -> bool {
+        self.backoff.is_some()
+    }
+
     /// Advances the countdown; returns whether a redraw is needed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let Some(notice) = &mut self.backoff else {

@@ -108,6 +108,8 @@ pub struct Panel {
     favorites: Vec<String>,
     roles: ModelRoles,
     providers: Vec<String>,
+    provider_counts: Vec<usize>,
+    cached_indices: Option<(usize, String, Vec<usize>)>,
     default_model: String,
     default_effort: ThinkLevel,
     /// Current manual override `a`; display only, clearing goes through [`Action::ClearOverride`].
@@ -143,6 +145,8 @@ impl Panel {
             favorites,
             roles,
             providers: vec![],
+            provider_counts: vec![],
+            cached_indices: None,
             default_model,
             default_effort: effort,
             override_selection,
@@ -167,7 +171,27 @@ impl Panel {
     }
 
     pub fn update_override(&mut self, selection: Option<Selection>) {
-        self.override_selection = selection;
+        if self.override_selection != selection {
+            self.override_selection = selection;
+        }
+    }
+
+    pub fn sync_runtime_state(
+        &mut self,
+        roles: &ModelRoles,
+        default_model: &str,
+        effort: ThinkLevel,
+        override_sel: Option<&Selection>,
+    ) {
+        if self.roles != *roles
+            || self.default_model != default_model
+            || self.default_effort != effort
+        {
+            self.update_roles(roles.clone(), default_model.to_owned(), effort);
+        }
+        if self.override_selection.as_ref() != override_sel {
+            self.override_selection = override_sel.cloned();
+        }
     }
 
     pub fn is_typing_input(&self) -> bool {
@@ -186,24 +210,36 @@ impl Panel {
             .collect();
         self.providers.sort();
         self.providers.dedup();
+        self.provider_counts = vec![0; self.providers.len()];
+        for choice in &choices {
+            if let Some((id, _)) = choice.reference.split_once('/')
+                && let Ok(idx) = self.providers.binary_search_by(|p| p.as_str().cmp(id))
+            {
+                self.provider_counts[idx] += 1;
+            }
+        }
         self.choices = choices;
+        self.cached_indices = None;
         self.sidebar = self.sidebar.min(self.providers.len() + 1);
-        self.selected = self
-            .selected
-            .min(self.model_indices().len().saturating_sub(1));
+        let len = self.model_indices_cached().len();
+        self.selected = self.selected.min(len.saturating_sub(1));
     }
 
     pub fn update_favorites(&mut self, favorites: Vec<String>) {
         if self.favorites == favorites {
             return;
         }
-        let selected = (self.view == View::Models)
-            .then(|| self.model_indices().get(self.selected).copied())
-            .flatten();
+        let selected = if self.view == View::Models {
+            let slot = self.selected;
+            self.model_indices_cached().get(slot).copied()
+        } else {
+            None
+        };
         self.favorites = favorites;
+        self.cached_indices = None;
         if let Some(selected) = selected {
             self.selected = self
-                .model_indices()
+                .model_indices_cached()
                 .iter()
                 .position(|&index| index == selected)
                 .unwrap_or(0);
@@ -211,6 +247,12 @@ impl Panel {
     }
 
     pub fn update_roles(&mut self, roles: ModelRoles, default_model: String, effort: ThinkLevel) {
+        if self.roles == roles
+            && self.default_model == default_model
+            && self.default_effort == effort
+        {
+            return;
+        }
         let selected = (self.role(), self.on_fallback());
         self.roles = roles;
         let rows = self.rows();

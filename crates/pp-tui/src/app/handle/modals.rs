@@ -2,7 +2,7 @@
 //! returns `Some(quit)`, or returns `None` so the next stage sees it. Stages run in the
 //! original order, so panel stacking keeps its precedence.
 
-use super::filter_fullscreen_modal_event;
+use super::{filter_fullscreen_modal_event, is_ignored_modal_event};
 use crate::{App, Event, KeyCode, KeyEventKind, KeyModifiers, State};
 
 impl App {
@@ -34,6 +34,10 @@ impl App {
         if input_focused && let Some(panel) = &mut self.help_panel {
             match panel.handle(event) {
                 crate::help::Action::Ignored => {}
+                crate::help::Action::Consumed => {
+                    self.escape_tap.reset();
+                    return Some(false);
+                }
                 action => {
                     self.escape_tap.reset();
                     if matches!(action, crate::help::Action::Close) {
@@ -58,6 +62,9 @@ impl App {
             && (input_focused || !panel.allows_input())
             && panel.captures(event)
         {
+            if is_ignored_modal_event(event) {
+                return Some(false);
+            }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
             {
                 return Some(true);
@@ -134,6 +141,9 @@ impl App {
     /// Side-question (`/btw`) panel: copy, close and cancel-while-loading.
     pub(super) fn handle_btw_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
         if let Some(panel) = &mut self.btw_panel {
+            if is_ignored_modal_event(event) {
+                return Some(false);
+            }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
             {
                 return Some(true);
@@ -178,6 +188,9 @@ impl App {
             && (input_focused || !panel.allows_input())
             && panel.captures(event)
         {
+            if is_ignored_modal_event(event) {
+                return Some(false);
+            }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
             {
                 return Some(true);
@@ -218,8 +231,7 @@ impl App {
     /// `/login` panel: mouse moves are dropped and Ctrl + C cancels the pending flow.
     pub(super) fn handle_auth_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
         if let Some(panel) = &mut self.auth_panel {
-            if matches!(event, Event::Mouse(m) if matches!(m.kind, crossterm::event::MouseEventKind::Moved))
-            {
+            if is_ignored_modal_event(event) {
                 return Some(false);
             }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))

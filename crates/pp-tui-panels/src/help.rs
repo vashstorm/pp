@@ -18,6 +18,7 @@ use ratatui::{
 
 pub enum Action {
     Ignored,
+    Consumed,
     Scrolled,
     Close,
 }
@@ -26,7 +27,7 @@ pub struct Panel {
     content: Content,
     viewport: crate::viewport::ScrollViewport,
     cached_width: u16,
-    cached_theme: Option<pp_config::config::Theme>,
+    cached_appearance: Option<(pp_config::config::Theme, pp_config::config::IconMode)>,
     wrapped: Vec<Line<'static>>,
 }
 
@@ -65,12 +66,13 @@ impl Panel {
             content,
             viewport: crate::viewport::ScrollViewport::default(),
             cached_width: 0,
-            cached_theme: None,
+            cached_appearance: None,
             wrapped: Vec::new(),
         }
     }
 
     pub fn handle(&mut self, event: &Event) -> Action {
+        let before = self.viewport.offset;
         match event {
             Event::Key(key)
                 if key.modifiers == KeyModifiers::NONE
@@ -92,7 +94,11 @@ impl Panel {
             _ => return Action::Ignored,
         }
         self.viewport.clamp();
-        Action::Scrolled
+        if self.viewport.offset == before {
+            Action::Consumed
+        } else {
+            Action::Scrolled
+        }
     }
 
     pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
@@ -101,11 +107,11 @@ impl Panel {
         }
         let p = crate::themes::palette();
         frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
-            area,
-        );
         if area.width < 6 || area.height < 3 {
+            frame.render_widget(
+                Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
+                area,
+            );
             frame.render_widget(
                 Line::styled(self.content.title(), Style::default().fg(p.accent)),
                 area,
@@ -114,6 +120,7 @@ impl Panel {
         }
         let outer = Block::default()
             .borders(Borders::ALL)
+            .style(Style::default().bg(p.panel_bg).fg(p.text))
             .border_style(Style::default().fg(p.panel_border))
             .title(Line::styled(
                 format!(" {} ", self.content.title()),
@@ -162,14 +169,14 @@ impl Panel {
             (inner, None)
         };
 
-        let theme = crate::themes::current_theme();
-        if self.cached_width != body.width || self.cached_theme != Some(theme) {
+        let appearance = crate::themes::current();
+        if self.cached_width != body.width || self.cached_appearance != Some(appearance) {
             self.wrapped = body_lines(body.width, &self.content)
                 .into_iter()
                 .flat_map(|line| pp_tui_render::transcript::wrap_block(line, body.width, ""))
                 .collect();
             self.cached_width = body.width;
-            self.cached_theme = Some(theme);
+            self.cached_appearance = Some(appearance);
         }
         self.viewport
             .set_bounds(self.wrapped.len(), usize::from(body.height));
@@ -741,6 +748,7 @@ mod tests {
             panel.handle(&page_up);
         }
         assert_eq!(panel.viewport.offset, 0);
+        assert!(matches!(panel.handle(&page_up), Action::Consumed));
 
         // Repeat F1 is ignored; Press F1 and Esc close the panel.
         let mut repeat_f1 = KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE);
@@ -759,6 +767,7 @@ mod tests {
         ));
 
         let prev = crate::themes::current();
+        let mut mode_panel = Panel::help(&files);
         for (mode, needle) in [
             (pp_config::config::IconMode::Unicode, "⊘out / ⊘err / ⊘all"),
             (
@@ -767,7 +776,6 @@ mod tests {
             ),
         ] {
             crate::themes::set_active(prev.0, mode);
-            let mut mode_panel = Panel::help(&files);
             let full = render(&mut mode_panel, 100, 120);
             assert!(full.contains(needle), "{mode:?}:\n{full}");
             assert!(

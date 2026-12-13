@@ -505,7 +505,7 @@ impl Panel {
         let time_width = self
             .sessions
             .iter()
-            .map(|session| format_age(session.updated_at, now).len())
+            .map(|session| format_age_len(session.updated_at, now))
             .max()
             .unwrap_or(0)
             .max(8);
@@ -589,6 +589,28 @@ impl Panel {
                 Rect::new(area.x, details_y, area.width, 1),
             );
         }
+    }
+}
+
+fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+fn format_age_len(time: SystemTime, now: SystemTime) -> usize {
+    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
+    match seconds {
+        0..60 => "just now".len(),
+        60..3600 => decimal_digits(seconds / 60) + "m ago".len(),
+        3600..86400 => decimal_digits(seconds / 3600) + "h ago".len(),
+        86400..604800 => decimal_digits(seconds / 86400) + "d ago".len(),
+        604800..2592000 => decimal_digits(seconds / 604800) + "w ago".len(),
+        2592000..31536000 => decimal_digits(seconds / 2592000) + "mo ago".len(),
+        _ => decimal_digits(seconds / 31536000) + "y ago".len(),
     }
 }
 

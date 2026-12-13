@@ -40,7 +40,14 @@ impl Projection {
     }
 
     pub(super) fn rebuild_agents(&mut self, snapshot: &HubSnapshot, now_ms: u64) {
-        let mut views = snapshot
+        let mut tool_counts: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        for row in &self.rows {
+            if row.kind == Kind::Tool {
+                *tool_counts.entry(row.agent.as_str()).or_default() += 1;
+            }
+        }
+        let mut ranked = snapshot
             .agents
             .iter()
             .map(|agent| {
@@ -135,7 +142,7 @@ impl Projection {
                         artifacts
                     })
                     .unwrap_or_default();
-                AgentView {
+                let view = AgentView {
                     id: record.id.clone(),
                     name: record.name.clone(),
                     definition: record.spec.definition.clone(),
@@ -156,7 +163,7 @@ impl Projection {
                     cost,
                     cost_measured,
                     runs: runs.len(),
-                    tools: 0,
+                    tools: tool_counts.get(record.id.as_str()).copied().unwrap_or(0),
                     time_ms: time,
                     active_ms,
                     span_ms,
@@ -169,28 +176,23 @@ impl Projection {
                     last_activity: stream
                         .and_then(|stream| stream.last_activity)
                         .or(Some(record.updated_ms)),
-                }
+                };
+                let rank = self
+                    .ranks
+                    .get(&(record.id.clone(), record.generation))
+                    .copied()
+                    .unwrap_or(0);
+                (rank, view)
             })
             .collect::<Vec<_>>();
-        for view in &mut views {
-            view.tools = self
-                .rows
-                .iter()
-                .filter(|row| row.agent == view.id && row.kind == Kind::Tool)
-                .count();
-        }
-        views.sort_by(|left, right| {
-            let weight = |view: &AgentView| {
-                self.ranks
-                    .get(&(view.id.clone(), generation_of(snapshot, &view.id)))
-                    .copied()
-                    .unwrap_or(0)
-            };
-            left.status
+        ranked.sort_by(|left, right| {
+            left.1
+                .status
                 .roster_priority()
-                .cmp(&right.status.roster_priority())
-                .then_with(|| weight(right).cmp(&weight(left)))
+                .cmp(&right.1.status.roster_priority())
+                .then_with(|| right.0.cmp(&left.0))
         });
+        let views = ranked.into_iter().map(|(_, view)| view).collect::<Vec<_>>();
         self.index = views
             .iter()
             .enumerate()
@@ -226,14 +228,6 @@ fn timings(runs: &[&Run], stream: Option<&Stream>, now_ms: u64) -> (Option<u64>,
         active,
         span_known.then(|| last.checked_sub(first)).flatten(),
     )
-}
-
-fn generation_of(snapshot: &HubSnapshot, id: &str) -> u64 {
-    snapshot
-        .agents
-        .iter()
-        .find(|agent| agent.record.id == id)
-        .map_or(0, |agent| agent.record.generation)
 }
 
 fn initial_status(snapshot: &HubSnapshot, record: &Record) -> AgentStatus {

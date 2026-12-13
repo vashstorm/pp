@@ -89,10 +89,34 @@ impl Panel {
     /// page; multi-line input therefore still grows the panel, but no page shrinks just
     /// because another page is shorter.
     fn max_content_height(&mut self, width: u16) -> u16 {
+        let (theme, icons) = crate::themes::current();
+        let editor_key = self
+            .editor
+            .as_ref()
+            .map(|(owner, editor)| (*owner, editor.lines().len().clamp(1, 5) as u16));
+        let review_ready = !self.has_review()
+            || self
+                .review
+                .as_ref()
+                .is_some_and(|(cached_width, _)| *cached_width == width);
+        if let Some(cached) = &self.cached_content_height
+            && cached.width == width
+            && cached.editor == editor_key
+            && cached.review_ready
+            && review_ready
+            && cached.theme == theme
+            && cached.icons == icons
+        {
+            return cached.height;
+        }
+        self.ensure_question_lines(width);
         let mut height = 0;
         for index in 0..self.questions.questions.len() {
             let page = self
-                .question_lines(index, width)
+                .cached_questions
+                .as_ref()
+                .expect("question lines cached")
+                .3[index]
                 .len()
                 .min(usize::from(u16::MAX)) as u16;
             let choices = self.states[index]
@@ -111,6 +135,14 @@ impl Panel {
                 .min(usize::from(u16::MAX)) as u16;
             height = height.max(review);
         }
+        self.cached_content_height = Some(ContentHeightCache {
+            width,
+            editor: editor_key,
+            review_ready: true,
+            theme,
+            icons,
+            height,
+        });
         height
     }
 
@@ -121,10 +153,37 @@ impl Panel {
             .map(|(_, editor)| editor.lines().len().clamp(1, 5) as u16)
     }
 
-    pub(super) fn question_lines(&self, index: usize, width: u16) -> Vec<Line<'static>> {
-        let question = &self.questions.questions[index].question;
-        let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
-        pp_tui_render::transcript::wrap_block(Line::styled(menu_text(question), style), width, "")
+    fn ensure_question_lines(&mut self, width: u16) {
+        let (theme, icons) = crate::themes::current();
+        let valid = self
+            .cached_questions
+            .as_ref()
+            .is_some_and(|(w, t, i, _)| *w == width && *t == theme && *i == icons);
+        if !valid {
+            let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
+            let pages = self
+                .questions
+                .questions
+                .iter()
+                .map(|question| {
+                    pp_tui_render::transcript::wrap_block(
+                        Line::styled(menu_text(&question.question), style),
+                        width,
+                        "",
+                    )
+                })
+                .collect();
+            self.cached_questions = Some((width, theme, icons, pages));
+        }
+    }
+
+    pub(super) fn question_lines(&mut self, index: usize, width: u16) -> &[Line<'static>] {
+        self.ensure_question_lines(width);
+        &self
+            .cached_questions
+            .as_ref()
+            .expect("question lines cached")
+            .3[index]
     }
 
     pub(super) fn draw_tabs(&self, frame: &mut Frame, area: Rect) {

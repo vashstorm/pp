@@ -196,6 +196,7 @@ impl App {
             retry_notice: pp_tui_render::retry_notice::RetryNotice::new(true),
             mcp_tip: Vec::new(),
             mcp_tip_dismissed: false,
+            mcp_tip_settled: false,
             task_status_view: Default::default(),
             task_status: None,
             cost_display: Default::default(),

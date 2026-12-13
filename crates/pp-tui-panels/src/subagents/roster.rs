@@ -32,14 +32,18 @@ impl Panel {
             .position(|row| self.projection.agents()[row.agent].id == selected)
     }
 
-    pub(super) fn selected_agent(&self) -> Option<&AgentView> {
-        let list = self.visible();
+    pub(super) fn selected_agent_in(&self, list: &[TreeRow]) -> Option<&AgentView> {
         if list.is_empty() {
             return None;
         }
         // The old selection may be invisible after filtering: control may only act on the currently visible row.
-        let index = self.selected_index(&list).unwrap_or(0);
+        let index = self.selected_index(list).unwrap_or(0);
         self.projection.agents().get(list[index].agent)
+    }
+
+    pub(super) fn selected_agent(&self) -> Option<&AgentView> {
+        let list = self.visible();
+        self.selected_agent_in(&list)
     }
 
     pub(super) fn move_selection(&mut self, delta: isize) {
@@ -110,16 +114,9 @@ impl Panel {
         self.roster_area = Rect::default();
         self.hits.clear();
         self.activity_hits.clear();
-        if self.detail.is_some() {
-            let agent = self.detail.as_ref().map(|detail| detail.agent.clone());
-            if let Some(view) = agent
-                .as_deref()
-                .and_then(|agent| self.projection.agent(agent))
-                .cloned()
-            {
-                if let Some(detail) = &mut self.detail {
-                    detail.draw(frame, area, &view, drafts, cost, self.clock);
-                }
+        if let Some(detail) = &mut self.detail {
+            if let Some(view) = self.projection.agent(&detail.agent) {
+                detail.draw(frame, area, view, drafts, cost, self.clock);
                 return;
             }
             let message = self
@@ -364,20 +361,24 @@ impl Panel {
             (area, None)
         };
         self.roster_area = roster;
+        let rows = (roster.width > 0 || inspector.is_some()).then(|| self.visible());
         if roster.width > 0 {
             let list = self.draw_roster_header(frame, inset_columns(roster));
-            self.draw_roster(frame, list);
+            self.draw_roster(frame, list, rows.as_deref().unwrap_or(&[]));
         }
         if let Some(inspector) = inspector {
-            self.draw_inspector(frame, inset_columns(inspector));
+            self.draw_inspector(
+                frame,
+                inset_columns(inspector),
+                rows.as_deref().unwrap_or(&[]),
+            );
         }
     }
 
-    fn draw_roster(&mut self, frame: &mut Frame, area: Rect) {
+    fn draw_roster(&mut self, frame: &mut Frame, area: Rect, rows: &[TreeRow]) {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let rows = self.visible();
         if rows.is_empty() {
             let message = if self.projection.loading() {
                 "Loading agents…"
@@ -405,7 +406,7 @@ impl Panel {
                 }
             })
             .collect::<Vec<u16>>();
-        let selected = self.selected_index(&rows);
+        let selected = self.selected_index(rows);
         let start = visible_start(&heights, selected, area.height);
         let mut y = area.y;
         for (index, row) in rows.iter().enumerate().skip(start) {

@@ -155,7 +155,11 @@ impl Projection {
         query: &str,
     ) -> Vec<usize> {
         let query = query.to_lowercase();
-        let subtree = anchor.map(|anchor| self.subtree(anchor));
+        let subtree = (scope == Scope::Subtree)
+            .then(|| anchor.map(|anchor| self.subtree(anchor)))
+            .flatten();
+        let has_space = query.contains(' ');
+        let mut joined = String::new();
         self.rows
             .iter()
             .enumerate()
@@ -180,11 +184,27 @@ impl Projection {
                     .agent(&row.agent)
                     .map(|agent| agent.name.as_str())
                     .unwrap_or("");
-                format!("{} {} {} {}", row.agent, name, row.title, row.summary)
-                    .to_lowercase()
-                    .contains(&query)
+                if contains_case_insensitive(&row.agent, &query)
+                    || contains_case_insensitive(name, &query)
+                    || contains_case_insensitive(&row.title, &query)
+                    || contains_case_insensitive(&row.summary, &query)
                     || (row.kind == Kind::Tool
-                        && row.display_title().to_lowercase().contains(&query))
+                        && contains_case_insensitive(&row.display_title(), &query))
+                {
+                    return true;
+                }
+                if !has_space {
+                    return false;
+                }
+                joined.clear();
+                joined.push_str(&row.agent);
+                joined.push(' ');
+                joined.push_str(name);
+                joined.push(' ');
+                joined.push_str(&row.title);
+                joined.push(' ');
+                joined.push_str(&row.summary);
+                contains_case_insensitive(&joined, &query)
             })
             .map(|(index, _)| index)
             .collect()
@@ -269,6 +289,19 @@ impl Projection {
         }
         rows
     }
+}
+
+fn contains_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        return haystack
+            .as_bytes()
+            .windows(needle_lower.len())
+            .any(|window| window.eq_ignore_ascii_case(needle_lower.as_bytes()));
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 fn compare_rows(left: &ActivityRow, right: &ActivityRow) -> std::cmp::Ordering {

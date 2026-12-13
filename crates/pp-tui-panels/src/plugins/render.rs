@@ -403,10 +403,14 @@ impl super::Panel {
             return;
         }
         let mut cursor = area.x + 1;
-        let all_count = self.discover_count_for_marketplace(None);
+        let all_count = self.discover_all_count;
         let mut chips: Vec<(String, Option<String>)> = vec![(format!("All {all_count}"), None)];
-        for mkt in &self.marketplaces {
-            let count = self.discover_count_for_marketplace(Some(&mkt.name));
+        for (idx, mkt) in self.marketplaces.iter().enumerate() {
+            let count = self
+                .discover_marketplace_counts
+                .get(idx)
+                .copied()
+                .unwrap_or(0);
             chips.push((format!("{} {count}", mkt.name), Some(mkt.name.clone())));
         }
 

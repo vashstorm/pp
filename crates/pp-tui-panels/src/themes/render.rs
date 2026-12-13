@@ -133,7 +133,6 @@ impl Panel {
                     preview_area,
                     p,
                     appearance,
-                    self.category,
                     &mut self.preview_scroll,
                     &mut self.preview_cache,
                 );

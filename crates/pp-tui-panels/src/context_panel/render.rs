@@ -37,16 +37,17 @@ impl Panel {
         }
         let p = palette();
         frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
-            area,
-        );
         if area.width < 12 || area.height < 8 {
+            frame.render_widget(
+                Block::default().style(Style::default().bg(p.panel_bg).fg(p.text)),
+                area,
+            );
             return;
         }
 
         let outer = Block::default()
             .borders(Borders::ALL)
+            .style(Style::default().bg(p.panel_bg).fg(p.text))
             .border_style(Style::default().fg(p.panel_border));
         let box_inner = outer.inner(area);
         frame.render_widget(outer, area);
@@ -197,9 +198,11 @@ impl Panel {
     }
 
     fn draw_body(&mut self, frame: &mut Frame, area: Rect, p: &Palette) {
-        let Some(report) = self.report.clone() else {
+        if self.report.is_none() {
             return;
-        };
+        }
+        let rows = self.visible_rows();
+        let report = self.report.as_ref().expect("report checked above");
 
         let right_area = if area.width >= GRID_COLUMN_WIDTH + 32 && area.height >= GRID_ROWS as u16
         {
@@ -207,7 +210,14 @@ impl Panel {
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Length(GRID_COLUMN_WIDTH), Constraint::Min(24)])
                 .split(area);
-            draw_grid(frame, cols[0], &report, p);
+            draw_grid(
+                frame,
+                cols[0],
+                report,
+                self.report_rev,
+                &mut self.cached_grid,
+                p,
+            );
             cols[1]
         } else {
             area
@@ -221,12 +231,21 @@ impl Panel {
             0
         };
 
-        let rows = self.visible_rows();
         let max_list_height = right_area.height.saturating_sub(note_height);
         let list_height = (rows.len() as u16).min(max_list_height).max(1);
         let list_rect = Rect::new(right_area.x, right_area.y, right_area.width, list_height);
         self.list_area = list_rect;
-        self.draw_list(frame, list_rect, &report, &rows, p);
+        draw_list_rows(
+            frame,
+            list_rect,
+            report,
+            &rows,
+            &self.expanded,
+            &mut self.cursor,
+            &mut self.scroll,
+            &mut self.visible_height,
+            p,
+        );
 
         if note_height > 0 {
             let note_y = list_rect.bottom();
@@ -244,191 +263,192 @@ impl Panel {
             }
         }
     }
+}
 
-    fn draw_list(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        report: &ContextReport,
-        rows: &[RowKind],
-        p: &Palette,
-    ) {
-        let visible = usize::from(area.height).max(1);
-        self.visible_height = visible;
-        let total = rows.len();
-        if total == 0 {
-            return;
-        }
-        if self.cursor >= total {
-            self.cursor = total - 1;
-        }
-        let max_scroll = total.saturating_sub(visible);
-        if self.scroll > max_scroll {
-            self.scroll = max_scroll;
-        }
-        if self.cursor < self.scroll {
-            self.scroll = self.cursor;
-        } else if self.cursor >= self.scroll + visible {
-            self.scroll = self.cursor + 1 - visible;
-        }
+#[allow(clippy::too_many_arguments)]
+fn draw_list_rows(
+    frame: &mut Frame,
+    area: Rect,
+    report: &ContextReport,
+    rows: &[RowKind],
+    expanded: &[bool],
+    cursor: &mut usize,
+    scroll: &mut usize,
+    visible_height: &mut usize,
+    p: &Palette,
+) {
+    let visible = usize::from(area.height).max(1);
+    *visible_height = visible;
+    let total = rows.len();
+    if total == 0 {
+        return;
+    }
+    if *cursor >= total {
+        *cursor = total - 1;
+    }
+    let max_scroll = total.saturating_sub(visible);
+    if *scroll > max_scroll {
+        *scroll = max_scroll;
+    }
+    if *cursor < *scroll {
+        *scroll = *cursor;
+    } else if *cursor >= *scroll + visible {
+        *scroll = *cursor + 1 - visible;
+    }
 
-        let ascii = themes::is_ascii();
-        let filled_glyph = if ascii { "#" } else { "⛁" };
-        let free_glyph = if ascii { "." } else { "⛶" };
-        let buffer_glyph = if ascii { "x" } else { "⛝" };
-        let expanded_mark = if ascii { " v" } else { " ▾" };
+    let ascii = themes::is_ascii();
+    let filled_glyph = if ascii { "#" } else { "⛁" };
+    let free_glyph = if ascii { "." } else { "⛶" };
+    let buffer_glyph = if ascii { "x" } else { "⛝" };
+    let expanded_mark = if ascii { " v" } else { " ▾" };
 
-        let denom = report
-            .context_window
-            .filter(|&w| w > 0)
-            .unwrap_or_else(|| report.active_tokens.max(1));
-        let buffer_tokens = capacity_buffer_tokens(report);
-        let free_tokens = capacity_free_tokens(report, buffer_tokens);
+    let denom = report
+        .context_window
+        .filter(|&w| w > 0)
+        .unwrap_or_else(|| report.active_tokens.max(1));
+    let buffer_tokens = capacity_buffer_tokens(report);
+    let free_tokens = capacity_free_tokens(report, buffer_tokens);
 
-        let width = usize::from(area.width);
-        let mut lines = Vec::with_capacity(visible);
+    let width = usize::from(area.width);
+    let mut lines = Vec::with_capacity(visible);
 
-        for (idx, kind) in rows.iter().enumerate().skip(self.scroll).take(visible) {
-            let selected = idx == self.cursor;
-            let cursor_str = if selected { "> " } else { "  " };
-            let cursor_style = if selected {
-                Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(p.muted)
-            };
+    for (idx, kind) in rows.iter().enumerate().skip(*scroll).take(visible) {
+        let selected = idx == *cursor;
+        let cursor_str = if selected { "> " } else { "  " };
+        let cursor_style = if selected {
+            Style::default().fg(p.accent).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(p.muted)
+        };
 
-            let line = match *kind {
-                RowKind::Category(cat_idx) => {
-                    let cat = &report.categories[cat_idx];
-                    let color = category_color(cat.key, p);
-                    let tok_str = abbreviate_tokens(cat.tokens);
-                    let pct_str = format_pct(cat.tokens, denom, cat.in_context);
-                    let suffix = if self.expanded.get(cat_idx).copied().unwrap_or(false) {
-                        expanded_mark
-                    } else {
-                        ""
-                    };
-                    let metrics = format!("  {tok_str}  {pct_str}");
-                    let prefix_width = 4; // cursor (2) + icon (1) + space (1)
-                    let name_budget = width
-                        .saturating_sub(prefix_width + metrics.chars().count())
-                        .max(4);
-                    let raw_name = format!("{}{suffix}", cat.name);
-                    let name_text = truncate_chars(&raw_name, name_budget);
+        let line = match *kind {
+            RowKind::Category(cat_idx) => {
+                let cat = &report.categories[cat_idx];
+                let color = category_color(cat.key, p);
+                let tok_str = abbreviate_tokens(cat.tokens);
+                let pct_str = format_pct(cat.tokens, denom, cat.in_context);
+                let suffix = if expanded.get(cat_idx).copied().unwrap_or(false) {
+                    expanded_mark
+                } else {
+                    ""
+                };
+                let metrics = format!("  {tok_str}  {pct_str}");
+                let prefix_width = 4; // cursor (2) + icon (1) + space (1)
+                let name_budget = width
+                    .saturating_sub(prefix_width + metrics.chars().count())
+                    .max(4);
+                let raw_name = format!("{}{suffix}", cat.name);
+                let name_text = truncate_chars(&raw_name, name_budget);
 
-                    let name_style = if selected {
-                        Style::default().fg(p.text).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(p.text)
-                    };
-                    let tok_style = if cat.tokens > 0 {
-                        Style::default().fg(p.text)
-                    } else {
-                        Style::default().fg(p.muted)
-                    };
+                let name_style = if selected {
+                    Style::default().fg(p.text).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(p.text)
+                };
+                let tok_style = if cat.tokens > 0 {
+                    Style::default().fg(p.text)
+                } else {
+                    Style::default().fg(p.muted)
+                };
 
-                    Line::from(vec![
-                        Span::styled(cursor_str, cursor_style),
-                        Span::styled(format!("{filled_glyph} "), Style::default().fg(color)),
-                        Span::styled(name_text, name_style),
-                        Span::styled(format!("  {tok_str}"), tok_style),
-                        Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
-                    ])
-                }
-                RowKind::Child(cat_idx, item_idx) => {
-                    let cat = &report.categories[cat_idx];
-                    let item = &cat.items[item_idx];
-                    let tok_str = abbreviate_tokens(item.tokens);
-                    let pct_str = format_pct(item.tokens, denom, cat.in_context);
-                    let metrics = format!("  {tok_str}  {pct_str}");
-                    let child_prefix = if selected { ">   " } else { "    " };
-                    let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
+                Line::from(vec![
+                    Span::styled(cursor_str, cursor_style),
+                    Span::styled(format!("{filled_glyph} "), Style::default().fg(color)),
+                    Span::styled(name_text, name_style),
+                    Span::styled(format!("  {tok_str}"), tok_style),
+                    Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
+                ])
+            }
+            RowKind::Child(cat_idx, item_idx) => {
+                let cat = &report.categories[cat_idx];
+                let item = &cat.items[item_idx];
+                let tok_str = abbreviate_tokens(item.tokens);
+                let pct_str = format_pct(item.tokens, denom, cat.in_context);
+                let metrics = format!("  {tok_str}  {pct_str}");
+                let child_prefix = if selected { ">   " } else { "    " };
+                let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
 
-                    let clean_title = if cat.key == CategoryKey::BuiltInTools {
-                        tool_label(&item.title)
-                    } else {
-                        display_text(&item.title)
-                    };
-                    let label = if !item.subtitle.is_empty()
-                        && name_budget > clean_title.chars().count() + 8
-                    {
+                let clean_title = if cat.key == CategoryKey::BuiltInTools {
+                    tool_label(&item.title)
+                } else {
+                    display_text(&item.title)
+                };
+                let label =
+                    if !item.subtitle.is_empty() && name_budget > clean_title.chars().count() + 8 {
                         format!("{clean_title} · {}", display_text(&item.subtitle))
                     } else {
                         clean_title.into_owned()
                     };
-                    let label_text = truncate_chars(&label, name_budget);
+                let label_text = truncate_chars(&label, name_budget);
 
-                    let title_style = if selected {
-                        Style::default().fg(p.text).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(p.activity)
-                    };
-                    let tok_style = if item.tokens > 0 {
-                        Style::default().fg(p.activity)
-                    } else {
-                        Style::default().fg(p.muted)
-                    };
+                let title_style = if selected {
+                    Style::default().fg(p.text).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(p.activity)
+                };
+                let tok_style = if item.tokens > 0 {
+                    Style::default().fg(p.activity)
+                } else {
+                    Style::default().fg(p.muted)
+                };
 
-                    Line::from(vec![
-                        Span::styled(child_prefix, cursor_style),
-                        Span::styled(label_text, title_style),
-                        Span::styled(format!("  {tok_str}"), tok_style),
-                        Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
-                    ])
-                }
-                RowKind::AutoCompactBuffer => {
-                    let (tok_str, pct_str) = match buffer_tokens {
-                        Some(tokens) => {
-                            (abbreviate_tokens(tokens), format_pct(tokens, denom, true))
-                        }
-                        None => ("0".to_owned(), "0.0%".to_owned()),
-                    };
-                    let metrics = format!("  {tok_str}  {pct_str}");
-                    let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
-                    let name_text = truncate_chars("Auto-Compact Buffer", name_budget);
-                    let name_style = if selected {
-                        Style::default().fg(p.text).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(p.text)
-                    };
-                    Line::from(vec![
-                        Span::styled(cursor_str, cursor_style),
-                        Span::styled(format!("{buffer_glyph} "), Style::default().fg(p.accent)),
-                        Span::styled(name_text, name_style),
-                        Span::styled(format!("  {tok_str}"), Style::default().fg(p.muted)),
-                        Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
-                    ])
-                }
-                RowKind::FreeSpace => {
-                    let (tok_str, pct_str) = match free_tokens {
-                        Some(tokens) => {
-                            (abbreviate_tokens(tokens), format_pct(tokens, denom, true))
-                        }
-                        None => ("—".to_owned(), "—".to_owned()),
-                    };
-                    let metrics = format!("  {tok_str}  {pct_str}");
-                    let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
-                    let name_text = truncate_chars("Free Space", name_budget);
-                    let name_style = if selected {
-                        Style::default().fg(p.text).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(p.text)
-                    };
-                    Line::from(vec![
-                        Span::styled(cursor_str, cursor_style),
-                        Span::styled(format!("{free_glyph} "), Style::default().fg(p.dim)),
-                        Span::styled(name_text, name_style),
-                        Span::styled(format!("  {tok_str}"), Style::default().fg(p.muted)),
-                        Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
-                    ])
-                }
-            };
-            lines.push(line);
-        }
-
-        frame.render_widget(Paragraph::new(lines), area);
+                Line::from(vec![
+                    Span::styled(child_prefix, cursor_style),
+                    Span::styled(label_text, title_style),
+                    Span::styled(format!("  {tok_str}"), tok_style),
+                    Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
+                ])
+            }
+            RowKind::AutoCompactBuffer => {
+                let (tok_str, pct_str) = match buffer_tokens {
+                    Some(tokens) => (abbreviate_tokens(tokens), format_pct(tokens, denom, true)),
+                    None => ("0".to_owned(), "0.0%".to_owned()),
+                };
+                let metrics = format!("  {tok_str}  {pct_str}");
+                let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
+                let name_text = truncate_chars("Auto-Compact Buffer", name_budget);
+                let name_style = if selected {
+                    Style::default().fg(p.text).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(p.text)
+                };
+                Line::from(vec![
+                    Span::styled(cursor_str, cursor_style),
+                    Span::styled(format!("{buffer_glyph} "), Style::default().fg(p.accent)),
+                    Span::styled(name_text, name_style),
+                    Span::styled(format!("  {tok_str}"), Style::default().fg(p.muted)),
+                    Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
+                ])
+            }
+            RowKind::FreeSpace => {
+                let (tok_str, pct_str) = match free_tokens {
+                    Some(tokens) => (abbreviate_tokens(tokens), format_pct(tokens, denom, true)),
+                    None => ("—".to_owned(), "—".to_owned()),
+                };
+                let metrics = format!("  {tok_str}  {pct_str}");
+                let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
+                let name_text = truncate_chars("Free Space", name_budget);
+                let name_style = if selected {
+                    Style::default().fg(p.text).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(p.text)
+                };
+                Line::from(vec![
+                    Span::styled(cursor_str, cursor_style),
+                    Span::styled(format!("{free_glyph} "), Style::default().fg(p.dim)),
+                    Span::styled(name_text, name_style),
+                    Span::styled(format!("  {tok_str}"), Style::default().fg(p.muted)),
+                    Span::styled(format!("  {pct_str}"), Style::default().fg(p.muted)),
+                ])
+            }
+        };
+        lines.push(line);
     }
 
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+impl Panel {
     fn draw_footer(&self, frame: &mut Frame, area: Rect, p: &Palette) {
         let line = if let Some(error) = &self.error {
             Line::styled(error.as_str(), Style::default().fg(p.removed))
@@ -444,33 +464,55 @@ impl Panel {
     }
 }
 
-fn draw_grid(frame: &mut Frame, area: Rect, report: &ContextReport, p: &Palette) {
-    let cells = build_grid_cells(report);
-    let ascii = themes::is_ascii();
-    let filled_glyph = if ascii { "#" } else { "⛁" };
-    let free_glyph = if ascii { "." } else { "⛶" };
-    let buffer_glyph = if ascii { "x" } else { "⛝" };
+type CachedGrid = (
+    u64,
+    pp_config::config::Theme,
+    pp_config::config::IconMode,
+    Vec<Line<'static>>,
+);
 
-    let mut lines = Vec::with_capacity(GRID_ROWS);
-    for row in 0..GRID_ROWS {
-        let mut spans = Vec::with_capacity(GRID_COLS * 2 - 1);
-        for col in 0..GRID_COLS {
-            if col > 0 {
-                spans.push(Span::raw(" "));
+fn draw_grid(
+    frame: &mut Frame,
+    area: Rect,
+    report: &ContextReport,
+    report_rev: u64,
+    cache: &mut Option<CachedGrid>,
+    p: &Palette,
+) {
+    let (theme, icons) = themes::current();
+    let valid = cache
+        .as_ref()
+        .is_some_and(|(rev, t, i, _)| *rev == report_rev && *t == theme && *i == icons);
+    if !valid {
+        let cells = build_grid_cells(report);
+        let ascii = themes::is_ascii();
+        let filled_glyph = if ascii { "#" } else { "⛁" };
+        let free_glyph = if ascii { "." } else { "⛶" };
+        let buffer_glyph = if ascii { "x" } else { "⛝" };
+
+        let mut lines = Vec::with_capacity(GRID_ROWS);
+        for row in 0..GRID_ROWS {
+            let mut spans = Vec::with_capacity(GRID_COLS * 2 - 1);
+            for col in 0..GRID_COLS {
+                if col > 0 {
+                    spans.push(Span::raw(" "));
+                }
+                let cell = cells[row * GRID_COLS + col];
+                let (glyph, color) = match cell {
+                    GridCell::Category(cat_idx) => (
+                        filled_glyph,
+                        category_color(report.categories[cat_idx].key, p),
+                    ),
+                    GridCell::Free => (free_glyph, p.dim),
+                    GridCell::Buffer => (buffer_glyph, p.accent),
+                };
+                spans.push(Span::styled(glyph, Style::default().fg(color)));
             }
-            let cell = cells[row * GRID_COLS + col];
-            let (glyph, color) = match cell {
-                GridCell::Category(cat_idx) => (
-                    filled_glyph,
-                    category_color(report.categories[cat_idx].key, p),
-                ),
-                GridCell::Free => (free_glyph, p.dim),
-                GridCell::Buffer => (buffer_glyph, p.accent),
-            };
-            spans.push(Span::styled(glyph, Style::default().fg(color)));
+            lines.push(Line::from(spans));
         }
-        lines.push(Line::from(spans));
+        *cache = Some((report_rev, theme, icons, lines));
     }
+    let lines = cache.as_ref().expect("cached context grid").3.clone();
     frame.render_widget(Paragraph::new(lines), area);
 }
 

@@ -85,6 +85,21 @@ impl EntryLayout {
         }
     }
 
+    /// Reuse an existing layout's lines as a transient width-matched preview during resize so
+    /// previously syntax-highlighted blocks do not flash unstyled or collapse while relayouting.
+    pub fn with_width(source: Arc<EntryLayout>, width: u16) -> Self {
+        let kept = source.len();
+        Self {
+            width,
+            height: source.height,
+            prefix: (kept > 0).then_some(Prefix {
+                layout: source,
+                kept,
+            }),
+            tail: Vec::new(),
+        }
+    }
+
     /// Append the preview tail after the prefix; `continuation` means the first tail line continues the last prefix line.
     pub fn appended(prefix: Arc<EntryLayout>, continuation: bool, tail: Vec<LayoutLine>) -> Self {
         let kept = if continuation {

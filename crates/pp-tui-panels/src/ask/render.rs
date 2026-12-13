@@ -143,16 +143,19 @@ impl Panel {
             ..inner
         };
 
-        let question = self.question_lines(index, content_area.width);
         // A short screen keeps at least one row for the current options or the editor.
         let question_budget = content_h.saturating_sub(1);
-        let question_h = question.len().min(usize::from(question_budget)) as u16;
-        for (row, line) in question.iter().take(usize::from(question_h)).enumerate() {
-            frame.render_widget(
-                line,
-                Rect::new(inner.x, inner.y + row as u16, inner.width, 1),
-            );
-        }
+        let question_h = {
+            let question = self.question_lines(index, content_area.width);
+            let question_h = question.len().min(usize::from(question_budget)) as u16;
+            for (row, line) in question.iter().take(usize::from(question_h)).enumerate() {
+                frame.render_widget(
+                    line,
+                    Rect::new(inner.x, inner.y + row as u16, inner.width, 1),
+                );
+            }
+            question_h
+        };
         let choices_area = Rect {
             y: content_area.y + question_h,
             height: content_area.height - question_h,

@@ -63,15 +63,26 @@ pub(super) fn draw(
         return;
     }
 
-    let needs_rebuild = !cache.as_ref().is_some_and(|c| {
-        c.category == Category::Tools && c.appearance == appearance && c.width == body.width
-    });
-    if needs_rebuild {
-        let buffer = build_tools_buffer(body.width, p, appearance);
+    let same_model = cache
+        .as_ref()
+        .is_some_and(|c| c.tools && c.appearance == appearance);
+    if same_model {
+        if let Some(cached) = cache.as_mut()
+            && cached.width != body.width
+        {
+            let _guard = AppearanceGuard::push(appearance);
+            cached.buffer = render_tools_buffer(&mut cached.transcript, body.width, p);
+            cached.width = body.width;
+        }
+    } else {
+        let _guard = AppearanceGuard::push(appearance);
+        let mut transcript = build_tools_transcript(appearance.theme);
+        let buffer = render_tools_buffer(&mut transcript, body.width, p);
         *cache = Some(PreviewCache {
-            category: Category::Tools,
+            tools: true,
             appearance,
             width: body.width,
+            transcript,
             buffer,
         });
     }
@@ -99,19 +110,21 @@ pub(super) fn draw(
     );
 }
 
-fn build_tools_buffer(width: u16, p: &Palette, appearance: Appearance) -> Buffer {
-    let _guard = AppearanceGuard::push(appearance);
+fn build_tools_transcript(theme: Theme) -> Transcript {
     let mut transcript = Transcript::new();
     add_read_group_sample(&mut transcript);
-    add_edit_sample(&mut transcript, appearance.theme);
+    add_edit_sample(&mut transcript, theme);
     add_bash_sample(&mut transcript);
     add_eval_python_sample(&mut transcript);
     add_rg_sample(&mut transcript);
     add_glob_sample(&mut transcript);
-    add_write_sample(&mut transcript, appearance.theme);
+    add_write_sample(&mut transcript, theme);
     add_mcp_sample(&mut transcript);
     add_bash_failed_sample(&mut transcript);
+    transcript
+}
 
+fn render_tools_buffer(transcript: &mut Transcript, width: u16, p: &Palette) -> Buffer {
     let total_height = transcript
         .measure_height_sync(width)
         .max(1)

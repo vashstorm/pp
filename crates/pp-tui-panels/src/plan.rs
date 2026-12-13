@@ -6,6 +6,7 @@ mod model;
 mod render;
 
 use crossterm::event::KeyEvent;
+use pp_config::config::{IconMode, Theme};
 use pp_core::plan::ExecutionContext;
 use pp_core::plan::PlanDocument;
 use pp_core::plan::PlanReviewReport;
@@ -57,6 +58,8 @@ enum Focus {
 
 struct BodyLayout {
     width: u16,
+    appearance: (Theme, IconMode),
+    document: markdown::MarkdownDocument,
     lines: Vec<Line<'static>>,
     headings: Vec<markdown::HeadingAnchor>,
 }

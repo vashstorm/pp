@@ -90,6 +90,8 @@ pub struct Panel {
     selected_discover: BTreeSet<String>,
 
     discover_matches: Vec<usize>,
+    discover_all_count: usize,
+    discover_marketplace_counts: Vec<usize>,
     discover_selected: usize,
     discover_scroll: usize,
 
@@ -128,6 +130,8 @@ impl Panel {
             marketplace_filter: None,
             selected_discover: BTreeSet::new(),
             discover_matches: Vec::new(),
+            discover_all_count: 0,
+            discover_marketplace_counts: Vec::new(),
             discover_selected: 0,
             discover_scroll: 0,
             installed_matches: Vec::new(),

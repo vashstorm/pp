@@ -478,3 +478,28 @@ fn layout_worker_rehighlights_streaming_code_after_a_theme_change() {
     assert_eq!(code_keyword_colors(&second), vec![Some(night)]);
     crate::theme::set_active(Theme::Default, IconMode::Nerd);
 }
+
+#[test]
+fn layout_worker_resize_preserves_highlighted_layout_while_recomputing() {
+    let worker = Worker::start().unwrap();
+    let mut ticket = Ticket::default();
+    let source = format!(
+        "```rust\nlet alpha = 1;\n```\n\n{}",
+        "detail line wraps past thirty cols\n".repeat(300)
+    );
+    assert!(source.len() > 8192, "fixture must exceed 8 KiB tail limit");
+    let wide = wait_for_exact(&mut ticket, &source, 40, false);
+
+    // Pause the background worker to observe the transient layout returned immediately on resize.
+    let pause = worker.pause();
+    let transient = ticket.layout(&source, 24, false, false);
+    assert!(!ticket.exact);
+    assert_eq!(transient.len(), wide.len());
+    assert_eq!(transient.height, wide.height);
+    assert!(!code_keyword_colors(&transient).is_empty());
+    drop(pause);
+
+    let narrow = wait_for_exact(&mut ticket, &source, 24, false);
+    assert!(ticket.exact);
+    assert!(narrow.height > wide.height);
+}
