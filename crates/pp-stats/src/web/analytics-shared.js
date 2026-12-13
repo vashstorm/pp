@@ -189,8 +189,8 @@ export function detailsGrid(items) {
 /** @param {number | null | undefined} n */
 export const averageSpeed = (n) => (n == null ? "—" : n.toFixed(1));
 
-/** @param {Pick<AggregateTotals, "cached_tokens" | "input_tokens">} g */
-export const cacheRate = (g) => percent(g.cached_tokens, g.input_tokens);
+/** @param {Pick<AggregateTotals, "cache_hit_rate">} g */
+export const cacheRate = (g) => percent(g.cache_hit_rate, 1);
 
 /** @param {Pick<AggregateTotals, "priced" | "unpriced">} g */
 export const costNote = (g) => `${number(g.priced)} priced · ${number(g.unpriced)} unpriced`;

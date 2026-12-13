@@ -16,6 +16,7 @@ function makeFixtures(empty = false) {
     output_tokens: 0,
     cached_tokens: 0,
     uncached_tokens: 0,
+    cache_hit_rate: null,
     tokens: 0,
     usage_known: 0,
     cache_known: 0,
@@ -131,6 +132,7 @@ function makeFixtures(empty = false) {
     output_tokens: 200,
     cached_tokens: 400,
     uncached_tokens: 500,
+    cache_hit_rate: 0.4,
     tokens: 1200,
     usage_known: 1,
     cache_known: 1,
@@ -551,6 +553,39 @@ describe("pp-stats DOM smoke & invariants", () => {
       expect(pageEl?.querySelectorAll("script").length).toBe(0);
       expect(pageEl?.querySelectorAll("img[onerror]").length).toBe(0);
     }
+  });
+
+  test("models display the reported cache hit rate and sort unknown rates last", async () => {
+    const fixture = makeFixtures(false);
+    const [model] = fixture.analytics.models;
+    if (!model) throw new Error("Expected a model fixture");
+    activeFixture = {
+      ...fixture,
+      analytics: {
+        ...fixture.analytics,
+        models: [
+          model,
+          { ...model, key: "unknown", cache_hit_rate: null },
+          { ...model, key: "zero", cache_hit_rate: 0 },
+        ],
+      },
+    };
+
+    const { onRoute } = await import("../../src/stats.js");
+    happyWindow.location.hash = "#/models?range=24h";
+    onRoute();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    const page = happyWindow.document.getElementById("page") as unknown as HTMLElement;
+    const cacheHeader = () => page.querySelector<HTMLTableCellElement>('[data-model-sort="cache"]');
+    const cacheCells = () =>
+      Array.from(page.querySelectorAll<HTMLTableRowElement>("[data-model-row]")).map(
+        (row) => row.cells[cacheHeader()?.cellIndex ?? -1]?.textContent,
+      );
+    cacheHeader()?.click();
+    expect(cacheCells()).toEqual(["40.0%", "0.00%", "—"]);
+    cacheHeader()?.click();
+    expect(cacheCells()).toEqual(["0.00%", "40.0%", "—"]);
   });
 
   test("projects row expansion renders recent requests without ReferenceError and clears data-enter", async () => {
