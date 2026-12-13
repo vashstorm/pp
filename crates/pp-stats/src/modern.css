@@ -12,10 +12,10 @@
 html[data-style="modern"],
 html[data-style="modern"][data-theme="light"] {
   color-scheme: light;
-  --bg: #f3f5fa;
-  --panel: #fafbfe;
+  --bg: #eef1f7;
+  --panel: #f7f8fc;
   --card: #ffffff;
-  --raised: #edf0f7;
+  --raised: #eef1f8;
   --overlay: rgba(255, 255, 255, 0.88);
   --hover: rgba(24, 39, 75, 0.045);
   --selected: rgba(46, 107, 230, 0.09);
@@ -48,7 +48,7 @@ html[data-style="modern"][data-theme="light"] {
   --chart-primary: #2e6be6;
   --chart-secondary: #b88418;
   --chart-cursor: rgba(46, 107, 230, 0.06);
-  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 16px -4px rgba(15, 23, 42, 0.06);
   --shadow-2: 0 10px 28px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-3: 0 24px 64px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06);
 
@@ -67,8 +67,9 @@ html[data-style="modern"][data-theme="light"] {
 
   --modern-ambient-a: rgba(46, 107, 230, 0.085);
   --modern-ambient-b: rgba(215, 175, 95, 0.11);
-  --modern-grid-dot: rgba(24, 39, 75, 0.055);
+  --modern-grid-dot: rgba(24, 39, 75, 0.07);
   --modern-card-edge: rgba(255, 255, 255, 0.9);
+  --modern-panel-glow: rgba(46, 107, 230, 0.05);
   --modern-nav-active-bg: linear-gradient(
     90deg,
     rgba(46, 107, 230, 0.12),
@@ -135,8 +136,9 @@ html[data-style="modern"][data-theme="dark"] {
 
   --modern-ambient-a: rgba(122, 162, 247, 0.11);
   --modern-ambient-b: rgba(215, 175, 95, 0.09);
-  --modern-grid-dot: rgba(164, 186, 235, 0.055);
-  --modern-card-edge: rgba(255, 255, 255, 0.06);
+  --modern-grid-dot: rgba(164, 186, 235, 0.07);
+  --modern-card-edge: rgba(255, 255, 255, 0.035);
+  --modern-panel-glow: rgba(122, 162, 247, 0.06);
   --modern-nav-active-bg: linear-gradient(
     90deg,
     rgba(122, 162, 247, 0.16),
@@ -161,16 +163,29 @@ html[data-style="modern"] * {
   scrollbar-color: var(--line-3) transparent;
 }
 
-/* Ambient glow and precision dot grid */
+html[data-style="modern"] ::selection {
+  background: color-mix(in srgb, var(--accent-a) 26%, transparent);
+}
+
+html[data-style="modern"] :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Ambient glow and precision dot grid (the grid fades out so it never competes with content) */
 html[data-style="modern"] .shell-ambient {
   background:
     radial-gradient(64rem 30rem at 8% -10%, var(--modern-ambient-a), transparent 70%),
-    radial-gradient(52rem 28rem at 92% -12%, var(--modern-ambient-b), transparent 70%),
-    radial-gradient(var(--modern-grid-dot) 1px, transparent 1px);
-  background-size:
-    100% 100%,
-    100% 100%,
-    22px 22px;
+    radial-gradient(52rem 28rem at 92% -12%, var(--modern-ambient-b), transparent 70%);
+}
+
+html[data-style="modern"] .shell-ambient::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(var(--modern-grid-dot) 1px, transparent 1px) 0 0 / 22px 22px;
+  -webkit-mask-image: radial-gradient(90rem 46rem at 30% 0%, #000 0%, transparent 78%);
+  mask-image: radial-gradient(90rem 46rem at 30% 0%, #000 0%, transparent 78%);
 }
 
 /* Topbar */
@@ -185,6 +200,22 @@ html[data-style="modern"] .topbar {
 html[data-style="modern"] .topbar[data-scrolled="true"] {
   border-bottom-color: var(--line-2);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+}
+
+/* Range switcher: the active thumb carries the accent so the current window reads at a glance */
+html[data-style="modern"] .topbar .x-segmented {
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+  box-shadow: var(--shadow-1);
+}
+
+html[data-style="modern"] .topbar .x-segmented-thumb {
+  background: color-mix(in srgb, var(--accent-a) 16%, var(--card));
+  border-color: var(--accent-line);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent-a) 22%, transparent);
+}
+
+html[data-style="modern"] .topbar .x-segmented-option[data-active="true"] {
+  font-weight: 600;
 }
 
 html[data-style="modern"] .topbar-mark {
@@ -245,8 +276,14 @@ html[data-style="modern"] #style:hover:not(:disabled) {
 
 /* Sidebar and pill navigation */
 html[data-style="modern"] .sidebar {
-  padding: 12px 12px 16px;
+  padding: 14px 12px 16px;
   gap: 20px;
+}
+
+html[data-style="modern"] #navigation {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
 html[data-style="modern"] .nav-group {
@@ -258,8 +295,8 @@ html[data-style="modern"] .nav-heading {
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: var(--ink-3);
-  padding: 0 10px 6px;
+  color: var(--ink-4);
+  padding: 0 11px 6px;
 }
 
 html[data-style="modern"] .nav-row {
@@ -274,15 +311,20 @@ html[data-style="modern"] .nav-row {
 
 html[data-style="modern"] .nav-row:hover {
   background: var(--hover);
-  border-color: var(--line-1);
+}
+
+html[data-style="modern"] .nav-row:hover svg {
+  color: var(--ink-2);
 }
 
 html[data-style="modern"] .nav-row[data-active="true"] {
   background: var(--modern-nav-active-bg);
-  border-color: var(--accent-line);
+  border-color: color-mix(in srgb, var(--accent-a) 22%, transparent);
   color: var(--ink-1);
   font-weight: 580;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 6px 18px -8px color-mix(in srgb, var(--accent-a) 45%, transparent);
 }
 
 html[data-style="modern"] .nav-row[data-active="true"]::before {
@@ -314,8 +356,28 @@ html[data-style="modern"] .shell-panel {
   min-height: calc(100dvh - var(--topbar-h) - 12px);
   border-radius: var(--r-panel);
   border: 1px solid var(--line-2);
-  background: var(--panel);
+  background:
+    radial-gradient(70rem 20rem at 50% -9rem, var(--modern-panel-glow), transparent 70%),
+    var(--panel);
   box-shadow: var(--shadow-2);
+}
+
+/* Hairline highlight along the top edge of the workspace */
+html[data-style="modern"] .shell-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent-a) 55%, transparent) 35%,
+    color-mix(in srgb, var(--accent-b) 45%, transparent) 70%,
+    transparent
+  );
+  pointer-events: none;
 }
 
 html[data-style="modern"] .shell-content {
@@ -330,11 +392,25 @@ html[data-style="modern"] .x-page {
 
 html[data-style="modern"] .x-page-title,
 html[data-style="modern"] #page > h1 {
-  font-size: 24px;
-  font-weight: 640;
-  letter-spacing: -0.025em;
+  font-size: 26px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
   line-height: 1.2;
   color: var(--ink-1);
+}
+
+@supports (background-clip: text) {
+  html[data-style="modern"] .x-page-title,
+  html[data-style="modern"] #page > h1 {
+    background: linear-gradient(
+      180deg,
+      var(--ink-1) 30%,
+      color-mix(in srgb, var(--ink-1) 62%, var(--ink-3))
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
 }
 
 html[data-style="modern"] .x-page-description,
@@ -379,6 +455,14 @@ html[data-style="modern"] .panel {
   border: 1px solid var(--line-2);
   background: linear-gradient(180deg, var(--modern-card-edge), transparent 44px), var(--card);
   box-shadow: var(--shadow-1);
+  transition:
+    border-color var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease);
+}
+
+html[data-style="modern"] .x-card:hover,
+html[data-style="modern"] .panel:not(.metrics):hover {
+  border-color: var(--line-3);
 }
 
 html[data-style="modern"] .x-stat-grid,
@@ -396,7 +480,24 @@ html[data-style="modern"] .panel.metrics:not(.small-metrics)::before {
   right: 0;
   height: 2px;
   background: var(--accent-gradient);
-  opacity: 0.72;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+/* Soft accent wash under the gradient rule of the primary stat grid */
+html[data-style="modern"] .x-stat-grid::after,
+html[data-style="modern"] .panel.metrics:not(.small-metrics)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent-a) 6%, transparent),
+    transparent
+  );
   pointer-events: none;
 }
 
@@ -417,16 +518,19 @@ html[data-style="modern"] .metric {
 
 html[data-style="modern"] .x-stat-label,
 html[data-style="modern"] .metric-label {
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
 }
 
 html[data-style="modern"] .x-stat-value,
 html[data-style="modern"] .metric-value {
-  font-size: 25px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
+  margin-top: 2px;
+  font-size: 27px;
+  font-weight: 640;
+  letter-spacing: -0.035em;
   line-height: 1.18;
   color: var(--ink-1);
   font-variant-numeric: tabular-nums;
@@ -434,6 +538,13 @@ html[data-style="modern"] .metric-value {
 
 html[data-style="modern"] .small-metrics .metric {
   padding: 13px 16px;
+}
+
+html[data-style="modern"] .small-metrics .metric-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  letter-spacing: 0.045em;
 }
 
 html[data-style="modern"] .small-metrics .metric-value,
@@ -602,6 +713,11 @@ html[data-style="modern"] .segmented button {
 
 html[data-style="modern"] .segmented button:hover {
   color: var(--ink-1);
+}
+
+html[data-style="modern"] .x-segmented-option[data-active="true"],
+html[data-style="modern"] .segmented button[aria-checked="true"] {
+  font-weight: 580;
 }
 
 html[data-style="modern"] .segmented button[aria-checked="true"] {

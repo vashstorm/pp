@@ -3,9 +3,10 @@ html[data-style="modern"] .x-table th,
 html[data-style="modern"] table:not(.x-table) th {
   background: color-mix(in srgb, var(--raised) 55%, var(--card));
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   border-bottom: 1px solid var(--line-2);
   padding: 9px 14px;
 }
@@ -36,6 +37,16 @@ html[data-style="modern"] table:not(.x-table) tbody tr {
 
 html[data-style="modern"] table:not(.x-table) tbody tr:hover {
   background: var(--hover);
+}
+
+/* Accent rail on the hovered row's leading cell (both table systems) */
+html[data-style="modern"] .x-table tbody tr:not(.first-request-row):hover > td:first-child,
+html[data-style="modern"]
+  table:not(.x-table)
+  tbody
+  tr:not(.first-request-row):hover
+  > td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent-line);
 }
 
 html[data-style="modern"] .first-request-row {
@@ -136,11 +147,11 @@ html[data-style="modern"] .chart text {
 }
 
 html[data-style="modern"] .chart rect:not(.chart-hit) {
-  rx: 2px;
+  rx: 3px;
 }
 
 html[data-style="modern"] .x-chart-bar {
-  rx: 2px;
+  rx: 3px;
 }
 
 html[data-style="modern"] .chart-hit:hover,
