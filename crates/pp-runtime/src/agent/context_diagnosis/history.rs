@@ -449,6 +449,88 @@ impl HistoryState {
         });
     }
 
+    fn record_user_message(&mut self, seq: usize, parts: &[Cow<'_, str>], bytes: u64) {
+        let is_summary = parts
+            .first()
+            .is_some_and(|part| part.starts_with("[Context summary]\n"));
+        let (kind, title) = if is_summary {
+            ("Summary", format!("#{seq} Context Summary"))
+        } else {
+            ("User", format!("#{seq} User"))
+        };
+        let preview = parts_preview(parts, false);
+        self.user_messages.push(DiagnosticItem {
+            kind_label: kind.into(),
+            title,
+            subtitle: first_line_preview(&preview),
+            tokens: bytes.div_ceil(3),
+            bytes,
+            preview,
+        });
+    }
+
+    fn record_tool_call(
+        &mut self,
+        seq: usize,
+        call_id: &str,
+        name: &str,
+        arguments: &str,
+        bytes: u64,
+    ) {
+        let args_summary = summarize_tool_args(name, arguments);
+        self.call_map
+            .insert(call_id.to_owned(), (name.to_owned(), args_summary.clone()));
+        self.tool_calls.push(DiagnosticItem {
+            kind_label: "Tool Call".into(),
+            title: format!("#{seq} {name}({args_summary})"),
+            subtitle: call_id.to_owned(),
+            tokens: bytes.div_ceil(3),
+            bytes,
+            preview: format!(
+                "Tool: {name}\nCall ID: {call_id}\nArguments:\n{}",
+                json_body_preview(arguments)
+            ),
+        });
+    }
+
+    fn record_tool_output(
+        &mut self,
+        seq: usize,
+        call_id: &str,
+        parts: &[Cow<'_, str>],
+        bytes: u64,
+    ) {
+        let total = parts_total(parts);
+        let joined = (parts.len() > 1 && total <= MAX_PREVIEW_BYTES).then(|| parts.join("\n"));
+        let text = joined
+            .as_deref()
+            .or_else(|| parts.first().map(|part| part.as_ref()))
+            .unwrap_or("");
+        let (tool_name, args_summary) = self
+            .call_map
+            .get(call_id)
+            .cloned()
+            .unwrap_or_else(|| ("unknown".into(), call_id.to_owned()));
+        let kind_label = if is_skill_body(&tool_name, &args_summary, text) {
+            "Skill Body"
+        } else {
+            "Tool Output"
+        };
+        let preview = if total > MAX_PREVIEW_BYTES {
+            oversized_preview(total)
+        } else {
+            json_body_preview(text)
+        };
+        self.tool_outputs.push(DiagnosticItem {
+            kind_label: kind_label.into(),
+            title: format!("#{seq} {tool_name}"),
+            subtitle: args_summary,
+            tokens: bytes.div_ceil(3),
+            bytes,
+            preview,
+        });
+    }
+
     fn classify_chat(&mut self, seq: usize, message: &ChatCompletionRequestMessage) -> Result<()> {
         let bytes = estimate_bytes(message)?;
         let tokens = bytes.div_ceil(3);
@@ -484,23 +566,7 @@ impl HistoryState {
                     return Ok(());
                 }
                 let parts = chat_user_parts(&msg.content);
-                let is_summary = parts
-                    .first()
-                    .is_some_and(|part| part.starts_with("[Context summary]\n"));
-                let (kind, title) = if is_summary {
-                    ("Summary", format!("#{seq} Context Summary"))
-                } else {
-                    ("User", format!("#{seq} User"))
-                };
-                let preview = parts_preview(&parts, false);
-                self.user_messages.push(DiagnosticItem {
-                    kind_label: kind.into(),
-                    title,
-                    subtitle: first_line_preview(&preview),
-                    tokens,
-                    bytes,
-                    preview,
-                });
+                self.record_user_message(seq, &parts, bytes);
             }
             ChatCompletionRequestMessage::Developer(msg) => {
                 let parts = chat_developer_parts(&msg.content);
@@ -539,63 +605,20 @@ impl HistoryState {
                     }
                     for call in calls {
                         if let ChatCompletionMessageToolCalls::Function(call) = call {
-                            let args_summary =
-                                summarize_tool_args(&call.function.name, &call.function.arguments);
-                            self.call_map.insert(
-                                call.id.clone(),
-                                (call.function.name.clone(), args_summary.clone()),
+                            self.record_tool_call(
+                                seq,
+                                &call.id,
+                                &call.function.name,
+                                &call.function.arguments,
+                                estimate_bytes(call)?,
                             );
-                            let call_bytes = estimate_bytes(call)?;
-                            let call_tokens = call_bytes.div_ceil(3);
-                            self.tool_calls.push(DiagnosticItem {
-                                kind_label: "Tool Call".into(),
-                                title: format!("#{seq} {}({})", call.function.name, args_summary),
-                                subtitle: call.id.clone(),
-                                tokens: call_tokens,
-                                bytes: call_bytes,
-                                preview: format!(
-                                    "Tool: {}\nCall ID: {}\nArguments:\n{}",
-                                    call.function.name,
-                                    call.id,
-                                    json_body_preview(&call.function.arguments)
-                                ),
-                            });
                         }
                     }
                 }
             }
             ChatCompletionRequestMessage::Tool(msg) => {
                 let parts = chat_tool_parts(&msg.content);
-                let total = parts_total(&parts);
-                let joined =
-                    (parts.len() > 1 && total <= MAX_PREVIEW_BYTES).then(|| parts.join("\n"));
-                let text = joined
-                    .as_deref()
-                    .or_else(|| parts.first().map(|part| part.as_ref()))
-                    .unwrap_or("");
-                let (tool_name, args_summary) = self
-                    .call_map
-                    .get(&msg.tool_call_id)
-                    .cloned()
-                    .unwrap_or_else(|| ("unknown".into(), msg.tool_call_id.clone()));
-                let kind_label = if is_skill_body(&tool_name, &args_summary, text) {
-                    "Skill Body"
-                } else {
-                    "Tool Output"
-                };
-                let preview = if total > MAX_PREVIEW_BYTES {
-                    oversized_preview(total)
-                } else {
-                    json_body_preview(text)
-                };
-                self.tool_outputs.push(DiagnosticItem {
-                    kind_label: kind_label.into(),
-                    title: format!("#{seq} {tool_name}"),
-                    subtitle: args_summary,
-                    tokens,
-                    bytes,
-                    preview,
-                });
+                self.record_tool_output(seq, &msg.tool_call_id, &parts, bytes);
             }
             ChatCompletionRequestMessage::Function(_) => {
                 self.tool_outputs.push(DiagnosticItem {
@@ -619,23 +642,7 @@ impl HistoryState {
                 let parts = easy_content_parts(&msg.content);
                 match msg.role {
                     Role::User => {
-                        let is_summary = parts
-                            .first()
-                            .is_some_and(|part| part.starts_with("[Context summary]\n"));
-                        let (kind, title) = if is_summary {
-                            ("Summary", format!("#{seq} Context Summary"))
-                        } else {
-                            ("User", format!("#{seq} User"))
-                        };
-                        let preview = parts_preview(&parts, false);
-                        self.user_messages.push(DiagnosticItem {
-                            kind_label: kind.into(),
-                            title,
-                            subtitle: first_line_preview(&preview),
-                            tokens,
-                            bytes,
-                            preview,
-                        });
+                        self.record_user_message(seq, &parts, bytes);
                     }
                     Role::Developer | Role::System => {
                         self.push_developer(seq, &parts, tokens, bytes);
@@ -657,23 +664,7 @@ impl HistoryState {
                 let parts = response_parts(&msg.content);
                 match msg.role {
                     InputRole::User => {
-                        let is_summary = parts
-                            .first()
-                            .is_some_and(|part| part.starts_with("[Context summary]\n"));
-                        let (kind, title) = if is_summary {
-                            ("Summary", format!("#{seq} Context Summary"))
-                        } else {
-                            ("User", format!("#{seq} User"))
-                        };
-                        let preview = parts_preview(&parts, false);
-                        self.user_messages.push(DiagnosticItem {
-                            kind_label: kind.into(),
-                            title,
-                            subtitle: first_line_preview(&preview),
-                            tokens,
-                            bytes,
-                            preview,
-                        });
+                        self.record_user_message(seq, &parts, bytes);
                     }
                     InputRole::Developer | InputRole::System => {
                         self.push_developer(seq, &parts, tokens, bytes);
@@ -705,62 +696,15 @@ impl HistoryState {
                 // Thinking items are counted separately by the `thinking` module and belong to Assistant Thinking.
             }
             InputItem::Item(Item::FunctionCall(call)) => {
-                let args_summary = summarize_tool_args(&call.name, &call.arguments);
-                self.call_map.insert(
-                    call.call_id.clone(),
-                    (call.name.clone(), args_summary.clone()),
-                );
-                let preview = format!(
-                    "Tool: {}\nCall ID: {}\nArguments:\n{}",
-                    call.name,
-                    call.call_id,
-                    json_body_preview(&call.arguments)
-                );
-                self.tool_calls.push(DiagnosticItem {
-                    kind_label: "Tool Call".into(),
-                    title: format!("#{seq} {}({})", call.name, args_summary),
-                    subtitle: call.call_id.clone(),
-                    tokens,
-                    bytes,
-                    preview,
-                });
+                self.record_tool_call(seq, &call.call_id, &call.name, &call.arguments, bytes);
             }
             InputItem::Item(Item::FunctionCallOutput(output)) => {
                 let call_id = output.call_id.as_deref().unwrap_or("");
-                let (tool_name, args_summary) = self
-                    .call_map
-                    .get(call_id)
-                    .cloned()
-                    .unwrap_or_else(|| ("unknown".into(), call_id.to_owned()));
                 let parts: Vec<Cow<'_, str>> = match &output.output {
                     FunctionCallOutput::Text(text) => vec![Cow::Borrowed(text.as_str())],
                     FunctionCallOutput::Content(parts) => response_parts(parts),
                 };
-                let total = parts_total(&parts);
-                let joined =
-                    (parts.len() > 1 && total <= MAX_PREVIEW_BYTES).then(|| parts.join("\n"));
-                let text = joined
-                    .as_deref()
-                    .or_else(|| parts.first().map(|part| part.as_ref()))
-                    .unwrap_or("");
-                let kind_label = if is_skill_body(&tool_name, &args_summary, text) {
-                    "Skill Body"
-                } else {
-                    "Tool Output"
-                };
-                let preview = if total > MAX_PREVIEW_BYTES {
-                    oversized_preview(total)
-                } else {
-                    json_body_preview(text)
-                };
-                self.tool_outputs.push(DiagnosticItem {
-                    kind_label: kind_label.into(),
-                    title: format!("#{seq} {tool_name}"),
-                    subtitle: args_summary,
-                    tokens,
-                    bytes,
-                    preview,
-                });
+                self.record_tool_output(seq, call_id, &parts, bytes);
             }
             other => {
                 let preview = if bytes > MAX_PREVIEW_BYTES as u64 {
