@@ -16,7 +16,7 @@ import { h, number, TOOL_ARROW_DOWN, TOOL_ARROW_UP, TOOL_INBOX } from "./format.
  *   width?: number,
  *   wrap?: boolean,
  *   title?: string,
- *   sort?: (row: T) => number | string,
+ *   sort?: (row: T) => number | string | null,
  *   render: (row: T) => string,
  * }} TableColumn
  */
@@ -63,6 +63,9 @@ export function sortRows(rows, columns, sort) {
   return [...rows].sort((a, b) => {
     const left = getKey(a);
     const right = getKey(b);
+    // Missing values sort last in either direction.
+    if (left == null) return right == null ? 0 : 1;
+    if (right == null) return -1;
     const delta =
       typeof left === "number" && typeof right === "number"
         ? left - right

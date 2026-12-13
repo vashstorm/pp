@@ -25,6 +25,7 @@ function makeModel(overrides: Partial<ModelAggregate>): ModelAggregate {
     output_tokens: 100_000,
     cached_tokens: 800_000,
     uncached_tokens: 200_000,
+    cache_hit_rate: 0.8,
     tokens: 1_100_000,
     usage_known: 2,
     cache_known: 2,

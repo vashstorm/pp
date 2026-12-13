@@ -85,6 +85,7 @@ export interface AggregateTotals {
   output_tokens: number | null;
   cached_tokens: number | null;
   uncached_tokens: number | null;
+  cache_hit_rate: number | null;
   tokens: number | null;
   usage_known: number;
   cache_known: number;

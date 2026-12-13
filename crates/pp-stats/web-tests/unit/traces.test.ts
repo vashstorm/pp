@@ -26,6 +26,7 @@ function sampleTrace(): TraceDetailResponse {
       output_tokens: 50,
       cached_tokens: 20,
       uncached_tokens: 80,
+      cache_hit_rate: 0.2,
       tokens: 150,
       usage_known: 2,
       cache_known: 2,

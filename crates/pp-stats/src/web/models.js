@@ -3,6 +3,7 @@
  * throughput/TTFT detail.
  */
 
+import { cacheRate } from "./analytics-shared.js";
 import {
   pivotSeries,
   resetToolCharts,
@@ -49,12 +50,6 @@ let modelDetailHidden = new Set();
 
 /** @param {Pick<ModelAggregate, "model" | "provider"> & { key?: string }} group */
 export const modelKeyOf = (group) => group.key || `${group.model}::${group.provider}`;
-
-/** @param {Pick<ModelAggregate, "input_tokens" | "cached_tokens">} group */
-const modelCacheRate = (group) =>
-  (group.input_tokens ?? 0) > 0
-    ? (group.cached_tokens ?? 0) / /** @type {number} */ (group.input_tokens)
-    : 0;
 
 /** @param {Pick<ModelAggregate, "requests" | "failed">} group */
 const modelErrorRate = (group) =>
@@ -313,10 +308,10 @@ function modelColumns(view) {
     {
       key: "cache",
       header: "Cache rate",
-      title: "Cache reads ÷ (uncached input + cache reads)",
+      title: "Cache read tokens ÷ total input tokens",
       align: "right",
-      sort: (group) => modelCacheRate(group),
-      render: (group) => `<span class="x-num">${ratioPercent(modelCacheRate(group))}</span>`,
+      sort: (group) => group.cache_hit_rate,
+      render: (group) => `<span class="x-num">${cacheRate(group)}</span>`,
     },
     {
       key: "errors",
@@ -419,7 +414,7 @@ function modelDetail(view, group) {
         "Error rate",
         `<span class="x-tone-${modelErrorTone(errorRate)}">${errorRateText(errorRate)} <span class="x-dim">(${number(group.failed ?? 0)} failed)</span></span>`,
       ],
-      ["cache", "Cache rate", ratioPercent(modelCacheRate(group))],
+      ["cache", "Cache rate", cacheRate(group)],
       [
         "savings",
         "Cache savings",
