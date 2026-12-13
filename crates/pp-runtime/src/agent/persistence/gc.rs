@@ -26,11 +26,16 @@ pub struct GarbageCollection {
 pub enum GcProgress {
     SessionProcessed {
         checked: u64,
+        total: u64,
         removed: u64,
         recompressed: u64,
     },
     SweepingOrphans,
     CleaningLocks,
+    ItemProcessed {
+        checked: u64,
+        total: u64,
+    },
 }
 
 enum StatsPurge<'a> {
@@ -145,6 +150,7 @@ pub fn gc(
     let mut errors: Vec<(String, Error)> = Vec::new();
 
     if dir_exists {
+        let mut candidates = Vec::new();
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -152,34 +158,39 @@ pub fn gc(
                 continue;
             };
             present.insert(id.to_owned());
-            let path = entry.path();
-            let Some(metadata) = metadata(&path)?.filter(Metadata::is_file) else {
-                continue;
-            };
-            total += 1;
-            if !staged && metadata.modified()? >= cutoff {
-                match recompress_kept_session(&dir, &lock_dir, id, &path, &metadata) {
-                    Ok(0) => {}
-                    Ok(files) => {
-                        recompressed_sessions += 1;
-                        recompressed_files += files;
+            if entry.file_type()?.is_file() {
+                candidates.push((id.to_owned(), staged, entry.path()));
+            }
+        }
+        let count = candidates.len() as u64;
+        for (index, (id, staged, path)) in candidates.into_iter().enumerate() {
+            if let Some(metadata) = metadata(&path)?.filter(Metadata::is_file) {
+                total += 1;
+                if !staged && metadata.modified()? >= cutoff {
+                    match recompress_kept_session(&dir, &lock_dir, &id, &path, &metadata) {
+                        Ok(0) => {}
+                        Ok(files) => {
+                            recompressed_sessions += 1;
+                            recompressed_files += files;
+                        }
+                        Err(error) => errors.push((id, error)),
                     }
-                    Err(error) => errors.push((id.to_owned(), error)),
-                }
-            } else {
-                match clean_expired_session(
-                    &mut ctx, &lock_dir, id, staged, &path, &metadata, cutoff,
-                ) {
-                    Ok(true) => {
-                        expired_removed += 1;
-                        removed.insert(id.to_owned());
+                } else {
+                    match clean_expired_session(
+                        &mut ctx, &lock_dir, &id, staged, &path, &metadata, cutoff,
+                    ) {
+                        Ok(true) => {
+                            expired_removed += 1;
+                            removed.insert(id);
+                        }
+                        Ok(false) => {}
+                        Err(error) => errors.push((id, error)),
                     }
-                    Ok(false) => {}
-                    Err(error) => errors.push((id.to_owned(), error)),
                 }
             }
             progress(GcProgress::SessionProcessed {
-                checked: total,
+                checked: index as u64 + 1,
+                total: count,
                 removed: expired_removed,
                 recompressed: recompressed_sessions,
             });
@@ -187,14 +198,19 @@ pub fn gc(
     }
 
     progress(GcProgress::SweepingOrphans);
-    let orphans = sweep_orphans(&mut ctx, &lock_dir, &present, &mut removed, &mut errors)?;
-    if let Some(history) = &mut ctx.history
-        && let Err(error) = history.compact(ctx.history_changed)
-    {
-        errors.push(("history.db".to_owned(), error));
-    }
+    let orphans = sweep_orphans(
+        &mut ctx,
+        &lock_dir,
+        &present,
+        &mut removed,
+        &mut errors,
+        &mut progress,
+    )?;
     progress(GcProgress::CleaningLocks);
-    let locks = locks::gc(&lock_dir, cutoff, &removed).context("cleaning session lock files")?;
+    let locks = locks::gc(&lock_dir, cutoff, &removed, |checked, total| {
+        progress(GcProgress::ItemProcessed { checked, total });
+    })
+    .context("cleaning session lock files")?;
     finish_errors(errors)?;
     Ok(GarbageCollection {
         sessions: (total, expired_removed),
@@ -257,29 +273,42 @@ fn sweep_orphans(
     present: &HashSet<String>,
     removed: &mut HashSet<String>,
     errors: &mut Vec<(String, Error)>,
+    progress: &mut impl FnMut(GcProgress),
 ) -> Result<u64> {
     let candidates = collect_orphan_candidates(ctx, present)?;
     let mut orphans = 0;
-    for id in candidates {
-        let Some(_lock) = SessionLock::try_open(lock_dir, &id)? else {
-            continue;
-        };
-        let journal = super::session_file_path(ctx.dir, &id);
-        let pending = ctx
-            .dir
-            .join(format!("{id}.{}.gc", super::SESSION_EXTENSION));
-        // Recheck under the lock that no journal file is present, so this cannot
-        // race with a concurrent create/resume/stage.
-        if metadata(&journal)?.is_some() || metadata(&pending)?.is_some() {
-            continue;
-        }
-        match ctx.purge_session_data(&id, &journal) {
-            Ok(()) => {
-                orphans += 1;
-                removed.insert(id);
+    let total = candidates.len() as u64 + u64::from(ctx.history.is_some());
+    for (index, id) in candidates.into_iter().enumerate() {
+        if let Some(_lock) = SessionLock::try_open(lock_dir, &id)? {
+            let journal = super::session_file_path(ctx.dir, &id);
+            let pending = ctx
+                .dir
+                .join(format!("{id}.{}.gc", super::SESSION_EXTENSION));
+            // Recheck under the lock that no journal file is present, so this cannot
+            // race with a concurrent create/resume/stage.
+            if metadata(&journal)?.is_none() && metadata(&pending)?.is_none() {
+                match ctx.purge_session_data(&id, &journal) {
+                    Ok(()) => {
+                        orphans += 1;
+                        removed.insert(id);
+                    }
+                    Err(error) => errors.push((id, error)),
+                }
             }
-            Err(error) => errors.push((id, error)),
         }
+        progress(GcProgress::ItemProcessed {
+            checked: index as u64 + 1,
+            total,
+        });
+    }
+    if let Some(history) = &mut ctx.history {
+        if let Err(error) = history.compact(ctx.history_changed) {
+            errors.push(("history.db".to_owned(), error));
+        }
+        progress(GcProgress::ItemProcessed {
+            checked: total,
+            total,
+        });
     }
     Ok(orphans)
 }
