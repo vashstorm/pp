@@ -53,12 +53,39 @@ export const TOOL_OTHER_COLOR = "#6c6c74";
  * Returns the chart panel palette for the current style and light/dark theme.
  * @returns {string[]}
  */
-export const toolSeriesColors = () =>
-  document.documentElement.dataset.style === "modern"
-    ? document.documentElement.dataset.theme === "dark"
-      ? TOOL_MODERN_DARK_COLORS
-      : TOOL_MODERN_LIGHT_COLORS
-    : TOOL_SERIES_COLORS;
+export function toolSeriesColors() {
+  const { style, theme } = document.documentElement.dataset;
+  if (style === "folio") {
+    return theme === "dark"
+      ? [
+          "#78c6b1",
+          "#ff926a",
+          "#e1bc6a",
+          "#9cb5e5",
+          "#be9dcc",
+          "#a7bf75",
+          "#e58eaa",
+          "#73bbd0",
+          "#cd9974",
+          "#aab5b8",
+        ]
+      : [
+          "#16665c",
+          "#c34b2a",
+          "#b38422",
+          "#486eab",
+          "#885a91",
+          "#6c862d",
+          "#b04c72",
+          "#267d9b",
+          "#97613b",
+          "#72787c",
+        ];
+  }
+  if (style === "modern")
+    return theme === "dark" ? TOOL_MODERN_DARK_COLORS : TOOL_MODERN_LIGHT_COLORS;
+  return TOOL_SERIES_COLORS;
+}
 
 /**
  * Returns the bucketing and label metadata for the currently selected time range.

@@ -56,6 +56,7 @@ export const paths = {
   sun: "M12 3v2 M12 19v2 M3 12h2 M19 12h2 m-15-6 2 2 m10 10 2 2 M6 18l2-2 M16 8l2-2 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
   moon: "M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10",
   system: "M3 3h18v13H3z M12 16v5 M8 21h8",
+  styleFolio: "M4 3h16v18H4z M8 3v18 M11 8h6 M11 12h4",
   styleDefault: "M3 4h18v16H3z M3 9h18 M9 9v11",
   styleModern: "m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z M20 2v4 M18 4h4",
   flag: "M5 21V4 M5 4h12l-3 4 3 4H5",

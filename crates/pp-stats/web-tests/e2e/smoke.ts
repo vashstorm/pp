@@ -301,6 +301,13 @@ async function run(): Promise<void> {
       );
     }
 
+    await page.click('[data-page="overview"]');
+    await page.click("#style");
+    await page.waitForSelector('html[data-style="modern"]');
+    await page.click("#style");
+    await page.waitForSelector(".folio-activity .empty");
+    await page.click("#style");
+    await page.waitForSelector('html[data-style="default"]');
     await context.close();
     server.child.kill("SIGTERM");
     server = null;
@@ -378,12 +385,50 @@ async function run(): Promise<void> {
     await seededPage.click("[data-trace-row]");
     await seededPage.waitForSelector("[data-trace-sheet]");
 
+    // Folio restores independently of the theme and keeps the full navigation and request drawer.
+    await seededPage.goto(`${server.baseUrl}/#/overview?range=24h`, { waitUntil: "networkidle" });
+    await seededPage.click("#style");
+    await seededPage.waitForSelector(".folio-summary");
+    await seededPage.reload({ waitUntil: "networkidle" });
+    await seededPage.waitForSelector('html[data-style="folio"] .folio-summary');
+    const totals = await seededPage.locator(".folio-summary dd:first-of-type").allTextContents();
+    if (totals.join("|") !== "$0.04|51|2.1K|31.3%|98.0%") {
+      throw new Error(`Incorrect Folio totals: ${totals.join(", ")}`);
+    }
+    await seededPage.waitForSelector(".folio-mix .folio-note");
+    await seededPage.click("#theme");
+    await seededPage.waitForSelector('html[data-theme="dark"][data-style="folio"]');
+    await seededPage.setViewportSize({ width: 1024, height: 800 });
+    for (const metric of ["tokens", "cost"]) {
+      await seededPage.click(`[data-activity="${metric}"]`);
+      await seededPage.waitForSelector(
+        `.folio-plot[aria-label="${metric} over time"] .folio-bin i`,
+      );
+      const clipped = await seededPage.locator(".folio-plot").evaluate((plot) => {
+        const bounds = plot.getBoundingClientRect();
+        return [...plot.querySelectorAll("span")].some((label) => {
+          const rect = label.getBoundingClientRect();
+          return rect.left < bounds.left || rect.right > bounds.right;
+        });
+      });
+      if (clipped) throw new Error(`Clipped Folio axis labels for ${metric}`);
+    }
+    await seededPage.click(".folio-latest tr[data-id]");
+    await seededPage.waitForSelector("#drawer .drawer-body");
+    await seededPage.keyboard.press("Escape");
+    for (const route of routes) {
+      await seededPage.click(`#navigation [data-page="${route}"]`);
+      await seededPage.waitForSelector(`[data-page="${route}"][aria-current="page"]`);
+      await seededPage.waitForSelector("#page h1");
+    }
+    await seededPage.click("#style");
+    await seededPage.waitForSelector('html[data-style="default"]');
     await seededContext.close();
     if (errors.length > 0) {
       throw new Error(`Browser smoke detected errors:\n${errors.join("\n")}`);
     }
     console.log(
-      "pp-stats Playwright E2E smoke passed (empty + seeded, default + modern, all 10 routes).",
+      "pp-stats Playwright E2E smoke passed (empty + seeded, default + modern + folio, all 10 routes).",
     );
   } finally {
     await browser.close();

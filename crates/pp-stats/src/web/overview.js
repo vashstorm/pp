@@ -10,6 +10,7 @@ import {
   overviewTable,
   pricingNotice,
 } from "./analytics-shared.js";
+import { folioOverview } from "./folio.js";
 import {
   chartHit,
   descriptions,
@@ -90,6 +91,7 @@ export function chart(buckets, mode = app.activity) {
 export function overview() {
   const payload = /** @type {AnalyticsResponse | null} */ (app.data);
   if (!payload) return '<div class="loading">Loading statistics…</div>';
+  if (app.style === "folio") return folioOverview(payload);
   const s = payload.summary;
   const buckets = fillBuckets(payload.buckets);
   const tokenTotal =
