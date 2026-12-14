@@ -9,6 +9,7 @@ pub enum StatsStyle {
     #[default]
     Default,
     Modern,
+    Folio,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -22,6 +23,7 @@ impl StatsStyle {
         match self {
             Self::Default => "default",
             Self::Modern => "modern",
+            Self::Folio => "folio",
         }
     }
 
@@ -52,11 +54,10 @@ mod tests {
             StatsStyle::Default
         );
         assert!(!path.exists());
-        StatsStyle::Modern.save(&path).unwrap();
-        assert_eq!(
-            read_settings(&path).unwrap().stats.style,
-            StatsStyle::Modern
-        );
+        for style in [StatsStyle::Modern, StatsStyle::Folio] {
+            style.save(&path).unwrap();
+            assert_eq!(read_settings(&path).unwrap().stats.style, style);
+        }
         std::fs::write(
             &path,
             "# preserved note\ndebug: true # debug\nextra: {value: 1}\nstats:\n  style: modern\n  extra: true\n",

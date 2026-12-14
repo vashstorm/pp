@@ -126,6 +126,13 @@ let toastTimer;
 let theme = "system";
 let styleReady = false;
 
+/** @type {Record<StatsStyle, {label: string, next: StatsStyle}>} */
+const styles = {
+  default: { label: "Default", next: "modern" },
+  modern: { label: "Modern", next: "folio" },
+  folio: { label: "Folio", next: "default" },
+};
+
 function readSavedTheme() {
   let saved = "system";
   try {
@@ -150,7 +157,7 @@ function applyTheme() {
   }
   traceRedraw();
   if (
-    document.documentElement.dataset.style === "modern" &&
+    app.style !== "default" &&
     (app.data || app.requestData) &&
     !(app.page === "traces" && getTraceRequest())
   ) {
@@ -160,13 +167,13 @@ function applyTheme() {
 
 function applyStyle() {
   document.documentElement.dataset.style = app.style;
-  const label = app.style === "modern" ? "Modern" : "Default";
-  const next = app.style === "modern" ? "Default" : "Modern";
+  const { label, next } = styles[app.style];
+  const nextLabel = styles[next].label;
   const styleEl = $("style");
   if (styleEl) {
-    styleEl.innerHTML = icon(app.style === "modern" ? "styleModern" : "styleDefault", 15);
-    styleEl.setAttribute("aria-label", `${label} style (click to switch to ${next})`);
-    styleEl.title = `${label} style — click to switch to ${next}`;
+    styleEl.innerHTML = icon(`style${label}`, 15);
+    styleEl.setAttribute("aria-label", `${label} style (click to switch to ${nextLabel})`);
+    styleEl.title = `${label} style — click to switch to ${nextLabel}`;
   }
   traceRedraw();
   if ((app.data || app.requestData) && !(app.page === "traces" && getTraceRequest())) render();
@@ -186,7 +193,7 @@ async function requestStyle(next) {
   });
   if (!response.ok) throw new Error("Style settings are unavailable. Click Style to retry.");
   const settings = /** @type {StyleSettingsResponse} */ (await response.json());
-  if (!["default", "modern"].includes(settings.style)) {
+  if (!Object.hasOwn(styles, settings.style)) {
     throw new Error("Invalid style settings. Click Style to retry.");
   }
   app.style = settings.style;
@@ -396,10 +403,11 @@ export function render() {
   const providerFocus = focusedEl?.dataset?.providerFocus;
   const modelsFocus = focusedEl?.dataset?.modelsFocus;
   const errorsFocus = focusedEl?.dataset?.errorsFocus;
-  const focusControl = /** @type {Array<"share" | "costSplit" | "series">} */ ([
+  const focusControl = /** @type {Array<"share" | "costSplit" | "series" | "activity">} */ ([
     "share",
     "costSplit",
     "series",
+    "activity",
   ]).find((k) => focusedEl?.dataset?.[k]);
   const focusValue = focusControl && focusedEl ? focusedEl.dataset[focusControl] : undefined;
   const label = pages.find((p) => p[0] === app.page)?.[1] || app.page;
@@ -682,8 +690,8 @@ export function boot() {
       styleBtn.disabled = true;
       if (!styleReady) return loadStyle();
       try {
-        await requestStyle(app.style === "default" ? "modern" : "default");
-        toast(app.style === "modern" ? "Modern style saved." : "Default style saved.");
+        await requestStyle(styles[app.style].next);
+        toast(`${styles[app.style].label} style saved.`);
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error));
       } finally {

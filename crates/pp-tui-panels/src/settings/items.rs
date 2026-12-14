@@ -357,10 +357,16 @@ impl SettingItem {
                 };
                 Ok(SettingPatch::WebSearchProvider(providers[next]))
             }
-            ValueKind::StatsStyle => Ok(SettingPatch::StatsStyle(match settings.stats.style {
-                StatsStyle::Default => StatsStyle::Modern,
-                StatsStyle::Modern => StatsStyle::Default,
-            })),
+            ValueKind::StatsStyle => {
+                use StatsStyle::{Default, Folio, Modern};
+                Ok(SettingPatch::StatsStyle(
+                    match (settings.stats.style, forward) {
+                        (Default, true) | (Folio, false) => Modern,
+                        (Modern, true) | (Default, false) => Folio,
+                        (Folio, true) | (Modern, false) => Default,
+                    },
+                ))
+            }
             ValueKind::Currency => {
                 let codes: Vec<_> = CostDisplay::currency_codes().collect();
                 let idx = codes
@@ -775,7 +781,7 @@ pub(super) const ITEMS: &[SettingItem] = &[
         category: Category::DisplaySystem,
         key: "stats.style",
         label: "Stats page style",
-        description: "Visual style for /stats local web page: default or modern",
+        description: "Visual style for /stats local web page: default, modern or folio",
         kind: ValueKind::StatsStyle,
     },
     SettingItem {
@@ -811,6 +817,31 @@ pub(super) const ITEMS: &[SettingItem] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stats_style_cycles_in_both_directions() {
+        use StatsStyle::{Default, Folio, Modern};
+        let item = ITEMS
+            .iter()
+            .find(|item| item.id == SettingId::StatsStyle)
+            .unwrap();
+        let mut settings = Settings::default();
+        for (current, next, previous) in [
+            (Default, Modern, Folio),
+            (Modern, Folio, Default),
+            (Folio, Default, Modern),
+        ] {
+            settings.stats.style = current;
+            assert_eq!(
+                item.step_or_cycle(&settings, true).unwrap(),
+                SettingPatch::StatsStyle(next)
+            );
+            assert_eq!(
+                item.step_or_cycle(&settings, false).unwrap(),
+                SettingPatch::StatsStyle(previous)
+            );
+        }
+    }
 
     #[test]
     fn task_max_concurrency_allows_zero_and_displays_disabled_label() {
