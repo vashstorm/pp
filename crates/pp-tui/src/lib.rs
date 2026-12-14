@@ -478,6 +478,18 @@ pub(crate) struct MainLayout {
     bordered: bool,
 }
 
+const EXIT_RENDER_WAIT_LIMIT: Duration = Duration::from_secs(2);
+
+fn should_wait_pending_exit(
+    exiting: bool,
+    native_prepared: bool,
+    render_pending: bool,
+    deadline: Instant,
+    now: Instant,
+) -> bool {
+    exiting && native_prepared && render_pending && now < deadline
+}
+
 fn paint_surface(
     app: &mut App,
     context: &StatusContext,
@@ -513,46 +525,61 @@ fn paint_surface(
     if !alternate {
         let conversation_height = layout.as_ref().expect("native layout").conversation.height;
         native_prepared = area.width > 0 && conversation_height > 0;
-        loop {
-            let Some(batch) =
-                app.conversation
-                    .next_native_batch(area.width, conversation_height, exiting)
-            else {
-                if exiting && app.conversation.render_pending() {
-                    thread::park_timeout(Duration::from_millis(1));
-                    continue;
+        let exit_wait_deadline = Instant::now() + EXIT_RENDER_WAIT_LIMIT;
+        if native_prepared {
+            loop {
+                let Some(batch) =
+                    app.conversation
+                        .next_native_batch(area.width, conversation_height, exiting)
+                else {
+                    if should_wait_pending_exit(
+                        exiting,
+                        native_prepared,
+                        app.conversation.render_pending(),
+                        exit_wait_deadline,
+                        Instant::now(),
+                    ) {
+                        thread::park_timeout(Duration::from_millis(1));
+                        continue;
+                    }
+                    // Later batches may still appear while layout is pending, so the cursor
+                    // must not be shown between batches.
+                    if !app.conversation.render_pending() {
+                        *rebuilding_history = false;
+                    }
+                    break;
+                };
+                app.conversation.preview_native_batch(&batch);
+                let rendered = draw_frame(
+                    app,
+                    canvas,
+                    surface,
+                    context,
+                    layout.as_ref(),
+                    images,
+                    true,
+                    exiting,
+                )?;
+                let buffer = if exiting {
+                    app.normal_snapshot.as_ref().expect("normal frame").clone()
+                } else {
+                    rendered.expect("rendered frame")
+                };
+                // History rebuilding spans multiple frames; the input cursor returns only
+                // after every batch is committed.
+                let cursor = (canvas.backend().cursor_visible() && !*rebuilding_history)
+                    .then(|| canvas.backend().cursor_position());
+                surface.paint_images(
+                    buffer,
+                    cursor,
+                    false,
+                    &batch.rows,
+                    &app.image_view.graphics,
+                )?;
+                app.conversation.acknowledge_native_batch(batch);
+                if !exiting {
+                    return Ok(true);
                 }
-                // Later batches may still appear while layout is pending, so the cursor
-                // must not be shown between batches.
-                if !app.conversation.render_pending() {
-                    *rebuilding_history = false;
-                }
-                break;
-            };
-            app.conversation.preview_native_batch(&batch);
-            let rendered = draw_frame(
-                app,
-                canvas,
-                surface,
-                context,
-                layout.as_ref(),
-                images,
-                true,
-                exiting,
-            )?;
-            let buffer = if exiting {
-                app.normal_snapshot.as_ref().expect("normal frame").clone()
-            } else {
-                rendered.expect("rendered frame")
-            };
-            // History rebuilding spans multiple frames; the input cursor returns only
-            // after every batch is committed.
-            let cursor = (canvas.backend().cursor_visible() && !*rebuilding_history)
-                .then(|| canvas.backend().cursor_position());
-            surface.paint_images(buffer, cursor, false, &batch.rows, &app.image_view.graphics)?;
-            app.conversation.acknowledge_native_batch(batch);
-            if !exiting {
-                return Ok(true);
             }
         }
     }
@@ -974,4 +1001,21 @@ fn dialog_guard<'a>(
     token: &CancellationToken,
 ) -> Result<pp_core::interaction::DialogPermit<'a>> {
     queue.acquire(token)
+}
+
+#[cfg(test)]
+mod exit_wait_tests {
+    use super::*;
+
+    #[test]
+    fn exit_wait_skips_zero_height_native_and_bounds_pending_wait() {
+        let now = Instant::now();
+        let future = now + Duration::from_secs(1);
+        let past = now - Duration::from_millis(1);
+        assert!(should_wait_pending_exit(true, true, true, future, now));
+        assert!(!should_wait_pending_exit(true, false, true, future, now));
+        assert!(!should_wait_pending_exit(true, true, false, future, now));
+        assert!(!should_wait_pending_exit(false, true, true, future, now));
+        assert!(!should_wait_pending_exit(true, true, true, past, now));
+    }
 }
