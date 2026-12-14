@@ -1,7 +1,7 @@
 {
 	"prompt": "Reproduce two failing model attempts, then answer.",
 	"edit_mode": "replace",
-	"retry_budget_seconds": 30,
+	"retry_budget_seconds": 3,
 	"files": {},
 	"lanes": {
 		"root": [

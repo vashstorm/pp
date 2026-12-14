@@ -93,7 +93,12 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
         pty.completed();
         pty.ready_model("fixture/three");
         pty.input("/tasks\r");
-        pty.text("parked");
+        // The counts header already says "parked" on the first frame, so wait for the completed child's own
+        // inspector entry: `e` is ignored while the roster projection is still empty.
+        pty.wait_for("the completed child in the roster", |screen| {
+            let text = screen.contents();
+            text.contains("1 completed") && text.contains("Agent ID a1")
+        });
         pty.input("e");
         // Type only after the detail view finished loading asynchronously, so the body keys do not go to the roster.
         pty.text("fast / a1");
