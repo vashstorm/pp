@@ -46,10 +46,10 @@ const PROVIDER_MIX = [
 ];
 
 /** @type {Array<[keyof ProviderAggregate, string, string]>} */
-const PROVIDER_MIX_MODERN = [
-  ["uncached_tokens", "Uncached input", "var(--chart-primary)"],
-  ["cached_tokens", "Cache read", "var(--ok)"],
-  ["cache_write_tokens", "Cache write", "var(--chart-secondary)"],
+const PROVIDER_MIX_THEMED = [
+  ["uncached_tokens", "Uncached input", "var(--blue)"],
+  ["cached_tokens", "Cache read", "var(--accent)"],
+  ["cache_write_tokens", "Cache write", "var(--yellow)"],
   ["output_tokens", "Output", "var(--pink)"],
 ];
 
@@ -70,18 +70,7 @@ export function resetProviders() {
   providerShown = PROVIDER_LIMIT;
 }
 
-/** @type {Array<[keyof ProviderAggregate, string, string]>} */
-const PROVIDER_MIX_FOLIO = [
-  ["uncached_tokens", "Uncached input", "var(--blue)"],
-  ["cached_tokens", "Cache read", "var(--accent)"],
-  ["cache_write_tokens", "Cache write", "var(--yellow)"],
-  ["output_tokens", "Output", "var(--pink)"],
-];
-
-const providerMixSeries = () => {
-  if (app.style === "folio") return PROVIDER_MIX_FOLIO;
-  return app.style === "modern" ? PROVIDER_MIX_MODERN : PROVIDER_MIX;
-};
+const providerMixSeries = () => (app.style === "default" ? PROVIDER_MIX : PROVIDER_MIX_THEMED);
 const providerBucketMs = () =>
   app.range === "1h" ? 300000 : app.range === "24h" ? 3600000 : 86400000;
 const providerBucketUnit = () =>

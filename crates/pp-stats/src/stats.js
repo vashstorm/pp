@@ -381,7 +381,8 @@ export function render() {
   if (!pageEl) return;
   // The enter animation plays only when switching pages or time ranges; in-page interactions and the
   // periodic refresh update the content directly.
-  const enter = app.page !== renderedPage || app.range !== renderedRange;
+  const pageChanged = app.page !== renderedPage;
+  const enter = pageChanged || app.range !== renderedRange;
   renderedPage = app.page;
   renderedRange = app.range;
   const focused = document.activeElement;
@@ -438,6 +439,7 @@ export function render() {
     projects: projectsPage,
   };
   pageEl.dataset.enter = enter ? "true" : "false";
+  pageEl.toggleAttribute("data-range-change", enter && !pageChanged);
   const pageRenderer = renderers[app.page];
   pageEl.innerHTML = pageRenderer
     ? pageRenderer()
