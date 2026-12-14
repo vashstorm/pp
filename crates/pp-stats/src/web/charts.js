@@ -22,29 +22,29 @@ export const TOOL_SERIES_COLORS = [
 ];
 
 export const TOOL_MODERN_DARK_COLORS = [
-  "#7aa2f7",
-  "#d7af5f",
-  "#3dd69b",
-  "#2ac3de",
-  "#bb9af7",
-  "#f7768e",
-  "#ff9e64",
-  "#73daca",
-  "#9ece6a",
-  "#7dcfff",
+  "#b39aff",
+  "#5ddbc2",
+  "#ffc16a",
+  "#ff91c5",
+  "#74baff",
+  "#ff907c",
+  "#b6db77",
+  "#88dfeb",
+  "#e1a6f9",
+  "#aab9d2",
 ];
 
 export const TOOL_MODERN_LIGHT_COLORS = [
-  "#2e6be6",
-  "#b88418",
-  "#0e885d",
-  "#0891b2",
-  "#7c3aed",
-  "#cf333a",
-  "#d96b1f",
-  "#0d9488",
-  "#65a30d",
-  "#0284c7",
+  "#6240d6",
+  "#078779",
+  "#cc8018",
+  "#cd457d",
+  "#3978ce",
+  "#d45637",
+  "#728c26",
+  "#2286a8",
+  "#9c49b4",
+  "#667797",
 ];
 
 export const TOOL_OTHER_COLOR = "#6c6c74";
@@ -549,6 +549,7 @@ export function toolChartSvg(model, width) {
   }
   svg += "</g>";
   svg += `<rect class="x-chart-cursor" x="${padLeft}" y="${padTop}" width="${slotW}" height="${plotH}" style="display:none"/>`;
+  svg += '<g class="chart-bars">';
   for (const series of bars) {
     const base = bases.get(series.key);
     const group = grouped.indexOf(series);
@@ -564,6 +565,7 @@ export function toolChartSvg(model, width) {
       svg += `<rect class="x-chart-bar" data-hover="false" data-index="${i}" x="${x}" y="${Math.min(y0, y1)}" width="${Math.max(1, subW - (group >= 0 && grouped.length > 1 ? 1 : 0))}" height="${Math.max(value > 0 ? 1 : 0, Math.abs(y0 - y1))}" fill="${series.color}"/>`;
     }
   }
+  svg += "</g>";
   for (const series of visible.filter((item) => kind(item) === "line")) {
     let path = "";
     let pen = false;
@@ -577,7 +579,7 @@ export function toolChartSvg(model, width) {
       pen = true;
     }
     const dashes = series.dashed ? ' stroke-dasharray="4 3"' : "";
-    svg += `<g><path class="x-chart-line" d="${path}" stroke="${series.color}"${dashes}/>`;
+    svg += `<g class="chart-series"><path class="x-chart-line" d="${path}" stroke="${series.color}"${dashes}/>`;
     for (let i = 0; i < slots; i++) {
       const value = pointAt(series, i);
       if (value === null) continue;

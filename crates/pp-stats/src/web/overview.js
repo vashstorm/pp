@@ -58,30 +58,33 @@ export function chart(buckets, mode = app.activity) {
   const step = plotW / buckets.length;
   const bar = Math.min(60, step * 0.65);
   const labelEvery = Math.max(1, Math.ceil(buckets.length / 12));
-  return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${h(label)} over time">${Array.from(
+  const grid = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${h(label)} over time">${Array.from(
     { length: 5 },
     (_, i) => {
       const y = top + plotH - (i * plotH) / 4;
       return `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}"/><text x="${left - 8}" y="${y + 4}" text-anchor="end">${mode === "cost" ? money((max * i) / 4) : mode === "avg_ttft_ms" ? duration((max * i) / 4) : short((max * i) / 4)}</text>`;
     },
-  ).join("")}${buckets
-    .map((b, i) => {
-      const raw = b[mode];
-      const value = Number(raw ?? 0);
-      const failed = Number(b.failed ?? 0);
-      const bh = (value / max) * plotH;
-      const x = left + step * (i + 0.5) - bar / 2;
-      const y = top + plotH - bh;
-      const bucketLabel = new Date(b.timestamp).toLocaleString(
-        "en-US",
-        app.range === "1h" || app.range === "24h"
-          ? { hour: "2-digit", minute: "2-digit", hour12: false }
-          : { month: "short", day: "numeric" },
-      );
-      const detail = `${localTime(b.timestamp)}\n${label}: ${raw == null ? "Not reported" : formatted(value)}${mode === "requests" ? `\nFailed: ${number(failed)}` : ""}`;
-      return `<rect x="${x}" y="${y}" width="${bar}" height="${bh}" fill="var(--accent)"/>${mode === "requests" && failed ? `<rect x="${x}" y="${y}" width="${bar}" height="${(failed / max) * plotH}" fill="var(--red)"/>` : ""}${chartHit(left + step * i, top, step, plotH, detail)}${i % labelEvery === 0 ? `<text x="${x + bar / 2}" y="${height - 12}" text-anchor="middle">${h(bucketLabel)}</text>` : ""}`;
-    })
-    .join("")}</svg>`;
+  ).join("")}`;
+  let bars = "";
+  let annotations = "";
+  buckets.forEach((b, i) => {
+    const raw = b[mode];
+    const value = Number(raw ?? 0);
+    const failed = Number(b.failed ?? 0);
+    const bh = (value / max) * plotH;
+    const x = left + step * (i + 0.5) - bar / 2;
+    const y = top + plotH - bh;
+    const bucketLabel = new Date(b.timestamp).toLocaleString(
+      "en-US",
+      app.range === "1h" || app.range === "24h"
+        ? { hour: "2-digit", minute: "2-digit", hour12: false }
+        : { month: "short", day: "numeric" },
+    );
+    const detail = `${localTime(b.timestamp)}\n${label}: ${raw == null ? "Not reported" : formatted(value)}${mode === "requests" ? `\nFailed: ${number(failed)}` : ""}`;
+    bars += `<rect x="${x}" y="${y}" width="${bar}" height="${bh}" fill="var(--accent)"/>${mode === "requests" && failed ? `<rect x="${x}" y="${y}" width="${bar}" height="${(failed / max) * plotH}" fill="var(--red)"/>` : ""}`;
+    annotations += `${chartHit(left + step * i, top, step, plotH, detail)}${i % labelEvery === 0 ? `<text x="${x + bar / 2}" y="${height - 12}" text-anchor="middle">${h(bucketLabel)}</text>` : ""}`;
+  });
+  return `${grid}<g class="chart-bars">${bars}</g>${annotations}</svg>`;
 }
 
 /**

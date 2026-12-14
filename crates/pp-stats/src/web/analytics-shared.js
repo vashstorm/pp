@@ -332,6 +332,8 @@ export function stackedChart(groups, metricName, share = false, daily = false) {
     const y = top + plotH * (1 - i / 4);
     svg += `<line x1="${left}" y1="${y}" x2="890" y2="${y}"/><text x="${left - 7}" y="${y + 4}" text-anchor="end">${h(format((max * i) / 4))}</text>`;
   }
+  let bars = "";
+  let annotations = "";
   timeline.forEach((b, i) => {
     let offset = 0;
     visibleGroups.forEach((g, j) => {
@@ -339,7 +341,7 @@ export function stackedChart(groups, metricName, share = false, daily = false) {
       const value = share ? (totals[i] ? (100 * raw) / totals[i] : 0) : raw;
       const bh = (value / max) * plotH;
       const color = g.color || colors[groups.indexOf(g) % colors.length];
-      svg += `<rect x="${left + step * (i + 0.5) - bar / 2}" y="${top + plotH - offset - bh}" width="${bar}" height="${bh}" fill="${color}"><title>${h(g.label ?? g.key)} · ${daily ? new Date(b.timestamp).toISOString().slice(0, 10) : h(localTime(b.timestamp))}: ${h(metricName === "cost" ? money(raw) : number(raw))}${share ? ` · ${format(value)}` : ""}</title></rect>`;
+      bars += `<rect x="${left + step * (i + 0.5) - bar / 2}" y="${top + plotH - offset - bh}" width="${bar}" height="${bh}" fill="${color}"><title>${h(g.label ?? g.key)} · ${daily ? new Date(b.timestamp).toISOString().slice(0, 10) : h(localTime(b.timestamp))}: ${h(metricName === "cost" ? money(raw) : number(raw))}${share ? ` · ${format(value)}` : ""}</title></rect>`;
       offset += bh;
     });
     const bucketTime = daily
@@ -350,7 +352,7 @@ export function stackedChart(groups, metricName, share = false, daily = false) {
       return `${g.label ?? g.key}: ${raw == null ? "Not reported" : metricName === "cost" ? money(raw) : number(raw)}${share && raw != null ? ` · ${totals[i] ? percent(raw, totals[i]) : "0%"}` : ""}`;
     });
     const partial = series.some((s) => s.has(b.timestamp) && s.get(b.timestamp) == null);
-    svg += chartHit(
+    annotations += chartHit(
       left + step * i,
       top,
       step,
@@ -370,10 +372,10 @@ export function stackedChart(groups, metricName, share = false, daily = false) {
             ? { hour: "2-digit", minute: "2-digit", hour12: false }
             : { month: "short", day: "numeric" },
       );
-      svg += `<text x="${left + step * (i + 0.5)}" y="${height - 10}" text-anchor="middle">${h(label)}</text>`;
+      annotations += `<text x="${left + step * (i + 0.5)}" y="${height - 10}" text-anchor="middle">${h(label)}</text>`;
     }
   });
-  return `<div class="chart">${svg}</svg></div>`;
+  return `<div class="chart">${svg}<g class="chart-bars">${bars}</g>${annotations}</svg></div>`;
 }
 
 /**

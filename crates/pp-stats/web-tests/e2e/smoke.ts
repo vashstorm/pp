@@ -335,6 +335,32 @@ async function run(): Promise<void> {
     await seededPage.waitForFunction(() => document.documentElement.dataset.style === "modern");
     await seededPage.click("#theme");
 
+    // Modern animates the data on range changes, keeping axes and controls stationary.
+    await seededPage.emulateMedia({ reducedMotion: "no-preference" });
+    await seededPage.click('[data-page="overview"]');
+    await seededPage.waitForSelector(".chart svg");
+    const mixColors = await seededPage
+      .locator(".legend .dot")
+      .evaluateAll((dots) => dots.map((dot) => getComputedStyle(dot).backgroundColor));
+    if (new Set(mixColors).size !== 4) throw new Error("Indistinguishable token mix colors");
+    await seededPage.click('[data-range="7d"]');
+    await seededPage.waitForSelector('.graph .panel-description:text-is("Per day")');
+    const barsAnimate = () =>
+      seededPage
+        .locator(".chart .chart-bars")
+        .evaluate((bars) => getComputedStyle(bars).animationName !== "none");
+    const panelAnimates = await seededPage
+      .locator(".graphs")
+      .evaluate((graphs) => getComputedStyle(graphs).animationName !== "none");
+    if (panelAnimates || !(await barsAnimate())) throw new Error("Unexpected range animation");
+    await seededPage.click('[data-activity="tokens"]');
+    if (await barsAnimate()) throw new Error("Metric switch replayed the chart entrance");
+    await seededPage.emulateMedia({ reducedMotion: "reduce" });
+    await seededPage.click('[data-range="24h"]');
+    await seededPage.waitForSelector('.graph .panel-description:text-is("Per hour")');
+    if (await barsAnimate()) throw new Error("Chart ignored reduced motion");
+    await seededPage.emulateMedia({ reducedMotion: null });
+
     // Real DOM: unknown usage is not folded into 0; exactly 50 rows with has_more=false shows no load
     // more control.
     await seededPage.goto(`${server.baseUrl}/#/tools?range=24h`, { waitUntil: "networkidle" });
