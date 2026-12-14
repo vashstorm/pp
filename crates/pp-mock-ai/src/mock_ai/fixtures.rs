@@ -460,7 +460,8 @@ mod tests {
             .unwrap();
             assert_eq!(retries.len(), 2);
             assert_eq!(retries[0], (RequestRetryReason::HttpStatus(503), 1, 2000));
-            assert_eq!(retries[1], (RequestRetryReason::RateLimited, 2, 4000));
+            // The second exponential step is cut to the budget that is left after the first wait.
+            assert_eq!(retries[1], (RequestRetryReason::RateLimited, 2, 1000));
             assert!(succeeded, "third attempt must finish the request");
             assert!(reply.contains("Fail fixture complete"), "{reply}");
             assert_eq!(report.calls, 0);

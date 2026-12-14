@@ -111,6 +111,12 @@ fn no_more(server: &TestServer) {
 }
 
 const DEADLINE: Duration = Duration::from_secs(10);
+/// Fallback tick of the output-driven waits: they wake on new terminal bytes and only poll this often.
+const OUTPUT_TICK: Duration = Duration::from_millis(10);
+/// Start of the image capability query the TUI writes on startup (also inside tmux's DCS wrapper).
+const CAPABILITY_QUERY: &[u8] = b"\x1b_Gi=31";
+/// What a terminal without image support answers: primary device attributes and the device status report.
+const CAPABILITY_REPLIES: &[u8] = b"\x1b[?1;2c\x1b[0n";
 const WAIT_CLOCKS: [char; 12] = [
     '\u{f1456}',
     '\u{f144b}',
@@ -158,6 +164,9 @@ pub(super) struct Pty {
     reader: Option<thread::JoinHandle<()>>,
     parser: vt100::Parser,
     raw: Vec<u8>,
+    // Tail of the output already scanned for the capability query, and whether it has been answered.
+    probe_tail: Vec<u8>,
+    probe_answered: bool,
     original_flags: [u128; 4],
 }
 
@@ -295,6 +304,8 @@ impl Pty {
                 10_000,
             ),
             raw: Vec::new(),
+            probe_tail: Vec::new(),
+            probe_answered: false,
             original_flags,
         }
     }
@@ -357,7 +368,7 @@ impl Pty {
                 "TUI did not redraw after resizing to {cols}x{rows}\n{}",
                 self.diagnostics()
             );
-            thread::sleep(Duration::from_millis(10));
+            self.idle();
         }
     }
 
@@ -463,8 +474,50 @@ impl Pty {
 
     fn drain(&mut self) {
         while let Ok(bytes) = self.output.try_recv() {
-            self.raw.extend_from_slice(&bytes);
-            self.parser.process(&bytes);
+            self.absorb(bytes);
+        }
+    }
+
+    /// Wait for the next terminal bytes instead of sleeping the full tick, so a state change that
+    /// already reached the PTY is observed without the polling latency.
+    fn idle(&mut self) {
+        match self.output.recv_timeout(OUTPUT_TICK) {
+            Ok(bytes) => self.absorb(bytes),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // The reader thread ended with the child: keep the loop at the tick rate.
+            Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(OUTPUT_TICK),
+        }
+    }
+
+    fn absorb(&mut self, bytes: Vec<u8>) {
+        self.answer_capability_probe(&bytes);
+        self.raw.extend_from_slice(&bytes);
+        self.parser.process(&bytes);
+    }
+
+    /// A real terminal answers capability queries at once; without an answer the TUI probe waits out
+    /// its whole unanswered window on every startup. The replies carry no image protocol and no font
+    /// size, so the picker stays the half-block fallback, and an answer that arrives after the probe
+    /// is dropped by the input translator like any other terminal reply.
+    fn answer_capability_probe(&mut self, bytes: &[u8]) {
+        if self.probe_answered {
+            return;
+        }
+        self.probe_tail.extend_from_slice(bytes);
+        if self
+            .probe_tail
+            .windows(CAPABILITY_QUERY.len())
+            .any(|window| window == CAPABILITY_QUERY)
+        {
+            self.probe_answered = true;
+            let writer = self.writer.as_mut().unwrap();
+            let _ = writer.write_all(CAPABILITY_REPLIES);
+            let _ = writer.flush();
+            return;
+        }
+        let keep = CAPABILITY_QUERY.len() - 1;
+        if self.probe_tail.len() > keep {
+            self.probe_tail.drain(..self.probe_tail.len() - keep);
         }
     }
 
@@ -533,7 +586,7 @@ impl Pty {
                 "timed out waiting for {description}\n{}",
                 self.diagnostics()
             );
-            thread::sleep(Duration::from_millis(10));
+            self.idle();
         }
     }
 
@@ -591,7 +644,7 @@ impl Pty {
                 String::from_utf8_lossy(expected),
                 self.diagnostics()
             );
-            thread::sleep(Duration::from_millis(10));
+            self.idle();
         }
     }
 
