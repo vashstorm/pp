@@ -819,7 +819,7 @@ mod tests {
     fn assert_frame(parser: &vt100::Parser, buffer: &Buffer, cursor: Option<Position>) {
         let mut expected = Surface::new(Vec::new());
         expected.paint(buffer, cursor, false, &[]).unwrap();
-        let mut reference = vt100::Parser::new(buffer.area.height, buffer.area.width, 0);
+        let mut reference = crate::test_terminal_parser(buffer.area.height, buffer.area.width, 0);
         reference.process(&expected.writer);
         for y in 0..buffer.area.height {
             for x in 0..buffer.area.width {
@@ -875,7 +875,7 @@ mod tests {
         }
 
         let mut s_stream = Surface::new(RecordingWriter::default());
-        let mut p_stream = vt100::Parser::new(6, 24, 100);
+        let mut p_stream = crate::test_terminal_parser(6, 24, 100);
         let cursor = Some(Position::new(8, 4));
         for text in ["first", "first中", "first中😀", "first中x", "f"] {
             let mut buffer = frame(text);
@@ -889,7 +889,7 @@ mod tests {
 
         let mut s_cur = Surface::new(Vec::new());
         let b_cur = frame("unchanged");
-        let mut p_cur = vt100::Parser::new(6, 24, 0);
+        let mut p_cur = crate::test_terminal_parser(6, 24, 0);
         s_cur
             .paint(&b_cur, Some(Position::new(1, 4)), false, &[])
             .unwrap();
@@ -913,7 +913,7 @@ mod tests {
 
         for reset in [false, true] {
             let mut surface = Surface::new(Vec::new());
-            let mut parser = vt100::Parser::new(6, 24, 100);
+            let mut parser = crate::test_terminal_parser(6, 24, 100);
             if reset {
                 surface
                     .paint(&frame("old session"), Some(Position::new(3, 4)), false, &[])
@@ -960,7 +960,7 @@ mod tests {
             .unwrap();
         let out = String::from_utf8_lossy(&s_scroll.writer[before..]);
         assert!(out.contains("history-to-commit") && !out.contains("retained"));
-        let mut p_scroll = vt100::Parser::new(6, 24, 100);
+        let mut p_scroll = crate::test_terminal_parser(6, 24, 100);
         p_scroll.process(&s_scroll.writer);
         assert_frame(&p_scroll, &next, cursor);
 
@@ -986,7 +986,7 @@ mod tests {
 
             for height in [1, 6] {
                 let mut surface = Surface::new(Vec::new());
-                let mut parser = vt100::Parser::new(height, 24, 100);
+                let mut parser = crate::test_terminal_parser(height, 24, 100);
                 let mut buffer = Buffer::empty(Rect::new(0, 0, 24, height));
                 let cursor = Some(Position::new(3, height - 1));
                 for batch_size in [0, 1, 2, 6, 9] {
@@ -1027,7 +1027,7 @@ mod tests {
             s1.paint(&main, Some(Position::new(1, 4)), false, &[])
                 .unwrap();
             let restored = s1.writer.len();
-            let mut p1 = vt100::Parser::new(6, 24, 100);
+            let mut p1 = crate::test_terminal_parser(6, 24, 100);
             p1.process(&s1.writer);
             assert!(
                 !p1.screen().alternate_screen() && p1.screen().contents().contains("retained 中😀")
@@ -1071,7 +1071,7 @@ mod tests {
                 s3.paint(&frame("panel restored"), None, true, &[]).unwrap();
                 assert!(s3.main.is_none());
                 s3.paint(&m3, None, false, &[]).unwrap();
-                let mut p3 = vt100::Parser::new(6, 24, 100);
+                let mut p3 = crate::test_terminal_parser(6, 24, 100);
                 p3.process(&s3.writer);
                 assert!(
                     p3.screen().contents().contains("normal content")
@@ -1242,7 +1242,7 @@ mod tests {
 
     #[test]
     fn reset_sgr_clears_bce_and_diff_shifted_matches_reference() {
-        let mut parser = vt100::Parser::new(6, 24, 0);
+        let mut parser = crate::test_terminal_parser(6, 24, 0);
         let mut surface = Surface::new(Vec::new());
         let mut colored = Buffer::empty(Rect::new(0, 0, 24, 6));
         colored.set_string(

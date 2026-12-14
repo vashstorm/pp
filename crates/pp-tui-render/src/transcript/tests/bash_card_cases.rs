@@ -341,7 +341,7 @@ fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {
     transcript
         .write_full_for_test(&mut replay, &snapshot)
         .unwrap();
-    let mut parser = vt100::Parser::new(80, 100, 0);
+    let mut parser = crate::test_terminal_parser(80, 100, 0);
     parser.process(&replay);
     assert!(parser.screen().contents().contains("line-00"));
     for width in [1, 2, 3, 4, 10] {

@@ -134,7 +134,7 @@ fn sqlite_default_model_picker_keeps_draft_and_persists_across_restart() {
             ("", vt100::Color::Rgb(158, 206, 106)),
         ] {
             let screen = pty.parser.screen();
-            let (rows, columns) = screen.size();
+            let (rows, columns) = screen_size(screen);
             assert!((0..rows).any(|row| (0..columns).any(|column| {
                 screen.cell(row, column).is_some_and(|cell| {
                     cell.contents() == icon && cell.fgcolor() == color

@@ -36,7 +36,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     second.draft("/help");
     second.input("\x1b[A");
     second.wait_for("the original multiline input is restored after restart", |screen| {
-        let rows: Vec<_> = screen.rows(0, screen.size().1).collect();
+        let rows: Vec<_> = screen.rows(0, screen.size().1.get()).collect();
         rows.iter().rposition(|line| line.starts_with('❯')).is_some_and(|index| {
             rows[index].trim_start_matches('❯').trim() == "sqlite multiline original"
                 && rows.get(index + 1).is_some_and(|line| line.trim() == "second line retained")

@@ -8,14 +8,14 @@ use pp_runtime::user_input::Image;
 use ratatui::{
     Frame,
     buffer::Buffer,
-    layout::{Alignment, Position, Rect},
+    layout::{Alignment, Position, Rect, Size},
     style::Style,
     text::Line,
     widgets::{Block, BorderType, Clear, Paragraph, Widget},
 };
 use ratatui_image::{
     Resize,
-    picker::{Picker, ProtocolType},
+    picker::{Picker, ProtocolType, cap_parser::Parser},
     protocol::{Protocol, iterm2::Iterm2, kitty::Kitty},
 };
 use std::{
@@ -31,6 +31,7 @@ use std::{
 
 const DELAY: Duration = Duration::from_millis(200);
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
+const KITTY_PLACEHOLDER: char = '\u{10EEEE}';
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Key {
@@ -128,7 +129,7 @@ fn encode(source: &str, picker: &Picker, key: Key) -> Result<Rendered> {
         .decode(payload)
         .context("invalid image encoding")?;
     let image = image::load_from_memory(&bytes).context("could not read image snapshot")?;
-    let area = Rect::new(0, 0, key.width, key.height);
+    let size = Size::new(key.width, key.height);
     let mut encoder = picker.clone();
     if picker.protocol_type() == ProtocolType::Kitty {
         // Reuse the native PNG encoding plus the same scaling and transparent margins to
@@ -137,7 +138,7 @@ fn encode(source: &str, picker: &Picker, key: Key) -> Result<Rendered> {
     }
     let mut protocol = encoder.new_protocol(
         image,
-        area,
+        size,
         Resize::Scale(Some(image::imageops::FilterType::Triangle)),
     )?;
     if picker.protocol_type() == ProtocolType::Iterm2
@@ -145,7 +146,7 @@ fn encode(source: &str, picker: &Picker, key: Key) -> Result<Rendered> {
     {
         iterm2_cells(png)?;
     }
-    let mut buffer = Buffer::empty(protocol.area());
+    let mut buffer = Buffer::empty(protocol.size().into());
     if picker.protocol_type() == ProtocolType::Kitty {
         let Protocol::ITerm2(png) = protocol else {
             anyhow::bail!("could not encode image preview");
@@ -179,7 +180,7 @@ fn iterm2_cells(png: &mut Iterm2) -> Result<()> {
     // cell keeps Retina pixels and layout sizes consistent.
     png.data = format!(
         "{prefix};width={};height={};preserveAspectRatio=0;doNotMoveCursor={suffix}",
-        png.area.width, png.area.height,
+        png.size.width, png.size.height,
     );
     Ok(())
 }
@@ -196,12 +197,14 @@ fn kitty_png(png: &Iterm2, buffer: &mut Buffer) -> Result<()> {
     // with the actually transmitted, scaled PNG.
     let protocol = Protocol::Kitty(Kitty::new(
         image::DynamicImage::new_rgba8(1, 1),
-        buffer.area,
+        buffer.area.into(),
         id,
         png.is_tmux,
+        false,
+        false,
     )?);
     ratatui_image::Image::new(&protocol).render(buffer.area, buffer);
-    let (start, escape, end) = ratatui_image::picker::cap_parser::Parser::escape_tmux(png.is_tmux);
+    let (start, escape, end) = Parser::tmux_start_escape_end(png.is_tmux);
     let mut transmission = String::new();
     let count = payload.len().div_ceil(4096);
     for (index, chunk) in payload.as_bytes().chunks(4096).enumerate() {
@@ -215,12 +218,11 @@ fn kitty_png(png: &Iterm2, buffer: &mut Buffer) -> Result<()> {
         transmission.push_str(&format!("m={more};{chunk}{escape}\\{end}"));
     }
     let anchor = &mut buffer[(0, 0)];
-    let (_, placeholders) = anchor
+    let placeholder = anchor
         .symbol()
-        .split_once("\x1b[s")
+        .find(KITTY_PLACEHOLDER)
         .context("invalid image placeholder")?;
-    transmission.push_str("\x1b[s");
-    transmission.push_str(placeholders);
+    transmission.push_str(&anchor.symbol()[placeholder..]);
     anchor.set_symbol(&transmission);
     Ok(())
 }
@@ -228,16 +230,7 @@ fn kitty_png(png: &Iterm2, buffer: &mut Buffer) -> Result<()> {
 fn prepare_graphics(buffer: &mut Buffer) {
     for cell in &mut buffer.content {
         if cell.symbol().contains('\x1b') {
-            if cell.symbol().starts_with("\x1bPtmux;\x1b\x1b_G") {
-                // ratatui-image 10.0.0 wraps every Kitty chunk in one tmux passthrough; a
-                // large image would exceed tmux's control-string limit. Let each chunk pass
-                // through on its own while keeping the trailing placeholders.
-                let symbol = cell.symbol().replace(
-                    "\x1b\x1b\\\x1b\x1b_G",
-                    "\x1b\x1b\\\x1b\\\x1bPtmux;\x1b\x1b_G",
-                );
-                cell.set_symbol(&symbol);
-            } else if let Some(symbol) = iterm2_tmux(cell.symbol()) {
+            if let Some(symbol) = iterm2_tmux(cell.symbol()) {
                 cell.set_symbol(&symbol);
             }
             // A protocol control string occupies one anchor cell, so escape sequences must
@@ -788,7 +781,7 @@ mod tests {
             let image = pp_runtime::user_input::image_bytes("fixture", bytes.get_ref()).unwrap();
             for font in [(10, 20), (20, 40)] {
                 #[allow(deprecated)]
-                let mut picker = Picker::from_fontsize(font);
+                let mut picker = Picker::from_fontsize(font.into());
                 picker.set_protocol_type(ProtocolType::Iterm2);
                 let area = Rect::new(3, 2, 22, 8);
                 let key = Key {
@@ -846,7 +839,7 @@ mod tests {
                     image::Rgb([value as u8, (value >> 8) as u8, (value >> 16) as u8])
                 }));
             let area = Rect::new(0, 0, 20, 5);
-            let mut png = Iterm2::new(image.clone(), area, true).unwrap();
+            let mut png = Iterm2::new(image.clone(), area.into(), true).unwrap();
             iterm2_cells(&mut png).unwrap();
             let protocol = Protocol::ITerm2(png);
             let mut buffer = Buffer::empty(area);
@@ -896,7 +889,7 @@ mod tests {
         ));
         for tmux in [false, true] {
             let area = Rect::new(0, 0, 90, 20);
-            let png = Iterm2::new(image.clone(), area, tmux).unwrap();
+            let png = Iterm2::new(image.clone(), area.into(), tmux).unwrap();
             let mut buffer = Buffer::empty(area);
             kitty_png(&png, &mut buffer).unwrap();
             prepare_graphics(&mut buffer);
@@ -943,7 +936,15 @@ mod tests {
 
             let area = Rect::new(0, 0, 90, 20);
             let protocol = Protocol::Kitty(
-                Kitty::new(image::DynamicImage::new_rgb8(884, 368), area, 123, true).unwrap(),
+                Kitty::new(
+                    image::DynamicImage::new_rgb8(884, 368),
+                    area.into(),
+                    123,
+                    true,
+                    false,
+                    false,
+                )
+                .unwrap(),
             );
             let mut buffer = Buffer::empty(area);
             ratatui_image::Image::new(&protocol).render(area, &mut buffer);
@@ -951,7 +952,6 @@ mod tests {
             prepare_graphics(&mut buffer);
             let symbol = buffer[(0, 0)].symbol();
             let mut remaining = symbol;
-            let mut unwrapped = String::new();
             let mut chunks = 0;
             while let Some(body) = remaining.strip_prefix("\x1bPtmux;") {
                 let (chunk, rest) = body.split_once("\x1b\x1b\\\x1b\\").unwrap();
@@ -961,16 +961,11 @@ mod tests {
                     chunk.len()
                 );
                 assert!(chunk.starts_with("\x1b\x1b_G"));
-                unwrapped.push_str(chunk);
-                unwrapped.push_str("\x1b\x1b\\");
                 chunks += 1;
                 remaining = rest;
             }
             assert!(chunks > 1);
-            unwrapped.push_str(remaining);
-            let original = original.strip_prefix("\x1bPtmux;").unwrap();
-            let (transmission, placeholders) = original.split_once("\x1b\x1b\\\x1b\\").unwrap();
-            assert_eq!(unwrapped, format!("{transmission}\x1b\x1b\\{placeholders}"));
+            assert_eq!(symbol, original);
             assert!(remaining.contains('\u{10EEEE}'));
             assert!(symbol.contains("i=123,a=T,U=1"));
             assert!(symbol.contains("m=0;"));

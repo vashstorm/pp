@@ -616,7 +616,7 @@ fn scenario_diff_preview_folding_and_unavailable_fallback() {
     transcript
         .write_full_for_test(&mut full, &render(&mut Transcript::new(), 100, 20))
         .unwrap();
-    let mut parser = vt100::Parser::new(80, 100, 0);
+    let mut parser = crate::test_terminal_parser(80, 100, 0);
     parser.process(&full);
     let expanded = parser.screen().contents();
     assert!(expanded.contains("saved-00") && expanded.contains("saved-19"));

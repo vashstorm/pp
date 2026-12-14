@@ -177,7 +177,7 @@ fn tui_help_keeps_the_main_input_visible_and_editable() {
         screen.contents().contains("Session & History")
             && !screen.hide_cursor()
             && screen
-                .rows(0, screen.size().1)
+                .rows(0, screen.size().1.get())
                 .nth(usize::from(screen.cursor_position().0))
                 .is_some_and(|line| line.starts_with('❯'))
     });
@@ -588,7 +588,7 @@ fn tips_right_column(cols: u16) -> u16 {
 
 // Read the key names of the given key column row by row, skipping header rows, separator rules and blank rows.
 fn tips_visible_keys(screen: &vt100::Screen, column: u16, key_width: u16) -> Vec<String> {
-    (0..screen.size().0)
+    (0..screen.size().0.get())
         .filter(|&row| {
             screen
                 .cell(row, 0)
@@ -607,7 +607,7 @@ fn tips_visible_keys(screen: &vt100::Screen, column: u16, key_width: u16) -> Vec
 }
 
 fn tips_key_row(screen: &vt100::Screen, column: u16, key_width: u16, label: &str) -> u16 {
-    (0..screen.size().0)
+    (0..screen.size().0.get())
         .find(|&row| {
             screen
                 .cell(row, 0)

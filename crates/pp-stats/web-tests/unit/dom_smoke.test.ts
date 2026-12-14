@@ -469,9 +469,17 @@ function columnTexts(pageEl: HTMLElement, sortKey: string, table: string) {
 }
 
 async function openRoute(route: string) {
-  const { onRoute } = await import("../../src/stats.js");
-  happyWindow.location.hash = `/${route}?range=24h`;
-  onRoute();
+  const hash = `#/${route}?range=24h`;
+  if (happyWindow.location.hash === hash) {
+    const { onRoute } = await import("../../src/stats.js");
+    onRoute();
+  } else {
+    const hashChanged = new Promise<void>((resolve) => {
+      happyWindow.addEventListener("hashchange", () => resolve(), { once: true });
+    });
+    happyWindow.location.hash = hash;
+    await hashChanged;
+  }
   await new Promise((r) => setTimeout(r, 15));
   return happyWindow.document.getElementById("page") as unknown as HTMLElement;
 }
@@ -519,8 +527,18 @@ describe("pp-stats DOM smoke & invariants", () => {
       return new Response(JSON.stringify(payload ?? {}), { status: 200 });
     };
 
-    const statsMod = await import("../../src/stats.js");
-    statsMod.boot();
+    await import("../../src/stats.js");
+    const styleButton = happyWindow.document.querySelector("#style:disabled");
+    if (styleButton) {
+      // The initial style request may redraw the current page when it completes.
+      await new Promise<void>((resolve) => {
+        const observer = new happyWindow.MutationObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(styleButton, { attributeFilter: ["disabled"] });
+      });
+    }
   });
 
   afterAll(() => {
@@ -529,7 +547,6 @@ describe("pp-stats DOM smoke & invariants", () => {
 
   test("all routes render cleanly without script injection on XSS fixtures", async () => {
     activeFixture = makeFixtures(false);
-    const { onRoute } = await import("../../src/stats.js");
     const routes = [
       "models",
       "providers",
@@ -543,10 +560,7 @@ describe("pp-stats DOM smoke & invariants", () => {
       "overview",
     ];
     for (const route of routes) {
-      happyWindow.location.hash = `/${route}?range=24h`;
-      onRoute();
-      await new Promise((r) => setTimeout(r, 15));
-      const pageEl = happyWindow.document.getElementById("page") as unknown as HTMLElement | null;
+      const pageEl = await openRoute(route);
       expect(pageEl).not.toBeNull();
       expect(pageEl?.textContent?.length).toBeGreaterThan(0);
       expect(pageEl?.dataset.enter).toBe("true");
@@ -571,12 +585,7 @@ describe("pp-stats DOM smoke & invariants", () => {
       },
     };
 
-    const { onRoute } = await import("../../src/stats.js");
-    happyWindow.location.hash = "#/models?range=24h";
-    onRoute();
-    await new Promise((resolve) => setTimeout(resolve, 15));
-
-    const page = happyWindow.document.getElementById("page") as unknown as HTMLElement;
+    const page = await openRoute("models");
     const cacheHeader = () => page.querySelector<HTMLTableCellElement>('[data-model-sort="cache"]');
     const cacheCells = () =>
       Array.from(page.querySelectorAll<HTMLTableRowElement>("[data-model-row]")).map(
@@ -590,11 +599,7 @@ describe("pp-stats DOM smoke & invariants", () => {
 
   test("projects row expansion renders recent requests without ReferenceError and clears data-enter", async () => {
     activeFixture = makeFixtures(false);
-    const { onRoute } = await import("../../src/stats.js");
-    happyWindow.location.hash = "#/projects?range=24h";
-    onRoute();
-    await new Promise((r) => setTimeout(r, 15));
-    const pageEl = happyWindow.document.getElementById("page") as unknown as HTMLElement | null;
+    const pageEl = await openRoute("projects");
     const row = pageEl?.querySelector("[data-expand]") as HTMLElement | null;
     expect(row).not.toBeNull();
     row?.click();
@@ -604,7 +609,6 @@ describe("pp-stats DOM smoke & invariants", () => {
 
   test("empty database renders all pages without errors", async () => {
     activeFixture = makeFixtures(true);
-    const { onRoute } = await import("../../src/stats.js");
     for (const route of [
       "overview",
       "models",
@@ -617,9 +621,7 @@ describe("pp-stats DOM smoke & invariants", () => {
       "hooks",
       "projects",
     ]) {
-      happyWindow.location.hash = `/${route}?range=24h`;
-      onRoute();
-      await new Promise((r) => setTimeout(r, 10));
+      await openRoute(route);
       const errorEl = happyWindow.document.getElementById("error") as unknown as HTMLElement | null;
       expect(errorEl?.hidden).toBe(true);
     }

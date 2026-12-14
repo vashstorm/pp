@@ -61,7 +61,7 @@ fn tree_tui_tree_ready(pty: &mut Pty, expected: &str, timeout: Duration) -> bool
 // Read the actual text inside the currently visible dashed frame; return an empty string when no
 // outer frame is visible.
 fn tree_tui_selected_text(screen: &vt100::Screen) -> String {
-    let (rows, cols) = screen.size();
+    let (rows, cols) = screen_size(screen);
     let at = |row: u16, col: u16| -> String {
         screen
             .cell(row, col)
@@ -261,7 +261,7 @@ fn tree_tui_inline_selection_filter_resize_and_cancel_preserve_draft() {
             context_tui_locate(screen, "tree-answer").expect("assistant message is visible");
         assert_eq!(answer_col, 3, "the selected assistant group body is indented the same way");
         assert_eq!(screen.cell(answer_row, 0).unwrap().contents(), "╎");
-        let (rows, _) = screen.size();
+        let (rows, _) = screen_size(screen);
         let tops = (0..rows)
             .filter(|&row| {
                 screen

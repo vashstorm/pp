@@ -68,7 +68,7 @@ fn markdown_blocks_start(fixture: &TestServer, protocol: &str, home: &Path, proj
 // Locate needle on the screen: returns (row, col). Every needle used for color sampling has only
 // single-column characters before it (ASCII/box drawing/tab), so the character index equals the column.
 fn markdown_blocks_find(screen: &vt100::Screen, needle: &str) -> Option<(u16, u16)> {
-    let (rows, cols) = screen.size();
+    let (rows, cols) = screen_size(screen);
     for row in 0..rows {
         let line: String = (0..cols)
             .filter_map(|col| screen.cell(row, col))

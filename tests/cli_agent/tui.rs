@@ -45,6 +45,7 @@ include!("stats_line_mode_tui.rs");
 use portable_pty::{CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
 use std::{
     io::Read,
+    num::NonZeroU16,
     path::Path,
     sync::mpsc::{self, Receiver},
 };
@@ -138,8 +139,13 @@ fn live_activity_labels(text: &str) -> impl Iterator<Item = &str> {
 
 fn input_is_ready(screen: &vt100::Screen) -> bool {
     screen
-        .rows(0, screen.size().1)
+        .rows(0, screen.size().1.get())
         .any(|line| line.starts_with('❯'))
+}
+
+fn screen_size(screen: &vt100::Screen) -> (u16, u16) {
+    let (rows, columns) = screen.size();
+    (rows.get(), columns.get())
 }
 
 pub(super) struct Pty {
@@ -151,7 +157,6 @@ pub(super) struct Pty {
     output: Receiver<Vec<u8>>,
     reader: Option<thread::JoinHandle<()>>,
     parser: vt100::Parser,
-    parse_pending: Vec<u8>,
     raw: Vec<u8>,
     original_flags: [u128; 4],
 }
@@ -284,8 +289,11 @@ impl Pty {
             writer: Some(writer),
             output,
             reader: Some(reader),
-            parser: vt100::Parser::new(30, 100, 10_000),
-            parse_pending: Vec::new(),
+            parser: vt100::Parser::new(
+                NonZeroU16::new(30).unwrap(),
+                NonZeroU16::new(100).unwrap(),
+                10_000,
+            ),
             raw: Vec::new(),
             original_flags,
         }
@@ -334,7 +342,10 @@ impl Pty {
                 pixel_height: 0,
             })
             .unwrap();
-        self.parser.screen_mut().set_size(rows, cols);
+        self.parser.set_size(
+            NonZeroU16::new(rows).unwrap(),
+            NonZeroU16::new(cols).unwrap(),
+        );
         let deadline = Instant::now() + DEADLINE;
         loop {
             self.drain();
@@ -354,7 +365,7 @@ impl Pty {
         self.wait_for(&format!("preserved input draft {expected:?}"), |screen| {
             // Locate the input box by physical row; contents() merges soft wraps, so after a resize the
             // body and the prompt may be joined into one logical row and fake a timeout.
-            let lines: Vec<_> = screen.rows(0, screen.size().1).collect();
+            let lines: Vec<_> = screen.rows(0, screen.size().1.get()).collect();
             // Blank in the main input box must not be mistaken for a closed search panel; wait for the
             // focus to be restored.
             if lines
@@ -453,29 +464,7 @@ impl Pty {
     fn drain(&mut self) {
         while let Ok(bytes) = self.output.try_recv() {
             self.raw.extend_from_slice(&bytes);
-            self.parse_pending.extend_from_slice(&bytes);
-            // vt100 0.16 does not implement ED3; the test adapter layer supplies the native
-            // scrollback-purge semantics.
-            let purge = b"\x1b[3J";
-            while let Some(index) = self
-                .parse_pending
-                .windows(purge.len())
-                .position(|part| part == purge)
-            {
-                self.parser.process(&self.parse_pending[..index]);
-                let state = self.parser.screen().state_formatted();
-                let (rows, columns) = self.parser.screen().size();
-                self.parser = vt100::Parser::new(rows, columns, 10_000);
-                self.parser.process(&state);
-                self.parse_pending.drain(..index + purge.len());
-            }
-            let hold = (1..purge.len())
-                .rev()
-                .find(|count| self.parse_pending.ends_with(&purge[..*count]))
-                .unwrap_or(0);
-            let count = self.parse_pending.len() - hold;
-            self.parser.process(&self.parse_pending[..count]);
-            self.parse_pending.drain(..count);
+            self.parser.process(&bytes);
         }
     }
 
@@ -488,15 +477,16 @@ impl Pty {
         let (_, columns) = screen.size();
         for offset in (1..=maximum).rev() {
             screen.set_scrollback(offset);
-            raw.extend(screen.rows_formatted(0, columns).next().unwrap());
+            let row = screen.rows_formatted(0, columns.get()).next().unwrap();
+            raw.extend_from_slice(row.as_bytes());
             raw.extend_from_slice(b"\r\n");
         }
         screen.set_scrollback(0);
-        for row in screen.rows_formatted(0, columns) {
-            raw.extend(row);
+        for row in screen.rows_formatted(0, columns.get()) {
+            raw.extend_from_slice(row.as_bytes());
             raw.extend_from_slice(b"\r\n");
         }
-        let mut parser = vt100::Parser::new(1000, columns, 0);
+        let mut parser = vt100::Parser::new(NonZeroU16::new(1000).unwrap(), columns, 0);
         parser.process(&raw);
         (parser.screen().contents(), raw)
     }
@@ -575,7 +565,7 @@ impl Pty {
         let (_, columns) = self.parser.screen().size();
         self.parser
             .screen()
-            .rows(0, columns)
+            .rows(0, columns.get())
             .filter(|line| line.starts_with('❯'))
             .last()
             .unwrap_or_default()
@@ -743,7 +733,7 @@ fn notification_bounds(
     title: &str,
     color: vt100::Color,
 ) -> Option<(u16, u16, u16, u16)> {
-    let (rows, cols) = screen.size();
+    let (rows, cols) = screen_size(screen);
     let right = cols.checked_sub(1)?;
     let corner = |row, col, symbol| {
         screen
