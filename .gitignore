@@ -10,11 +10,6 @@
 # Project-local scratch files created by tools at runtime
 /.pp-tmp-*/
 
-# Agent guideline files, maintained locally
-/AGENTS.md
-/crates/*/AGENTS.md
-/tests/AGENTS.md
-
 # git worktree directories
 /.worktree/
 
