@@ -261,11 +261,13 @@ fn next_line(
 /// Local `/command` stage: `/tasks`, command normalization and every command that needs no
 /// model request. Handled commands return `Flow::Continue`/`Flow::Quit`; anything this stage
 /// does not own comes back in `Flow::Agent` for the agent stage.
+// `stdout` only feeds the `#[cfg(debug_assertions)]` `/test-*` branches below.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
 fn handle_local_command<'a>(
     command: Option<commands::Command<'a>>,
     synthetic: bool,
-    mut agent: &mut Result<agent::Agent>,
+    agent: &mut Result<agent::Agent>,
     skills: &skills::SharedSkills,
     plugins: &pp_config::plugins::SharedPlugins,
     bootstrap: Option<&agent::Bootstrap>,
@@ -273,7 +275,7 @@ fn handle_local_command<'a>(
     file_commands: &mut commands::FileCommands,
     stats: &mut Option<crate::stats::Worker>,
     input: &mpsc::Receiver<CliInput>,
-    mut stdout: &mut impl Write,
+    stdout: &mut impl Write,
     mut stderr: &mut io::Stderr,
 ) -> Result<Flow<'a>> {
     let agent_dir = bootstrap.map(|bootstrap| bootstrap.dir.as_path());
@@ -596,7 +598,7 @@ fn handle_local_command<'a>(
     }
     #[cfg(debug_assertions)]
     if let Some(commands::Command::TestWebSearch(cmd)) = &command {
-        let result = match &mut agent {
+        let result = match &mut *agent {
             Ok(active) => run_cli_web_search(active, &cmd.queries, cmd.provider, &mut stderr),
             Err(_) => run_cli_web_search_standalone(&cmd.queries, cmd.provider, &mut stderr),
         };
@@ -612,7 +614,7 @@ fn handle_local_command<'a>(
     // when startup failed.
     #[cfg(debug_assertions)]
     if let Some(commands::Command::MockTest(test)) = &command {
-        if let Err(error) = run_cli_mock_test(*test, &mut stdout, &mut stderr) {
+        if let Err(error) = run_cli_mock_test(*test, stdout, &mut stderr) {
             if is_cleanup_error(&error) {
                 return Err(error);
             }

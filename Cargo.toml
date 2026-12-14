@@ -28,7 +28,6 @@ exclude = ["vendor/brush-core", "vendor/brush-builtins"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
 
 [workspace.dependencies]
 brush-builtins = "=0.2.0"
@@ -91,7 +90,6 @@ vt100 = "0.16.2"
 name = "pp"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 
 [patch.crates-io]
 brush-core = { path = "vendor/brush-core" }
