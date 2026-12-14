@@ -12,7 +12,7 @@ fn plan_todo_result(body: &Value, protocol: &str, id: &str) -> Value {
 /// layout line does not force every coordinate to be recomputed.
 fn hud_row(screen: &vt100::Screen, needle: &str) -> Option<usize> {
     screen
-        .rows(0, screen.size().1)
+        .rows(0, screen.size().1.get())
         .position(|row| row.contains(needle))
 }
 
@@ -479,7 +479,7 @@ fn tui_todo_fixed_hud_streams_resizes_restores_and_clears_both_protocols() {
             .rev()
             .map(|offset| {
                 screen.set_scrollback(offset);
-                screen.rows(0, screen.size().1).next().unwrap()
+                screen.rows(0, screen.size().1.get()).next().unwrap()
             })
             .collect::<Vec<_>>()
             .join("\n");

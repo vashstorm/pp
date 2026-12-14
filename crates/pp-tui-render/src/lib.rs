@@ -20,3 +20,14 @@ pub mod theme;
 pub mod tool_display;
 pub mod transcript;
 pub mod transcript_style;
+
+#[cfg(test)]
+fn test_terminal_parser(rows: u16, columns: u16, scrollback: usize) -> vt100::Parser {
+    use std::num::NonZeroU16;
+
+    vt100::Parser::new(
+        NonZeroU16::new(rows).expect("terminal has at least one row"),
+        NonZeroU16::new(columns).expect("terminal has at least one column"),
+        scrollback,
+    )
+}

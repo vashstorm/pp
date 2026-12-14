@@ -31,7 +31,7 @@ fn diff_blocks_screen_colored(screen: &vt100::Screen, needle: &str, color: vt100
         DIFF_BLOCKS_REMOVED => vt100::Color::Rgb(232, 76, 82),
         other => other,
     };
-    let (rows, columns) = screen.size();
+    let (rows, columns) = screen_size(screen);
     let width = needle.chars().count() as u16;
     for row in 0..rows {
         for start in 0..columns.saturating_sub(width).saturating_add(1) {

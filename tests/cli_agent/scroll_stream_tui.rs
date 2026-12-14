@@ -1,8 +1,8 @@
 // Driven by a real SGR wheel and continuous SSE output together; the screenshot compares only the text and
 // styles of the fixed history region. The row bodies end in a wide CJK character plus an emoji, and the draft
 // appended below is CJK too, so the region stability check covers wide-character layout.
-fn scroll_stream_region(screen: &vt100::Screen) -> Vec<u8> {
-    screen.rows_formatted(0, 100).take(8).flatten().collect()
+fn scroll_stream_region(screen: &vt100::Screen) -> String {
+    screen.rows_formatted(0, 100).take(8).collect()
 }
 
 fn scroll_stream_case(thinking: bool) {

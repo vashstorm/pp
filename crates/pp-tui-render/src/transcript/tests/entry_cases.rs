@@ -437,7 +437,7 @@ fn scenario_read_summary_colors_wrapping_and_replay() {
     replayed
         .write_full_for_test(&mut output, &snapshot)
         .unwrap();
-    let mut parser = vt100::Parser::new(80, 100, 0);
+    let mut parser = crate::test_terminal_parser(80, 100, 0);
     parser.process(&output);
     let full = parser.screen().contents();
     assert!(
@@ -528,7 +528,7 @@ fn scenario_tool_preview_and_toggle_anchors_history() {
     anchored
         .write_full_for_test(&mut output, &snapshot)
         .unwrap();
-    let mut parser = vt100::Parser::new(200, 100, 0);
+    let mut parser = crate::test_terminal_parser(200, 100, 0);
     parser.process(&output);
     let text = parser.screen().contents();
     for i in 0..3 {

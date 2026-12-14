@@ -7,7 +7,7 @@ fn permission_fixture(home: &Path) {
 }
 
 fn permission_label(screen: &vt100::Screen, label: &str, color: vt100::Color) -> bool {
-    let (rows, cols) = screen.size();
+    let (rows, cols) = screen_size(screen);
     let row = rows - 1;
     (0..cols).any(|column| {
         label.chars().enumerate().all(|(offset, ch)| {
@@ -24,7 +24,7 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
     let home = tempfile::tempdir().unwrap();
     permission_fixture(home.path());
     let default_footer = |screen: &vt100::Screen| {
-        let (rows, cols) = screen.size();
+        let (rows, cols) = screen_size(screen);
         permission_label(screen, "manual", Rgb(125, 207, 255))
             && screen
                 .rows(0, cols)

@@ -11,10 +11,10 @@
     "e2e": "bun run web-tests/e2e/smoke.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.0.0",
-    "@types/bun": "latest",
-    "happy-dom": "^17.0.0",
-    "playwright-core": "^1.50.0",
-    "typescript": "^5.8.0"
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.4.5",
+    "happy-dom": "^21.0.4",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2"
   }
 }

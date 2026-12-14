@@ -48,7 +48,7 @@ fn tui_file_picker_inserts_path_without_sending() {
     for label in ["src/", "README.md"] {
         let screen = pty.parser.screen();
         let (row, col) = screen
-            .rows(0, screen.size().1)
+            .rows(0, screen.size().1.get())
             .enumerate()
             .find_map(|(row, line)| {
                 line.find(label)

@@ -78,7 +78,7 @@ pub(super) fn detect() -> (Picker, Vec<Event>, Vec<u8>) {
     let mut picker = if let Some(font) = font {
         // This constructor only configures font size and environment hints without reading stdin; the old active query leaked a reader thread.
         #[allow(deprecated)]
-        let picker = Picker::from_fontsize(font);
+        let picker = Picker::from_fontsize(font.into());
         picker
     } else {
         Picker::halfblocks()

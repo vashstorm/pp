@@ -37,7 +37,7 @@ libc = "0.2"
 pp-test-support = { path = "crates/pp-test-support" }
 anyhow = "1"
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
-async-openai = { version = "0.42.2", default-features = false, features = ["chat-completion", "responses", "rustls", "byot", "middleware"] }
+async-openai = { version = "0.43.0", default-features = false, features = ["chat-completion", "responses", "rustls", "byot", "middleware"] }
 clap = { version = "4", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures-util = "0.3"
@@ -46,7 +46,7 @@ handlebars = { version = "6.4", default-features = false }
 ignore = "0.4"
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13", default-features = false }
-similar = { version = "2.7", default-features = false, features = ["text"] }
+similar = { version = "3.3", default-features = false, features = ["text"] }
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-fancy", "dump-load"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -62,16 +62,16 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm", "crossterm_0_29", "unstable-rendered-line-info"] }
 crossterm = "0.29.0"
 ratatui-textarea = "0.9.3"
-ratatui-image = { version = "=10.0.0", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "=12.0.0", default-features = false, features = ["crossterm"] }
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 xxhash-rust = { version = "0.8", default-features = false, features = ["xxh32"] }
 rustix = { version = "1", features = ["fs", "process"] }
 tempfile = "3"
-rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
-base64 = "0.22"
-dom_smoothie = "0.18"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+base64 = "0.23"
+dom_smoothie = "0.20"
 html2text = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 grep-matcher = "0.1"
@@ -80,11 +80,11 @@ grep-searcher = "0.1"
 grep-pcre2 = "0.1"
 regex = "1"
 globset = "0.4"
-jsonschema = { version = "0.60.2", default-features = false }
+jsonschema = { version = "0.66.0", default-features = false }
 flate2 = "1"
 rusty_zstd = "0.5.1"
 portable-pty = "0.9.0"
-vt100 = "0.16.2"
+vt100 = "0.18.1"
 
 [package]
 name = "pp"

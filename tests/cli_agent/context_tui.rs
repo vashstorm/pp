@@ -166,7 +166,7 @@ fn context_tui_ctx_percent(screen: &vt100::Screen) -> u128 {
 // scan: the display width of Nerd icons and wide characters equals neither the UTF-8 byte count nor
 // chars().count().
 fn context_tui_locate(screen: &vt100::Screen, needle: &str) -> Option<(u16, u16)> {
-    let (rows, columns) = screen.size();
+    let (rows, columns) = screen_size(screen);
     for row in 0..rows {
         for start in 0..columns {
             let mut text = String::new();

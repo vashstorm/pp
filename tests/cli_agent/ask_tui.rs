@@ -202,7 +202,7 @@ fn ask_wait_editor(pty: &mut Pty) {
 // The panel sits below the transcript, so locate it from the bottom to avoid misreading duplicated
 // questions and options inside the transcript.
 fn ask_panel_find(screen: &vt100::Screen, needle: &str) -> (u16, u16) {
-    let (rows, cols) = screen.size();
+    let (rows, cols) = screen_size(screen);
     for row in (0..rows).rev() {
         let line: String = (0..cols)
             .filter_map(|col| screen.cell(row, col))
