@@ -12,21 +12,46 @@ use std::time::Instant;
 use super::POST_SAVE_SYNC;
 use super::Tools;
 
-impl pp_lsp::tool::LspToolHost for Tools {
+pub(super) struct ScopedLspHost<'a> {
+    tools: &'a Tools,
+    registry: Option<pp_lsp::Registry>,
+    read_policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+}
+
+impl pp_lsp::tool::LspToolHost for ScopedLspHost<'_> {
     fn lsp_registry(&self) -> Option<&pp_lsp::Registry> {
-        self.lsp.as_ref()
+        self.registry.as_ref()
     }
 
     fn lsp_owner_id(&self) -> &str {
-        self.lsp_owner.id()
+        self.tools.lsp_owner.id()
     }
 
     fn workspace(&self) -> &pp_workspace::save::Workspace {
-        &self.workspace
+        &self.tools.workspace
+    }
+
+    fn authorize_read_path(&self, path: &Path) -> Result<()> {
+        if let Some(policy) = self.read_policy.as_ref() {
+            policy.check_read(path)?;
+        }
+        Ok(())
     }
 }
 
 impl Tools {
+    pub(super) fn scoped_lsp_host(
+        &self,
+        registry: Option<pp_lsp::Registry>,
+        read_policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    ) -> ScopedLspHost<'_> {
+        ScopedLspHost {
+            tools: self,
+            registry,
+            read_policy,
+        }
+    }
+
     pub fn lsp_registry(&self) -> Option<&pp_lsp::Registry> {
         self.lsp.as_ref()
     }
@@ -89,23 +114,30 @@ impl Tools {
             .filter(|registry| registry.enabled() && !self.lsp_readonly)
     }
 
-    /// Sync already-started clients after a commit: overlay/notification updates only, and failures are warnings only.
-    fn sync_after_save(
+    /// Returns a call-scoped Registry authorized for save linkage on `path` under the frozen
+    /// `permissions` mode without mutating shared trust state.
+    fn save_registry_for_file(
         &self,
+        registry: &pp_lsp::Registry,
         path: &Path,
-        created: bool,
-        cancellation: &CancellationToken,
-    ) -> Vec<String> {
-        let Some(registry) = self.lsp_save_registry() else {
-            return Vec::new();
-        };
-        pp_lsp::writethrough::sync_saved(
-            registry,
-            path,
-            created,
-            Instant::now() + POST_SAVE_SYNC,
-            cancellation,
-        )
+        permissions: pp_config::config::PermissionMode,
+    ) -> Option<pp_lsp::Registry> {
+        if permissions == pp_config::config::PermissionMode::FullAccess {
+            return Some(registry.with_full_access_bypass());
+        }
+        // Background save linkage must never trigger an untrusted project-local LSP server without prior session approval.
+        let untrusted = registry.untrusted_project_servers_for_file(path).ok()?;
+        if untrusted.is_empty() {
+            return Some(registry.clone());
+        }
+        if untrusted
+            .iter()
+            .all(|server| self.permission.is_lsp_identity_trusted(&server.identity))
+        {
+            registry.with_approved_project_servers(&untrusted).ok()
+        } else {
+            None
+        }
     }
 
     /// After the final commit and once the diff is published: sync clients and collect inline diagnostics per settings.
@@ -121,6 +153,7 @@ impl Tools {
         ticket: Option<pp_lsp::writethrough::Ticket>,
         formatter: Option<pp_core::lsp_report::FormatterStatus>,
         diagnostics: bool,
+        permissions: pp_config::config::PermissionMode,
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
         result: &mut Value,
@@ -128,12 +161,21 @@ impl Tools {
         let Some(registry) = self.lsp_save_registry() else {
             return Ok(Vec::new());
         };
+        let Some(scoped_registry) = self.save_registry_for_file(registry, path, permissions) else {
+            return Ok(Vec::new());
+        };
         let (Some(ticket), true) = (ticket, diagnostics) else {
-            return Ok(self.sync_after_save(path, created, cancellation));
+            return Ok(pp_lsp::writethrough::sync_saved(
+                &scoped_registry,
+                path,
+                created,
+                Instant::now() + POST_SAVE_SYNC,
+                cancellation,
+            ));
         };
         let mut warnings = Vec::new();
-        match registry.diagnostics().collect_after_save(
-            registry,
+        match scoped_registry.diagnostics().collect_after_save(
+            &scoped_registry,
             &self.lsp_owner,
             ticket,
             origin,

@@ -93,6 +93,7 @@ impl Tools {
             ticket,
             None,
             diagnostics,
+            permissions,
             cancellation,
             emit,
             &mut result,
@@ -183,7 +184,7 @@ impl Tools {
                     permission::PathWriteKind::OutsideWorkspace
                 }
                 pp_sandbox::WriteAccessCheck::NeedsReadOnlyApproval(_) => {
-                    permission::PathWriteKind::WorkspaceRegular
+                    permission::PathWriteKind::ReadOnlyWorkspace
                 }
                 pp_sandbox::WriteAccessCheck::Allowed => {
                     if is_external {
@@ -337,14 +338,19 @@ impl Tools {
                     access.hook_ask,
                 );
             }
-            "lsp" => pp_lsp::tool::run(
-                self,
-                call.arguments,
-                call.call_id,
-                access.lsp_access,
-                call.cancellation,
-                call.emit,
-            ),
+            "lsp" => {
+                let read_policy =
+                    self.effective_read_policy(access.permissions, access.read_policy, sandbox)?;
+                let host = self.scoped_lsp_host(access.lsp_registry, read_policy);
+                pp_lsp::tool::run(
+                    &host,
+                    call.arguments,
+                    call.call_id,
+                    access.lsp_access,
+                    call.cancellation,
+                    call.emit,
+                )
+            }
             "find" | "plan_find" => bail!("{} is no longer available; use glob", call.name),
             "plan_submit" => {
                 // Only ToolPolicy::Plan passes the gate for plan tools; the
@@ -423,15 +429,62 @@ impl Tools {
 }
 
 fn protected_ancestor(cwd: &Path, abs_path: &Path) -> Option<PathBuf> {
-    let rel = abs_path.strip_prefix(cwd).ok()?;
-    let mut comps = rel.components();
-    let Some(std::path::Component::Normal(first)) = comps.next() else {
-        return None;
-    };
-    if matches!(first.to_str(), Some(".git" | ".agents" | ".pp")) {
-        Some(cwd.join(first))
-    } else {
-        None
+    let mut cwd_comps = cwd.components();
+    let mut path_comps = abs_path.components();
+    loop {
+        match (cwd_comps.next(), path_comps.next()) {
+            (None, Some(std::path::Component::Normal(first))) => {
+                let name = first.to_str()?;
+                if name.eq_ignore_ascii_case_on_macos(".git")
+                    || name.eq_ignore_ascii_case_on_macos(".agents")
+                    || name.eq_ignore_ascii_case_on_macos(".pp")
+                    || name.eq_ignore_ascii_case_on_macos(".mcp.json")
+                {
+                    return Some(cwd.join(first));
+                }
+                if name.eq_ignore_ascii_case_on_macos(".claude")
+                    && let Some(std::path::Component::Normal(second)) = path_comps.next()
+                    && second
+                        .to_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case_on_macos(".mcp.json"))
+                {
+                    return Some(cwd.join(first).join(second));
+                }
+                return None;
+            }
+            (Some(a), Some(b)) if component_eq_platform(a, b) => continue,
+            _ => return None,
+        }
+    }
+}
+
+trait StrPlatformEq {
+    fn eq_ignore_ascii_case_on_macos(&self, other: &str) -> bool;
+}
+
+impl StrPlatformEq for str {
+    fn eq_ignore_ascii_case_on_macos(&self, other: &str) -> bool {
+        if cfg!(target_os = "macos") {
+            self.eq_ignore_ascii_case(other)
+        } else {
+            self == other
+        }
+    }
+}
+
+fn component_eq_platform(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    match (a, b) {
+        (std::path::Component::Normal(sa), std::path::Component::Normal(sb)) => {
+            if cfg!(target_os = "macos") {
+                match (sa.to_str(), sb.to_str()) {
+                    (Some(ta), Some(tb)) => ta.eq_ignore_ascii_case(tb),
+                    _ => sa == sb,
+                }
+            } else {
+                sa == sb
+            }
+        }
+        _ => a == b,
     }
 }
 

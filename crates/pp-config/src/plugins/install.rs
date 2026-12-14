@@ -5,9 +5,10 @@ use anyhow::{Context, Result, bail, ensure};
 use pp_core::cancellation::{self, CancellationToken, Cancelled};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use std::{
+    collections::HashSet,
     fs,
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -36,6 +37,8 @@ pub const OFFICIAL_MARKETPLACE_REPO: &str = "anthropics/claude-plugins-official"
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const INSTALL_COUNTS_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+const MAX_COPY_TREE_FILES: usize = 20_000;
+const MAX_COPY_TREE_BYTES: u64 = 512 * 1024 * 1024;
 
 pub(super) struct PendingMarketplace {
     pub name: String,
@@ -91,9 +94,25 @@ impl Drop for ChildGuard {
     }
 }
 
-fn run_git(args: &[&str], cwd: Option<&Path>, token: &CancellationToken) -> Result<String> {
+fn run_git(
+    args: &[&str],
+    cwd: Option<&Path>,
+    allow_file_protocol: bool,
+    token: &CancellationToken,
+) -> Result<String> {
     cancellation::check(token)?;
     let mut cmd = Command::new("git");
+    cmd.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.symlinks=false",
+    ]);
+    if !allow_file_protocol {
+        cmd.args(["-c", "protocol.file.allow=never"]);
+    }
     cmd.args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -171,13 +190,70 @@ fn looks_like_github_slug(spec: &str) -> bool {
         && validate_plugin_name(repo.trim_end_matches(".git")).is_ok()
 }
 
+fn validate_git_sha(sha: &str) -> Result<()> {
+    ensure!(
+        (7..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid git commit SHA `{sha}`"
+    );
+    Ok(())
+}
+
+fn validate_git_ref(git_ref: &str) -> Result<()> {
+    ensure!(
+        !git_ref.is_empty()
+            && git_ref.len() <= 256
+            && !git_ref.starts_with(['-', '/', '.'])
+            && !git_ref.ends_with(['/', '.'])
+            && !git_ref.ends_with(".lock")
+            && !git_ref.contains("..")
+            && !git_ref.contains("@{")
+            && !git_ref.contains("//")
+            && git_ref.bytes().all(|b| {
+                !b.is_ascii_control()
+                    && !b.is_ascii_whitespace()
+                    && !matches!(b, b'\\' | b'~' | b'^' | b':' | b'?' | b'*' | b'[')
+            }),
+        "invalid git ref `{git_ref}`"
+    );
+    Ok(())
+}
+
+fn validate_git_subpath(subpath: &str) -> Result<()> {
+    ensure!(
+        !subpath.is_empty()
+            && !subpath.starts_with('-')
+            && !subpath.contains('\0')
+            && !Path::new(subpath).is_absolute()
+            && Path::new(subpath)
+                .components()
+                .all(|c| !matches!(c, std::path::Component::ParentDir)),
+        "invalid git subpath `{subpath}`"
+    );
+    Ok(())
+}
+
+fn validate_git_url(url: &str, allow_file_protocol: bool) -> Result<()> {
+    ensure!(
+        !url.is_empty()
+            && !url.starts_with('-')
+            && !url.bytes().any(|b| b.is_ascii_control())
+            && looks_like_git_url(url),
+        "unsupported git URL `{url}`"
+    );
+    if url.starts_with("file://") && !allow_file_protocol {
+        bail!("file:// git URLs are not allowed from remote marketplace sources");
+    }
+    Ok(())
+}
+
 fn looks_like_git_url(spec: &str) -> bool {
-    spec.starts_with("https://")
-        || spec.starts_with("http://")
-        || spec.starts_with("ssh://")
-        || spec.starts_with("git@")
-        || spec.starts_with("git://")
-        || spec.starts_with("file://")
+    !spec.starts_with('-')
+        && (spec.starts_with("https://")
+            || spec.starts_with("http://")
+            || spec.starts_with("ssh://")
+            || spec.starts_with("git@")
+            || spec.starts_with("git://")
+            || spec.starts_with("file://"))
 }
 
 fn resolve_git_url(spec: &str) -> Option<String> {
@@ -191,7 +267,13 @@ fn resolve_git_url(spec: &str) -> Option<String> {
     }
 }
 
-/// Safely copies a plugin or marketplace directory tree, skipping `.git` and rejecting symlink escapes.
+struct CopyBudget {
+    files: usize,
+    bytes: u64,
+}
+
+/// Safely copies a plugin or marketplace directory tree, skipping `.git`, rejecting symlink escapes,
+/// guarding against directory cycles, and bounding total copied files/bytes.
 pub(crate) fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
     let canonical_root =
         fs::canonicalize(src).with_context(|| format!("accessing source {}", src.display()))?;
@@ -200,45 +282,83 @@ pub(crate) fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         "source `{}` is not a directory",
         src.display()
     );
-    copy_tree_inner(&canonical_root, &canonical_root, dst)
+    let mut ancestors = HashSet::new();
+    let mut budget = CopyBudget { files: 0, bytes: 0 };
+    copy_tree_inner(
+        &canonical_root,
+        &canonical_root,
+        dst,
+        &mut ancestors,
+        &mut budget,
+    )
 }
 
-fn copy_tree_inner(root: &Path, current: &Path, dst: &Path) -> Result<()> {
-    fs::create_dir_all(dst).with_context(|| format!("creating {}", dst.display()))?;
-    for entry in fs::read_dir(current).with_context(|| format!("reading {}", current.display()))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if name == ".git" {
-            continue;
+fn copy_tree_inner(
+    root: &Path,
+    current: &Path,
+    dst: &Path,
+    ancestors: &mut HashSet<(u64, u64)>,
+    budget: &mut CopyBudget,
+) -> Result<()> {
+    let dir_meta = fs::metadata(current)?;
+    let dir_id = (dir_meta.dev(), dir_meta.ino());
+    ensure!(
+        ancestors.insert(dir_id),
+        "symlink or directory cycle detected at `{}`",
+        current.display()
+    );
+    let result = (|| -> Result<()> {
+        fs::create_dir_all(dst).with_context(|| format!("creating {}", dst.display()))?;
+        let _ = fs::set_permissions(dst, fs::Permissions::from_mode(0o700));
+        for entry in
+            fs::read_dir(current).with_context(|| format!("reading {}", current.display()))?
+        {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name == ".git" {
+                continue;
+            }
+            let src_path = entry.path();
+            let dst_path = dst.join(&name);
+            let meta = fs::symlink_metadata(&src_path)?;
+            let resolved = if meta.file_type().is_symlink() {
+                let target = fs::canonicalize(&src_path)
+                    .with_context(|| format!("resolving symlink {}", src_path.display()))?;
+                ensure!(
+                    target.starts_with(root),
+                    "symlink `{}` points outside the plugin directory",
+                    src_path.display()
+                );
+                target
+            } else {
+                src_path
+            };
+            let target_meta = fs::metadata(&resolved)?;
+            if target_meta.is_dir() {
+                copy_tree_inner(root, &resolved, &dst_path, ancestors, budget)?;
+            } else if target_meta.is_file() {
+                budget.files = budget.files.saturating_add(1);
+                ensure!(
+                    budget.files <= MAX_COPY_TREE_FILES,
+                    "plugin directory exceeds maximum file count ({MAX_COPY_TREE_FILES})"
+                );
+                budget.bytes = budget.bytes.saturating_add(target_meta.len());
+                ensure!(
+                    budget.bytes <= MAX_COPY_TREE_BYTES,
+                    "plugin directory exceeds maximum total size ({MAX_COPY_TREE_BYTES} bytes)"
+                );
+                fs::copy(&resolved, &dst_path)
+                    .with_context(|| format!("copying {}", resolved.display()))?;
+                let mode = target_meta.permissions().mode() & 0o777;
+                // Keep private owner-only permissions while preserving executable bit.
+                let sanitized_mode = if mode & 0o111 != 0 { 0o700 } else { 0o600 };
+                fs::set_permissions(&dst_path, fs::Permissions::from_mode(sanitized_mode))?;
+            }
         }
-        let src_path = entry.path();
-        let dst_path = dst.join(&name);
-        let meta = fs::symlink_metadata(&src_path)?;
-        let resolved = if meta.file_type().is_symlink() {
-            let target = fs::canonicalize(&src_path)
-                .with_context(|| format!("resolving symlink {}", src_path.display()))?;
-            ensure!(
-                target.starts_with(root),
-                "symlink `{}` points outside the plugin directory",
-                src_path.display()
-            );
-            target
-        } else {
-            src_path
-        };
-        let target_meta = fs::metadata(&resolved)?;
-        if target_meta.is_dir() {
-            copy_tree_inner(root, &resolved, &dst_path)?;
-        } else if target_meta.is_file() {
-            fs::copy(&resolved, &dst_path)
-                .with_context(|| format!("copying {}", resolved.display()))?;
-            let mode = target_meta.permissions().mode() & 0o777;
-            // Preserve executable bit while keeping files private/user-writable.
-            let sanitized_mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
-            fs::set_permissions(&dst_path, fs::Permissions::from_mode(sanitized_mode))?;
-        }
-    }
-    Ok(())
+        Ok(())
+    })();
+    ancestors.remove(&dir_id);
+    result
 }
 
 /// Replaces `dst` directory atomically within its parent filesystem.
@@ -305,17 +425,40 @@ fn clone_into(
     dest: &Path,
     git_ref: Option<&str>,
     sha: Option<&str>,
+    allow_file_protocol: bool,
     token: &CancellationToken,
 ) -> Result<()> {
+    validate_git_url(url, allow_file_protocol)?;
+    if let Some(git_ref) = git_ref {
+        validate_git_ref(git_ref)?;
+    }
+    if let Some(sha) = sha {
+        validate_git_sha(sha)?;
+    }
     let dest_str = dest.to_str().context("non-UTF-8 staging path")?;
     if let Some(sha) = sha {
         // Fast path: shallow single-commit fetch avoids cloning entire monorepo histories.
         let shallow_ok = (|| -> Result<()> {
             fs::create_dir_all(dest).context("creating git staging dir")?;
-            run_git(&["init", "-q"], Some(dest), token)?;
-            run_git(&["remote", "add", "origin", url], Some(dest), token)?;
-            run_git(&["fetch", "--depth", "1", "origin", sha], Some(dest), token)?;
-            run_git(&["checkout", "-q", "FETCH_HEAD"], Some(dest), token)?;
+            run_git(&["init", "-q"], Some(dest), allow_file_protocol, token)?;
+            run_git(
+                &["remote", "add", "--", "origin", url],
+                Some(dest),
+                allow_file_protocol,
+                token,
+            )?;
+            run_git(
+                &["fetch", "--depth", "1", "origin", "--", sha],
+                Some(dest),
+                allow_file_protocol,
+                token,
+            )?;
+            run_git(
+                &["checkout", "-q", "FETCH_HEAD"],
+                Some(dest),
+                allow_file_protocol,
+                token,
+            )?;
             Ok(())
         })();
         if shallow_ok.is_err() {
@@ -323,17 +466,35 @@ fn clone_into(
             if dest.exists() {
                 let _ = fs::remove_dir_all(dest);
             }
-            run_git(&["clone", "--no-checkout", url, dest_str], None, token)?;
-            run_git(&["checkout", "-q", sha], Some(dest), token)?;
+            run_git(
+                &["clone", "--no-checkout", "--", url, dest_str],
+                None,
+                allow_file_protocol,
+                token,
+            )?;
+            run_git(
+                &["checkout", "-q", sha, "--"],
+                Some(dest),
+                allow_file_protocol,
+                token,
+            )?;
         }
     } else if let Some(git_ref) = git_ref {
         run_git(
-            &["clone", "--depth", "1", "--branch", git_ref, url, dest_str],
+            &[
+                "clone", "--depth", "1", "--branch", git_ref, "--", url, dest_str,
+            ],
             None,
+            allow_file_protocol,
             token,
         )?;
     } else {
-        run_git(&["clone", "--depth", "1", url, dest_str], None, token)?;
+        run_git(
+            &["clone", "--depth", "1", "--", url, dest_str],
+            None,
+            allow_file_protocol,
+            token,
+        )?;
     }
     Ok(())
 }
@@ -344,22 +505,35 @@ fn clone_subdir_into(
     dest: &Path,
     git_ref: Option<&str>,
     sha: Option<&str>,
+    allow_file_protocol: bool,
     token: &CancellationToken,
 ) -> Result<()> {
+    validate_git_url(url, allow_file_protocol)?;
+    if let Some(git_ref) = git_ref {
+        validate_git_ref(git_ref)?;
+    }
+    if let Some(sha) = sha {
+        validate_git_sha(sha)?;
+    }
     let dest_str = dest.to_str().context("non-UTF-8 staging path")?;
     let trimmed = subpath.trim_start_matches("./").trim_matches('/');
+    if !trimmed.is_empty() {
+        validate_git_subpath(trimmed)?;
+    }
     if sha.is_none() && !trimmed.is_empty() {
         let mut args = vec!["clone", "--depth", "1", "--filter=blob:none", "--sparse"];
         if let Some(git_ref) = git_ref {
             args.push("--branch");
             args.push(git_ref);
         }
+        args.push("--");
         args.push(url);
         args.push(dest_str);
-        if run_git(&args, None, token).is_ok()
+        if run_git(&args, None, allow_file_protocol, token).is_ok()
             && run_git(
-                &["sparse-checkout", "set", "--no-cone", trimmed],
+                &["sparse-checkout", "set", "--no-cone", "--", trimmed],
                 Some(dest),
+                allow_file_protocol,
                 token,
             )
             .is_ok()
@@ -371,7 +545,7 @@ fn clone_subdir_into(
             let _ = fs::remove_dir_all(dest);
         }
     }
-    clone_into(url, dest, git_ref, sha, token)
+    clone_into(url, dest, git_ref, sha, allow_file_protocol, token)
 }
 
 struct StagedMarketplace {
@@ -420,7 +594,7 @@ fn stage_marketplace_source(
     }
     if looks_like_github_slug(spec) {
         let git_url = resolve_git_url(spec).expect("valid github slug");
-        clone_into(&git_url, stage_repo, None, None, token)?;
+        clone_into(&git_url, stage_repo, None, None, false, token)?;
         let manifest = read_marketplace_manifest(stage_repo)?;
         return Ok(StagedMarketplace {
             manifest,
@@ -430,7 +604,7 @@ fn stage_marketplace_source(
         });
     }
     if let Some(git_url) = resolve_git_url(spec) {
-        match clone_into(&git_url, stage_repo, None, None, token) {
+        match clone_into(&git_url, stage_repo, None, None, true, token) {
             Ok(()) => {
                 let manifest = read_marketplace_manifest(stage_repo)?;
                 return Ok(StagedMarketplace {
@@ -599,7 +773,9 @@ fn update_single_marketplace(
         }
         MarketplaceSourceKind::Git | MarketplaceSourceKind::Github => {
             if let Some(url) = &record.url {
-                clone_into(url, &stage_repo, None, None, token)?;
+                let allow_file =
+                    record.source_kind == MarketplaceSourceKind::Git && url.starts_with("file://");
+                clone_into(url, &stage_repo, None, None, allow_file, token)?;
             } else {
                 let local = Path::new(&record.source);
                 ensure!(
@@ -772,6 +948,7 @@ fn resolve_marketplace_entry_path(
 fn stage_from_marketplace_entry(
     marketplace_name: &str,
     marketplace_root: &Path,
+    source_kind: MarketplaceSourceKind,
     plugin_root: Option<&str>,
     entry: &MarketplaceEntry,
     stage_dir: &Path,
@@ -780,6 +957,7 @@ fn stage_from_marketplace_entry(
     if let Some(reason) = entry.source.unsupported_reason() {
         bail!("plugin `{}` cannot be installed: {reason}", entry.name);
     }
+    let allow_file_protocol = source_kind == MarketplaceSourceKind::Local;
     let canonical_mkt = fs::canonicalize(marketplace_root)
         .with_context(|| format!("accessing marketplace {}", marketplace_root.display()))?;
     let (plugin_dir, source_record) = match &entry.source {
@@ -804,17 +982,15 @@ fn stage_from_marketplace_entry(
         }
         MarketplaceSource::Descriptor(desc) => match desc.source.as_str() {
             "directory" => {
+                ensure!(
+                    source_kind == MarketplaceSourceKind::Local,
+                    "remote marketplace `{marketplace_name}` cannot use local `directory` plugin sources"
+                );
                 let raw_path = desc
                     .path
                     .as_deref()
                     .context("marketplace directory source missing `path`")?;
-                let candidate = Path::new(raw_path);
-                let src = if candidate.is_absolute() {
-                    fs::canonicalize(candidate)
-                        .with_context(|| format!("accessing directory `{raw_path}`"))?
-                } else {
-                    resolve_marketplace_entry_path(&canonical_mkt, plugin_root, raw_path)?
-                };
+                let src = resolve_marketplace_entry_path(&canonical_mkt, plugin_root, raw_path)?;
                 ensure!(
                     src.is_dir(),
                     "marketplace plugin directory `{raw_path}` does not exist"
@@ -847,6 +1023,7 @@ fn stage_from_marketplace_entry(
                         &repo_dir,
                         desc.git_ref.as_deref(),
                         desc.sha.as_deref(),
+                        false,
                         token,
                     )?;
                 } else {
@@ -855,6 +1032,7 @@ fn stage_from_marketplace_entry(
                         &repo_dir,
                         desc.git_ref.as_deref(),
                         desc.sha.as_deref(),
+                        false,
                         token,
                     )?;
                 }
@@ -895,6 +1073,7 @@ fn stage_from_marketplace_entry(
                         &repo_dir,
                         desc.git_ref.as_deref(),
                         desc.sha.as_deref(),
+                        allow_file_protocol,
                         token,
                     )?;
                 } else {
@@ -903,6 +1082,7 @@ fn stage_from_marketplace_entry(
                         &repo_dir,
                         desc.git_ref.as_deref(),
                         desc.sha.as_deref(),
+                        allow_file_protocol,
                         token,
                     )?;
                 }
@@ -976,11 +1156,12 @@ pub(super) fn prepare_install(
     {
         validate_plugin_name(plugin)?;
         validate_plugin_name(mkt)?;
-        let (mkt_name, mkt_root, manifest) =
+        let (mkt_name, mkt_root, mkt_kind, manifest) =
             if let Some(record) = registry.data.marketplaces.get(mkt) {
                 (
                     record.name.clone(),
                     record.path.clone(),
+                    record.source_kind,
                     read_marketplace_manifest(&record.path)?,
                 )
             } else if mkt == OFFICIAL_MARKETPLACE_NAME {
@@ -988,6 +1169,7 @@ pub(super) fn prepare_install(
                 let staged = stage_marketplace_source(OFFICIAL_MARKETPLACE_REPO, &repo_dir, token)?;
                 let description = staged.manifest.effective_description().map(str::to_owned);
                 let owner = staged.manifest.owner.as_ref().map(|o| o.name.clone());
+                let kind = staged.source_kind;
                 pending_marketplace = Some(PendingMarketplace {
                     name: staged.manifest.name.clone(),
                     source: staged.source_text,
@@ -998,7 +1180,12 @@ pub(super) fn prepare_install(
                     auto_update: true,
                     repo_dir: repo_dir.clone(),
                 });
-                (staged.manifest.name.clone(), repo_dir, staged.manifest)
+                (
+                    staged.manifest.name.clone(),
+                    repo_dir,
+                    kind,
+                    staged.manifest,
+                )
             } else {
                 bail!("Unknown marketplace `{mkt}`; run `/plugins marketplace add` first");
             };
@@ -1006,6 +1193,7 @@ pub(super) fn prepare_install(
         let (dir, src) = stage_from_marketplace_entry(
             &mkt_name,
             &mkt_root,
+            mkt_kind,
             manifest.plugin_root(),
             entry,
             staging.path(),
@@ -1031,6 +1219,7 @@ pub(super) fn prepare_install(
             let (dir, src) = stage_from_marketplace_entry(
                 &manifest.name,
                 &local,
+                MarketplaceSourceKind::Local,
                 manifest.plugin_root(),
                 entry,
                 staging.path(),
@@ -1049,6 +1238,7 @@ pub(super) fn prepare_install(
         let (dir, src) = stage_from_marketplace_entry(
             &mkt_record.name,
             &mkt_record.path,
+            mkt_record.source_kind,
             plugin_root_opt.as_deref(),
             &entry,
             staging.path(),
@@ -1057,7 +1247,7 @@ pub(super) fn prepare_install(
         (dir, src, Some(mkt_record.name.clone()))
     } else if let Some(git_url) = resolve_git_url(target) {
         let repo_dir = staging.path().join("repo");
-        clone_into(&git_url, &repo_dir, None, None, token)?;
+        clone_into(&git_url, &repo_dir, None, None, true, token)?;
         if repo_dir.join(".claude-plugin/plugin.json").is_file() {
             (
                 repo_dir,
@@ -1095,19 +1285,20 @@ pub(super) fn prepare_install(
             let mkt_name = manifest.name.clone();
             let description = manifest.effective_description().map(str::to_owned);
             let owner = manifest.owner.as_ref().map(|o| o.name.clone());
-            let (dir, src) = stage_from_marketplace_entry(
-                &mkt_name,
-                &repo_dir,
-                manifest.plugin_root(),
-                entry,
-                staging.path(),
-                token,
-            )?;
             let source_kind = if looks_like_github_slug(target) {
                 MarketplaceSourceKind::Github
             } else {
                 MarketplaceSourceKind::Git
             };
+            let (dir, src) = stage_from_marketplace_entry(
+                &mkt_name,
+                &repo_dir,
+                source_kind,
+                manifest.plugin_root(),
+                entry,
+                staging.path(),
+                token,
+            )?;
             pending_marketplace = Some(PendingMarketplace {
                 name: mkt_name.clone(),
                 source: target.to_owned(),
@@ -1358,7 +1549,7 @@ pub(super) fn update(
             }
             PluginSourceRecord::Git { url, git_ref } => {
                 let dst = staging.path().join("repo");
-                clone_into(url, &dst, git_ref.as_deref(), None, token)?;
+                clone_into(url, &dst, git_ref.as_deref(), None, true, token)?;
                 (
                     dst,
                     PluginSourceRecord::Git {
@@ -1380,6 +1571,7 @@ pub(super) fn update(
                 stage_from_marketplace_entry(
                     &mkt.name,
                     &mkt.path,
+                    mkt.source_kind,
                     manifest.plugin_root(),
                     entry,
                     staging.path(),

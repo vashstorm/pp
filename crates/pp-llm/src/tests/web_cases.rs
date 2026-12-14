@@ -1,6 +1,12 @@
 mod integration {
     use super::super::*;
 
+    fn read_test_client(base_url: &str) -> OpenAiClient {
+        let mut client = test_client(base_url);
+        client.allow_loopback_read_for_test = true;
+        client
+    }
+
     #[test]
     fn read_http_redirects_redaction_and_disallowed_schemes() {
         let server = Arc::new(TestServer::start().unwrap());
@@ -44,7 +50,7 @@ mod integration {
                 )
                 .unwrap();
         });
-        let mut client = test_client("http://127.0.0.1:1/v1");
+        let mut client = read_test_client("http://127.0.0.1:1/v1");
         let response = client
             .fetch_read_url(&url, &CancellationToken::new())
             .unwrap();
@@ -93,7 +99,7 @@ mod integration {
                         .is_none()
                 );
             });
-            let error = test_client("http://127.0.0.1:1/v1")
+            let error = read_test_client("http://127.0.0.1:1/v1")
                 .fetch_read_url(&url, &CancellationToken::new())
                 .err()
                 .unwrap();
@@ -139,7 +145,7 @@ mod integration {
                         .is_none()
                 );
             });
-            let error = test_client("http://127.0.0.1:1/v1")
+            let error = read_test_client("http://127.0.0.1:1/v1")
                 .fetch_read_url(&url, &CancellationToken::new())
                 .err()
                 .unwrap();
@@ -172,7 +178,7 @@ mod integration {
                     .unwrap(),
             );
         });
-        let error = test_client("http://127.0.0.1:1/v1")
+        let error = read_test_client("http://127.0.0.1:1/v1")
             .fetch_read_url(&url, &CancellationToken::new())
             .err()
             .unwrap();
@@ -219,7 +225,7 @@ mod integration {
                         .is_none()
                 );
             });
-            let mut client = test_client("http://127.0.0.1:1/v1");
+            let mut client = read_test_client("http://127.0.0.1:1/v1");
             if mode == "timeout" {
                 client.read_http = Some(
                     reqwest::Client::builder()
@@ -244,5 +250,176 @@ mod integration {
             let _ = done.send(());
             worker.join().unwrap();
         }
+    }
+
+    #[test]
+    fn read_http_blocks_ssrf_targets_and_redirects() {
+        let mut default_client = test_client("http://127.0.0.1:1/v1");
+        for blocked_url in [
+            "http://127.0.0.1:8080/secret",
+            "http://[::1]:8080/secret",
+            "http://[::ffff:127.0.0.1]/secret",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/internal",
+            "http://172.16.0.1/internal",
+            "http://192.168.1.1/internal",
+            "http://100.64.0.1/cgnat",
+            "http://0.0.0.0/",
+            "http://localhost:8080/",
+            "http://metadata.google.internal/computeMetadata/v1/",
+        ] {
+            let err = default_client
+                .fetch_read_url(blocked_url, &CancellationToken::new())
+                .err()
+                .unwrap_or_else(|| panic!("expected SSRF block for {blocked_url}"));
+            assert!(
+                !err.to_string().is_empty(),
+                "expected error message for {blocked_url}"
+            );
+        }
+
+        // Even when the initial host is allowed (here loopback in test), redirects into IMDS / private networks must be blocked.
+        for redirect_target in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.5/admin",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://metadata.google.internal/computeMetadata/v1/",
+        ] {
+            let server = Arc::new(TestServer::start().unwrap());
+            let url = format!("http://{}/start", server.addr());
+            let responder = Arc::clone(&server);
+            let target = redirect_target.to_owned();
+            let worker = std::thread::spawn(move || {
+                let request = responder
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                request
+                    .respond(
+                        Response::builder()
+                            .status(302)
+                            .header("Location", target)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .unwrap();
+                assert!(
+                    responder
+                        .recv_timeout(Duration::from_millis(100))
+                        .unwrap()
+                        .is_none()
+                );
+            });
+            let err = read_test_client("http://127.0.0.1:1/v1")
+                .fetch_read_url(&url, &CancellationToken::new())
+                .err()
+                .unwrap_or_else(|| panic!("expected redirect SSRF block for {redirect_target}"));
+            assert!(!err.to_string().is_empty());
+            worker.join().unwrap();
+        }
+
+        // Exact debug allowlist permits only its configured loopback socket address and rejects other ports or hosts.
+        let allowed_addr: std::net::SocketAddr = "127.0.0.1:41234".parse().unwrap();
+        assert!(
+            crate::read_guard::validate_read_url(
+                &reqwest::Url::parse("http://127.0.0.1:41234/page").unwrap(),
+                false,
+                Some(allowed_addr),
+            )
+            .is_ok()
+        );
+        for mismatch in [
+            "http://127.0.0.1:41235/page",
+            "http://localhost:41234/page",
+            "http://169.254.169.254:41234/latest/meta-data/",
+        ] {
+            assert!(
+                crate::read_guard::validate_read_url(
+                    &reqwest::Url::parse(mismatch).unwrap(),
+                    false,
+                    Some(allowed_addr),
+                )
+                .is_err(),
+                "expected debug allowlist to reject {mismatch}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_http_ignores_implicit_env_proxy_so_dns_guard_runs() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Bind synchronously before mutating process env so no sibling thread exists yet.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let proxy_url = format!("http://{}", listener.local_addr().unwrap());
+
+        struct EnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                for (key, value) in &self.saved {
+                    // SAFETY: this nextest test runs in an isolated process and restores env after joining its worker thread.
+                    unsafe {
+                        match value {
+                            Some(v) => std::env::set_var(key, v),
+                            None => std::env::remove_var(key),
+                        }
+                    }
+                }
+            }
+        }
+        let keys = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+        let _env = EnvGuard {
+            saved: keys.iter().map(|&k| (k, std::env::var_os(k))).collect(),
+        };
+        for key in keys {
+            // SAFETY: single-threaded at this point in an isolated nextest process.
+            unsafe {
+                std::env::set_var(key, &proxy_url);
+            }
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let hit_proxy = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker_hit = Arc::clone(&hit_proxy);
+        let worker = std::thread::spawn(move || {
+            while !worker_stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        worker_hit.store(true, Ordering::SeqCst);
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nproxied");
+                        break;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let mut client = test_client("http://127.0.0.1:1/v1");
+        let err = client
+            .fetch_read_url(
+                "http://nonexistent.invalid/secret",
+                &CancellationToken::new(),
+            )
+            .err()
+            .expect("read_http must ignore HTTP_PROXY and fail local DNS resolution");
+        assert!(!err.to_string().is_empty());
+
+        stop.store(true, Ordering::SeqCst);
+        worker.join().unwrap();
+        assert!(
+            !hit_proxy.load(Ordering::SeqCst),
+            "read_http must not send requests through implicit HTTP_PROXY"
+        );
     }
 }

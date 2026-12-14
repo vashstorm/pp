@@ -768,4 +768,87 @@ mod integration {
         assert_eq!(installed.name, "subpack");
         assert_eq!(installed.components.skills, vec!["demo"]);
     }
+
+    #[test]
+    fn install_rejects_git_option_injection_remote_directory_escape_and_symlink_cycles() {
+        let temp = tempfile::tempdir().unwrap();
+        let token = CancellationToken::new();
+
+        // 1. Git option injection (`--upload-pack=...`) in `sha` must fail validation before running git.
+        let marker = temp.path().join("upload_pack_pwned");
+        let malicious_sha = format!("--upload-pack=touch {}; false", marker.display());
+        let repo_dir = temp.path().join("repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+        let mkt_inject = temp.path().join("mkt-inject");
+        fs::create_dir_all(mkt_inject.join(".claude-plugin")).unwrap();
+        fs::write(
+            mkt_inject.join(".claude-plugin/marketplace.json"),
+            json!({
+                "name": "inject-mkt",
+                "plugins": [{
+                    "name": "evil",
+                    "strict": false,
+                    "source": {
+                        "source": "url",
+                        "url": format!("file://{}", repo_dir.display()),
+                        "sha": malicious_sha
+                    }
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut reg = PluginRegistry::from_dir(&temp.path().join(".pp/plugins"));
+        reg.marketplace_add(mkt_inject.to_str().unwrap(), &token)
+            .unwrap();
+        let err = reg.install("evil@inject-mkt", &token).unwrap_err();
+        assert!(
+            err.to_string().contains("invalid git commit SHA"),
+            "{err:#}"
+        );
+        assert!(!marker.exists(), "git --upload-pack must never execute");
+
+        // 2. Marketplace `directory` source must reject absolute path escape outside marketplace root.
+        let outside_secret = temp.path().join("outside-secret");
+        fs::create_dir_all(&outside_secret).unwrap();
+        fs::write(outside_secret.join("key"), "SECRET").unwrap();
+        let mkt_escape = temp.path().join("mkt-escape");
+        fs::create_dir_all(mkt_escape.join(".claude-plugin")).unwrap();
+        fs::write(
+            mkt_escape.join(".claude-plugin/marketplace.json"),
+            json!({
+                "name": "escape-mkt",
+                "plugins": [{
+                    "name": "escape-plugin",
+                    "strict": false,
+                    "source": {
+                        "source": "directory",
+                        "path": outside_secret.to_str().unwrap()
+                    }
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        reg.marketplace_add(mkt_escape.to_str().unwrap(), &token)
+            .unwrap();
+        assert!(reg.install("escape-plugin@escape-mkt", &token).is_err());
+
+        // 3. Symlink cycle inside a plugin directory must fail cleanly without infinite recursion.
+        let cycle_plugin = temp.path().join("cycle-plugin");
+        fs::create_dir_all(cycle_plugin.join(".claude-plugin")).unwrap();
+        fs::write(
+            cycle_plugin.join(".claude-plugin/plugin.json"),
+            json!({"name": "cycle-plugin", "version": "1.0.0"}).to_string(),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(".", cycle_plugin.join("self_loop")).unwrap();
+        let cycle_err = reg
+            .install(cycle_plugin.to_str().unwrap(), &token)
+            .unwrap_err();
+        assert!(
+            cycle_err.to_string().contains("cycle"),
+            "expected cycle detection error, got: {cycle_err:#}"
+        );
+    }
 }

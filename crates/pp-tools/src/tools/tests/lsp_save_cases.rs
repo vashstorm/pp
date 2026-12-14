@@ -29,7 +29,11 @@ mod integration {
         )
         .unwrap();
         let mut tools = Tools::new(dir.path().into(), EditMode::Replace).unwrap();
-        tools.install_lsp(pp_lsp::Registry::new(dir.path().into(), None, settings));
+        let registry = pp_lsp::Registry::new(dir.path().into(), None, settings);
+        for server in registry.untrusted_project_servers().unwrap() {
+            registry.trust_project_server(&server).unwrap();
+        }
+        tools.install_lsp(registry);
         tools
     }
 

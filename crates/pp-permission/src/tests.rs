@@ -781,3 +781,32 @@ fn preapproved_bash_and_protected_read_approvals() {
         assert!(read(&reloaded, "read", &session_path, &[]).is_err());
     }
 }
+
+#[test]
+fn readonly_sandbox_write_requires_approval_and_protects_permission_file_case() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().join("ws");
+    let agent = temp.path().join("agent");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::create_dir_all(&agent).unwrap();
+    let target = ws.join("note.txt");
+
+    let gate = Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), false);
+    gate.grant_allowed_tools(["write".to_owned()], Vec::new(), false, Vec::new());
+    let err = gate
+        .authorize_path_write(
+            PermissionMode::AcceptEdits,
+            "write",
+            &ws,
+            &target,
+            crate::enforce::PathWriteKind::ReadOnlyWorkspace,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("no interactive UI"), "{err:#}");
+
+    let perm_upper = agent.join("PERMISSION.TOML");
+    assert_eq!(gate.protects_path(&perm_upper), cfg!(target_os = "macos"));
+    assert!(gate.protects_path(&agent.join("permission.toml")));
+}

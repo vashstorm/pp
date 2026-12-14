@@ -4,9 +4,9 @@ mod js_runtime;
 mod kernel;
 mod runtime;
 
-pub use js_runtime::{JsRuntime, JsRuntimeKind, probe_js};
+pub use js_runtime::{JsRuntime, JsRuntimeKind, probe_js, probe_js_with_sandbox};
 pub use kernel::{CapturedImage, CellOutcome, CellRequest, Language};
-pub use runtime::{PythonRuntime, filter_env, probe_python};
+pub use runtime::{PythonRuntime, filter_env, probe_python, probe_python_with_options};
 
 use anyhow::Result;
 use kernel::KernelState;
@@ -620,5 +620,48 @@ print('never')
             let text = fs::read_to_string(snapshot.path).unwrap();
             assert_eq!(text, format!("{}\n", "A".repeat(200)));
         }
+    }
+
+    #[test]
+    fn startup_probe_skips_workspace_venv_and_bare_js_name_ignores_cwd() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let py_hit = cwd.join("py_hit");
+        let js_hit = cwd.join("js_hit");
+        let venv_bin = cwd.join(".venv/bin");
+        fs::create_dir_all(&venv_bin).unwrap();
+        let fake_py = venv_bin.join("python");
+        fs::write(
+            &fake_py,
+            format!("#!/bin/sh\ntouch {}\nexit 0\n", py_hit.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_py, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let fake_node = cwd.join("node");
+        fs::write(
+            &fake_node,
+            format!("#!/bin/sh\ntouch {}\nexit 0\n", js_hit.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_node, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let _ = probe_python_with_options(&cwd, None, None, false);
+        assert!(
+            !py_hit.exists(),
+            "startup probe must never execute workspace .venv/bin/python"
+        );
+
+        let mut isolated_env = BTreeMap::new();
+        isolated_env.insert("PATH".to_owned(), String::new());
+        let err = js_runtime::probe_js_with_env(&cwd, Some("node"), isolated_env, false, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("not found"), "{err:#}");
+        assert!(
+            !js_hit.exists(),
+            "bare js_runtime name must never fall back to executing cwd/node"
+        );
     }
 }

@@ -61,7 +61,7 @@ mod integration {
             let mut empty_env = BTreeMap::new();
             empty_env.insert("HOME".to_owned(), empty_home.to_string_lossy().into_owned());
             empty_env.insert("PATH".to_owned(), String::new());
-            let err = probe_js_with_env(cwd, None, empty_env.clone(), false).unwrap_err();
+            let err = probe_js_with_env(cwd, None, empty_env.clone(), false, None).unwrap_err();
             assert!(format!("{err:#}").contains("not found"), "{err:#}");
 
             let bun_rt = probe_js(cwd, Some("bun")).ok();
@@ -86,11 +86,11 @@ mod integration {
                     "PATH".to_owned(),
                     format!("{}:{}", node_only_dir.display(), link_dir.display()),
                 );
-                let picked = probe_js_with_env(cwd, None, both_env.clone(), false).unwrap();
+                let picked = probe_js_with_env(cwd, None, both_env.clone(), false, None).unwrap();
                 assert_eq!(picked.kind, JsRuntimeKind::Bun);
 
                 // 3. An explicit override="node" forces Node.js.
-                let forced = probe_js_with_env(cwd, Some("node"), both_env, false).unwrap();
+                let forced = probe_js_with_env(cwd, Some("node"), both_env, false, None).unwrap();
                 assert_eq!(forced.kind, JsRuntimeKind::Node);
 
                 // 4. With only node present, fall back to Node.js; a broken bun candidate is skipped automatically.
@@ -103,7 +103,7 @@ mod integration {
                     "PATH".to_owned(),
                     format!("{}:{}", broken_bun_dir.display(), node_only_dir.display()),
                 );
-                let fallback = probe_js_with_env(cwd, None, fallback_env, false).unwrap();
+                let fallback = probe_js_with_env(cwd, None, fallback_env, false, None).unwrap();
                 assert_eq!(fallback.kind, JsRuntimeKind::Node);
 
                 // 5. $BUN_INSTALL/bin/bun wins over node on PATH.
@@ -122,7 +122,7 @@ mod integration {
                     bun_install.to_string_lossy().into_owned(),
                 );
                 let from_bun_install =
-                    probe_js_with_env(cwd, None, bun_install_env, false).unwrap();
+                    probe_js_with_env(cwd, None, bun_install_env, false, None).unwrap();
                 assert_eq!(from_bun_install.kind, JsRuntimeKind::Bun);
             }
 
@@ -134,7 +134,7 @@ mod integration {
                 let mut env = BTreeMap::new();
                 env.insert("HOME".to_owned(), empty_home.to_string_lossy().into_owned());
                 env.insert("PATH".to_owned(), node_only.to_string_lossy().into_owned());
-                let picked = probe_js_with_env(cwd, None, env, false).unwrap();
+                let picked = probe_js_with_env(cwd, None, env, false, None).unwrap();
                 assert_eq!(picked.kind, JsRuntimeKind::Node);
             }
         }

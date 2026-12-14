@@ -184,18 +184,29 @@ pub(crate) fn resolve_targets(
             truncated: false,
         });
     }
-    let direct = absolute(cwd, Path::new(pattern));
-    if std::fs::metadata(&direct).is_ok_and(|metadata| metadata.is_file()) {
-        return Ok(DiagnosticTargets {
-            paths: vec![direct],
-            truncated: false,
-        });
-    }
     let (root, relative) = glob_scope(cwd, pattern);
     ensure!(
         root != Path::new("/"),
         "refusing to scan the filesystem root for diagnostics"
     );
+    ensure!(
+        !relative.split('/').any(|segment| segment == ".."),
+        "diagnostics glob pattern must not traverse parent directories after wildcards"
+    );
+    let has_parent_dir = Path::new(pattern)
+        .components()
+        .any(|component| matches!(component, Component::ParentDir));
+    if !has_parent_dir {
+        let direct = absolute(cwd, Path::new(pattern));
+        if direct.starts_with(&root)
+            && std::fs::metadata(&direct).is_ok_and(|metadata| metadata.is_file())
+        {
+            return Ok(DiagnosticTargets {
+                paths: vec![direct],
+                truncated: false,
+            });
+        }
+    }
     let matcher = GlobBuilder::new(&relative)
         .literal_separator(true)
         .build()
@@ -235,7 +246,11 @@ pub(crate) fn resolve_targets(
         if !matcher.is_match(candidate) {
             continue;
         }
-        matches.insert(normalize(entry.path()));
+        let normalized = normalize(entry.path());
+        if !normalized.starts_with(&root) {
+            continue;
+        }
+        matches.insert(normalized);
         // Keep only the smallest MAX_TARGETS paths; any larger one is dropped immediately, so the footprint during the scan
         // stays bounded instead of collecting the whole workspace and truncating afterwards.
         if matches.len() > MAX_TARGETS {

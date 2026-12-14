@@ -42,11 +42,12 @@ impl AllowedTools {
     /// Intersect a subagent tool allowlist with the parent `--allowed-tools` / `--disallowed-tools`,
     /// inheriting the parent denylist and `Bash(...)` AST rules.
     pub fn restrict_for_child(&self, child_names: impl IntoIterator<Item = String>) -> Self {
-        let exact: BTreeSet<String> = child_names
+        let mut exact: BTreeSet<String> = child_names
             .into_iter()
             .filter(|name| name != "task" && self.allows(name))
             .collect();
         let bash_allowed = if exact.contains("bash") && !self.has_unbounded_bash() {
+            exact.remove("bash");
             self.bash_allowed.clone()
         } else {
             Vec::new()
@@ -592,5 +593,23 @@ mod tests {
             assert!(AllowedTools::parse_cli(&bad).is_err(), "{bad:?}");
         }
         assert!(AllowedTools::with_disallowed(None, &["none".to_owned()]).is_err());
+
+        let restricted_parent =
+            AllowedTools::parse_cli(&["Task, Read, Bash(git status)".to_owned()]).unwrap();
+        let child = restricted_parent.restrict_for_child(["read".to_owned(), "bash".to_owned()]);
+        child
+            .authorize_call("bash", r#"{"command":"git status"}"#)
+            .unwrap();
+        assert!(
+            child
+                .authorize_call("bash", r#"{"command":"git push"}"#)
+                .is_err(),
+            "child subagent must inherit Bash(git status) restriction rather than unbounded bash"
+        );
+        assert!(
+            child
+                .authorize_call("bash", r#"{"command":"rm -rf /tmp/x"}"#)
+                .is_err()
+        );
     }
 }

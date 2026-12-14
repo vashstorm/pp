@@ -1,6 +1,6 @@
 //! JavaScript runtime discovery (Bun preferred, Node.js fallback) and lightweight probe cache.
 
-use crate::runtime::{expand_tilde, filter_env, is_executable_file};
+use crate::runtime::{expand_tilde, filter_env, is_executable_file, sandbox_cache_key};
 use anyhow::{Result, bail};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -58,6 +58,7 @@ pub struct JsRuntime {
 struct JsProbeCacheKey {
     cwd: Option<PathBuf>,
     runtime_override: Option<String>,
+    sandbox: Option<(u8, u64)>,
     path: Option<String>,
     bun_install: Option<String>,
     home: Option<String>,
@@ -93,19 +94,11 @@ fn resolve_explicit_candidate(
     if expanded.is_absolute() {
         return vec![expanded];
     }
-    // A bare binary name (such as "node" / "bun") is looked up on PATH directly;
-    // a name containing a path separator, or matching a local executable, is resolved against cwd.
+    // Bare binary names (such as "node" / "bun") must resolve only from PATH, never from cwd;
+    // names containing a path separator or `~` resolve as explicit paths.
     let has_separator = trimmed.contains('/') || trimmed.contains('\\');
     if !has_separator && !trimmed.starts_with('~') {
-        let cwd_candidate = cwd.join(&expanded);
-        if is_executable_file(&cwd_candidate) {
-            return vec![cwd_candidate];
-        }
-        let path_matches = find_on_path(trimmed, base_env.get("PATH").map(String::as_str));
-        if !path_matches.is_empty() {
-            return path_matches;
-        }
-        return vec![cwd_candidate];
+        return find_on_path(trimmed, base_env.get("PATH").map(String::as_str));
     }
     vec![cwd.join(expanded)]
 }
@@ -150,9 +143,16 @@ fn probe_candidate(
     executable: &Path,
     cwd: &Path,
     env_map: &BTreeMap<String, String>,
+    sandbox: Option<&pp_sandbox::Policy>,
 ) -> Result<JsRuntimeKind> {
-    let output =
-        crate::runtime::run_probe(executable, &["-e", JS_PROBE_SCRIPT], cwd, env_map, true)?;
+    let output = crate::runtime::run_probe(
+        executable,
+        &["-e", JS_PROBE_SCRIPT],
+        cwd,
+        env_map,
+        true,
+        sandbox,
+    )?;
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         return match stdout.trim() {
@@ -179,8 +179,16 @@ fn probe_candidate(
 
 /// Probe for an available JavaScript runtime (Bun preferred, Node.js >= 18 fallback); successful results are cached per environment key.
 pub fn probe_js(cwd: &Path, runtime_override: Option<&str>) -> Result<JsRuntime> {
+    probe_js_with_sandbox(cwd, runtime_override, None)
+}
+
+pub fn probe_js_with_sandbox(
+    cwd: &Path,
+    runtime_override: Option<&str>,
+    sandbox: Option<&pp_sandbox::Policy>,
+) -> Result<JsRuntime> {
     let base_env = filter_env(env::vars());
-    probe_js_with_env(cwd, runtime_override, base_env, true)
+    probe_js_with_env(cwd, runtime_override, base_env, true, sandbox)
 }
 
 pub(crate) fn probe_js_with_env(
@@ -188,6 +196,7 @@ pub(crate) fn probe_js_with_env(
     runtime_override: Option<&str>,
     base_env: BTreeMap<String, String>,
     use_cache: bool,
+    sandbox: Option<&pp_sandbox::Policy>,
 ) -> Result<JsRuntime> {
     let trimmed_override = runtime_override
         .map(str::trim)
@@ -200,6 +209,7 @@ pub(crate) fn probe_js_with_env(
     let key = JsProbeCacheKey {
         cwd: cwd_sensitive.then(|| cwd.to_path_buf()),
         runtime_override: trimmed_override,
+        sandbox: sandbox_cache_key(sandbox),
         path: base_env.get("PATH").cloned(),
         bun_install: base_env.get("BUN_INSTALL").cloned(),
         home: base_env.get("HOME").cloned(),
@@ -221,7 +231,7 @@ pub(crate) fn probe_js_with_env(
 
     let mut failures = Vec::new();
     for executable in candidates {
-        match probe_candidate(&executable, cwd, &base_env) {
+        match probe_candidate(&executable, cwd, &base_env, sandbox) {
             Ok(kind) => {
                 let runtime = JsRuntime {
                     kind,

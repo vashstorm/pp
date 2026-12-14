@@ -1,8 +1,8 @@
 //! Tool and argument classification lives in the dispatch layer; permission state and rules are owned by pp-permission.
 
 pub use pp_permission::{
-    ApprovedBashScope, Gate, PathWriteKind, PermissionDecision, PermissionHandler,
-    PermissionRequest, Tier,
+    ApprovedBashScope, Gate, LspTrustDecision, PathWriteKind, PermissionDecision,
+    PermissionHandler, PermissionRequest, Tier,
 };
 
 /// Built-in tools are tiered by risk; MCP tools without read-only authorization are treated as write tier,

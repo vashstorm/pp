@@ -655,3 +655,140 @@ fn ast_wrappers_expansions_redirects_and_memorization() {
         assert!(seen[0].1.contains("command truncated"), "{}", seen[0].1);
     }
 }
+
+#[test]
+fn bash_ast_blocks_heredoc_brace_env_path_and_flag_bypasses() {
+    use crate::preapproved::BashCommandPattern;
+    let dir = tempfile::tempdir().unwrap();
+    let manual_gate = process_gate(dir.path(), PermissionMode::Manual);
+    let patterns = vec![
+        BashCommandPattern::Exact(vec!["git".to_owned(), "status".to_owned()]),
+        BashCommandPattern::Prefix(vec!["find".to_owned()]),
+    ];
+    let disallow_rm = vec![BashCommandPattern::Prefix(vec!["rm".to_owned()])];
+    let disallow_git_push = vec![BashCommandPattern::Prefix(vec![
+        "git".to_owned(),
+        "push".to_owned(),
+    ])];
+
+    // 1. Non-read-only commands must prompt in Manual mode (not bypass via read-only allowlist).
+    for bypass in [
+        "cat <<EOF\n'$(rm -rf /)'\nEOF",
+        "cat <<EOF\n\"$(rm -rf /)\nEOF",
+        "find . -maxdepth 0 {-exec,sh,-c,'id',\\;}",
+        "git diff {--output=pwned,--stat}",
+        "sort {-o,pwned} Cargo.toml",
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0='sh -c id' git status",
+        "env GIT_CONFIG_COUNT=1 git status",
+        "PATH=/tmp/evil; ls",
+        "./ls",
+        "/tmp/git status",
+        "rg --pre sh -e . Cargo.toml",
+        "git grep --open-files-in-pager='sh -c id' main Cargo.toml",
+        "git grep -O 'sh -c id' main Cargo.toml",
+        "git diff --ext-diff",
+        "git --git-dir=/tmp/evil.git status",
+        "uniq /dev/null pwned.txt",
+        "tree -o pwned.txt",
+        "ag --pager='sh -c id' pattern",
+    ] {
+        let err = sandboxed_bash(&manual_gate, PermissionMode::Manual, bypass).unwrap_err();
+        assert!(
+            err.to_string().contains("no interactive UI"),
+            "expected manual prompt for `{bypass}`, got: {err:#}"
+        );
+    }
+
+    // 2. Allowed/Disallowed Bash(...) rules must block all evasion tricks.
+    for blocked_allow in [
+        "./git status",
+        "/tmp/git status",
+        "GIT_CONFIG_COUNT=1 git status",
+        "env FOO=1 git status",
+        "PATH=/tmp/evil; git status",
+        "git --git-dir=/tmp/evil.git status",
+        "find . -maxdepth 0 {-exec,sh,-c,'id',\\;}",
+        "git {push,--force}",
+        "cat <<EOF\n'$(rm -rf /)'\nEOF",
+    ] {
+        assert!(
+            crate::preapproved::check_bash_command_rules(
+                &bash_args(blocked_allow),
+                Some(&patterns),
+                &[],
+            )
+            .is_err(),
+            "allowed pattern should reject `{blocked_allow}`"
+        );
+    }
+
+    for blocked_disallow in [
+        "{rm,-rf} /",
+        "bash -c -- 'rm -rf /'",
+        "bash -c -e 'rm -rf /'",
+        "/usr/bin/time -l rm -rf /",
+        "nice --adjustment 10 rm -rf /",
+        "eval 'rm' '-rf' '/'",
+        "GIT_CONFIG_COUNT=1 rm -rf /",
+        "./rm -rf /",
+    ] {
+        let analyzed = crate::bash_ast::analyze_command(blocked_disallow);
+        assert!(
+            analyzed.critical_reason.is_some()
+                || crate::preapproved::check_bash_command_rules(
+                    &bash_args(blocked_disallow),
+                    None,
+                    &disallow_rm,
+                )
+                .is_err(),
+            "expected critical or disallow detection for `{blocked_disallow}`"
+        );
+    }
+
+    // Critical nested shell invocations with value-taking options must be detected as critical (forcing one-time confirmation).
+    for critical_shell in [
+        "bash -O extglob -c 'rm -rf /'",
+        "bash +O extglob -c 'rm -rf /'",
+        "bash -eO extglob -c 'rm -rf /'",
+        "bash -cO extglob 'rm -rf /'",
+        "bash -co pipefail 'rm -rf /'",
+        "bash -oO pipefail extglob -c 'rm -rf /'",
+        "bash --rcfile /dev/null -c 'rm -rf /'",
+        "bash --init-file /dev/null -c 'rm -rf /'",
+        "bash -c - 'rm -rf /'",
+        "zsh -onoclobber -c 'rm -rf /'",
+        "zsh -co shwordsplit 'rm -rf /'",
+    ] {
+        let analyzed = crate::bash_ast::analyze_command(critical_shell);
+        assert!(
+            analyzed.critical_reason.is_some(),
+            "expected critical detection for `{critical_shell}`"
+        );
+    }
+    assert!(
+        crate::bash_ast::analyze_command("bash \"$OPT\" 'rm -rf /'").unanalyzable,
+        "dynamic option token before nested shell script must be marked unanalyzable"
+    );
+
+    assert!(
+        crate::preapproved::check_bash_command_rules(
+            &bash_args("git {push,--force}"),
+            None,
+            &disallow_git_push,
+        )
+        .is_err()
+    );
+    assert!(
+        crate::preapproved::check_bash_command_rules(
+            &bash_args("eval 'git' 'push'"),
+            None,
+            &disallow_git_push,
+        )
+        .is_err()
+    );
+
+    // 3. `/bin/r[m] -rf /` must be flagged as dynamic/unanalyzable rather than literal.
+    let glob_cmd = crate::bash_ast::analyze_command("/bin/r[m] -rf /");
+    assert!(glob_cmd.unanalyzable);
+    assert!(!glob_cmd.leaves[0].is_safe_read_only());
+}

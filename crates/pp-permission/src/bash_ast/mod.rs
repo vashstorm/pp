@@ -6,7 +6,10 @@ mod wrappers;
 use brush_core::parser::{
     Parser,
     ast::{self, CommandPrefixOrSuffixItem as Item},
-    word::{self, Parameter, ParameterExpr, WordPiece, WordPieceWithSource},
+    word::{
+        self, BraceExpressionMember, BraceExpressionOrText, Parameter, ParameterExpr, WordPiece,
+        WordPieceWithSource,
+    },
 };
 use classify::{
     AUTH_FILES, fallback_critical, is_auth_path, is_fork_bomb, is_remote_fetch_leaf,
@@ -14,11 +17,13 @@ use classify::{
 };
 use std::{collections::HashSet, io::Cursor};
 use wrappers::{
-    XargsTarget, strip_privilege_prefix, strip_transparent_wrappers, xargs_command_target,
+    StrippedWrappers, XargsTarget, strip_privilege_prefix, strip_transparent_wrappers,
+    xargs_command_target,
 };
 
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 64;
+const MAX_BRACE_EXPANSIONS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ArgToken {
@@ -47,11 +52,21 @@ pub(crate) struct LeafCommand {
     pub(crate) is_function_call: bool,
     /// Contains dynamic execution that cannot be stripped statically (e.g. `bash -c "$VAR"`, `eval` or dynamic wrapper arguments).
     pub(crate) dynamic_exec: bool,
+    /// Prefix/preceding environment variable assignments or `env KEY=VAL` overrides are present.
+    pub(crate) has_env_override: bool,
+    /// Unquoted brace expansion split or expanded arguments on this command.
+    pub(crate) has_brace_expansion: bool,
 }
 
 impl LeafCommand {
     pub(crate) fn program(&self) -> Option<&str> {
         self.tokens.first().and_then(ArgToken::as_literal)
+    }
+
+    pub(crate) fn has_path_executable(&self) -> bool {
+        self.raw_args
+            .first()
+            .is_some_and(|raw| raw.contains('/') || raw.starts_with('~'))
     }
 }
 
@@ -253,6 +268,7 @@ pub(crate) fn analyze_command(command: &str) -> ProgramAnalysis {
         analysis: ProgramAnalysis::default(),
         functions: HashSet::new(),
         nodes: 0,
+        env_tainted: false,
     };
     if is_fork_bomb(command) {
         analyzer.analysis.critical_reason = Some("fork bomb pattern");
@@ -265,6 +281,7 @@ struct Analyzer {
     analysis: ProgramAnalysis,
     functions: HashSet<String>,
     nodes: usize,
+    env_tainted: bool,
 }
 
 impl Analyzer {
@@ -447,30 +464,45 @@ impl Analyzer {
         }
         let mut raw_tokens = Vec::new();
         let mut raw_strings = Vec::new();
+        let mut raw_glob_flags = Vec::new();
         let mut redirects = Vec::new();
+        let mut saw_prefix_assignment = false;
+        let mut has_brace_expansion = false;
 
         if let Some(prefix) = &simple.prefix {
             for item in &prefix.0 {
                 match item {
                     Item::AssignmentWord(assign, _) => {
+                        saw_prefix_assignment = true;
                         self.visit_assignment(assign, depth + 1);
                     }
                     Item::IoRedirect(redir) => redirects.push(redir),
-                    Item::Word(word) => {
-                        raw_strings.push(word.value.clone());
-                        raw_tokens.push(self.parse_word_token(&word.value, depth + 1));
-                    }
+                    Item::Word(word) => self.push_simple_word(
+                        &word.value,
+                        depth,
+                        &mut raw_tokens,
+                        &mut raw_strings,
+                        &mut raw_glob_flags,
+                        &mut has_brace_expansion,
+                    ),
                     Item::ProcessSubstitution(_, sub) => {
                         self.visit_list(&sub.list, depth + 1);
                         raw_strings.push(sub.to_string());
                         raw_tokens.push(ArgToken::Dynamic);
+                        raw_glob_flags.push(false);
                     }
                 }
             }
         }
         if let Some(word) = &simple.word_or_name {
-            raw_strings.push(word.value.clone());
-            raw_tokens.push(self.parse_word_token(&word.value, depth + 1));
+            self.push_simple_word(
+                &word.value,
+                depth,
+                &mut raw_tokens,
+                &mut raw_strings,
+                &mut raw_glob_flags,
+                &mut has_brace_expansion,
+            );
         }
         if let Some(suffix) = &simple.suffix {
             for item in &suffix.0 {
@@ -478,17 +510,28 @@ impl Analyzer {
                     Item::IoRedirect(redir) => redirects.push(redir),
                     Item::AssignmentWord(assign, word) => {
                         self.visit_assignment(assign, depth + 1);
-                        raw_strings.push(word.value.clone());
-                        raw_tokens.push(self.parse_word_token(&word.value, depth + 1));
+                        self.push_simple_word(
+                            &word.value,
+                            depth,
+                            &mut raw_tokens,
+                            &mut raw_strings,
+                            &mut raw_glob_flags,
+                            &mut has_brace_expansion,
+                        );
                     }
-                    Item::Word(word) => {
-                        raw_strings.push(word.value.clone());
-                        raw_tokens.push(self.parse_word_token(&word.value, depth + 1));
-                    }
+                    Item::Word(word) => self.push_simple_word(
+                        &word.value,
+                        depth,
+                        &mut raw_tokens,
+                        &mut raw_strings,
+                        &mut raw_glob_flags,
+                        &mut has_brace_expansion,
+                    ),
                     Item::ProcessSubstitution(_, sub) => {
                         self.visit_list(&sub.list, depth + 1);
                         raw_strings.push(sub.to_string());
                         raw_tokens.push(ArgToken::Dynamic);
+                        raw_glob_flags.push(false);
                     }
                 }
             }
@@ -497,6 +540,9 @@ impl Analyzer {
         let has_write_redirect = self.visit_redirects_refs(&redirects, depth + 1);
 
         if raw_tokens.is_empty() {
+            if saw_prefix_assignment {
+                self.env_tainted = true;
+            }
             // Pure environment assignment + write redirect (e.g. `FOO=1 > /etc/passwd`) must still produce a leaf to block read-only bypass.
             if has_write_redirect {
                 self.analysis.leaves.push(LeafCommand {
@@ -505,23 +551,38 @@ impl Analyzer {
                     has_write_redirect: true,
                     is_function_call: false,
                     dynamic_exec: false,
+                    has_env_override: saw_prefix_assignment || self.env_tainted,
+                    has_brace_expansion,
                 });
             }
             return;
         }
 
-        let (mut tokens, raw_args, dynamic_exec) =
-            strip_transparent_wrappers(&raw_tokens, &raw_strings);
+        let StrippedWrappers {
+            mut tokens,
+            raw_args,
+            stripped_count,
+            mut dynamic_exec,
+            env_override,
+        } = strip_transparent_wrappers(&raw_tokens, &raw_strings);
         if dynamic_exec {
             self.analysis.unanalyzable = true;
         }
+        let has_env_override = saw_prefix_assignment || self.env_tainted || env_override;
 
         let is_function_call = tokens
             .first()
             .and_then(ArgToken::as_literal)
             .is_some_and(|name| self.functions.contains(name));
 
-        if let Some(ArgToken::Literal(first)) = tokens.first_mut() {
+        let cmd_has_glob = raw_glob_flags.get(stripped_count).copied().unwrap_or(false);
+        if cmd_has_glob {
+            if let Some(first) = tokens.first_mut() {
+                *first = ArgToken::Dynamic;
+            }
+            dynamic_exec = true;
+            self.analysis.unanalyzable = true;
+        } else if let Some(ArgToken::Literal(first)) = tokens.first_mut() {
             let base = first.rsplit('/').next().unwrap_or(first).to_owned();
             *first = base;
         } else {
@@ -534,6 +595,8 @@ impl Analyzer {
             has_write_redirect,
             is_function_call,
             dynamic_exec,
+            has_env_override,
+            has_brace_expansion,
         };
 
         if let Some(reason) = classify::leaf_critical_reason(&leaf) {
@@ -651,7 +714,7 @@ impl Analyzer {
                 }
                 ast::IoRedirect::HereDocument(_, doc) => {
                     if doc.requires_expansion {
-                        self.scan_word_substitutions(&doc.doc.value, depth + 1);
+                        self.scan_heredoc_substitutions(&doc.doc.value, depth + 1);
                     }
                 }
             }
@@ -659,22 +722,73 @@ impl Analyzer {
         writes
     }
 
-    fn parse_word_token(&mut self, raw: &str, depth: usize) -> ArgToken {
-        let Ok(pieces) = word::parse(raw, &Default::default()) else {
-            self.analysis.unanalyzable = true;
-            return ArgToken::Dynamic;
-        };
-        self.scan_pieces_substitutions(&pieces, depth);
-        if let Some(lit) = literal_pieces(&pieces) {
-            ArgToken::Literal(lit)
-        } else {
-            ArgToken::Dynamic
+    fn push_simple_word(
+        &mut self,
+        raw: &str,
+        depth: usize,
+        raw_tokens: &mut Vec<ArgToken>,
+        raw_strings: &mut Vec<String>,
+        raw_glob_flags: &mut Vec<bool>,
+        has_brace_expansion: &mut bool,
+    ) {
+        match expand_brace_word(raw, MAX_BRACE_EXPANSIONS) {
+            None => {
+                raw_strings.push(raw.to_owned());
+                let (tok, has_glob) = self.parse_word_token_with_glob(raw, depth + 1);
+                raw_tokens.push(tok);
+                raw_glob_flags.push(has_glob);
+            }
+            Some(Ok(expanded)) => {
+                *has_brace_expansion = true;
+                self.analysis.unanalyzable = true;
+                for item in expanded {
+                    raw_strings.push(item.clone());
+                    let (tok, has_glob) = self.parse_word_token_with_glob(&item, depth + 1);
+                    raw_tokens.push(tok);
+                    raw_glob_flags.push(has_glob);
+                }
+            }
+            Some(Err(())) => {
+                *has_brace_expansion = true;
+                self.analysis.unanalyzable = true;
+                self.scan_word_substitutions(raw, depth + 1);
+                raw_strings.push(raw.to_owned());
+                raw_tokens.push(ArgToken::Dynamic);
+                raw_glob_flags.push(false);
+            }
         }
     }
 
+    fn parse_word_token(&mut self, raw: &str, depth: usize) -> ArgToken {
+        self.parse_word_token_with_glob(raw, depth).0
+    }
+
+    fn parse_word_token_with_glob(&mut self, raw: &str, depth: usize) -> (ArgToken, bool) {
+        let Ok(pieces) = word::parse(raw, &Default::default()) else {
+            self.analysis.unanalyzable = true;
+            return (ArgToken::Dynamic, false);
+        };
+        self.scan_pieces_substitutions(&pieces, depth);
+        let has_glob = pieces_have_unquoted_glob(&pieces);
+        let token = if let Some(lit) = literal_pieces(&pieces) {
+            ArgToken::Literal(lit)
+        } else {
+            ArgToken::Dynamic
+        };
+        (token, has_glob)
+    }
+
     fn scan_word_substitutions(&mut self, raw: &str, depth: usize) {
-        if let Ok(pieces) = word::parse(raw, &Default::default()) {
-            self.scan_pieces_substitutions(&pieces, depth);
+        match word::parse(raw, &Default::default()) {
+            Ok(pieces) => self.scan_pieces_substitutions(&pieces, depth),
+            Err(_) => self.analysis.unanalyzable = true,
+        }
+    }
+
+    fn scan_heredoc_substitutions(&mut self, raw: &str, depth: usize) {
+        match word::parse_heredoc(raw, &Default::default()) {
+            Ok(pieces) => self.scan_pieces_substitutions(&pieces, depth),
+            Err(_) => self.analysis.unanalyzable = true,
         }
     }
 
@@ -824,26 +938,91 @@ impl Analyzer {
 
         if matches!(program, "bash" | "sh" | "zsh" | "dash" | "ksh") {
             let mut idx = 0;
+            let mut saw_command_flag = false;
+            let mut inline_script: Option<&str> = None;
             while idx < args.len() {
                 match &args[idx] {
-                    ArgToken::Literal(flag)
-                        if flag == "--command"
-                            || (flag.starts_with('-')
-                                && !flag.starts_with("--")
-                                && flag[1..].contains('c')) =>
-                    {
-                        match args.get(idx + 1) {
-                            Some(ArgToken::Literal(script)) => {
-                                self.parse_and_visit(script, depth + 1);
+                    ArgToken::Literal(flag) => {
+                        if flag == "--" || flag == "-" {
+                            idx += 1;
+                            break;
+                        }
+                        if let Some(script) = flag.strip_prefix("--command=") {
+                            inline_script = Some(script);
+                            saw_command_flag = true;
+                            break;
+                        }
+                        if flag == "--command" {
+                            saw_command_flag = true;
+                            idx += 1;
+                            continue;
+                        }
+                        if matches!(flag.as_str(), "--rcfile" | "--init-file") {
+                            idx += 2;
+                            continue;
+                        }
+                        if flag.starts_with("--") {
+                            idx += 1;
+                            continue;
+                        }
+                        if let Some(short) = flag.strip_prefix('-').filter(|s| !s.is_empty()) {
+                            let mut extra_args = 0usize;
+                            let mut chars = short.chars();
+                            while let Some(ch) = chars.next() {
+                                match ch {
+                                    'c' => saw_command_flag = true,
+                                    'o' if program == "zsh" => {
+                                        // In zsh, `-oOPT` embeds the option name in the rest of the token;
+                                        // only a trailing `-o` consumes the next argument.
+                                        if chars.as_str().is_empty() {
+                                            extra_args += 1;
+                                        }
+                                        break;
+                                    }
+                                    'o' | 'O' => extra_args += 1,
+                                    'R' if program == "ksh" => extra_args += 1,
+                                    _ => {}
+                                }
                             }
-                            _ => {
-                                self.analysis.unanalyzable = true;
+                            idx += 1 + extra_args;
+                            continue;
+                        }
+                        if let Some(short) = flag.strip_prefix('+').filter(|s| !s.is_empty()) {
+                            let mut extra_args = 0usize;
+                            let mut chars = short.chars();
+                            while let Some(ch) = chars.next() {
+                                match ch {
+                                    'o' if program == "zsh" => {
+                                        if chars.as_str().is_empty() {
+                                            extra_args += 1;
+                                        }
+                                        break;
+                                    }
+                                    'o' | 'O' => extra_args += 1,
+                                    _ => {}
+                                }
                             }
+                            idx += 1 + extra_args;
+                            continue;
                         }
                         break;
                     }
-                    ArgToken::Literal(s) if s == "--" => break,
-                    _ => idx += 1,
+                    ArgToken::Dynamic => {
+                        self.analysis.unanalyzable = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(script) = inline_script {
+                self.parse_and_visit(script, depth + 1);
+            } else if saw_command_flag {
+                match args.get(idx) {
+                    Some(ArgToken::Literal(script)) => {
+                        self.parse_and_visit(script, depth + 1);
+                    }
+                    _ => {
+                        self.analysis.unanalyzable = true;
+                    }
                 }
             }
         } else if matches!(program, "su" | "runuser") {
@@ -880,11 +1059,17 @@ impl Analyzer {
                 }
             }
         } else if matches!(program, "eval" | "source" | ".") {
-            if args.len() == 1
-                && let Some(ArgToken::Literal(script)) = args.first()
-                && program == "eval"
-            {
-                self.parse_and_visit(script, depth + 1);
+            if program == "eval" && !args.is_empty() {
+                if let Some(parts) = args
+                    .iter()
+                    .map(ArgToken::as_literal)
+                    .collect::<Option<Vec<_>>>()
+                {
+                    let joined = parts.join(" ");
+                    self.parse_and_visit(&joined, depth + 1);
+                } else {
+                    self.analysis.unanalyzable = true;
+                }
             } else {
                 self.analysis.unanalyzable = true;
             }
@@ -927,8 +1112,13 @@ impl Analyzer {
             self.analysis.unanalyzable = true;
             return;
         }
-        let (mut tokens, raw_args, dynamic_exec) =
-            strip_transparent_wrappers(inner_tokens, inner_raws);
+        let StrippedWrappers {
+            mut tokens,
+            raw_args,
+            dynamic_exec,
+            env_override,
+            ..
+        } = strip_transparent_wrappers(inner_tokens, inner_raws);
         if dynamic_exec {
             self.analysis.unanalyzable = true;
         }
@@ -947,6 +1137,8 @@ impl Analyzer {
             has_write_redirect: false,
             is_function_call,
             dynamic_exec,
+            has_env_override: env_override || self.env_tainted,
+            has_brace_expansion: false,
         };
         if let Some(reason) = classify::leaf_critical_reason(&sub_leaf) {
             self.set_critical(reason);
@@ -954,6 +1146,144 @@ impl Analyzer {
         self.visit_nested_exec(&sub_leaf, depth);
         self.analysis.leaves.push(sub_leaf);
     }
+}
+
+fn expand_brace_word(raw: &str, max_results: usize) -> Option<Result<Vec<String>, ()>> {
+    if !raw.contains('{') {
+        return None;
+    }
+    let parsed = match word::parse_brace_expansions(raw, &Default::default()) {
+        Ok(Some(pieces)) => pieces,
+        Ok(None) => return None,
+        Err(_) => return Some(Err(())),
+    };
+    if !parsed
+        .iter()
+        .any(|p| matches!(p, BraceExpressionOrText::Expr(_)))
+    {
+        return None;
+    }
+    let mut results = vec![String::new()];
+    for piece in parsed {
+        let choices = match expand_brace_piece(piece, max_results) {
+            Ok(c) => c,
+            Err(()) => return Some(Err(())),
+        };
+        let mut next =
+            Vec::with_capacity(results.len().saturating_mul(choices.len()).min(max_results));
+        for prefix in &results {
+            for suffix in &choices {
+                if next.len() >= max_results {
+                    return Some(Err(()));
+                }
+                let mut combined = String::with_capacity(prefix.len() + suffix.len());
+                combined.push_str(prefix);
+                combined.push_str(suffix);
+                next.push(combined);
+            }
+        }
+        results = next;
+    }
+    Some(Ok(results))
+}
+
+fn expand_brace_piece(piece: BraceExpressionOrText, max_results: usize) -> Result<Vec<String>, ()> {
+    match piece {
+        BraceExpressionOrText::Text(text) => Ok(vec![text]),
+        BraceExpressionOrText::Expr(members) => {
+            let mut out = Vec::new();
+            for member in members {
+                match member {
+                    BraceExpressionMember::NumberSequence {
+                        start,
+                        end,
+                        increment,
+                    } => {
+                        let step =
+                            i64::try_from(increment.unsigned_abs().max(1)).map_err(|_| ())?;
+                        let mut cur = start;
+                        loop {
+                            if out.len() >= max_results {
+                                return Err(());
+                            }
+                            out.push(cur.to_string());
+                            if start <= end {
+                                match cur.checked_add(step) {
+                                    Some(n) if n <= end => cur = n,
+                                    _ => break,
+                                }
+                            } else {
+                                match cur.checked_sub(step) {
+                                    Some(n) if n >= end => cur = n,
+                                    _ => break,
+                                }
+                            }
+                        }
+                    }
+                    BraceExpressionMember::CharSequence {
+                        start,
+                        end,
+                        increment,
+                    } => {
+                        let step =
+                            u32::try_from(increment.unsigned_abs().max(1)).map_err(|_| ())?;
+                        let mut cur = start as u32;
+                        let end_u32 = end as u32;
+                        loop {
+                            if out.len() >= max_results {
+                                return Err(());
+                            }
+                            let ch = char::from_u32(cur).ok_or(())?;
+                            out.push(ch.to_string());
+                            if cur <= end_u32 {
+                                match cur.checked_add(step) {
+                                    Some(n) if n <= end_u32 => cur = n,
+                                    _ => break,
+                                }
+                            } else {
+                                match cur.checked_sub(step) {
+                                    Some(n) if n >= end_u32 => cur = n,
+                                    _ => break,
+                                }
+                            }
+                        }
+                    }
+                    BraceExpressionMember::Child(children) => {
+                        let mut child_results = vec![String::new()];
+                        for child in children {
+                            let choices = expand_brace_piece(child, max_results)?;
+                            let mut next = Vec::new();
+                            for prefix in &child_results {
+                                for suffix in &choices {
+                                    if out.len() + next.len() >= max_results {
+                                        return Err(());
+                                    }
+                                    next.push(format!("{prefix}{suffix}"));
+                                }
+                            }
+                            child_results = next;
+                        }
+                        for item in child_results {
+                            if out.len() >= max_results {
+                                return Err(());
+                            }
+                            out.push(item);
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+fn pieces_have_unquoted_glob(pieces: &[WordPieceWithSource]) -> bool {
+    pieces.iter().any(|p| {
+        matches!(
+            &p.piece,
+            WordPiece::Text(text) if text.contains(['*', '?', '['])
+        )
+    })
 }
 
 fn literal_pieces(pieces: &[WordPieceWithSource]) -> Option<String> {

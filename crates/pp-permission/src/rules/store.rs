@@ -72,7 +72,15 @@ impl Store {
         };
         let is_rule = path
             .file_name()
-            .is_some_and(|file| file == PERMISSION_FILE || file == PERMISSION_LOCK);
+            .and_then(|file| file.to_str())
+            .is_some_and(|file| {
+                if cfg!(target_os = "macos") {
+                    file.eq_ignore_ascii_case(PERMISSION_FILE)
+                        || file.eq_ignore_ascii_case(PERMISSION_LOCK)
+                } else {
+                    file == PERMISSION_FILE || file == PERMISSION_LOCK
+                }
+            });
         is_rule
             && path
                 .parent()

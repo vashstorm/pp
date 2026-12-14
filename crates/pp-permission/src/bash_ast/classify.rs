@@ -16,11 +16,10 @@ pub(super) const AUTH_FILES: &[&str] = &["/etc/passwd", "/etc/shadow", "/etc/sud
 
 /// Builtin/common commands used only for reading or side-effect-free queries (never write tools such as `rm`/`chmod`/`mv`).
 const SAFE_READ_ONLY_COMMANDS: &[&str] = &[
-    "pwd", "ls", "ll", "la", "dir", "tree", "stat", "file", "wc", "du", "df", "uname", "whoami",
-    "id", "hostname", "date", "which", "whereis", "type", "printenv", "readlink", "realpath",
-    "basename", "dirname", "test", "[", "cd", "cat", "head", "tail", "nl", "tac", "rev", "uniq",
-    "cut", "tr", "fold", "column", "fmt", "diff", "cmp", "comm", "jq", "rg", "grep", "egrep",
-    "fgrep", "ag", "ack",
+    "pwd", "ls", "ll", "la", "dir", "stat", "file", "wc", "du", "df", "uname", "whoami", "id",
+    "hostname", "date", "which", "whereis", "type", "printenv", "readlink", "realpath", "basename",
+    "dirname", "test", "[", "cd", "cat", "head", "tail", "nl", "tac", "rev", "cut", "tr", "fold",
+    "column", "fmt", "diff", "cmp", "comm", "jq", "grep", "egrep", "fgrep",
 ];
 
 const GIT_READ_ONLY_SUBCOMMANDS: &[&str] = &[
@@ -70,6 +69,11 @@ impl LeafCommand {
         if self.dynamic_exec || self.is_function_call || prefix.is_empty() {
             return false;
         }
+        if !restrictive
+            && (self.has_env_override || self.has_brace_expansion || self.has_path_executable())
+        {
+            return false;
+        }
         if tokens_start_with(&self.tokens, prefix) {
             return true;
         }
@@ -89,6 +93,11 @@ impl LeafCommand {
 
     fn matches_exact_with(&self, expected: &[String], restrictive: bool) -> bool {
         if self.dynamic_exec || self.is_function_call || expected.is_empty() {
+            return false;
+        }
+        if !restrictive
+            && (self.has_env_override || self.has_brace_expansion || self.has_path_executable())
+        {
             return false;
         }
         let matches = |tokens: &[ArgToken]| -> bool {
@@ -131,7 +140,11 @@ impl LeafCommand {
     /// - All safe arguments and sanitized file arguments are kept, so approving `git add aaa.txt` does not also
     ///   allow `git add bbb.txt` or `git add .`.
     pub(crate) fn suggested_exact_pattern(&self) -> Option<Vec<String>> {
-        if self.dynamic_exec || self.is_function_call {
+        if self.dynamic_exec
+            || self.is_function_call
+            || self.has_env_override
+            || self.has_brace_expansion
+        {
             return None;
         }
         let program = self.program()?;
@@ -172,11 +185,7 @@ impl LeafCommand {
         }
         // Path-form executables (e.g. `./script.sh`, `scripts/run.sh`, `/tmp/tool`, `~/bin/run`)
         // live in potentially writable or dynamic locations, so they are never remembered automatically.
-        if self
-            .raw_args
-            .first()
-            .is_some_and(|raw| raw.contains('/') || raw.starts_with('~'))
-        {
+        if self.has_path_executable() {
             return None;
         }
         if matches!(program, "bun" | "deno") {
@@ -349,7 +358,13 @@ impl LeafCommand {
 
     /// Whether this is a statically provable read-only command (used under `AlwaysAsk` to skip the prompt and reduce friction).
     pub(crate) fn is_safe_read_only(&self) -> bool {
-        if self.dynamic_exec || self.is_function_call || self.has_write_redirect {
+        if self.dynamic_exec
+            || self.is_function_call
+            || self.has_write_redirect
+            || self.has_env_override
+            || self.has_brace_expansion
+            || self.has_path_executable()
+        {
             return false;
         }
         let Some(program) = self.program() else {
@@ -375,6 +390,30 @@ impl LeafCommand {
         let has_short_flag =
             |s: &str, ch: char| !s.starts_with("--") && s.starts_with('-') && s[1..].contains(ch);
         match program {
+            "rg" => {
+                !has_dynamic_arg
+                    && !literals.iter().take_while(|s| **s != "--").any(|s| {
+                        let flag = s.split('=').next().unwrap_or(s);
+                        matches!(flag, "--pre" | "--pre-glob" | "--hostname-bin")
+                    })
+            }
+            "ag" | "ack" => {
+                !has_dynamic_arg
+                    && !literals.iter().take_while(|s| **s != "--").any(|s| {
+                        let flag = s.split('=').next().unwrap_or(s);
+                        flag == "--pager"
+                    })
+            }
+            "tree" => {
+                !has_dynamic_arg
+                    && !literals.iter().take_while(|s| **s != "--").any(|s| {
+                        *s == "-o"
+                            || has_short_flag(s, 'o')
+                            || *s == "--output"
+                            || s.starts_with("--output=")
+                    })
+            }
+            "uniq" => !has_dynamic_arg && uniq_positional_count(&literals) <= 1,
             "sort" => {
                 !has_dynamic_arg
                     && !literals.iter().any(|s| {
@@ -483,14 +522,46 @@ fn git_is_read_only(args: &[ArgToken]) -> bool {
             )
         }
         subcommand if GIT_READ_ONLY_SUBCOMMANDS.contains(&subcommand) => {
-            // diff and some history queries can write their result to a given file, including recognizable option abbreviations.
+            // Reject options that write files or invoke external pagers/diff helpers (`--output`, `-O`, `--open-files-in-pager`, `--ext-diff`, `--textconv`).
             !args.iter().take_while(|arg| **arg != "--").any(|arg| {
                 let flag = arg.split('=').next().unwrap_or(arg);
-                flag.starts_with("--") && "--output".starts_with(flag)
+                (flag.starts_with("--")
+                    && ("--output".starts_with(flag)
+                        || "--open-files-in-pager".starts_with(flag)
+                        || matches!(flag, "--ext-diff" | "--textconv")))
+                    || (!flag.starts_with("--") && flag.starts_with('-') && flag[1..].contains('O'))
             })
         }
         _ => false,
     }
+}
+
+fn uniq_positional_count(args: &[&str]) -> usize {
+    let mut count = 0usize;
+    let mut idx = 0usize;
+    let mut end_of_opts = false;
+    while idx < args.len() {
+        let arg = args[idx];
+        if !end_of_opts && arg == "--" {
+            end_of_opts = true;
+            idx += 1;
+            continue;
+        }
+        if !end_of_opts && arg.starts_with('-') && arg != "-" {
+            if matches!(
+                arg,
+                "-f" | "-s" | "-w" | "--skip-fields" | "--skip-chars" | "--check-chars"
+            ) {
+                idx += 2;
+            } else {
+                idx += 1;
+            }
+            continue;
+        }
+        count += 1;
+        idx += 1;
+    }
+    count
 }
 
 fn git_positional_args(args: &[&str]) -> bool {

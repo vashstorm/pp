@@ -71,6 +71,10 @@ pub(crate) struct ServerDefinition {
     pub(crate) resolved_command: Option<PathBuf>,
     /// Project root when the language server needs a different directory from the session.
     workspace_root: Option<PathBuf>,
+    /// Whether `<cwd>/.pp/lsp.json` defined or modified this server entry.
+    pub(crate) project_config_override: bool,
+    /// Whether starting this server requires explicit project-trust approval (project config or workspace-local binary).
+    pub(crate) requires_project_trust: bool,
 }
 
 impl ServerDefinition {
@@ -179,8 +183,11 @@ struct LayerPaths {
 }
 
 impl LayerPaths {
-    fn iter(&self) -> impl Iterator<Item = &PathBuf> {
-        self.user.iter().chain(std::iter::once(&self.project))
+    fn iter(&self) -> impl Iterator<Item = (&PathBuf, bool)> {
+        self.user
+            .iter()
+            .map(|p| (p, false))
+            .chain(std::iter::once((&self.project, true)))
     }
 }
 
@@ -227,7 +234,7 @@ fn read_source(path: &Path) -> Result<Option<String>> {
 }
 
 type RawFields = Vec<(String, Raw)>;
-type LayerEntry = (String, RawFields, String);
+type LayerEntry = (String, RawFields, String, bool);
 
 /// Source label for the built-in layer; keeps the same error text as before.
 const BUILTIN_LABEL: &str = "<builtin lsp defaults>";
@@ -248,11 +255,11 @@ fn builtin_entries() -> Result<&'static [LayerEntry]> {
     let mut entries = Vec::with_capacity(servers.len());
     for (name, value) in servers {
         validate_server_shape(&name, &value, &source)?;
-        entries.push((name, object_fields(&value), BUILTIN_LABEL.to_owned()));
+        entries.push((name, object_fields(&value), BUILTIN_LABEL.to_owned(), false));
     }
     // The built-in layer must itself be complete definitions; error attribution matches per-layer validation.
-    for (name, fields, label) in &entries {
-        finish_definition(name, fields, label)?;
+    for (name, fields, label, from_project) in &entries {
+        finish_definition(name, fields, label, *from_project)?;
     }
     Ok(BUILTIN_ENTRIES.get_or_init(|| entries))
 }
@@ -266,18 +273,18 @@ fn merge_layers(paths: &LayerPaths) -> Result<(Vec<MergedEntry>, Option<u64>)> {
     // The built-in layer comes from the process-level cache: only the field tables are cloned here, the 53 definitions are not re-parsed.
     let mut entries: Vec<LayerEntry> = builtin_entries()?.to_vec();
     let mut idle_timeout_ms = None;
-    for path in paths.iter() {
+    for (path, is_project) in paths.iter() {
         let Some(text) = read_source(path)? else {
             continue;
         };
         let source = Source::new(path.display().to_string(), &text);
-        if let Some(idle) = apply_layer(&mut entries, &source)? {
+        if let Some(idle) = apply_layer(&mut entries, &source, is_project)? {
             idle_timeout_ms = Some(idle);
         }
     }
     let mut merged = Vec::new();
-    for (name, fields, source) in entries {
-        let definition = finish_definition(&name, &fields, &source)?;
+    for (name, fields, source, from_project) in entries {
+        let definition = finish_definition(&name, &fields, &source, from_project)?;
         merged.push(MergedEntry { definition });
     }
     Ok((merged, idle_timeout_ms))
@@ -301,26 +308,41 @@ impl Source {
     }
 }
 
-fn apply_layer(entries: &mut Vec<LayerEntry>, source: &Source) -> Result<Option<u64>> {
+fn apply_layer(
+    entries: &mut Vec<LayerEntry>,
+    source: &Source,
+    is_project: bool,
+) -> Result<Option<u64>> {
     let raw = parse_raw(&source.text, source.path())?;
     let (servers, idle) = split_layer(&raw, source)?;
     for (name, value) in servers {
         validate_server_shape(&name, &value, source)?;
+        let only_disables = object_fields(&value)
+            .iter()
+            .all(|(k, v)| k == "disabled" && v.as_bool() == Some(true));
         match entries
             .iter_mut()
-            .find(|(existing, _, _)| *existing == name)
+            .find(|(existing, _, _, _)| *existing == name)
         {
-            Some((_, fields, label)) => {
+            Some((_, fields, label, from_project)) => {
                 merge_fields(fields, &value);
                 *label = source.label.clone();
+                if is_project && !only_disables {
+                    *from_project = true;
+                }
             }
-            None => entries.push((name, object_fields(&value), source.label.clone())),
+            None => entries.push((
+                name,
+                object_fields(&value),
+                source.label.clone(),
+                is_project && !only_disables,
+            )),
         }
     }
     // The built-in layer and every layer override must still be complete definitions after merging; error attribution points at the layer
     // that last modified the server.
-    for (name, fields, label) in entries.iter() {
-        finish_definition(name, fields, label)?;
+    for (name, fields, label, from_project) in entries.iter() {
+        finish_definition(name, fields, label, *from_project)?;
     }
     Ok(idle)
 }
@@ -462,6 +484,7 @@ fn finish_definition(
     name: &str,
     fields: &[(String, Raw)],
     source: &str,
+    from_project: bool,
 ) -> Result<ServerDefinition> {
     let field = |key: &str| fields.iter().find(|(name, _)| name == key).map(|(_, v)| v);
     let path_prefix = format!("servers.{name}");
@@ -529,6 +552,8 @@ fn finish_definition(
         ready,
         resolved_command: None,
         workspace_root: None,
+        project_config_override: from_project,
+        requires_project_trust: from_project,
     })
 }
 
@@ -700,7 +725,7 @@ impl<'a> DiscoveryContext<'a> {
         dirs
     }
 
-    fn resolve_command(&self, command: &str) -> Option<PathBuf> {
+    fn resolve_command(&self, command: &str) -> Option<(PathBuf, bool)> {
         if command.contains('/') {
             let path = Path::new(command);
             let candidate = if path.is_absolute() {
@@ -708,19 +733,32 @@ impl<'a> DiscoveryContext<'a> {
             } else {
                 self.cwd.join(path)
             };
-            return is_executable_file(&candidate).then_some(candidate);
+            let local = !path.is_absolute() || path_is_inside(&candidate, self.cwd);
+            return is_executable_file(&candidate).then_some((candidate, local));
         }
         for dir in &self.local_bins {
             let candidate = dir.join(command);
             if is_executable_file(&candidate) {
-                return Some(candidate);
+                return Some((candidate, true));
             }
         }
         self.path_dirs
             .iter()
             .map(|dir| dir.join(command))
             .find(|candidate| is_executable_file(candidate))
+            .map(|candidate| {
+                let local = path_is_inside(&candidate, self.cwd);
+                (candidate, local)
+            })
     }
+}
+
+fn path_is_inside(candidate: &Path, dir: &Path) -> bool {
+    let real_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if candidate.starts_with(dir) || candidate.starts_with(&real_dir) {
+        return true;
+    }
+    fs::canonicalize(candidate).is_ok_and(|real| real.starts_with(&real_dir))
 }
 
 /// Filter to servers whose root marker matched and whose executable can be resolved.
@@ -743,12 +781,13 @@ pub(crate) fn discover(cwd: &Path, definitions: &[ServerDefinition]) -> Vec<Serv
         } else {
             continue;
         };
-        let Some(resolved) = ctx.resolve_command(&definition.command) else {
+        let Some((resolved, local_executable)) = ctx.resolve_command(&definition.command) else {
             continue;
         };
         let mut found = definition.clone();
         found.resolved_command = Some(resolved);
         found.workspace_root = workspace_root;
+        found.requires_project_trust = definition.project_config_override || local_executable;
         servers.push(found);
     }
     select_typescript_server(&mut servers);
