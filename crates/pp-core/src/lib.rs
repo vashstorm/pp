@@ -7,7 +7,7 @@ pub mod logging;
 pub mod lsp_report;
 pub mod model;
 pub mod plan;
-pub use plan::hash::sha256;
+pub use plan::hash::{sha256, sha256_reader};
 pub mod process_group;
 pub mod session_jsonl;
 pub mod shell_display;

@@ -7,6 +7,8 @@ use pp_config::config::LspSettings;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
@@ -43,10 +45,30 @@ pub(crate) enum ClientState {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UntrustedProjectServer {
+    pub name: String,
+    pub executable: PathBuf,
+    pub reason: &'static str,
+    pub identity: String,
+}
+
+#[derive(Clone, Default)]
+enum TrustScope {
+    /// Default: only session-trusted identities recorded on `Inner` are permitted.
+    #[default]
+    SessionOnly,
+    /// Per-call one-off authorization: permits only these exact verified identities on this handle.
+    OneOff(Arc<HashSet<String>>),
+    /// Per-call FullAccess bypass: permits project servers on this handle without mutating shared trust state.
+    FullAccess,
+}
+
 /// Client registry for one workspace; cloned handles share the same set of managed processes.
 #[derive(Clone)]
 pub struct Registry {
     inner: Arc<Inner>,
+    trust_scope: TrustScope,
 }
 
 struct Inner {
@@ -72,6 +94,8 @@ struct Inner {
     /// Identity → startup lock; concurrent requests for the same identity (including aliases) start only once.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     negative: Mutex<HashMap<String, (String, Instant)>>,
+    trusted_identities: Mutex<HashSet<String>>,
+    enforce_project_trust: AtomicBool,
     closing: AtomicBool,
     generation: AtomicU64,
 }
@@ -101,7 +125,7 @@ impl Registry {
     /// Construction only records the discovery inputs (cwd, user config path and settings): reading and merging `lsp.json`
     /// and local discovery are deferred to the first query, and the result is cached on those three inputs until `reload`.
     pub fn new(cwd: PathBuf, user_config: Option<PathBuf>, settings: LspSettings) -> Self {
-        Self::assemble(cwd, user_config, settings, None)
+        Self::assemble(cwd, user_config, settings, None, true)
     }
 
     /// Test entry point: supply an already parsed configuration and read no user-level file.
@@ -111,7 +135,14 @@ impl Registry {
         settings: LspSettings,
         config: Result<Arc<config::Config>, String>,
     ) -> Self {
-        Self::assemble(cwd, None, settings, Some(config))
+        Self::assemble(cwd, None, settings, Some(config), false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn disable_project_trust_for_test(&self) {
+        self.inner
+            .enforce_project_trust
+            .store(false, Ordering::SeqCst);
     }
 
     fn assemble(
@@ -119,6 +150,7 @@ impl Registry {
         config_path: Option<PathBuf>,
         settings: LspSettings,
         config: Option<Result<Arc<config::Config>, String>>,
+        enforce_project_trust: bool,
     ) -> Self {
         let names = match &config {
             Some(Ok(config)) => alias_index(config, &cwd),
@@ -139,9 +171,12 @@ impl Registry {
                 statuses: Mutex::new(HashMap::new()),
                 locks: Mutex::new(HashMap::new()),
                 negative: Mutex::new(HashMap::new()),
+                trusted_identities: Mutex::new(HashSet::new()),
+                enforce_project_trust: AtomicBool::new(enforce_project_trust),
                 closing: AtomicBool::new(false),
                 generation: AtomicU64::new(1),
             }),
+            trust_scope: TrustScope::SessionOnly,
         }
     }
 
@@ -167,7 +202,10 @@ impl Registry {
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                 ) {
                     let Some(inner) = weak.upgrade() else { break };
-                    let registry = Registry { inner };
+                    let registry = Registry {
+                        inner,
+                        trust_scope: TrustScope::SessionOnly,
+                    };
                     if registry.inner.closing.load(Ordering::SeqCst) {
                         break;
                     }
@@ -303,6 +341,148 @@ impl Registry {
             }
         }
         failures
+    }
+
+    fn is_trust_identity_trusted(&self, trust_identity: &str) -> bool {
+        match &self.trust_scope {
+            TrustScope::FullAccess => return true,
+            TrustScope::OneOff(allowed) if allowed.contains(trust_identity) => return true,
+            _ => {}
+        }
+        self.inner
+            .trusted_identities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(trust_identity)
+    }
+
+    fn project_trust_entry(
+        &self,
+        definition: &config::ServerDefinition,
+    ) -> Result<Option<UntrustedProjectServer>> {
+        if !self.inner.enforce_project_trust.load(Ordering::SeqCst)
+            || !definition.requires_project_trust
+            || adapters::is_adapter(&definition.name)
+            || matches!(self.trust_scope, TrustScope::FullAccess)
+        {
+            return Ok(None);
+        }
+        let identity = trust_identity_of(definition, &self.inner.cwd)?;
+        if self.is_trust_identity_trusted(&identity) {
+            return Ok(None);
+        }
+        let reason = if definition.project_config_override {
+            "defined in project .pp/lsp.json"
+        } else {
+            "resolved to a workspace-local executable"
+        };
+        Ok(Some(UntrustedProjectServer {
+            name: definition.name.clone(),
+            executable: definition
+                .resolved_command
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(&definition.command)),
+            reason,
+            identity,
+        }))
+    }
+
+    fn verify_approved_identities(
+        &self,
+        servers: &[UntrustedProjectServer],
+    ) -> Result<HashSet<String>> {
+        let config = self.config()?;
+        let mut verified = HashSet::with_capacity(servers.len());
+        for server in servers {
+            let definition = config.server(&server.name).with_context(|| {
+                format!(
+                    "approved LSP server `{}` is no longer present in configuration; retry approval",
+                    server.name
+                )
+            })?;
+            let current_identity = trust_identity_of(definition, &self.inner.cwd)?;
+            ensure!(
+                current_identity == server.identity,
+                "approved LSP server `{}` configuration or executable changed during permission check; retry approval",
+                server.name
+            );
+            verified.insert(server.identity.clone());
+        }
+        Ok(verified)
+    }
+
+    /// Returns project-configured or workspace-local LSP servers matching `path` that have not been approved yet.
+    pub fn untrusted_project_servers_for_file(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<UntrustedProjectServer>> {
+        if !self.inner.settings.enabled {
+            return Ok(Vec::new());
+        }
+        let config = self.config()?;
+        let mut entries = Vec::new();
+        for def in config.real_servers_for_file(path) {
+            if let Some(entry) = self.project_trust_entry(def)? {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Returns all discovered project-configured or workspace-local LSP servers that have not been approved yet.
+    pub fn untrusted_project_servers(&self) -> Result<Vec<UntrustedProjectServer>> {
+        if !self.inner.settings.enabled {
+            return Ok(Vec::new());
+        }
+        let config = self.config()?;
+        let mut entries = Vec::new();
+        for def in &config.servers {
+            if let Some(entry) = self.project_trust_entry(def)? {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Marks the approved server's exact identity as trusted for this Registry after verifying the
+    /// current configuration still resolves `server.name` to the same identity.
+    pub fn trust_project_server(&self, server: &UntrustedProjectServer) -> Result<()> {
+        let verified = self.verify_approved_identities(std::slice::from_ref(server))?;
+        self.inner
+            .trusted_identities
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(verified);
+        Ok(())
+    }
+
+    /// Returns a call-scoped handle permitting only these exact approved server identities after
+    /// verifying none changed in the current configuration. Does not mutate shared trust state.
+    pub fn with_approved_project_servers(
+        &self,
+        servers: &[UntrustedProjectServer],
+    ) -> Result<Self> {
+        let mut verified = self.verify_approved_identities(servers)?;
+        if let TrustScope::OneOff(existing) = &self.trust_scope {
+            verified.extend(existing.iter().cloned());
+        }
+        let trust_scope = match &self.trust_scope {
+            TrustScope::FullAccess => TrustScope::FullAccess,
+            _ => TrustScope::OneOff(Arc::new(verified)),
+        };
+        Ok(Self {
+            inner: Arc::clone(&self.inner),
+            trust_scope,
+        })
+    }
+
+    /// Returns a call-scoped handle that bypasses project-server trust checks (for a single frozen
+    /// `FullAccess` call) without mutating shared trust state.
+    pub fn with_full_access_bypass(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            trust_scope: TrustScope::FullAccess,
+        }
     }
 
     pub(crate) fn servers_for_file(&self, path: &Path) -> Vec<config::ServerDefinition> {
@@ -535,6 +715,17 @@ impl Registry {
                 if identity_of(&definition, &self.inner.cwd) != identity {
                     None
                 } else {
+                    if self.inner.enforce_project_trust.load(Ordering::SeqCst)
+                        && definition.requires_project_trust
+                        && !matches!(self.trust_scope, TrustScope::FullAccess)
+                    {
+                        let trust_identity = trust_identity_of(&definition, &self.inner.cwd)?;
+                        if !self.is_trust_identity_trusted(&trust_identity) {
+                            bail!(
+                                "Project-configured or workspace-local LSP server `{name}` requires user trust approval before execution."
+                            );
+                        }
+                    }
                     if let Some(client) = self.client_by_identity(&identity) {
                         if !client.is_closed() {
                             self.set_status(name, None);
@@ -776,7 +967,10 @@ impl Registry {
     /// Only takes the handle; stopping starts from an explicit stop or the fallback Drop.
     pub fn cleanup(&self) -> Cleanup {
         Cleanup {
-            registry: self.clone(),
+            registry: Self {
+                inner: Arc::clone(&self.inner),
+                trust_scope: TrustScope::SessionOnly,
+            },
             armed: true,
         }
     }
@@ -893,6 +1087,56 @@ fn identity_of(definition: &config::ServerDefinition, cwd: &Path) -> String {
         spawn.display(),
         payload
     )
+}
+
+/// Trust credential for a project-configured or workspace-local server: binds configuration identity
+/// to the resolved executable file's canonical path, OS metadata, and SHA-256 content digest.
+/// Kept distinct from `identity_of` (the process cache key) so modifying or replacing the executable
+/// invalidates prior trust approvals before the next launch.
+fn trust_identity_of(definition: &config::ServerDefinition, cwd: &Path) -> Result<String> {
+    let spawn = definition
+        .resolved_command
+        .as_deref()
+        .unwrap_or_else(|| Path::new(&definition.command));
+    let exec_identity = executable_identity(spawn)?;
+    Ok(format!(
+        "{}\u{1f}{exec_identity}",
+        identity_of(definition, cwd)
+    ))
+}
+
+fn executable_identity(spawn: &Path) -> Result<String> {
+    let canonical = fs::canonicalize(spawn)
+        .with_context(|| format!("resolving LSP server executable {}", spawn.display()))?;
+    let mut file = fs::File::open(&canonical)
+        .with_context(|| format!("opening LSP server executable {}", spawn.display()))?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("inspecting LSP server executable {}", spawn.display()))?;
+    ensure!(
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+        "LSP server executable {} is not an executable regular file",
+        spawn.display()
+    );
+    let digest = pp_core::sha256_reader(&mut file)
+        .with_context(|| format!("hashing LSP server executable {}", spawn.display()))?;
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write;
+        write!(hex, "{byte:02x}").expect("writing to String");
+    }
+    Ok(format!(
+        "{}\u{1f}{}:{}:{}:{}.{}:{}.{}:{:o}\u{1f}{hex}",
+        canonical.display(),
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+        meta.mode(),
+    ))
 }
 
 /// Discovered server name → full identity. The name does not participate in the identity, and one identity may have several aliases.

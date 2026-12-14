@@ -350,8 +350,9 @@ impl crate::Gate {
             unapproved_leaves.push(leaf);
         }
 
-        let needs_unanalyzable_prompt =
-            ask_all && analysis.unanalyzable && (!tool_granted || !sandbox_preapproved);
+        let needs_unanalyzable_prompt = (ask_all || mode == PermissionMode::Auto)
+            && analysis.unanalyzable
+            && (!tool_granted || !sandbox_preapproved);
         let needs_sandbox_prompt = has_sandbox_needs && !sandbox_preapproved;
         if unapproved_leaves.is_empty()
             && !needs_unanalyzable_prompt

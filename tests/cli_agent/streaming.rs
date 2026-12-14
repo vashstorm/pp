@@ -22,11 +22,28 @@ impl Protocol {
         prompt: Option<&str>,
         settings: &str,
     ) -> LiveCli {
+        self.start_with_settings_env(server, cwd, prompt, settings, &[])
+    }
+
+    fn start_with_settings_env(
+        self,
+        server: &TestServer,
+        cwd: &std::path::Path,
+        prompt: Option<&str>,
+        settings: &str,
+        envs: &[(&str, &str)],
+    ) -> LiveCli {
         let models = match self {
             Self::Chat => fixture_models(server),
             Self::Responses => response_models(server, Some("response")),
         };
-        LiveCli::new(Cli::start_with(cwd, prompt, settings, &models))
+        write_settings(cwd, settings).unwrap();
+        std::fs::write(config_path(cwd, "models.yml"), models).unwrap();
+        let mut args = vec!["--yolo"];
+        if let Some(prompt) = prompt {
+            args.extend(["--allowed-tools", "*,Task", "-p", prompt]);
+        }
+        LiveCli::new(Cli::start_env(cwd, cwd, &args, envs))
     }
 
     fn receive(self, server: &TestServer) -> (CapturedRequest, Value) {

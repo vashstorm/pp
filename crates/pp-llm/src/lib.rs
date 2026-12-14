@@ -20,6 +20,7 @@ mod driver;
 pub mod http;
 pub mod keepalive;
 pub(crate) mod parse;
+mod read_guard;
 mod responses;
 pub mod retry;
 mod streaming;
@@ -51,6 +52,8 @@ pub struct OpenAiClient {
     #[cfg(test)]
     http_builds: usize,
     read_http: Option<reqwest::Client>,
+    #[cfg(test)]
+    allow_loopback_read_for_test: bool,
     search_http: Option<reqwest::Client>,
     request_timeout: Duration,
     rate_limit_retry_budget: Duration,
@@ -260,6 +263,8 @@ impl OpenAiClient {
             #[cfg(test)]
             http_builds: 0,
             read_http: None,
+            #[cfg(test)]
+            allow_loopback_read_for_test: false,
             search_http: None,
             request_timeout,
             rate_limit_retry_budget,
@@ -440,30 +445,37 @@ impl OpenAiClient {
         use crate::http::MAX_INPUT_BYTES;
         self.ensure_runtime()?;
         let url = reqwest::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid read URL"))?;
-        anyhow::ensure!(
-            matches!(url.scheme(), "http" | "https")
-                && url.username().is_empty()
-                && url.password().is_none(),
-            "read URL requires HTTP/HTTPS without embedded credentials"
-        );
+        #[cfg(test)]
+        let allow_loopback = self.allow_loopback_read_for_test;
+        #[cfg(not(test))]
+        let allow_loopback = false;
+        let allowed_loopback_addr = read_guard::debug_allowed_loopback_addr();
+        read_guard::validate_read_url(&url, allow_loopback, allowed_loopback_addr)?;
         if self.read_http.is_none() {
-            let policy = Policy::custom(|attempt| {
+            let policy = Policy::custom(move |attempt| {
                 if attempt.previous().len() > 5 {
                     return attempt.error("too many redirects");
                 }
-                let next = attempt.url();
-                if !matches!(next.scheme(), "http" | "https")
-                    || !next.username().is_empty()
-                    || next.password().is_some()
-                {
-                    return attempt
-                        .error("redirect URL requires HTTP/HTTPS without embedded credentials");
+                if let Err(err) = read_guard::validate_read_url(
+                    attempt.url(),
+                    allow_loopback,
+                    allowed_loopback_addr,
+                ) {
+                    return attempt.error(err);
                 }
                 attempt.follow()
             });
             self.read_http = Some(
                 reqwest::Client::builder()
+                    // Disable implicit environment/system proxies so target hostnames are always resolved
+                    // and validated locally through SafeReadResolver rather than delegated to a proxy.
+                    .no_proxy()
                     .redirect(policy)
+                    .referer(false)
+                    .dns_resolver(read_guard::SafeReadResolver::new(
+                        allow_loopback,
+                        allowed_loopback_addr,
+                    ))
                     .timeout(Duration::from_secs(30))
                     .build()
                     .map_err(|_| anyhow::anyhow!("initializing read HTTP client failed"))?,

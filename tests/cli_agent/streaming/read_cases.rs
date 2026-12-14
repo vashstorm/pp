@@ -14,8 +14,14 @@ fn read_files_images_web_and_resume_send_real_content_both_protocols() {
     std::fs::write(dir.path().join("source"), "one\r\ntwo\r\nthree\r\nfour\r\n").unwrap();
     let url = format!("http://{}/page", web.addr());
     let image_url = format!("http://{}/image", web.addr());
-    let cli =
-        protocol.start_with_settings(&server, dir.path(), Some("read all"), "read_max_lines: 2\n");
+    let web_addr = web.addr().to_string();
+    let cli = protocol.start_with_settings_env(
+        &server,
+        dir.path(),
+        Some("read all"),
+        "read_max_lines: 2\n",
+        &[("PP_TEST_ALLOW_LOOPBACK_READ_ADDR", web_addr.as_str())],
+    );
     let (request, body) = protocol.receive(&server);
     let tools = body["tools"].as_array().unwrap();
     let tool = tools

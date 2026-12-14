@@ -1,7 +1,7 @@
 //! Persistent Python / JavaScript kernel child processes, process-group supervision and the NDJSON duplex frame loop.
 
-use crate::js_runtime::probe_js;
-use crate::runtime::{PythonRuntime, probe_python};
+use crate::js_runtime::probe_js_with_sandbox;
+use crate::runtime::{PythonRuntime, probe_python_with_options};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use pp_core::cancellation::{CancellationToken, Cancelled, CleanupError};
@@ -874,7 +874,12 @@ pub(crate) fn run_cell(
     if state.running.is_none() {
         let kernel = match req.language {
             Language::Python => {
-                let runtime = probe_python(req.cwd, req.interpreter)?;
+                let runtime = probe_python_with_options(
+                    req.cwd,
+                    req.interpreter,
+                    req.sandbox.as_deref(),
+                    true,
+                )?;
                 RunningKernel::spawn_python(
                     &runtime,
                     req.cwd,
@@ -883,7 +888,8 @@ pub(crate) fn run_cell(
                 )?
             }
             Language::JavaScript => {
-                let runtime = probe_js(req.cwd, req.interpreter)?;
+                let runtime =
+                    probe_js_with_sandbox(req.cwd, req.interpreter, req.sandbox.as_deref())?;
                 RunningKernel::spawn_js(&runtime, req.cwd, req.cache_dir, req.sandbox.as_deref())?
             }
         };

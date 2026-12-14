@@ -611,7 +611,7 @@ impl Policy {
 }
 
 /// When the workspace `.git` is a git worktree/submodule pointer file (`gitdir: ...`),
-/// resolves and returns the normalized external gitdir path so it is covered by read-only protection.
+/// resolves and returns the normalized external gitdir path only when it is an authentic git metadata directory.
 fn resolve_worktree_gitdir(cwd: &Path) -> Option<PathBuf> {
     let dot_git = cwd.join(".git");
     let meta = std::fs::symlink_metadata(&dot_git).ok()?;
@@ -638,7 +638,25 @@ fn resolve_worktree_gitdir(cwd: &Path) -> Option<PathBuf> {
     if guard::path_eq_platform(&normalized, cwd) {
         return None;
     }
-    Some(normalized)
+    is_valid_gitdir(&normalized).then_some(normalized)
+}
+
+fn is_valid_gitdir(dir: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !meta.file_type().is_dir() {
+        return false;
+    }
+    if !std::fs::symlink_metadata(dir.join("HEAD")).is_ok_and(|m| m.file_type().is_file()) {
+        return false;
+    }
+    let has_commondir =
+        std::fs::symlink_metadata(dir.join("commondir")).is_ok_and(|m| m.file_type().is_file());
+    let has_repo_dirs = std::fs::symlink_metadata(dir.join("objects"))
+        .is_ok_and(|m| m.file_type().is_dir())
+        && std::fs::symlink_metadata(dir.join("refs")).is_ok_and(|m| m.file_type().is_dir());
+    has_commondir || has_repo_dirs
 }
 
 pub(crate) fn build_policy(state: &SandboxState, mode: EffectiveMode) -> Policy {

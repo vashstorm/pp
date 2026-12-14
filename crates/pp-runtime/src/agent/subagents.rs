@@ -168,30 +168,6 @@ impl Agent {
             );
             tools.artifacts = artifacts.clone();
             tools.set_limits(config.settings.tool_limits());
-            tools.configure_eval(catalog.eval_settings());
-            tools.configure_web_search(catalog.web_search_settings().clone());
-            tools.configure_mcp(catalog.mcp_settings());
-            tools.set_skills(skills.clone());
-            if !record.spec.isolated {
-                tools.write_lock = write_lock.clone();
-            }
-            tools.set_permission(permission.clone());
-            tools
-                .permission
-                .label(record.name.clone(), binding.owner.clone());
-            if !record.spec.isolated
-                && let Some(parent) = lsp.as_ref()
-                && same_workspace(&record.spec.cwd, parent.cwd())
-            {
-                tools.install_shared_lsp(parent.clone());
-            } else if lsp_settings.enabled {
-                tools.install_lsp(pp_lsp::Registry::new(
-                    record.spec.cwd.clone(),
-                    Some(lsp_path.clone()),
-                    lsp_settings,
-                ));
-            }
-            // Restored old records also defer to the parent's current permission, so a subagent's default Execute does not widen permissions.
             let mut readonly = plan_mode
                 || record.spec.readonly
                 || record
@@ -229,6 +205,31 @@ impl Agent {
             tools.set_mcp_readonly(readonly);
             tools.mcp_shared = true;
             tools.set_allowed_tools(Some(allowed_tools));
+            tools.configure_eval(catalog.eval_settings());
+            tools.configure_web_search(catalog.web_search_settings().clone());
+            tools.configure_mcp(catalog.mcp_settings());
+            tools.set_skills(skills.clone());
+            if !record.spec.isolated {
+                tools.write_lock = write_lock.clone();
+            }
+            tools.set_permission(permission.clone());
+            tools
+                .permission
+                .label(record.name.clone(), binding.owner.clone());
+            if tools.allows_lsp_lifecycle() {
+                if !record.spec.isolated
+                    && let Some(parent) = lsp.as_ref()
+                    && same_workspace(&record.spec.cwd, parent.cwd())
+                {
+                    tools.install_shared_lsp(parent.clone());
+                } else if lsp_settings.enabled {
+                    tools.install_lsp(pp_lsp::Registry::new(
+                        record.spec.cwd.clone(),
+                        Some(lsp_path.clone()),
+                        lsp_settings,
+                    ));
+                }
+            }
             tools.set_yield_schema(record.spec.output_schema.clone());
             tools.set_subagent(Some(Arc::new(binding.clone())));
             let interaction_binding = binding.clone();

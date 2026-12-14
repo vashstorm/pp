@@ -59,6 +59,7 @@ pub(super) fn diagnostics_action(
     let mut reports = Vec::with_capacity(targets.paths.len());
     for path in &targets.paths {
         check(cancellation)?;
+        host.authorize_read_path(path)?;
         let report = diagnostics::collect(
             registry,
             path,

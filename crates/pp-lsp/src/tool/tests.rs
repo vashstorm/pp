@@ -497,6 +497,7 @@ mod integration {
             std::fs::create_dir(cwd.join(".pp")).unwrap();
             std::fs::write(cwd.join(".pp/lsp.json"), "{").unwrap();
             let registry = Registry::new(cwd.clone(), None, LspSettings::default());
+            registry.disable_project_trust_for_test();
             assert!(registry.config().is_err());
             let healthy = fixture_registry(&cwd);
             drop(healthy);

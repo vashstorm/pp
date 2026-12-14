@@ -163,7 +163,7 @@ impl SharedSandbox {
         }
         let sbx = Arc::new(Sandbox::new(settings.clone(), cwd));
         if let Some(mode) = mode_override {
-            sbx.set_mode_override(Some(mode));
+            sbx.set_cli_override(Some(mode));
         }
         *slot = Some(Arc::clone(&sbx));
         sbx
@@ -230,7 +230,23 @@ impl SandboxState {
 #[derive(Debug)]
 struct ModeSource {
     configured: SandboxMode,
-    override_mode: Option<SandboxMode>,
+    cli_override: Option<SandboxMode>,
+    session_override: Option<SandboxMode>,
+}
+
+fn resolve_cli_and_permission_mode(
+    cli_override: Option<SandboxMode>,
+    permission_mode: Option<SandboxMode>,
+) -> Option<SandboxMode> {
+    match (cli_override, permission_mode) {
+        // Explicit `--sandbox off` remains off; otherwise Plan's ReadOnly tightens looser CLI overrides without ever relaxing a stricter CLI override.
+        (Some(SandboxMode::Off), _) => Some(SandboxMode::Off),
+        (Some(cli), Some(SandboxMode::ReadOnly)) if cli != SandboxMode::ReadOnly => {
+            Some(SandboxMode::ReadOnly)
+        }
+        (Some(cli), _) => Some(cli),
+        (None, perm) => perm,
+    }
 }
 
 /// Process-level sandbox handle, constructed by `main::run` and passed down to `Bootstrap` / `Tools`.
@@ -335,7 +351,8 @@ impl Sandbox {
             }),
             modes: Arc::new(std::sync::Mutex::new(ModeSource {
                 configured,
-                override_mode: None,
+                cli_override: None,
+                session_override: None,
             })),
         }
     }
@@ -354,30 +371,52 @@ impl Sandbox {
     }
 
     pub fn mode_override(&self) -> Option<SandboxMode> {
+        let modes = self.modes.lock().expect("sandbox modes lock poisoned");
+        modes.session_override.or(modes.cli_override)
+    }
+
+    pub fn cli_override(&self) -> Option<SandboxMode> {
         self.modes
             .lock()
             .expect("sandbox modes lock poisoned")
-            .override_mode
+            .cli_override
+    }
+
+    pub fn set_cli_override(&self, mode: Option<SandboxMode>) {
+        let effective = {
+            let mut modes = self.modes.lock().expect("sandbox modes lock poisoned");
+            modes.cli_override = mode;
+            modes
+                .session_override
+                .or(modes.cli_override)
+                .unwrap_or(modes.configured)
+        };
+        let mut state = self.state.write().expect("sandbox state lock poisoned");
+        state.ensure_probe(effective);
     }
 
     pub fn set_mode_override(&self, mode: Option<SandboxMode>) {
         let effective = {
             let mut modes = self.modes.lock().expect("sandbox modes lock poisoned");
-            modes.override_mode = mode;
-            modes.override_mode.unwrap_or(modes.configured)
+            modes.session_override = mode;
+            modes
+                .session_override
+                .or(modes.cli_override)
+                .unwrap_or(modes.configured)
         };
         let mut state = self.state.write().expect("sandbox state lock poisoned");
         state.ensure_probe(effective);
     }
 
     pub fn update_settings_mode(&self, mode: SandboxMode) {
-        {
+        let effective = {
             let mut modes = self.modes.lock().expect("sandbox modes lock poisoned");
             modes.configured = mode;
-            modes.override_mode = None;
-        }
+            modes.session_override = None;
+            modes.cli_override.unwrap_or(mode)
+        };
         let mut state = self.state.write().expect("sandbox state lock poisoned");
-        state.ensure_probe(mode);
+        state.ensure_probe(effective);
     }
 
     pub fn for_cwd(&self, cwd: &Path) -> Arc<Self> {
@@ -401,7 +440,10 @@ impl Sandbox {
 
     pub fn view(&self, mode: Option<SandboxMode>) -> SandboxView<'_> {
         let modes = self.modes.lock().expect("sandbox modes lock poisoned");
-        let mode = modes.override_mode.or(mode).unwrap_or(modes.configured);
+        let mode = modes
+            .session_override
+            .or_else(|| resolve_cli_and_permission_mode(modes.cli_override, mode))
+            .unwrap_or(modes.configured);
         SandboxView {
             sandbox: self,
             mode,

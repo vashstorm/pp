@@ -404,6 +404,8 @@ fn command_grants_cwd_inheritance_and_scoped_protections() {
         std::fs::create_dir_all(cwd.join(".agents")).unwrap();
         std::fs::create_dir_all(home.join(".pp/agent")).unwrap();
         std::fs::create_dir_all(&worktree_gitdir).unwrap();
+        std::fs::write(worktree_gitdir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(worktree_gitdir.join("commondir"), "../..\n").unwrap();
         std::fs::write(
             cwd.join(".git"),
             format!("gitdir: {}\n", worktree_gitdir.display()),
@@ -707,4 +709,58 @@ fn os_sandbox_blocks_home_python_read_until_approved_or_unrestricted() {
     let unrestricted = make(SandboxReadScope::Unrestricted);
     assert!(run_py(&unrestricted, &home_other).status.success());
     assert!(!run_py(&unrestricted, &ssh_key).status.success());
+}
+
+#[test]
+fn cli_override_persists_across_session_override_clear_and_rejects_fake_worktree_gitdir() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let cwd = root.join("repo");
+    let home = root.join("home");
+    let docs = home.join("Documents");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(docs.join("secret.txt"), "top-secret").unwrap();
+    std::fs::write(cwd.join(".git"), format!("gitdir: {}\n", docs.display())).unwrap();
+
+    let slot = SharedSandbox::default();
+    let sbx = slot.get_or_init_with_override(
+        &SandboxSettings {
+            mode: SandboxMode::Off,
+            ..Default::default()
+        },
+        &cwd,
+        Some(SandboxMode::ReadOnly),
+    );
+    assert_eq!(sbx.view(None).status().effective, EffectiveMode::ReadOnly);
+    assert_eq!(
+        sbx.view(Some(SandboxMode::Off)).status().effective,
+        EffectiveMode::ReadOnly
+    );
+    sbx.set_mode_override(None);
+    assert_eq!(sbx.view(None).status().effective, EffectiveMode::ReadOnly);
+
+    sbx.set_mode_override(Some(SandboxMode::WorkspaceWrite));
+    assert_eq!(
+        sbx.view(None).status().effective,
+        EffectiveMode::WorkspaceWrite
+    );
+    sbx.set_mode_override(None);
+    assert_eq!(sbx.view(None).status().effective, EffectiveMode::ReadOnly);
+
+    let ws_sbx = Sandbox::with_probe_for_test(
+        SandboxSettings {
+            mode: SandboxMode::WorkspaceWrite,
+            ..Default::default()
+        },
+        &cwd,
+        Some(&home),
+        Some(Path::new("/tmp")),
+        ProbeResult::Available,
+    );
+    let policy = ws_sbx.policy().unwrap().unwrap();
+    assert!(matches!(
+        policy.classify_read(&docs.join("secret.txt")),
+        ReadAccessCheck::NeedsOutsideApproval(_)
+    ));
 }

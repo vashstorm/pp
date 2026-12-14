@@ -41,6 +41,9 @@ pub trait LspToolHost {
     fn lsp_registry(&self) -> Option<&Registry>;
     fn lsp_owner_id(&self) -> &str;
     fn workspace(&self) -> &Workspace;
+    fn authorize_read_path(&self, _path: &Path) -> Result<()> {
+        Ok(())
+    }
 }
 use pp_core::cancellation::CancellationToken;
 use pp_core::cancellation::Cancelled;
@@ -347,7 +350,11 @@ pub fn resolve_read_targets(
     match params.action {
         Action::Diagnostics => {
             if crate::diagnostics::contains_glob(&expanded) {
-                let (root, _) = crate::diagnostics::glob_scope(cwd, &expanded);
+                let (root, relative) = crate::diagnostics::glob_scope(cwd, &expanded);
+                ensure!(
+                    !relative.split('/').any(|segment| segment == ".."),
+                    "diagnostics glob pattern must not traverse parent directories after wildcards"
+                );
                 targets.push(root);
             } else {
                 targets.push(servers::resolve_path(cwd, &expanded));

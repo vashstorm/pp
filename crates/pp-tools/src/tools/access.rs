@@ -95,6 +95,10 @@ impl Tools {
 
     pub fn set_allowed_tools(&mut self, allowed: Option<crate::AllowedTools>) {
         self.allowed_tools = allowed;
+        if !self.allows_eval() {
+            self.eval_py_available = false;
+            self.eval_js_available = None;
+        }
         self.touch_definitions();
     }
 
@@ -179,6 +183,12 @@ impl Tools {
             .is_none_or(crate::AllowedTools::allows_lsp_lifecycle)
     }
 
+    fn allows_eval(&self) -> bool {
+        self.allowed_tools
+            .as_ref()
+            .is_none_or(|allowed| allowed.allows("eval"))
+    }
+
     /// Production and subagent construction entry: injects the process-wide shared `McpManager`.
     pub fn with_mcp(
         cwd: PathBuf,
@@ -205,12 +215,53 @@ impl Tools {
         self.eval_enabled = settings.enabled;
         self.eval_interpreter.clone_from(&settings.interpreter);
         self.eval_js_runtime.clone_from(&settings.js_runtime);
-        if settings.enabled {
-            self.eval_py_available =
-                pp_eval::probe_python(&self.cwd, self.eval_interpreter.as_deref()).is_ok();
-            self.eval_js_available = pp_eval::probe_js(&self.cwd, self.eval_js_runtime.as_deref())
-                .ok()
-                .map(|rt| rt.kind);
+        if settings.enabled && self.allows_eval() {
+            let probe_policy = match self.sandbox.view(self.permission.sandbox_mode()).policy() {
+                Ok(Some(_)) => match self
+                    .sandbox
+                    .view(Some(pp_config::config::SandboxMode::ReadOnly))
+                    .policy()
+                {
+                    Ok(policy) => policy,
+                    Err(error) => {
+                        tracing::warn!(
+                            event = "eval_probe_skipped_sandbox_unavailable",
+                            error = %error,
+                            "skipping eval runtime probe because sandbox policy is unavailable"
+                        );
+                        self.eval_py_available = false;
+                        self.eval_js_available = None;
+                        self.touch_definitions();
+                        return;
+                    }
+                },
+                Ok(None) => None,
+                Err(error) => {
+                    tracing::warn!(
+                        event = "eval_probe_skipped_sandbox_unavailable",
+                        error = %error,
+                        "skipping eval runtime probe because sandbox policy is unavailable"
+                    );
+                    self.eval_py_available = false;
+                    self.eval_js_available = None;
+                    self.touch_definitions();
+                    return;
+                }
+            };
+            self.eval_py_available = pp_eval::probe_python_with_options(
+                &self.cwd,
+                self.eval_interpreter.as_deref(),
+                probe_policy.as_deref(),
+                false,
+            )
+            .is_ok();
+            self.eval_js_available = pp_eval::probe_js_with_sandbox(
+                &self.cwd,
+                self.eval_js_runtime.as_deref(),
+                probe_policy.as_deref(),
+            )
+            .ok()
+            .map(|rt| rt.kind);
         } else {
             self.eval_py_available = false;
             self.eval_js_available = None;
@@ -634,9 +685,102 @@ impl Tools {
                 )?;
             }
         }
+        let mut lsp_registry: Option<pp_lsp::Registry> = None;
+        if name == "lsp"
+            && let Some(registry) = &self.lsp
+        {
+            if permissions == PermissionMode::FullAccess
+                && matches!(call.policy, ToolPolicy::Execute { .. })
+            {
+                lsp_registry = Some(registry.with_full_access_bypass());
+            } else {
+                let parsed = serde_json::from_str::<Value>(arguments).ok();
+                let action_name = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("action"))
+                    .and_then(Value::as_str);
+                let file_arg = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("file"))
+                    .and_then(Value::as_str);
+                let is_passive_inspect = matches!(action_name, Some("status"));
+                if is_passive_inspect {
+                    lsp_registry = Some(registry.clone());
+                } else {
+                    let raw_targets = pp_lsp::tool::resolve_read_targets(
+                        &self.cwd,
+                        arguments,
+                        call.cancellation,
+                    )?;
+                    let check_all = raw_targets.is_empty()
+                        || file_arg
+                            .is_some_and(|f| f.contains(['*', '?', '[', '{']) || f.trim() == "*")
+                        || raw_targets.iter().any(|p| p.is_dir());
+                    let mut untrusted = Vec::new();
+                    let mut seen_servers = std::collections::HashSet::new();
+                    if check_all {
+                        for srv in registry.untrusted_project_servers()? {
+                            if seen_servers.insert((srv.name.clone(), srv.identity.clone())) {
+                                untrusted.push(srv);
+                            }
+                        }
+                    } else {
+                        for target in &raw_targets {
+                            for srv in registry.untrusted_project_servers_for_file(target)? {
+                                if seen_servers.insert((srv.name.clone(), srv.identity.clone())) {
+                                    untrusted.push(srv);
+                                }
+                            }
+                        }
+                    }
+                    let (already_trusted, needs_approval): (Vec<_>, Vec<_>) = untrusted
+                        .into_iter()
+                        .partition(|srv| self.permission.is_lsp_identity_trusted(&srv.identity));
+                    if !needs_approval.is_empty() {
+                        let details: Vec<String> = needs_approval
+                            .iter()
+                            .map(|s| {
+                                format!("{} ({}; {})", s.name, s.executable.display(), s.reason)
+                            })
+                            .collect();
+                        ensure!(
+                            matches!(call.policy, ToolPolicy::Execute { .. }),
+                            "Untrusted project-configured or workspace-local LSP server(s) require approval in Execute mode before starting: {}",
+                            details.join(", ")
+                        );
+                        let trust_reason = format!(
+                            "Project-configured or workspace-local LSP server(s) run unsandboxed and require trust approval before starting: {}",
+                            details.join("; ")
+                        );
+                        let decision = self.permission.authorize_lsp_trust(
+                            permissions,
+                            &trust_reason,
+                            call.cancellation,
+                        )?;
+                        let mut approved =
+                            Vec::with_capacity(already_trusted.len() + needs_approval.len());
+                        approved.extend(already_trusted);
+                        approved.extend(needs_approval.iter().cloned());
+                        let scoped = registry.with_approved_project_servers(&approved)?;
+                        if decision == permission::LspTrustDecision::Session {
+                            self.permission.grant_lsp_session_trust(
+                                needs_approval.into_iter().map(|s| s.identity),
+                            );
+                        }
+                        lsp_registry = Some(scoped);
+                    } else if !already_trusted.is_empty() {
+                        lsp_registry =
+                            Some(registry.with_approved_project_servers(&already_trusted)?);
+                    } else {
+                        lsp_registry = Some(registry.clone());
+                    }
+                }
+            }
+        }
         Ok(AuthorizedAccess {
             mcp_access,
             lsp_access,
+            lsp_registry,
             permissions,
             sandbox,
             read_policy,
@@ -651,6 +795,7 @@ impl Tools {
 pub(super) struct AuthorizedAccess<'a> {
     pub(super) mcp_access: pp_mcp::Access,
     pub(super) lsp_access: pp_lsp::tool::Access,
+    pub(super) lsp_registry: Option<pp_lsp::Registry>,
     pub(super) permissions: PermissionMode,
     pub(super) sandbox: pp_sandbox::SandboxView<'a>,
     pub(super) read_policy: Option<std::sync::Arc<pp_sandbox::Policy>>,

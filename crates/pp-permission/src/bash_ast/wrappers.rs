@@ -109,12 +109,18 @@ pub(super) fn strip_privilege_prefix<'a>(
     (rem_tokens, rem_raws)
 }
 
-pub(super) fn strip_transparent_wrappers(
-    tokens: &[ArgToken],
-    raws: &[String],
-) -> (Vec<ArgToken>, Vec<String>, bool) {
+pub(super) struct StrippedWrappers {
+    pub(super) tokens: Vec<ArgToken>,
+    pub(super) raw_args: Vec<String>,
+    pub(super) stripped_count: usize,
+    pub(super) dynamic_exec: bool,
+    pub(super) env_override: bool,
+}
+
+pub(super) fn strip_transparent_wrappers(tokens: &[ArgToken], raws: &[String]) -> StrippedWrappers {
     let mut idx = 0;
     let mut dynamic_exec = false;
+    let mut env_override = false;
     while idx < tokens.len() {
         let Some(ArgToken::Literal(cmd)) = tokens.get(idx) else {
             break;
@@ -133,6 +139,7 @@ pub(super) fn strip_transparent_wrappers(
                                 || arg == "--split-string"
                                 || arg.starts_with("--split-string=")
                             {
+                                env_override = true;
                                 dynamic_exec = true;
                                 break;
                             }
@@ -141,16 +148,19 @@ pub(super) fn strip_transparent_wrappers(
                                 break;
                             }
                             if matches!(arg.as_str(), "-u" | "--unset" | "-C" | "--chdir") {
+                                env_override = true;
                                 j += 2;
                                 continue;
                             }
                             if arg.starts_with('-') || looks_like_env_assign(arg) {
+                                env_override = true;
                                 j += 1;
                                 continue;
                             }
                             break;
                         }
                         ArgToken::Dynamic => {
+                            env_override = true;
                             dynamic_exec = true;
                             break;
                         }
@@ -204,24 +214,61 @@ pub(super) fn strip_transparent_wrappers(
             }
             "time" => {
                 let mut j = idx + 1;
-                if matches!(tokens.get(j), Some(ArgToken::Literal(s)) if s == "-p") {
-                    j += 1;
+                while let Some(tok) = tokens.get(j) {
+                    match tok {
+                        ArgToken::Literal(arg) => {
+                            if arg == "--" {
+                                j += 1;
+                                break;
+                            }
+                            if arg == "-p" {
+                                j += 1;
+                                continue;
+                            }
+                            if arg.starts_with('-') && arg != "-" {
+                                // External `time` implementations accept `-o <file>`, `-f <fmt>`, `-l`, etc.;
+                                // refuse to treat option values or flags as the wrapped command.
+                                dynamic_exec = true;
+                                break;
+                            }
+                            break;
+                        }
+                        ArgToken::Dynamic => {
+                            dynamic_exec = true;
+                            break;
+                        }
+                    }
                 }
                 j
             }
             "nice" => {
                 let mut j = idx + 1;
-                while let Some(ArgToken::Literal(arg)) = tokens.get(j) {
-                    if arg == "-n" {
-                        j += 2;
-                    } else if arg.starts_with("--adjustment=")
-                        || (arg.starts_with('-')
-                            && arg.len() > 1
-                            && arg[1..].bytes().all(|b| b.is_ascii_digit()))
-                    {
-                        j += 1;
-                    } else {
-                        break;
+                while let Some(tok) = tokens.get(j) {
+                    match tok {
+                        ArgToken::Literal(arg) => {
+                            if arg == "--" {
+                                j += 1;
+                                break;
+                            }
+                            if matches!(arg.as_str(), "-n" | "--adjustment") {
+                                j += 2;
+                            } else if arg.starts_with("--adjustment=")
+                                || (arg.starts_with('-')
+                                    && arg.len() > 1
+                                    && arg[1..].bytes().all(|b| b.is_ascii_digit()))
+                            {
+                                j += 1;
+                            } else if arg.starts_with('-') && arg != "-" {
+                                dynamic_exec = true;
+                                break;
+                            } else {
+                                break;
+                            }
+                        }
+                        ArgToken::Dynamic => {
+                            dynamic_exec = true;
+                            break;
+                        }
                     }
                 }
                 j
@@ -247,16 +294,34 @@ pub(super) fn strip_transparent_wrappers(
             }
             "stdbuf" => {
                 let mut j = idx + 1;
-                while let Some(ArgToken::Literal(arg)) = tokens.get(j) {
-                    if matches!(arg.as_str(), "-i" | "-o" | "-e") {
-                        j += 2;
-                    } else if arg.starts_with("--input=")
-                        || arg.starts_with("--output=")
-                        || arg.starts_with("--error=")
-                    {
-                        j += 1;
-                    } else {
-                        break;
+                while let Some(tok) = tokens.get(j) {
+                    match tok {
+                        ArgToken::Literal(arg) => {
+                            if arg == "--" {
+                                j += 1;
+                                break;
+                            }
+                            if matches!(
+                                arg.as_str(),
+                                "-i" | "-o" | "-e" | "--input" | "--output" | "--error"
+                            ) {
+                                j += 2;
+                            } else if arg.starts_with("--input=")
+                                || arg.starts_with("--output=")
+                                || arg.starts_with("--error=")
+                            {
+                                j += 1;
+                            } else if arg.starts_with('-') && arg != "-" {
+                                dynamic_exec = true;
+                                break;
+                            } else {
+                                break;
+                            }
+                        }
+                        ArgToken::Dynamic => {
+                            dynamic_exec = true;
+                            break;
+                        }
                     }
                 }
                 j
@@ -268,11 +333,13 @@ pub(super) fn strip_transparent_wrappers(
         }
         idx = next;
     }
-    (
-        tokens[idx..].to_vec(),
-        raws.get(idx..).unwrap_or(&[]).to_vec(),
+    StrippedWrappers {
+        tokens: tokens[idx..].to_vec(),
+        raw_args: raws.get(idx..).unwrap_or(&[]).to_vec(),
+        stripped_count: idx,
         dynamic_exec,
-    )
+        env_override,
+    }
 }
 
 fn looks_like_env_assign(arg: &str) -> bool {
@@ -476,6 +543,10 @@ pub(super) fn extract_safe_subcommand_index(
                             || arg.starts_with("--config-env=")
                             || arg == "--exec-path"
                             || arg.starts_with("--exec-path=")
+                            || arg == "--git-dir"
+                            || arg.starts_with("--git-dir=")
+                            || arg == "--work-tree"
+                            || arg.starts_with("--work-tree=")
                         {
                             return None;
                         }
@@ -488,10 +559,7 @@ pub(super) fn extract_safe_subcommand_index(
                                 _ => None,
                             };
                         }
-                        if matches!(
-                            arg.as_str(),
-                            "-C" | "--git-dir" | "--work-tree" | "--namespace"
-                        ) {
+                        if matches!(arg.as_str(), "-C" | "--namespace") {
                             idx += 2;
                         } else if arg.starts_with('-') {
                             idx += 1;

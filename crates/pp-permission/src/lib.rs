@@ -17,7 +17,7 @@ mod rules;
 pub use auto_review::{
     AutoReviewCallback, AutoReviewDecision, AutoReviewRequest, AutoReviewVerdict,
 };
-pub use enforce::{ApprovedBashScope, PathWriteKind};
+pub use enforce::{ApprovedBashScope, LspTrustDecision, PathWriteKind};
 use preapproved::PreapprovedTools;
 pub use preapproved::{BashCommandPattern, check_bash_command_rules};
 pub use rules::{BashRule, FsAccess, MatchMode, SandboxGrant};
@@ -119,6 +119,8 @@ pub struct Gate {
     read_path_grants: Arc<Mutex<HashSet<PathBuf>>>,
     /// Session-level internet access grant.
     network_grant: Arc<Mutex<bool>>,
+    /// Session-level trust grants for project-configured or workspace-local LSP server identities.
+    lsp_trust_grants: Arc<Mutex<HashSet<String>>>,
     /// Tool pre-approval set granted to this run by CLI `--allowed-tools`; not cleared by session resets.
     preapproved: Arc<Mutex<PreapprovedTools>>,
     handler: Option<Arc<PermissionCallback>>,
@@ -144,6 +146,7 @@ impl Gate {
             path_grants: Default::default(),
             read_path_grants: Default::default(),
             network_grant: Default::default(),
+            lsp_trust_grants: Default::default(),
             preapproved: Default::default(),
             handler: None,
             auto_review: Default::default(),
@@ -344,6 +347,24 @@ impl Gate {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clear();
+        self.lsp_trust_grants
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
+    }
+
+    pub fn is_lsp_identity_trusted(&self, identity: &str) -> bool {
+        self.lsp_trust_grants
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(identity)
+    }
+
+    pub fn grant_lsp_session_trust(&self, identities: impl IntoIterator<Item = String>) {
+        self.lsp_trust_grants
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .extend(identities);
     }
 
     /// Registers the process-level pre-approved tools and fine-grained Bash command rule set from CLI `--allowed-tools`.

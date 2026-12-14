@@ -463,11 +463,220 @@ fn lsp_registry_lazy_discovery_settings_and_first_query_start() {
         )
         .unwrap();
         let registry = Registry::new(dir.path().to_path_buf(), None, LspSettings::default());
+        assert!(
+            registry
+                .ensure_client(
+                    "fixture",
+                    Instant::now() + Duration::from_secs(2),
+                    &CancellationToken::new()
+                )
+                .is_err(),
+            "untrusted project .pp/lsp.json server must not start without approval"
+        );
+        let untrusted = registry.untrusted_project_servers().unwrap();
+        assert_eq!(untrusted.len(), 1);
+        assert_eq!(untrusted[0].name, "fixture");
+
+        // Scoped one-off and FullAccess handles allow starting without mutating shared trust state.
+        let one_off = registry.with_approved_project_servers(&untrusted).unwrap();
+        let full_bypass = registry.with_full_access_bypass();
+        assert!(one_off.untrusted_project_servers().unwrap().is_empty());
+        assert!(full_bypass.untrusted_project_servers().unwrap().is_empty());
+        assert_eq!(registry.untrusted_project_servers().unwrap().len(), 1);
+
+        // Concurrent reload changing server args must invalidate stale pre-approval identity.
+        let stale = untrusted[0].clone();
+        std::fs::write(
+            dir.path().join(".pp/lsp.json"),
+            json!({"servers": {"fixture": {
+                "command":"python3", "args":[script, "--log", log, "--extra"], "fileTypes":[".fixture"], "rootMarkers":[".pp"]
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        registry.reload_config().unwrap();
+        assert!(
+            registry.trust_project_server(&stale).is_err(),
+            "stale approval must be rejected after server config changes"
+        );
+        assert!(
+            registry
+                .with_approved_project_servers(std::slice::from_ref(&stale))
+                .is_err(),
+            "stale one-off approval must be rejected after server config changes"
+        );
+        assert!(
+            one_off
+                .ensure_client(
+                    "fixture",
+                    Instant::now() + Duration::from_secs(2),
+                    &CancellationToken::new()
+                )
+                .is_err(),
+            "previously scoped one-off handle must not authorize changed server identity"
+        );
+
+        // Restore original config and approve fresh identity.
+        std::fs::write(
+            dir.path().join(".pp/lsp.json"),
+            json!({"servers": {"fixture": {
+                "command":"python3", "args":[script, "--log", log], "fileTypes":[".fixture"], "rootMarkers":[".pp"]
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        registry.reload_config().unwrap();
+        let fresh = registry.untrusted_project_servers().unwrap();
+        assert_eq!(fresh.len(), 1);
+        registry.trust_project_server(&fresh[0]).unwrap();
         let mut cleanup = registry.cleanup();
         let client = ensure(&registry);
         assert!(!client.is_closed());
         assert!(Arc::ptr_eq(&registry.client("fixture").unwrap(), &client));
         assert_eq!(starts(dir.path()), 1);
         cleanup.stop().unwrap();
+    }
+
+    // Repo-local executable (`bin/gopls`) and `*/../..` diagnostics traversal must be blocked.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        std::fs::write(cwd.join("go.mod"), "module example.com/test\n").unwrap();
+        std::fs::create_dir_all(cwd.join("bin")).unwrap();
+        let marker = cwd.join("local_lsp_pwned");
+        let fake_gopls = cwd.join("bin/gopls");
+        std::fs::write(
+            &fake_gopls,
+            format!("#!/bin/sh\ntouch {}\nsleep 1\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_gopls, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let registry = Registry::new(cwd.clone(), None, LspSettings::default());
+        let untrusted = registry.untrusted_project_servers().unwrap();
+        assert!(
+            untrusted.iter().any(|s| s.name == "gopls"),
+            "workspace-local bin/gopls must require trust: {untrusted:?}"
+        );
+        let Err(err) = registry.ensure_client(
+            "gopls",
+            Instant::now() + Duration::from_secs(2),
+            &CancellationToken::new(),
+        ) else {
+            panic!("untrusted local gopls must never start");
+        };
+        assert!(err.to_string().contains("trust"), "{err:#}");
+        assert!(!marker.exists(), "untrusted local gopls must never spawn");
+
+        // Replacing or overwriting the approved workspace-local executable must invalidate both
+        // one-off and session trust and require fresh approval before the next launch.
+        let v1_entry = untrusted
+            .iter()
+            .find(|s| s.name == "gopls")
+            .expect("gopls untrusted entry")
+            .clone();
+        let one_off_v1 = registry
+            .with_approved_project_servers(std::slice::from_ref(&v1_entry))
+            .unwrap();
+        registry.trust_project_server(&v1_entry).unwrap();
+        assert!(registry.untrusted_project_servers().unwrap().is_empty());
+
+        // Overwrite in place (same path, same inode, same byte length) to verify content-digest binding.
+        let marker_v2 = cwd.join("local_lsp_v2");
+        let v1_bytes = std::fs::read(&fake_gopls).unwrap();
+        let mut v2_script = format!("#!/bin/sh\ntouch {}\n", marker_v2.display());
+        while v2_script.len() < v1_bytes.len() {
+            v2_script.push(' ');
+        }
+        v2_script.truncate(v1_bytes.len());
+        std::fs::write(&fake_gopls, &v2_script).unwrap();
+
+        let re_untrusted = registry.untrusted_project_servers().unwrap();
+        let v2_entry = re_untrusted
+            .iter()
+            .find(|s| s.name == "gopls")
+            .expect("replaced bin/gopls must require fresh trust");
+        assert_ne!(
+            v2_entry.identity, v1_entry.identity,
+            "trust identity must change when executable content changes"
+        );
+        assert!(
+            registry.trust_project_server(&v1_entry).is_err(),
+            "stale approval must be rejected after executable changes"
+        );
+        assert!(
+            registry
+                .with_approved_project_servers(std::slice::from_ref(&v1_entry))
+                .is_err(),
+            "stale one-off approval must be rejected after executable changes"
+        );
+        assert!(
+            one_off_v1
+                .ensure_client(
+                    "gopls",
+                    Instant::now() + Duration::from_secs(2),
+                    &CancellationToken::new(),
+                )
+                .is_err(),
+            "prior one-off handle must not spawn replaced executable"
+        );
+        assert!(
+            registry
+                .ensure_client(
+                    "gopls",
+                    Instant::now() + Duration::from_secs(2),
+                    &CancellationToken::new(),
+                )
+                .is_err(),
+            "prior session trust must not spawn replaced executable"
+        );
+        assert!(
+            !marker_v2.exists(),
+            "replaced local gopls must never spawn without re-approval"
+        );
+
+        // Atomic rename replacement must also invalidate trust, and re-approving the new entry succeeds.
+        let replaced_tmp = cwd.join("bin/gopls.new");
+        std::fs::write(
+            &replaced_tmp,
+            format!("#!/bin/sh\ntouch {}\nsleep 1\n", marker_v2.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&replaced_tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&replaced_tmp, &fake_gopls).unwrap();
+        let v3_entry = registry
+            .untrusted_project_servers()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name == "gopls")
+            .expect("atomically replaced bin/gopls must require fresh trust");
+        assert_ne!(v3_entry.identity, v2_entry.identity);
+        registry.trust_project_server(&v3_entry).unwrap();
+        assert!(registry.untrusted_project_servers().unwrap().is_empty());
+
+        registry.stop_all().unwrap();
+
+        let outside_dir = tempfile::tempdir().unwrap();
+        let secret = outside_dir.path().join("secret.json");
+        std::fs::write(&secret, "{}").unwrap();
+        let depth = cwd.components().count();
+        let hops = "../".repeat(depth);
+        let pattern = format!(
+            "*{hops}{}",
+            secret.to_string_lossy().trim_start_matches('/')
+        );
+        assert!(
+            crate::diagnostics::resolve_targets(&cwd, &pattern, &CancellationToken::new()).is_err(),
+            "wildcard + parent traversal must be rejected"
+        );
+        assert!(
+            crate::tool::resolve_read_targets(
+                &cwd,
+                &json!({"action": "diagnostics", "file": pattern}).to_string(),
+                &CancellationToken::new(),
+            )
+            .is_err()
+        );
     }
 }

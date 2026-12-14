@@ -1,10 +1,14 @@
 //! Python interpreter discovery, environment sanitizing and lightweight probe cache.
 
 use anyhow::{Context, Result, bail};
+use pp_core::process_group::{TerminateOptions, terminate_child_group};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     os::unix::fs::PermissionsExt,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Mutex, OnceLock},
@@ -71,10 +75,23 @@ pub struct PythonRuntime {
 struct ProbeCacheKey {
     cwd: Option<PathBuf>,
     interpreter: Option<String>,
+    allow_cwd_venv: bool,
+    sandbox: Option<(u8, u64)>,
     path: Option<String>,
     virtual_env: Option<String>,
     conda_prefix: Option<String>,
     home: Option<String>,
+}
+
+pub(crate) fn sandbox_cache_key(sandbox: Option<&pp_sandbox::Policy>) -> Option<(u8, u64)> {
+    sandbox.map(|policy| {
+        let mode = match policy.mode() {
+            pp_sandbox::EffectiveMode::Off => 0,
+            pp_sandbox::EffectiveMode::ReadOnly => 1,
+            pp_sandbox::EffectiveMode::WorkspaceWrite => 2,
+        };
+        (mode, policy.fingerprint())
+    })
 }
 
 fn probe_cache() -> &'static Mutex<HashMap<ProbeCacheKey, PythonRuntime>> {
@@ -162,10 +179,20 @@ fn resolve_explicit_runtime(
     cwd: &Path,
     base_env: &BTreeMap<String, String>,
 ) -> PythonRuntime {
+    let trimmed = interpreter.trim();
     let home = base_env.get("HOME").map(String::as_str);
-    let expanded = expand_tilde(interpreter.trim(), home);
+    let expanded = expand_tilde(trimmed, home);
+    let has_separator = trimmed.contains('/') || trimmed.contains('\\');
     let python_path = if expanded.is_absolute() {
         expanded
+    } else if !has_separator && !trimmed.starts_with('~') {
+        base_env
+            .get("PATH")
+            .into_iter()
+            .flat_map(|p| env::split_paths(p))
+            .map(|dir| dir.join(trimmed))
+            .find(|candidate| is_executable_file(candidate))
+            .unwrap_or(expanded)
     } else {
         cwd.join(expanded)
     };
@@ -208,6 +235,7 @@ fn try_candidates(
     cwd: &Path,
     interpreter: Option<&str>,
     base_env: &BTreeMap<String, String>,
+    allow_cwd_venv: bool,
     mut visit: impl FnMut(PythonRuntime) -> bool,
 ) -> bool {
     if let Some(explicit) = interpreter.map(str::trim).filter(|s| !s.is_empty()) {
@@ -235,12 +263,14 @@ fn try_candidates(
     {
         return true;
     }
-    for local in [cwd.join(".venv"), cwd.join("venv")] {
-        if local.is_dir()
-            && let Some(candidate) = venv_candidate(&local, base_env, &mut seen)
-            && emit(candidate)
-        {
-            return true;
+    if allow_cwd_venv {
+        for local in [cwd.join(".venv"), cwd.join("venv")] {
+            if local.is_dir()
+                && let Some(candidate) = venv_candidate(&local, base_env, &mut seen)
+                && emit(candidate)
+            {
+                return true;
+            }
         }
     }
     if let Some(home) = base_env.get("HOME").filter(|s| !s.is_empty()) {
@@ -280,10 +310,23 @@ pub(crate) fn run_probe(
     cwd: &Path,
     env: &BTreeMap<String, String>,
     capture_stdout: bool,
+    sandbox: Option<&pp_sandbox::Policy>,
 ) -> Result<std::process::Output> {
-    let mut cmd = Command::new(executable);
-    cmd.args(args)
-        .current_dir(cwd)
+    let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let mut cmd = if let Some(policy) = sandbox {
+        let exe = executable
+            .to_str()
+            .with_context(|| format!("non-UTF-8 executable path {}", executable.display()))?;
+        let (prog, wrapped_args) = policy.wrap_command(exe, &os_args)?;
+        let mut c = Command::new(prog);
+        c.args(wrapped_args);
+        c
+    } else {
+        let mut c = Command::new(executable);
+        c.args(&os_args);
+        c
+    };
+    cmd.current_dir(cwd)
         .env_clear()
         .envs(env)
         .stdin(Stdio::null())
@@ -292,7 +335,8 @@ pub(crate) fn run_probe(
         } else {
             Stdio::null()
         })
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .process_group(0);
 
     let mut child = cmd
         .spawn()
@@ -307,8 +351,16 @@ pub(crate) fn run_probe(
         }
         let now = Instant::now();
         if now >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = terminate_child_group(
+                &mut child,
+                TerminateOptions {
+                    grace: Duration::ZERO,
+                    term_grace: None,
+                    kill_grace: Duration::from_millis(200),
+                    poll: Duration::from_millis(5),
+                    label: "eval probe",
+                },
+            );
             bail!("{} probe timed out", executable.display());
         }
         thread::sleep(poll.min(deadline - now));
@@ -316,7 +368,11 @@ pub(crate) fn run_probe(
     }
 }
 
-fn probe_candidate(runtime: &PythonRuntime, cwd: &Path) -> Result<()> {
+fn probe_candidate(
+    runtime: &PythonRuntime,
+    cwd: &Path,
+    sandbox: Option<&pp_sandbox::Policy>,
+) -> Result<()> {
     let output = run_probe(
         &runtime.python_path,
         &[
@@ -327,6 +383,7 @@ fn probe_candidate(runtime: &PythonRuntime, cwd: &Path) -> Result<()> {
         cwd,
         &runtime.env,
         false,
+        sandbox,
     )?;
     if output.status.success() {
         return Ok(());
@@ -338,8 +395,18 @@ fn probe_candidate(runtime: &PythonRuntime, cwd: &Path) -> Result<()> {
     );
 }
 
-/// Probe for an available Python 3.9+ runtime; successful results are cached per environment key.
+/// Probe for an available Python 3.9+ runtime; startup callers set `allow_cwd_venv = false` so untrusted
+/// workspace `.venv` binaries are never executed unsandboxed before `eval` runs inside the sandbox.
 pub fn probe_python(cwd: &Path, interpreter: Option<&str>) -> Result<PythonRuntime> {
+    probe_python_with_options(cwd, interpreter, None, false)
+}
+
+pub fn probe_python_with_options(
+    cwd: &Path,
+    interpreter: Option<&str>,
+    sandbox: Option<&pp_sandbox::Policy>,
+    allow_cwd_venv: bool,
+) -> Result<PythonRuntime> {
     let base_env = filter_env(env::vars());
     let trimmed_interpreter = interpreter
         .map(str::trim)
@@ -348,11 +415,14 @@ pub fn probe_python(cwd: &Path, interpreter: Option<&str>) -> Result<PythonRunti
     let cwd_sensitive = trimmed_interpreter.as_deref().is_some_and(|raw| {
         let home = base_env.get("HOME").map(String::as_str);
         !expand_tilde(raw, home).is_absolute()
-    }) || (trimmed_interpreter.is_none()
+    }) || (allow_cwd_venv
+        && trimmed_interpreter.is_none()
         && (cwd.join(".venv").is_dir() || cwd.join("venv").is_dir()));
     let key = ProbeCacheKey {
         cwd: cwd_sensitive.then(|| cwd.to_path_buf()),
         interpreter: trimmed_interpreter,
+        allow_cwd_venv,
+        sandbox: sandbox_cache_key(sandbox),
         path: base_env.get("PATH").cloned(),
         virtual_env: base_env.get("VIRTUAL_ENV").cloned(),
         conda_prefix: base_env.get("CONDA_PREFIX").cloned(),
@@ -367,22 +437,18 @@ pub fn probe_python(cwd: &Path, interpreter: Option<&str>) -> Result<PythonRunti
 
     let mut matched = None;
     let mut failures = Vec::new();
-    let any_candidate =
-        try_candidates(
-            cwd,
-            interpreter,
-            &base_env,
-            |candidate| match probe_candidate(&candidate, cwd) {
-                Ok(()) => {
-                    matched = Some(candidate);
-                    true
-                }
-                Err(error) => {
-                    failures.push(format!("{error:#}"));
-                    false
-                }
-            },
-        );
+    let any_candidate = try_candidates(cwd, interpreter, &base_env, allow_cwd_venv, |candidate| {
+        match probe_candidate(&candidate, cwd, sandbox) {
+            Ok(()) => {
+                matched = Some(candidate);
+                true
+            }
+            Err(error) => {
+                failures.push(format!("{error:#}"));
+                false
+            }
+        }
+    });
     if let Some(candidate) = matched {
         if let Ok(mut guard) = probe_cache().lock() {
             guard.insert(key, candidate.clone());

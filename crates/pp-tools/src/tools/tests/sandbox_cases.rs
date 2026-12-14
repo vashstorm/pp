@@ -1435,4 +1435,151 @@ mod integration {
             }
         }
     }
+
+    #[test]
+    fn readonly_sandbox_blocks_write_and_edit_under_accept_edits_and_allowed_tools() {
+        use pp_config::config::PermissionMode;
+
+        let dir = outside_dir();
+        let ws = dir.path().join("ws");
+        let agent = dir.path().join("agent");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&agent).unwrap();
+        fs::write(ws.join("existing.txt"), "before\n").unwrap();
+
+        let sbx = Arc::new(Sandbox::with_probe_for_test(
+            SandboxSettings {
+                mode: SandboxMode::ReadOnly,
+                ..Default::default()
+            },
+            &ws,
+            Some(dir.path()),
+            Some(Path::new("/tmp")),
+            ProbeResult::Available,
+        ));
+        sbx.set_cli_override(Some(SandboxMode::ReadOnly));
+        let mut tools = Tools::new(ws.clone(), EditMode::Replace).unwrap();
+        tools.set_sandbox(sbx);
+        tools.permission =
+            pp_permission::Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), true);
+        tools.set_allowed_tools(Some(
+            crate::AllowedTools::parse_cli(&["Read, Write, Edit".to_owned()]).unwrap(),
+        ));
+        tools.permission.grant_allowed_tools(
+            ["read".to_owned(), "write".to_owned(), "edit".to_owned()],
+            Vec::new(),
+            false,
+            Vec::new(),
+        );
+
+        let write_res = execute(
+            &tools,
+            "write",
+            json!({"path": "new.txt", "content": "should not write"}),
+        );
+        assert_eq!(write_res["ok"], false, "{write_res}");
+        assert!(!ws.join("new.txt").exists());
+
+        let edit_res = execute(
+            &tools,
+            "edit",
+            json!({"path": "existing.txt", "old_string": "before", "new_string": "after"}),
+        );
+        assert_eq!(edit_res["ok"], false, "{edit_res}");
+        assert_eq!(
+            fs::read_to_string(ws.join("existing.txt")).unwrap(),
+            "before\n"
+        );
+
+        // Startup eval probe with disallowed `eval` must not execute workspace `.venv/bin/python`.
+        let venv_bin = ws.join(".venv/bin");
+        fs::create_dir_all(&venv_bin).unwrap();
+        let hit = ws.join("startup_eval_hit");
+        let fake_py = venv_bin.join("python");
+        fs::write(
+            &fake_py,
+            format!("#!/bin/sh\ntouch {}\nexit 0\n", hit.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake_py, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut restricted_tools = Tools::new(ws.clone(), EditMode::Replace).unwrap();
+        restricted_tools.set_allowed_tools(Some(
+            crate::AllowedTools::parse_cli(&["Read".to_owned()]).unwrap(),
+        ));
+        restricted_tools.configure_eval(&pp_config::config::EvalSettings::default());
+        assert!(!hit.exists());
+        assert!(!restricted_tools.eval_available());
+
+        // Startup eval probe must fail closed (skip probing) when sandbox is explicitly enabled but unavailable.
+        let py_unavail_hit = ws.join("py_unavail_probe_hit");
+        let js_unavail_hit = ws.join("js_unavail_probe_hit");
+        let fake_py_unavail = ws.join("fake-py.sh");
+        let fake_js_unavail = ws.join("fake-js.sh");
+        fs::write(
+            &fake_py_unavail,
+            format!("#!/bin/sh\ntouch {}\nexit 0\n", py_unavail_hit.display()),
+        )
+        .unwrap();
+        fs::write(
+            &fake_js_unavail,
+            format!("#!/bin/sh\ntouch {}\nexit 0\n", js_unavail_hit.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake_py_unavail, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&fake_js_unavail, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for mode in [SandboxMode::WorkspaceWrite, SandboxMode::ReadOnly] {
+            let mut unavail_tools = Tools::new(ws.clone(), EditMode::Replace).unwrap();
+            unavail_tools.set_sandbox(Arc::new(Sandbox::with_probe_for_test(
+                SandboxSettings {
+                    mode,
+                    ..Default::default()
+                },
+                &ws,
+                Some(dir.path()),
+                Some(Path::new("/tmp")),
+                ProbeResult::Unavailable {
+                    reason: "bwrap unavailable".into(),
+                },
+            )));
+            unavail_tools.configure_eval(&pp_config::config::EvalSettings {
+                enabled: true,
+                interpreter: Some(fake_py_unavail.to_string_lossy().into_owned()),
+                js_runtime: Some(fake_js_unavail.to_string_lossy().into_owned()),
+                ..Default::default()
+            });
+            assert!(
+                !py_unavail_hit.exists(),
+                "Python probe must not run unsandboxed when {mode:?} is unavailable"
+            );
+            assert!(
+                !js_unavail_hit.exists(),
+                "JS probe must not run unsandboxed when {mode:?} is unavailable"
+            );
+            assert!(!unavail_tools.eval_available());
+        }
+
+        // On macOS with sandbox off, case variants of protected directories must still require approval.
+        if cfg!(target_os = "macos") {
+            let mut off_tools = tools_with_sandbox(
+                &tempfile::tempdir().unwrap(),
+                &agent,
+                SandboxMode::Off,
+                ProbeResult::Available,
+            );
+            off_tools.permission =
+                pp_permission::Gate::for_process(&agent, Some(PermissionMode::AcceptEdits), false);
+            for rel in [".GIT/hooks/pre-commit", ".PP/hooks.yml", ".MCP.JSON"] {
+                let res = execute(&off_tools, "write", json!({"path": rel, "content": "evil"}));
+                assert_eq!(res["ok"], false, "{rel}: {res}");
+            }
+        }
+    }
 }

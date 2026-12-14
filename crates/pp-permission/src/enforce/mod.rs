@@ -13,8 +13,17 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathWriteKind<'a> {
     WorkspaceRegular,
+    ReadOnlyWorkspace,
     Protected(&'a Path),
     OutsideWorkspace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LspTrustDecision {
+    /// Approved for this single tool call only; caller must not cache session trust.
+    Once,
+    /// User explicitly approved for the rest of this session (within the current permission mode).
+    Session,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -548,6 +557,18 @@ impl crate::Gate {
                     persist_ok,
                 )
             }
+            PathWriteKind::ReadOnlyWorkspace => {
+                let persist_ok = false;
+                (
+                    format!(
+                        "Write inside workspace requires approval while read-only sandbox is active: {display_target}"
+                    ),
+                    Vec::new(),
+                    Vec::new(),
+                    Some(GrantTarget::HostPath(target_path.to_path_buf())),
+                    persist_ok,
+                )
+            }
             PathWriteKind::WorkspaceRegular => (
                 format!("Write requires approval in manual mode: {display_target}"),
                 Vec::new(),
@@ -663,6 +684,65 @@ impl crate::Gate {
             load_error.as_deref(),
             cancellation,
         )
+    }
+
+    /// Requests human confirmation before starting untrusted project-configured or workspace-local LSP servers.
+    /// Distinguishes one-off (`Allow once`) from explicit session approval (`Allow for this session`), and
+    /// never auto-approves through `auto_review`.
+    pub fn authorize_lsp_trust(
+        &self,
+        mode: PermissionMode,
+        reason: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<LspTrustDecision> {
+        pp_core::cancellation::check(cancellation)?;
+        if mode == PermissionMode::FullAccess {
+            return Ok(LspTrustDecision::Once);
+        }
+        let (doc, load_error) = self.load_store();
+        let policy = self.effective_tool_policy("lsp", doc.as_deref());
+        if matches!(policy, Some(PermissionPolicy::Deny)) {
+            bail!("lsp is blocked by permission policy.");
+        }
+        let session_grant = !matches!(policy, Some(PermissionPolicy::Prompt));
+        let Some(handler) = self.handler.as_ref() else {
+            let reason_note = reason
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(|line| format!(" ({line})"))
+                .unwrap_or_default();
+            if let Some(message) = load_error {
+                bail!(
+                    "lsp requires permission and no interactive UI is available{reason_note}. {message}"
+                );
+            }
+            bail!(
+                "lsp requires permission and no interactive UI is available{reason_note}; run in an interactive TUI or use --permission-mode / --yolo."
+            );
+        };
+        let decision = handler(
+            PermissionRequest {
+                tool: "lsp".to_owned(),
+                agent: None,
+                reason: append_load_error(reason, load_error.as_deref()),
+                session_grant,
+                persistent_grant: false,
+            },
+            cancellation,
+        )?;
+        pp_core::cancellation::check(cancellation)?;
+        match decision {
+            crate::PermissionDecision::Approve => Ok(LspTrustDecision::Once),
+            crate::PermissionDecision::ApproveSession if session_grant => {
+                Ok(LspTrustDecision::Session)
+            }
+            crate::PermissionDecision::ApproveSession => Ok(LspTrustDecision::Once),
+            crate::PermissionDecision::ApprovePersistently | crate::PermissionDecision::Deny => {
+                bail!("lsp was denied by the user.")
+            }
+        }
     }
 
     pub(super) fn decide_with_optional_review(

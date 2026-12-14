@@ -231,4 +231,49 @@ mod integration {
             assert!(!dir.path().join("marker").exists());
         }
     }
+
+    #[test]
+    fn cli_sandbox_override_survives_enter_and_leave_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Arc::new(TestServer::start().unwrap());
+        let mut agent =
+            runtime_input_agent(dir.path(), "completion", &server.addr().to_string(), "");
+        let shared = pp_sandbox::SharedSandbox::default();
+        let sbx = shared.get_or_init_with_override(
+            &pp_config::config::SandboxSettings {
+                mode: pp_config::config::SandboxMode::Off,
+                ..Default::default()
+            },
+            dir.path(),
+            Some(pp_config::config::SandboxMode::ReadOnly),
+        );
+        agent.tools.set_sandbox(sbx);
+        agent.tools.permission = pp_permission::Gate::for_process(
+            &dir.path().join(".pp/agent"),
+            Some(pp_config::config::PermissionMode::FullAccess),
+            true,
+        );
+        assert_eq!(
+            agent.tools.sandbox_status().effective,
+            pp_sandbox::EffectiveMode::ReadOnly
+        );
+
+        agent.enter_plan(&CancellationToken::new()).unwrap();
+        assert_eq!(
+            agent.tools.sandbox_status().effective,
+            pp_sandbox::EffectiveMode::ReadOnly
+        );
+
+        agent
+            .leave_plan_to_permission(
+                &CancellationToken::new(),
+                None,
+                Some(pp_config::config::PermissionMode::FullAccess),
+            )
+            .unwrap();
+        assert_eq!(
+            agent.tools.sandbox_status().effective,
+            pp_sandbox::EffectiveMode::ReadOnly
+        );
+    }
 }
