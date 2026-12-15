@@ -136,7 +136,7 @@ debug = 0
 
 [profile.release]
 incremental = false
-codegen-units = 16
-opt-level = "z"
+codegen-units = 4
+opt-level = 2
 strip = true
-lto = "thin"
+lto = "fat"
