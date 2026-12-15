@@ -185,7 +185,7 @@ cost:
 
 内置 Role 的模型绑定和启用状态保存在 `~/.pp/agent/agent.db`，通过 TUI 的 `/agents` 面板修改；面板的每次启用、选模和 effort 修改都在数据库事务中提交，提交成功才更新目录快照。取消选中与重新选中都会保留已配置的 model/effort，`settings.yml` 中的旧 `model_roles` 只在首次迁移时读取。
 
-已启用的 `DEFAULT` 优先用于新启动会话；未设置或未选中时沿用已保存的默认模型与全局默认 effort（同样存于 `agent.db`）。DEFAULT 供主 Agent 默认选模，PLAN 仅用于主 Agent 的 Plan 模式。子任务的内置角色包括 FAST、SLOW、VISION、REVIEW、EXPLORER，启用后进入 `task` 的可选列表。没有可用内置角色或已加载的自定义角色时，`task` 工具会隐藏。自动 Plan/Review 路由未启用时保留原有模型及 effort。迁移自旧配置的 Role 条目省略 `enabled` 时按已选中读取。显式配置的模型不可用或 effort 不受支持时返回错误，不悄悄替换；已移除模型或禁用 Role 的引用仍可保留。修改或清除 DEFAULT 后，跟随默认值的主会话立即应用新模型并更新状态栏。正在进行的模型请求会用新模型重新发出，已提交的历史与已启动的工具调用继续保留。手动 Override 优先，已生效的角色路由继续使用对应的角色模型。
+已启用的 `DEFAULT` 优先用于新启动会话；未设置或未选中时沿用已保存的默认模型与全局默认 effort（同样存于 `agent.db`）。DEFAULT 供主 Agent 默认选模，PLAN 仅用于主 Agent 的 Plan 模式。子任务的内置角色包括 FAST、SLOW、VISION、REVIEW、EXPLORER，启用后进入 `task` 的可选列表。没有可用内置角色或已加载的自定义角色时，`task` 工具会隐藏。自动 Plan/Review 路由未启用时保留原有模型及 effort。迁移自旧配置的 Role 条目省略 `enabled` 时按已选中读取。显式配置的模型不可用或 effort 不受支持时返回错误，不悄悄替换；已移除模型或禁用 Role 的引用仍可保留。修改或清除 DEFAULT 后，跟随默认值的主会话立即应用新模型并更新状态栏。正在进行的模型请求会用新模型重新发出，已提交的历史与已启动的工具调用继续保留。新旧模型使用相同协议时，切换沿用当前轮次，界面会清除旧模型未完成的回复，会话历史只保留新模型完成的回复。手动 Override 优先，已生效的角色路由继续使用对应的角色模型。
 
 - `task.tasks[]` 的每项必须通过 `role` 选择一个可用角色，例如 `role: "fast"` 或 `role: "api-auditor"`。缺失或无效的角色会在启动前拒绝整批。旧调用中的 `agent` 改为 `role`。`readonly: true` 可将普通任务限制为只读。
 - 采用已启用 PLAN 的模型和 effort 的时机包括从 Execute 进入 Plan、从 `/plan-list` 打开新的规划会话，以及在 Plan 模式下通过 `/agents` 保存 PLAN 配置。空闲时保存成功后即更新当前模型和状态栏，任务运行中在下一次安全边界切换。手动模型覆盖优先。同一 Plan 内继续讨论保留用户手动选择的模型和 effort。退出 Plan、批准执行或从 Plan 恢复到 Execute 会话时，按启动默认规则切换模型和 effort，已启用的 DEFAULT 主备路由随之恢复。启动时恢复的旧 Execute 会话若仍绑定 PLAN，也按同一规则切换。

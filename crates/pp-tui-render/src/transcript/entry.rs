@@ -52,6 +52,12 @@ impl TranscriptEntry {
         self.markdown_dirty = true;
     }
 
+    pub(super) fn discard_preview(&mut self) {
+        // Drop the Markdown render ticket but keep the index for scroll anchors and running tools.
+        *self = Self::new(EntryKind::Data, String::new(), String::new(), None);
+        self.hidden = true;
+    }
+
     /// Only the latest report per path is kept; inline events, tool results and later syncs never stack into duplicate cards.
     pub(super) fn set_diagnostic(&mut self, report: pp_core::lsp_report::DiagnosticReport) {
         if let Some(existing) = self
