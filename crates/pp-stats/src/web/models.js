@@ -3,10 +3,11 @@
  * throughput/TTFT detail.
  */
 
-import { cacheRate } from "./analytics-shared.js";
+import { cacheRate, tokenPie } from "./analytics-shared.js";
 import {
   pivotSeries,
   resetToolCharts,
+  sharePie,
   TOOL_OTHER_COLOR,
   toolBucketAxis,
   toolBucketWord,
@@ -43,6 +44,8 @@ const MODEL_LIMIT = 25;
 /** @type {SortState} */
 let modelSort = { key: "requests", dir: "desc" };
 let modelShown = MODEL_LIMIT;
+/** @type {"requests" | "tokens"} */
+let modelMetric = "requests";
 /** @type {string | null} */
 let modelSelected = null;
 /** @type {Set<string>} */
@@ -88,6 +91,7 @@ export function modelCacheSavings(group) {
 export function resetModels() {
   modelSort = { key: "requests", dir: "desc" };
   modelShown = MODEL_LIMIT;
+  modelMetric = "requests";
   modelSelected = null;
   modelDetailHidden = new Set();
 }
@@ -432,12 +436,30 @@ function modelDetail(view, group) {
     ["duration", "Avg duration", modelDuration(group.avg_duration_ms)],
     ["ttft", "Avg TTFT", modelDuration(group.avg_ttft_ms)],
     ["speed", "Tokens/s", modelSpeed(group.tokens_per_second)],
-  ])}</div><div><div class="x-section-label">Tokens</div>${modelKeyValues([
-    ["uncached", "Uncached input", compact(group.uncached_tokens)],
-    ["cache-read", "Cache read", compact(group.cached_tokens)],
-    ["cache-write", "Cache write", compact(group.cache_write_tokens)],
-    ["output", "Output", compact(group.output_tokens)],
-  ])}</div><div class="x-micro x-dim">First seen ${h(firstSeen)} · last seen ${h(lastSeen)}</div></div><div class="x-models-detail-chart"><div class="x-row" style="justify-content:space-between"><div class="x-section-label" style="margin-bottom:0">Performance per active ${h(toolBucketWord(toolRangeMeta().bucketMs))}</div>${toolLegend(series, undefined, { hidden: modelDetailHidden, attribute: "data-model-detail-series", values: false, focusAttribute: "data-models-focus" })}</div>${chart}</div></div>`;
+  ])}</div><div>${tokenPie(group)}</div><div class="x-micro x-dim">First seen ${h(firstSeen)} · last seen ${h(lastSeen)}</div></div><div class="x-models-detail-chart"><div class="x-row" style="justify-content:space-between"><div class="x-section-label" style="margin-bottom:0">Performance per active ${h(toolBucketWord(toolRangeMeta().bucketMs))}</div>${toolLegend(series, undefined, { hidden: modelDetailHidden, attribute: "data-model-detail-series", values: false, focusAttribute: "data-models-focus" })}</div>${chart}</div></div>`;
+}
+
+/** @param {ReturnType<typeof modelView>} view */
+function modelShareCard(view) {
+  const actions = `<div class="x-segmented" data-size="sm" role="radiogroup" aria-label="Model share metric"><span class="x-segmented-thumb"></span>${[
+    ["requests", "Requests"],
+    ["tokens", "Tokens"],
+  ]
+    .map(
+      ([key, label]) =>
+        `<button type="button" class="x-segmented-option" role="radio" aria-checked="${modelMetric === key}" data-active="${modelMetric === key}" data-model-metric="${key}" data-models-focus="metric-${key}">${label}</button>`,
+    )
+    .join("")}</div>`;
+  const parts = view.groups.map((group) => {
+    const key = modelKeyOf(group);
+    return {
+      label: view.labels.get(key) ?? group.model,
+      color: view.colors.get(key) ?? TOOL_OTHER_COLOR,
+      value: group[modelMetric],
+    };
+  });
+  const label = modelMetric === "requests" ? "Requests by model" : "Reported tokens by model";
+  return toolCard(2, "Model share", label, actions, sharePie(label, parts, MODEL_SHARE_LIMIT));
 }
 
 /** @param {ReturnType<typeof modelView>} view */
@@ -497,6 +519,12 @@ function modelsEmpty() {
  */
 export function modelsClick(e) {
   if (!(e.target instanceof Element)) return false;
+  const metric = e.target.closest("[data-model-metric]");
+  if (metric instanceof HTMLElement) {
+    modelMetric = metric.dataset.modelMetric === "tokens" ? "tokens" : "requests";
+    hooks.render();
+    return true;
+  }
   const share = e.target.closest("[data-share]");
   if (share instanceof HTMLElement) {
     app.shareMode = share.dataset.share === "requests" ? "requests" : "share";
@@ -603,7 +631,7 @@ export function modelsPage() {
     (value) => ratioPercent(value / totals),
     { focusAttribute: "data-models-focus" },
   )}</div>`;
-  return `<div class="x-page"><header class="x-page-header x-rise"><div><h1 class="x-page-title">Models</h1><p class="x-page-description">Which models did the work in ${h(rangeWindows[app.range])}, and how fast they answered.</p></div></header>${view.groups.length ? statGrid : empty}${toolCard(
+  const trend = toolCard(
     1,
     "Request share",
     share
@@ -611,5 +639,9 @@ export function modelsPage() {
       : `Requests per ${bucketWord}, stacked by model`,
     actions,
     view.groups.length ? shareBody : empty,
-  )}${toolCard(2, "All models", "Click a row for latency and throughput over time", "", view.groups.length ? modelTable(view) : empty, true)}</div>`;
+  );
+  const charts = view.groups.length
+    ? `<div class="x-grid x-share-grid">${trend}${modelShareCard(view)}</div>`
+    : trend;
+  return `<div class="x-page"><header class="x-page-header x-rise"><div><h1 class="x-page-title">Models</h1><p class="x-page-description">Which models did the work in ${h(rangeWindows[app.range])}, and how fast they answered.</p></div></header>${view.groups.length ? statGrid : empty}${charts}${toolCard(3, "All models", "Select a row for token mix, latency and throughput", "", view.groups.length ? modelTable(view) : empty, true)}</div>`;
 }

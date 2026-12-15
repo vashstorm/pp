@@ -3,7 +3,8 @@
  * Hooks / Models / Providers / Errors).
  */
 
-import { $, compact, fixedCost, h, number, pad2, TOOL_RANGES } from "./format.js";
+import { pieChart } from "./analytics-shared.js";
+import { $, compact, fixedCost, h, number, pad2, sum, TOOL_RANGES } from "./format.js";
 import { app } from "./state.js";
 import { DEFAULT_SERIES_COLORS, STYLE_PALETTES, styleSeriesColors } from "./style-shared.js";
 
@@ -13,6 +14,29 @@ export const TOOL_SERIES_COLORS = DEFAULT_SERIES_COLORS;
 export const TOOL_MODERN_DARK_COLORS = STYLE_PALETTES.modern.dark;
 export const TOOL_MODERN_LIGHT_COLORS = STYLE_PALETTES.modern.light;
 export const TOOL_OTHER_COLOR = "#6c6c74";
+
+/**
+ * Rank full-range totals independently of the trend's time bucket limit and hidden series.
+ * @param {string} label
+ * @param {import("./analytics-shared.js").PiePart[]} parts
+ * @param {number} limit
+ * @param {boolean} [cost]
+ */
+export function sharePie(label, parts, limit, cost = false) {
+  const ranked = parts
+    .filter(({ value }) => value != null && value > 0)
+    .sort((a, b) => Number(b.value) - Number(a.value));
+  const visible = ranked.slice(0, limit);
+  const rest = ranked.slice(limit);
+  if (rest.length) {
+    visible.push({
+      label: `Other (${rest.length})`,
+      color: TOOL_OTHER_COLOR,
+      value: sum(rest.map(({ value }) => value)),
+    });
+  }
+  return pieChart(label, visible.length ? visible : parts, cost);
+}
 
 /**
  * Returns the chart panel palette for the current style and light/dark theme.

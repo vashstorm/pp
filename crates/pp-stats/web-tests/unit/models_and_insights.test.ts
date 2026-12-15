@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { toolView } from "../../src/insights.js";
-import { fillBuckets } from "../../src/web/analytics-shared.js";
-import { toolNiceScale } from "../../src/web/charts.js";
+import { fillBuckets, pieChart, tokenPie } from "../../src/web/analytics-shared.js";
+import { sharePie, toolNiceScale } from "../../src/web/charts.js";
 import { modelCacheSavings, modelLabels, modelPivot } from "../../src/web/models.js";
 import type {
   ModelAggregate,
@@ -175,6 +175,60 @@ describe("tools view keeps unknown usage unknown", () => {
 });
 
 describe("models & insights analytics calculations", () => {
+  test("share pies rank positive totals and include the tail in the denominator", () => {
+    const chart = sharePie(
+      "Models",
+      [1, 7, null, 0, 2].map((value) => ({ label: `<m${value}>`, color: "#123", value })),
+      1,
+    );
+    expect(chart).toContain("&lt;m7&gt; · 7 · 70.0%");
+    expect(chart).toContain("Other (2) · 3 · 30.0%");
+    expect(chart).not.toContain("<m7>");
+    expect(chart.match(/<path /g)).toHaveLength(2);
+  });
+
+  test("slice and legend tooltips omit trailing zeros and retain small costs", () => {
+    for (const [value, cost, expected] of [
+      [999, false, "999"],
+      [12_560, false, "12.6K"],
+      [84_025_491, false, "84M"],
+      [84_125_491, false, "84.1M"],
+      [2_380_000_000, false, "2.4B"],
+      [1_234, true, "$1.2K"],
+      [0.0005, true, "$0.0005"],
+    ] as const) {
+      const chart = pieChart("Share", [{ label: "Input", color: "#123", value }], cost);
+      expect(chart.match(/data-tooltip="[^"]+"/g)).toEqual([
+        `data-tooltip="Input · ${expected} · 100.0%"`,
+        `data-tooltip="Input · ${expected} · 100.0%"`,
+      ]);
+    }
+  });
+
+  test("a single known token type fills the circle without zero-filling unknown usage", () => {
+    const chart = tokenPie(
+      makeModel({
+        uncached_tokens: null,
+        cached_tokens: null,
+        cache_known: 0,
+      }),
+    );
+    expect(chart).toContain("<circle");
+    expect(chart).toContain("Cache read · — · —");
+    expect(chart).toContain("Cache write · 0 · 0.0%");
+    expect(chart).toContain("Output · 100K · 100.0%");
+    expect(chart).toContain("reported");
+  });
+
+  test("unknown and zero costs produce distinct empty states without pie slices", () => {
+    const render = (value: number | null) =>
+      pieChart("Cost", [{ label: "Input", color: "#123", value }], true);
+    expect(render(null)).not.toEqual(render(0));
+    for (const value of [0, null]) {
+      expect(render(value)).not.toContain("<svg");
+    }
+  });
+
   test("modelCacheSavings returns null unless all requests are priced with consistent rates and cache-write usage", () => {
     const valid = makeModel({});
     const savings = modelCacheSavings(valid);
