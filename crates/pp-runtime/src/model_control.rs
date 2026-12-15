@@ -289,7 +289,7 @@ impl Registry {
                 Some(format!("{} change failed", role.name()))
             }
             _ => Some(format!(
-                "→ {} (pending boundary)",
+                "→ {} (next request)",
                 target.selection.as_ref().map_or_else(
                     || role.name().to_owned(),
                     |selection| selection.reference.clone()

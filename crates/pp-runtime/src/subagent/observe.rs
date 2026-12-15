@@ -592,11 +592,14 @@ impl Binding {
         let agents = records
             .into_iter()
             .map(|record| {
-                let model_change = runtime.as_ref().and_then(|binding| {
-                    binding
-                        .registry
-                        .describe(&record.id, record.spec.model_role)
-                });
+                let model_change = runtime
+                    .as_ref()
+                    .filter(|_| matches!(record.status.as_str(), "running" | "queued"))
+                    .and_then(|binding| {
+                        binding
+                            .registry
+                            .describe(&record.id, record.spec.model_role)
+                    });
                 HubAgent {
                     record,
                     model_change,

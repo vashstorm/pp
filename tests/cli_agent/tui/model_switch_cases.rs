@@ -92,7 +92,7 @@ fn tui_model_switch_safe_boundary_and_failure() {
     pty.input("/models gateway/team/secondary\r");
     pty.text("Select effort · gateway/team/secondary");
     pty.input("\r");
-    pty.text("pending safe boundary");
+    pty.text("pending next request");
     pty.input("draft-中");
     pty.draft("draft-中");
     no_more(&a);

@@ -235,8 +235,10 @@ impl App {
         let changed = !reports.is_empty();
         for report in reports {
             match report {
-                Report::Cleared { role, revision: _ } => {
-                    if role == pp_config::config::ModelRole::Default {
+                Report::Cleared { role, revision } => {
+                    if role == pp_config::config::ModelRole::Default
+                        && revision > self.model_revision
+                    {
                         // Override cleared: the pending target, source and the `/agents`
                         // read-only row all return to their defaults.
                         self.pending_model = None;
@@ -246,7 +248,6 @@ impl App {
                             panel.update_override(None);
                         }
                     }
-                    self.secondary_status = None;
                     // After clearing, `a` is empty and the session must return to `resolve()`;
                     // the registry already registered a main target with `selection: None`, so
                     // this only has to wake the worker to apply it.
@@ -263,34 +264,20 @@ impl App {
                     if let Some(commands) = &self.commands {
                         let _ = commands.send(WorkerCommand::ApplyModelTargets);
                     }
-                    // Whether PLAN takes effect depends on the worker's current mode and the
-                    // manual override.
-                    if role == pp_config::config::ModelRole::Plan {
+                    // Only a manual main-session choice owns the main pending indicator.
+                    // Role assignments are saved immediately and consumed per bound agent.
+                    if role != pp_config::config::ModelRole::Default
+                        || revision <= self.model_revision
+                    {
                         continue;
                     }
-                    if role == pp_config::config::ModelRole::Default {
-                        self.pending_model = Some((revision, selection.reference.clone()));
-                        // The override is already written into `ModelState`; only the snapshot is
-                        // registered, and the source switches once it is actually applied.
-                        self.override_selection =
-                            (source == ModelSource::Override).then(|| selection.clone());
-                        let override_sel = self.override_selection.clone();
-                        if let Some(panel) = self.roles_panel_mut() {
-                            panel.update_override(override_sel);
-                        }
-                    }
+                    self.pending_model = Some((revision, selection.reference.clone()));
+                    self.override_selection =
+                        (source == ModelSource::Override).then_some(selection);
+                    let override_sel = self.override_selection.clone();
                     if let Some(panel) = self.roles_panel_mut() {
-                        panel.runtime_status(format!(
-                            "{} → {} · pending safe boundary",
-                            role.name(),
-                            selection.reference
-                        ));
+                        panel.update_override(override_sel);
                     }
-                    self.secondary_status = Some(format!(
-                        "{} → {} · pending safe boundary",
-                        role.name(),
-                        selection.reference
-                    ));
                 }
                 Report::Saved {
                     roles,
@@ -342,10 +329,7 @@ impl App {
                         self.refresh_candidates(false);
                     }
                     if roles_changed {
-                        self.notify(
-                            Level::Normal,
-                            "Role configuration saved; applying at safe boundaries".into(),
-                        );
+                        self.notify(Level::Normal, "Role configuration saved".into());
                     } else {
                         self.notify(Level::Normal, format!("Default model saved: {default}"));
                     }
@@ -393,12 +377,11 @@ impl App {
                             .is_some_and(|(pending, _)| *pending <= revision)
                         {
                             self.pending_model = None;
-                            self.secondary_status = None;
                         }
                         if self
                             .pending_think
                             .as_ref()
-                            .is_some_and(|(pending, _)| *pending <= revision)
+                            .is_some_and(|(pending, _)| *pending > 0 && *pending <= revision)
                         {
                             self.pending_think = None;
                         }
@@ -416,7 +399,6 @@ impl App {
                             .is_some_and(|(pending, _)| *pending == revision)
                     {
                         self.pending_model = None;
-                        self.secondary_status = None;
                     }
                     if let Some(panel) = self.roles_panel_mut() {
                         panel.busy = false;
@@ -440,12 +422,7 @@ impl App {
                     {
                         self.pending_think = Some((revision, effort));
                     }
-                    self.secondary_status = Some(format!(
-                        "thinking → {} · pending next request",
-                        effort.label()
-                    ));
-                    // When idle the worker's 50ms poll applies it right away; when busy it runs
-                    // after the current task.
+                    // Wake an idle worker. Running agents poll at each request boundary.
                     if let Some(commands) = &self.commands {
                         let _ = commands.send(WorkerCommand::ApplyModelTargets);
                     }
@@ -479,7 +456,6 @@ impl App {
                         .is_some_and(|(pending, level)| revision >= *pending && *level == effort)
                     {
                         self.pending_think = None;
-                        self.secondary_status = None;
                     }
                 }
                 Report::ThinkFailed {
@@ -494,7 +470,6 @@ impl App {
                         .is_some_and(|(pending, level)| revision >= *pending && *level == effort)
                     {
                         self.pending_think = None;
-                        self.secondary_status = None;
                     }
                     self.notify(
                         Level::Error,

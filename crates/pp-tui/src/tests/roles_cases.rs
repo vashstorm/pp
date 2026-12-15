@@ -3,6 +3,53 @@ use pp_config::config::ModelRole;
 use pp_config::config::RoleAssignment;
 
 #[test]
+fn child_role_updates_do_not_own_the_main_switch_status() {
+    use pp_core::model::ModelSource;
+    use pp_runtime::model_control::Report;
+
+    let (mut app, _commands, events) = plan_app();
+    let (control, binding) = model_control();
+    app.model_control = Some(control);
+    let selected = favorite_model_choices()[1].clone();
+    let queued = |role, revision, source| Report::Queued {
+        role,
+        revision,
+        selection: Selection {
+            reference: selected.reference.clone(),
+            effort: ThinkLevel::Low,
+        },
+        source,
+    };
+    binding.report(queued(ModelRole::Slow, 1, ModelSource::Role));
+    app.receive();
+    assert!(app.pending_model.is_none());
+    assert!(!draw(&mut app, 140, 30).contains("pending"));
+
+    app.state = State::Running;
+    binding.report(queued(ModelRole::Default, 2, ModelSource::Override));
+    binding.report(queued(ModelRole::Slow, 3, ModelSource::Role));
+    binding.report(Report::Cleared {
+        role: ModelRole::Slow,
+        revision: 4,
+    });
+    app.receive();
+    assert!(draw(&mut app, 140, 30).contains("pending"));
+    events
+        .send(WorkerEvent::ModelState {
+            revision: 2,
+            model: selected.clone(),
+            effort: ThinkLevel::Low,
+            source: ModelSource::Override,
+        })
+        .unwrap();
+    app.receive();
+    assert!(!draw(&mut app, 140, 30).contains("pending"));
+    binding.report(queued(ModelRole::Default, 2, ModelSource::Override));
+    app.receive();
+    assert!(app.pending_model.is_none());
+}
+
+#[test]
 fn roles_favorites_preferences_and_override() {
     scenario_roles_command_favorites_and_saved_preferences();
     scenario_roles_model_switch_report_and_clear_override();

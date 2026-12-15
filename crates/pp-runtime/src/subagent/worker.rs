@@ -288,6 +288,13 @@ pub(super) fn worker(
                     break;
                 }
                 if let Some(native) = agent.as_mut() {
+                    // The last run is settled. Apply role changes to the resident
+                    // session without starting a run or extending its idle TTL.
+                    if native.runtime_model_pending()
+                        && let Err(error) = native.apply_runtime_models()
+                    {
+                        tracing::warn!(agent = %record.id, error = %error, "idle model switch failed");
+                    }
                     // Append report events only: no run status/result/request changes and nothing delivered to the parent model.
                     let polled = native.poll_lsp_diagnostics_with_run(&mut |origin, event| {
                         let sequence = origin.map(|run| {
