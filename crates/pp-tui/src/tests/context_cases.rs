@@ -6,6 +6,73 @@ use pp_runtime::agent::context_diagnosis::{
 };
 use std::sync::Arc;
 
+#[test]
+fn manual_compaction_keeps_context_visible_without_a_title_or_provider_usage() {
+    let (mut app, _requests, _events) = plan_app();
+    app.conversation
+        .finish_run_with_timing("Completed", Some(Duration::from_secs(75)), None);
+    app.input.insert_str("/compact");
+    app.handle(key(KeyCode::Enter), &mut false);
+    app.receive_event_for_test(WorkerEvent::Progress(AgentEvent::CompactionFinished {
+        before_tokens: 20_000,
+        after_tokens: 5_000,
+    }));
+    app.receive_event_for_test(WorkerEvent::Progress(AgentEvent::ContextUpdated {
+        usage: pp_core::context::ContextUsage {
+            estimated_tokens: 5_000,
+            context_window: Some(40_000),
+            last_request: None,
+            session_output_tokens: 0,
+            auto_compact: false,
+            threshold_percent: 80,
+        },
+    }));
+    app.receive_event_for_test(WorkerEvent::Compacted(Ok(CompactionOutcome::Compacted {
+        before_tokens: 20_000,
+        after_tokens: 5_000,
+    })));
+    let screen = draw(&mut app, 120, 24);
+    assert!(screen.contains("12.5%/40K"), "{screen}");
+    assert!(screen.contains("1m15s"), "{screen}");
+    assert_eq!(screen.matches("~20000 → ~5000").count(), 1, "{screen}");
+}
+
+#[test]
+fn manual_compaction_cancel_and_error_keep_the_draft_and_clear_progress() {
+    for (outcome, expected) in [
+        (Ok(CompactionOutcome::Cancelled), "compaction cancelled"),
+        (
+            Err(anyhow::anyhow!("summary unavailable")),
+            "summary unavailable",
+        ),
+    ] {
+        let (mut app, requests, _events) = plan_app();
+        app.input.insert_str("/compact");
+        app.handle(key(KeyCode::Enter), &mut false);
+        let WorkerCommand::Compact { cancellation, .. } = requests.try_recv().unwrap() else {
+            panic!("expected a compaction request");
+        };
+        app.input.insert_str("next question");
+        if matches!(outcome, Ok(CompactionOutcome::Cancelled)) {
+            app.handle(key(KeyCode::Esc), &mut false);
+            assert!(cancellation.is_cancelled());
+            assert!(matches!(app.state, State::Cancelling));
+            assert!(app.secondary_status.is_none());
+            assert!(draw(&mut app, 100, 24).contains("Cancelling"));
+        }
+        app.receive_event_for_test(WorkerEvent::Compacted(outcome));
+        let screen = draw(&mut app, 100, 24);
+        assert!(matches!(app.state, State::Ready));
+        assert_eq!(app.raw_input_text(), "next question");
+        assert!(
+            screen.contains("/compact") && screen.contains(expected),
+            "{screen}"
+        );
+        assert!(!app.conversation.has_live_activity());
+        assert!(!screen.contains("✻ Completed"), "{screen}");
+    }
+}
+
 fn arc_item(
     kind_label: &str,
     title: &str,

@@ -106,6 +106,8 @@ pub(super) enum CustomRef<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct StateRef<'a> {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub compaction: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role_route: Option<&'a pp_config::config::RoleRoute>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,6 +130,7 @@ impl<'a> StateRef<'a> {
         workflow: &'a WorkflowState,
     ) -> Self {
         Self {
+            compaction: false,
             role_route: metadata.role_route,
             tree: None,
             model_reference: metadata.model_reference,
@@ -236,6 +239,8 @@ pub(super) enum Custom {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct State {
+    #[serde(default)]
+    pub compaction: bool,
     #[serde(default)]
     pub role_route: Option<pp_config::config::RoleRoute>,
     #[serde(default)]

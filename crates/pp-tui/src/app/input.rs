@@ -817,21 +817,25 @@ impl App {
         }
     }
 
-    /// Manual compaction entry point: the command itself does not enter the conversation and
-    /// never fakes a regular task; it reuses slash-command submission semantics (clearing the
-    /// initial input on success), and drafts typed during compaction are unaffected.
-    pub(crate) fn send_compaction(&mut self, focus: Option<String>) {
+    /// Echo the accepted command locally without creating a user turn.
+    pub(crate) fn send_compaction(&mut self, focus: Option<&str>) {
         let cancellation = CancellationToken::new();
         if self.send_submission(
             WorkerCommand::Compact {
-                focus,
+                focus: focus.map(str::to_owned),
                 cancellation: cancellation.clone(),
             },
             State::Compacting,
         ) {
             self.active_cancellation = Some(cancellation);
             self.clear_input();
-            self.secondary_status = Some("Compacting context...".into());
+            self.history_browser = false;
+            self.conversation.follow();
+            self.append(
+                "/compact",
+                &pp_core::text::display_text(focus.unwrap_or_default()),
+            );
+            self.conversation.begin_compaction();
         }
     }
 

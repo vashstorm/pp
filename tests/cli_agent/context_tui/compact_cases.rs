@@ -1,10 +1,5 @@
-// Coverage 4 (manual): while the server holds the summary SSE the screen shows Compacting; a new draft typed
-// during compaction is preserved; after Esc the test waits for the real terminal state back to Ready with the draft
-// untouched, the next task request carries the full old history plus the new input, and the provider summary output
-// never enters the visible conversation.
-// Coverage 4 (manual): a successful compaction shows no task Completed, adds no You: /compact, and clears no
-// Transcript; the status bar usage drops; the next ordinary request holds exactly one summary wrapper plus the
-// native recent suffix; at 60/30 column resize the context fields are kept first and Ctrl-C restores terminal flags.
+// Manual compaction is a local command with live progress and a single result.
+// Only the summary and recent native history carry over to the next model request.
 #[test]
 fn context_tui_compact_success_keeps_dialogue_drops_usage_and_survives_narrow_resize() {
     let protocol = "response";
@@ -16,6 +11,12 @@ fn context_tui_compact_success_keeps_dialogue_drops_usage_and_survives_narrow_re
         pty.input("/compact\r");
         let (request, body) = pty.request_at(&fixture, api_path(protocol));
         context_tui_assert_summary_body(&body, protocol, "context-old-one", "context-recent-keep");
+        pty.wait_for("local command and live compaction progress", |screen| {
+            let text = screen.contents();
+            text.split_once("Compacting context").is_some_and(|(above, _)| above.contains("/compact"))
+                && live_activity_labels(&text).any(|label| label.starts_with("Compacting context"))
+                && text.matches("Compacting context").count() == 1
+        });
         pty.input("/model ");
         // Models may still be completed while the summary request is in flight; confirm the busy check still applies.
         pty.model_search("");
@@ -40,6 +41,13 @@ fn context_tui_compact_success_keeps_dialogue_drops_usage_and_survives_narrow_re
             context_tui_ctx_tokens(screen) < before
         });
         let after = context_tui_ctx_tokens(pty.parser.screen());
+        let result = pty.parser.screen().contents();
+        assert_eq!(result.matches("/compact").count(), 1, "{result}");
+        assert_eq!(result.matches("Context compacted:").count(), 1, "{result}");
+        assert!(!result.contains("Compacting context"), "{result}");
+        assert!(!result.contains("✻ Completed"), "{result}");
+        assert!(!result.contains(CONTEXT_TUI_SUMMARY), "{result}");
+        assert!(!result.contains(CONTEXT_TUI_INSTRUCTION), "{result}");
         assert!(
             after < before,
             "the post-compaction estimate must drop: before {before} after {after}"
@@ -56,11 +64,10 @@ fn context_tui_compact_success_keeps_dialogue_drops_usage_and_survives_narrow_re
             }
         }
         assert!(paged, "compaction must not clear the old conversation: {}", pty.diagnostics());
-        // The summary text and summary instruction never enter the visible conversation, and the command itself is not a conversation entry.
+        // Paging through the old conversation must not expose the private summary.
         let visible = pty.parser.screen().contents();
         assert!(!visible.contains(CONTEXT_TUI_SUMMARY), "{visible}");
         assert!(!visible.contains(CONTEXT_TUI_INSTRUCTION), "{visible}");
-        assert!(!visible.contains("/compact"), "{visible}");
         for _ in 0..80 {
             if !resume_history_page(&mut pty, "\x1b[6~") {
                 break;
@@ -70,6 +77,9 @@ fn context_tui_compact_success_keeps_dialogue_drops_usage_and_survives_narrow_re
         pty.input("context-after-question\r");
         let (request, body) = pty.request_at(&fixture, api_path(protocol));
         let text = serde_json::to_string(&body).unwrap();
+        assert!(!body["input"].as_array().unwrap().iter().any(|item| {
+            item["role"] == "user" && slash_message_text(item).contains("/compact")
+        }), "the local command must not enter the next request");
         assert_eq!(text.matches("[Context summary]").count(), 1);
         assert!(text.contains(CONTEXT_TUI_SUMMARY));
         assert!(text.contains("context-recent-keep"));

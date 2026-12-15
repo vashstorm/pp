@@ -68,9 +68,6 @@ impl App {
                 State::ManagingPlugins => {
                     self.secondary_status = Some("Cancelling plugin management…".into());
                 }
-                State::Compacting => {
-                    self.secondary_status = Some("Cancelling context...".into());
-                }
                 State::AskingBtw => {
                     self.secondary_status = Some("Cancelling side question...".into());
                 }

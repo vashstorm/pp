@@ -58,6 +58,17 @@ fn slash_compact_focus_copy_rename_and_btw_panel_lifecycle() {
     app.input.insert_str("/compact keep auth errors");
     app.handle(key(KeyCode::Enter), &mut false);
     assert!(matches!(app.state, State::Compacting));
+    let running = draw(&mut app, 100, 24);
+    assert!(
+        running.contains("/compact") && running.contains("keep auth errors"),
+        "{running}"
+    );
+    assert_eq!(
+        running.matches("Compacting context").count(),
+        1,
+        "{running}"
+    );
+    assert!(app.secondary_status.is_none());
     match requests.try_recv() {
         Ok(WorkerCommand::Compact { focus, .. }) => {
             assert_eq!(focus.as_deref(), Some("keep auth errors"));
@@ -66,6 +77,9 @@ fn slash_compact_focus_copy_rename_and_btw_panel_lifecycle() {
     }
     app.receive_event_for_test(WorkerEvent::Compacted(Ok(CompactionOutcome::Unchanged)));
     assert!(matches!(app.state, State::Ready));
+    let unchanged = draw(&mut app, 100, 24);
+    assert!(unchanged.contains("Nothing to compact"), "{unchanged}");
+    assert!(!unchanged.contains("Compacting context"), "{unchanged}");
 
     // 2. /copy argument completion and submission.
     app.input.insert_str("/copy ");

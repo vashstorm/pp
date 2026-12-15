@@ -86,3 +86,95 @@ fn context_manual_compact_summarizes_old_prefix_and_keeps_native_suffix() {
             .unwrap();
     assert_eq!(snapshots, 0);
 }
+
+#[test]
+fn context_repeated_compaction_retains_one_interval_across_restarts() {
+    for protocol in PROTOCOLS {
+        let server = server();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mut id = String::new();
+        for round in 1..=3 {
+            let mut cli = if round == 1 {
+                protocol.start(&server, home, &[("primary", Some(32768))], MANUAL_SETTINGS)
+            } else {
+                LiveCli::new(Cli::start_with_existing_files_args(
+                    home,
+                    None,
+                    &["--yolo", "--resume", &id],
+                ))
+            };
+            let bulk = format!("bulk-{round} {}", "x".repeat(21000));
+            cli.input(&format!("{bulk}\n"));
+            let (request, body) = protocol.receive(&server);
+            if round > 1 {
+                let text = body.to_string();
+                assert!(text.contains(&format!("summary-{}", round - 1)));
+                assert!(text.contains(&format!("recent-{}", round - 1)));
+                assert!(!text.contains(&format!("bulk-{}", round - 1)));
+                assert_eq!(text.matches("[Context summary]").count(), 1);
+            }
+            protocol.final_reply(request, "bulk noted");
+            cli.input(&format!("recent-{round}\n"));
+            let (request, _) = protocol.receive(&server);
+            protocol.final_reply(request, "recent noted");
+            cli.wait_for(Pipe::Stdout, "recent noted");
+            if round == 1 {
+                cli.wait_for(Pipe::Stderr, "Session: ");
+                id = context_session_id(&cli.text(Pipe::Stderr));
+            }
+            let path = context_session_path(home, &id);
+            let before = std::fs::read(&path).unwrap();
+            cli.input("/compact\n");
+            let (request, body) = protocol.receive(&server);
+            assert!(body.to_string().contains(&format!("bulk-{round}")));
+            protocol.final_reply(request, &format!("summary-{round}"));
+            cli.wait_for(Pipe::Stderr, "Context compacted: ~");
+            assert_eq!(
+                std::fs::read(&path).unwrap().starts_with(&before),
+                round == 1
+            );
+            cli.input(&format!("after-{round}\n"));
+            let (request, body) = protocol.receive(&server);
+            let text = body.to_string();
+            assert!(text.contains(&format!("summary-{round}")));
+            assert!(!text.contains(&format!("bulk-{round}")));
+            protocol.final_reply(request, "after noted");
+            cli.input("/quit\n");
+            let output = cli.finish();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+
+            let entries = records(&path);
+            assert_eq!(entries[0]["id"], id);
+            assert_eq!(context_session_count(home), 1);
+            let users: Vec<_> = entries
+                .iter()
+                .filter(|entry| entry["message"]["role"] == "user")
+                .map(|entry| {
+                    entry["message"]["content"]
+                        .as_str()
+                        .unwrap()
+                        .split_whitespace()
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect();
+            let mut expected = Vec::new();
+            if round > 1 {
+                expected.push(format!("after-{}", round - 1));
+                assert!(!session_text(&path).contains(&format!("bulk-{}", round - 1)));
+            }
+            expected.extend([
+                format!("bulk-{round}"),
+                format!("recent-{round}"),
+                format!("after-{round}"),
+            ]);
+            assert_eq!(users, expected);
+        }
+    }
+}

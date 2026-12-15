@@ -198,3 +198,6 @@ mod fixtures {
         );
     }
 }
+
+#[cfg(test)]
+mod compaction_tests;

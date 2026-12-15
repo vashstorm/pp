@@ -100,18 +100,17 @@ impl App {
             }
 
             WorkerEvent::Compacted(result) => {
-                // Compaction is not a regular task: Transcript is not finished and no task
-                // Completed is shown.
                 self.active_cancellation = None;
-                self.secondary_status = None;
+                self.conversation.end_compaction();
                 self.state = State::Ready;
                 match result {
+                    // CompactionFinished already added the token counts.
                     Ok(CompactionOutcome::Compacted { .. }) => {}
                     Ok(CompactionOutcome::Unchanged) => {
-                        self.notify(Level::Normal, "Nothing to compact.".into());
+                        self.append("Note", "Nothing to compact.");
                     }
                     Ok(CompactionOutcome::Cancelled) => {
-                        self.notify(Level::Normal, "Context compaction cancelled.".into());
+                        self.append("Note", "Context compaction cancelled.");
                     }
                     Err(error) => self.notify(Level::Error, format!("{error:#}")),
                 }

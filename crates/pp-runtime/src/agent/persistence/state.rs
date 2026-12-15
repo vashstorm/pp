@@ -111,6 +111,11 @@ impl SessionJournal {
         // Keep the previous full commit when navigation fails, so a half-written or
         // unsynchronized state never takes effect on resume.
         self.synced_custom(CustomRef::State(state))?;
+        self.adopt_state(metadata, session);
+        Ok(())
+    }
+
+    pub(super) fn adopt_state(&mut self, metadata: &Metadata<'_>, session: SessionRef<'_>) {
         self.committed = session.len();
         self.model_reference.clear();
         self.model_reference.push_str(metadata.model_reference);
@@ -122,7 +127,6 @@ impl SessionJournal {
         self.thinking.clear();
         self.pending_checkpoint = false;
         self.pending_tools = false;
-        Ok(())
     }
 
     /// Offset to truncate back to if a synced write group fails mid-way.
