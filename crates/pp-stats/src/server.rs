@@ -144,6 +144,9 @@ pub(super) fn static_text(target: &str) -> Option<(&'static str, &'static str)> 
         "/web/modern-pages.css" => ("text/css", include_str!("web/modern-pages.css")),
         "/folio.css" => ("text/css", include_str!("folio.css")),
         "/web/folio.js" => ("text/javascript", include_str!("web/folio.js")),
+        "/cyberpunk.css" => ("text/css", include_str!("cyberpunk.css")),
+        "/skyline.svg" => ("image/svg+xml", include_str!("skyline.svg")),
+        "/web/cyberpunk.js" => ("text/javascript", include_str!("web/cyberpunk.js")),
         "/stats.js" => ("text/javascript", include_str!("stats.js")),
         "/activity.js" => ("text/javascript", include_str!("activity.js")),
         "/insights.js" => ("text/javascript", include_str!("insights.js")),
@@ -413,6 +416,8 @@ mod integration {
                 ("/traces.css", "text/css"),
                 ("/modern.css", "text/css"),
                 ("/folio.css", "text/css"),
+                ("/cyberpunk.css", "text/css"),
+                ("/skyline.svg", "image/svg+xml"),
             ] {
                 let (status, content_type, body) = server::dispatch(&store, path, &[]);
                 assert_eq!(status, 200, "{path}");

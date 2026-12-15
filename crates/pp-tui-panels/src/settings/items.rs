@@ -358,12 +358,13 @@ impl SettingItem {
                 Ok(SettingPatch::WebSearchProvider(providers[next]))
             }
             ValueKind::StatsStyle => {
-                use StatsStyle::{Default, Folio, Modern};
+                use StatsStyle::{Cyberpunk, Default, Folio, Modern};
                 Ok(SettingPatch::StatsStyle(
                     match (settings.stats.style, forward) {
                         (Default, true) | (Folio, false) => Modern,
-                        (Modern, true) | (Default, false) => Folio,
-                        (Folio, true) | (Modern, false) => Default,
+                        (Modern, true) | (Cyberpunk, false) => Folio,
+                        (Folio, true) | (Default, false) => Cyberpunk,
+                        (Cyberpunk, true) | (Modern, false) => Default,
                     },
                 ))
             }
@@ -781,7 +782,7 @@ pub(super) const ITEMS: &[SettingItem] = &[
         category: Category::DisplaySystem,
         key: "stats.style",
         label: "Stats page style",
-        description: "Visual style for /stats local web page: default, modern or folio",
+        description: "Visual style for /stats local web page: default, modern, folio or cyberpunk",
         kind: ValueKind::StatsStyle,
     },
     SettingItem {
@@ -820,16 +821,17 @@ mod tests {
 
     #[test]
     fn stats_style_cycles_in_both_directions() {
-        use StatsStyle::{Default, Folio, Modern};
+        use StatsStyle::{Cyberpunk, Default, Folio, Modern};
         let item = ITEMS
             .iter()
             .find(|item| item.id == SettingId::StatsStyle)
             .unwrap();
         let mut settings = Settings::default();
         for (current, next, previous) in [
-            (Default, Modern, Folio),
+            (Default, Modern, Cyberpunk),
             (Modern, Folio, Default),
-            (Folio, Default, Modern),
+            (Folio, Cyberpunk, Modern),
+            (Cyberpunk, Default, Folio),
         ] {
             settings.stats.style = current;
             assert_eq!(

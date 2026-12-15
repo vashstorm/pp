@@ -528,15 +528,15 @@ describe("pp-stats DOM smoke & invariants", () => {
     };
 
     await import("../../src/stats.js");
-    const styleButton = happyWindow.document.querySelector("#style:disabled");
-    if (styleButton) {
+    const stylePicker = happyWindow.document.querySelector("#style:disabled");
+    if (stylePicker) {
       // The initial style request may redraw the current page when it completes.
       await new Promise<void>((resolve) => {
         const observer = new happyWindow.MutationObserver(() => {
           observer.disconnect();
           resolve();
         });
-        observer.observe(styleButton, { attributeFilter: ["disabled"] });
+        observer.observe(stylePicker, { attributeFilter: ["disabled"] });
       });
     }
   });
@@ -627,16 +627,19 @@ describe("pp-stats DOM smoke & invariants", () => {
     }
   });
 
-  test("style toggle failure keeps existing data-style and re-enables button", async () => {
-    const styleBtn = happyWindow.document.getElementById("style") as HTMLButtonElement | null;
-    expect(styleBtn).not.toBeNull();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(happyWindow.document.documentElement.dataset.style).toBe("default");
+  test("failed style save keeps the applied style and allows retry", async () => {
+    const picker = happyWindow.document.querySelector("#style");
+    if (!(picker instanceof happyWindow.HTMLSelectElement)) throw new Error("Missing style picker");
+    expect(picker.value).toBe("default");
     failStylePost = true;
-    styleBtn?.click();
+    picker.value = "cyberpunk";
+    picker.dispatchEvent(new happyWindow.Event("change"));
+    expect(picker.disabled).toBe(true);
+    expect(picker.value).toBe("default");
     await new Promise((r) => setTimeout(r, 15));
     expect(happyWindow.document.documentElement.dataset.style).toBe("default");
-    expect(styleBtn?.disabled).toBe(false);
+    expect(picker.value).toBe("default");
+    expect(picker.disabled).toBe(false);
     failStylePost = false;
   });
 

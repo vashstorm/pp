@@ -10,6 +10,7 @@ pub enum StatsStyle {
     Default,
     Modern,
     Folio,
+    Cyberpunk,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -24,6 +25,7 @@ impl StatsStyle {
             Self::Default => "default",
             Self::Modern => "modern",
             Self::Folio => "folio",
+            Self::Cyberpunk => "cyberpunk",
         }
     }
 
@@ -54,7 +56,7 @@ mod tests {
             StatsStyle::Default
         );
         assert!(!path.exists());
-        for style in [StatsStyle::Modern, StatsStyle::Folio] {
+        for style in [StatsStyle::Modern, StatsStyle::Folio, StatsStyle::Cyberpunk] {
             style.save(&path).unwrap();
             assert_eq!(read_settings(&path).unwrap().stats.style, style);
         }

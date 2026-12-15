@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/modern.css" />
     <link rel="stylesheet" href="/web/modern-pages.css" />
     <link rel="stylesheet" href="/folio.css" />
+    <link rel="stylesheet" href="/cyberpunk.css" />
     <script type="module" src="/stats.js"></script>
   </head>
   <body>
@@ -74,16 +75,10 @@
           role="radiogroup"
           aria-label="Time range"
         ></div>
-        <button
-          type="button"
-          id="style"
-          class="x-btn"
-          data-variant="ghost"
-          data-icon="true"
-          aria-label="Default style (click to switch to Modern)"
-          title="Switch style"
-          disabled
-        ></button>
+        <div class="style-picker">
+          <span id="style-icon" aria-hidden="true"></span>
+          <select id="style" aria-label="Style" title="Select style" disabled></select>
+        </div>
         <button
           type="button"
           id="theme"

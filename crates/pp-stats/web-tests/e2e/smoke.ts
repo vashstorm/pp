@@ -302,11 +302,14 @@ async function run(): Promise<void> {
     }
 
     await page.click('[data-page="overview"]');
-    await page.click("#style");
+    const emptyPicker = page.getByRole("combobox", { name: "Style" });
+    await emptyPicker.selectOption("cyberpunk");
+    await page.waitForSelector(".cy-plot.empty");
+    await emptyPicker.selectOption("modern");
     await page.waitForSelector('html[data-style="modern"]');
-    await page.click("#style");
+    await emptyPicker.selectOption("folio");
     await page.waitForSelector(".folio-activity .empty");
-    await page.click("#style");
+    await emptyPicker.selectOption("default");
     await page.waitForSelector('html[data-style="default"]');
     await context.close();
     server.child.kill("SIGTERM");
@@ -328,8 +331,17 @@ async function run(): Promise<void> {
       );
     }
 
+    const checkNavigation = async () => {
+      for (const route of routes) {
+        await seededPage.click(`#navigation [data-page="${route}"]`);
+        await seededPage.waitForSelector(`[data-page="${route}"][aria-current="page"]`);
+        await seededPage.waitForSelector("#page h1");
+      }
+    };
+
     // Verify the style switch persistence and theme toggle.
-    await seededPage.click("#style");
+    const picker = seededPage.getByRole("combobox", { name: "Style" });
+    await picker.selectOption("modern");
     await seededPage.waitForFunction(() => document.documentElement.dataset.style === "modern");
     await seededPage.reload({ waitUntil: "networkidle" });
     await seededPage.waitForFunction(() => document.documentElement.dataset.style === "modern");
@@ -413,7 +425,7 @@ async function run(): Promise<void> {
 
     // Folio restores independently of the theme and keeps the full navigation and request drawer.
     await seededPage.goto(`${server.baseUrl}/#/overview?range=24h`, { waitUntil: "networkidle" });
-    await seededPage.click("#style");
+    await picker.selectOption("folio");
     await seededPage.waitForSelector(".folio-summary");
     await seededPage.reload({ waitUntil: "networkidle" });
     await seededPage.waitForSelector('html[data-style="folio"] .folio-summary');
@@ -442,19 +454,59 @@ async function run(): Promise<void> {
     await seededPage.click(".folio-latest tr[data-id]");
     await seededPage.waitForSelector("#drawer .drawer-body");
     await seededPage.keyboard.press("Escape");
-    for (const route of routes) {
-      await seededPage.click(`#navigation [data-page="${route}"]`);
-      await seededPage.waitForSelector(`[data-page="${route}"][aria-current="page"]`);
-      await seededPage.waitForSelector("#page h1");
+    await checkNavigation();
+    await picker.selectOption("cyberpunk");
+    await seededPage.waitForSelector('html[data-style="cyberpunk"]');
+    await seededPage.goto(`${server.baseUrl}/#/overview?range=24h`, { waitUntil: "networkidle" });
+    await seededPage.reload({ waitUntil: "networkidle" });
+    await seededPage.waitForSelector(
+      'html[data-theme="dark"][data-style="cyberpunk"] .cy-overview',
+    );
+    if ((await picker.locator("option:checked").textContent()) !== "Cyberpunk") {
+      throw new Error("The style picker did not restore the active label");
     }
-    await seededPage.click("#style");
+    const summary = await seededPage
+      .locator(".cy-switch strong, .cy-rates strong")
+      .allTextContents();
+    if (summary.join("|") !== "51|2.1K|$0.04|31.3%|98.0%") {
+      throw new Error(`Incorrect Cyberpunk totals: ${summary.join(", ")}`);
+    }
+    await seededPage.waitForSelector(".cy-mix p");
+    for (const metric of ["tokens", "cost", "requests"]) {
+      await seededPage.click(`[data-activity="${metric}"]`);
+      await seededPage.waitForSelector(`[data-activity="${metric}"][aria-pressed="true"]`);
+      await seededPage.waitForSelector(".cy-column i");
+      const ticksFit = await seededPage.locator(".cy-plot").evaluate((plot) => {
+        const bounds = plot.getBoundingClientRect();
+        let right = bounds.left;
+        const ticks = [...plot.querySelectorAll("time")];
+        return (
+          ticks.length > 1 &&
+          ticks.every((tick) => {
+            const rect = tick.getBoundingClientRect();
+            const fits = rect.left >= right && rect.right <= bounds.right + 1;
+            right = rect.right;
+            return fits;
+          })
+        );
+      });
+      if (!ticksFit) throw new Error(`Clipped or overlapping time labels for ${metric}`);
+    }
+    await seededPage.waitForSelector(".cy-column b");
+    await seededPage.click(".cy-latest tr[data-id]");
+    await seededPage.waitForSelector("#drawer .drawer-body");
+    await seededPage.keyboard.press("Escape");
+    await seededPage.click("#theme");
+    await seededPage.waitForSelector('html[data-theme="light"] .cy-overview');
+    await checkNavigation();
+    await picker.selectOption("default");
     await seededPage.waitForSelector('html[data-style="default"]');
     await seededContext.close();
     if (errors.length > 0) {
       throw new Error(`Browser smoke detected errors:\n${errors.join("\n")}`);
     }
     console.log(
-      "pp-stats Playwright E2E smoke passed (empty + seeded, default + modern + folio, all 10 routes).",
+      "pp-stats Playwright E2E smoke passed (empty + seeded, default + modern + folio + cyberpunk, all 10 routes).",
     );
   } finally {
     await browser.close();

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 112" fill="none">
+  <title>Neon skyline</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0a1228"/><stop offset=".62" stop-color="#262568"/><stop offset="1" stop-color="#8556dc"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff562"/><stop offset=".34" stop-color="#ff9881"/><stop offset=".78" stop-color="#ff329b"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#fa4197" stop-opacity=".68"/><stop offset="1" stop-color="#e932b3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fade">
+      <stop stop-color="#090f21"/><stop offset=".44" stop-color="#090f21" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="windows" width="8" height="12" patternUnits="userSpaceOnUse">
+      <path stroke="#57dfff" d="M0 2h2m2 0h2M0 5h2m2 3h2"/>
+    </pattern>
+    <pattern id="strip" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path stroke="#a577ff" d="M0 1h4"/>
+    </pattern>
+    <clipPath id="disc"><circle cx="553" cy="67" r="54"/></clipPath>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h840v112H0z"/>
+  <ellipse fill="url(#halo)" cx="553" cy="66" rx="187" ry="116"/>
+  <path stroke="#97a0ff" d="M256 22h2m32 19h1m56-32h1m28 31h2m63-22h2m10 10h1m19-18h2m140 7h1m53 9h2m59-11h1m17 32h1m56-25h2M346 31h16m85 14h29m152-10h17"/>
+  <path fill="url(#sun)" clip-path="url(#disc)" d="M498 12h110v37H498zm0 39h110v7H498zm0 10h110v6H498zm0 10h110v5H498zm0 10h110v4H498zm0 10h110v3H498z"/>
+  <path fill="#3f3883" d="M150 112V72h26V48h13v39h22V61h12V45h9v20h13v13h23V44h17v39h34V57h12V44h5v13h7v16h17V61h16V49h16v20h17V33h13v31h19V54h14v25h22V65h15v23h15V74h14v13h19v-8h11v17h41V73h23V56h11V45h8v36h19V62h11V42h8v13h17v13h25V36h15v36h21V56h29V39h13v53h62v20z"/>
+  <path fill="#191b4c" d="M180 112V83h65V58h12V29h6v29h7v27h32V72h51V44h10V18h6v26h12v36h21V60h24V47h16v36h27V70h14V46h7v20h7v23h19V55h15v29h7v17h34V86h12V69h14V46h14v47h17V61h23v15h37V45h20v32h44V62h27V50h15v25h85v37z"/>
+  <path stroke="#9483ff" d="M183 80h45m16 3h8V58h10V29m92 34V44h9V18m52 52v-9h10V47h17m40 30V46h8m27 26V55h14m52 23v-9h14V46h15m81 21V45h14"/>
+  <path fill="#080e25" d="M157 112V95h78V75h21v19h23V65h16V35h18v38h15v19h12V61h22v25h17V70h15V42h4V25h15v17h4v59h12V79h17V67h11V56h7v33h20V78h12v19h24V87h12v16h13v9h18v-9h19V90h22V64h9V38h15v39h19V24h7V13h15v11h5v63h13V61h23V38h11v27h19V31h6V9h17v22h6v71h12V71h13V48h26v38h18v26z"/>
+  <path fill="url(#windows)" d="M296 42h12v26h-12zm46 22h14v14h-14zm58-27h12v59h-12zm46 36h10v22h-10zm38 9h12v12h-12zm131-38h8v19h-8zm33-10h12v55h-12zm40 32h14v35h-14zm71-34h7v51h-7zm45 23h9v28h-9z"/>
+  <path fill="url(#strip)" d="M281 68h10v29h-10zm99 5h9v15h-9zm51 10h10v14h-10zm88-4h8v14h-8zm86-11h6v21h-6zm65-39h5v52h-5zm42 12h6v35h-6zm29 8h10v23h-10zm40 25h9v25h-9z"/>
+  <path stroke="#28f5fb" d="M313 73V35h-6V17m110 75V42h-4V25h-6V6m57 71V56h-4v-9m153 9V38h8V22m26 47V24h7V13h7V3m46 52V38h3v-8m27 34V31h6V9h14m31 62V48h13"/>
+  <path stroke="#ff419b" stroke-width="2" d="M285 73v14m16-51h11m34 30v18m53-57h13m-33 45h12m65-10h4m31 17v10m25 1h11m79-25v14m21-31v22m28-51h13m1 31v19m25-7h12m41-47h10m-10 43v22m48-5h12"/>
+  <path stroke="#fff283" stroke-width="2" d="M307 16v-2m100-7V5m214 16v-2m40-14V3m3 32v7m82-3v13m53 12v3"/>
+  <path fill="#060a1b" d="M0 112V94h295V82h22v13h31V79h14v12h27v9h53V90h21v13h28V92h16v16h63v-8h43V87h10V75h19v18h20V77h18v11h23V74h32V56h21v36h18V79h33V68h33v44z"/>
+  <path stroke="#3ae1fd" d="M316 86h-14m65 9h13m11 8h22m37-9h7m179-15v10m-6-10v10m42-7h8m27-4h21m13-17h13m-13 4h13m22 21h26m11-11h17"/>
+  <path stroke="#dc55c8" d="M320 60q50 37 82-10M679 52q30 60 64-3m14-16q40 47 83 3"/>
+  <path fill="url(#fade)" d="M0 0h840v112H0z"/>
+</svg>
