@@ -1,9 +1,9 @@
 /**
- * Providers page: per-provider aggregates, expandable token breakdown, stacked burn chart and local
- * hourly peaks.
+ * Providers page: per-provider aggregates, expandable per-model breakdown and token mix, stacked
+ * burn chart and local hourly peaks.
  */
 
-import { averageSpeed, fillBuckets, tokenPie } from "./analytics-shared.js";
+import { averageSpeed, cacheRate, fillBuckets, tokenPie } from "./analytics-shared.js";
 import {
   pivotSeries,
   resetToolCharts,
@@ -17,9 +17,11 @@ import {
 } from "./charts.js";
 import {
   $,
+  duration,
   errorRateText,
   estimatedCost,
   h,
+  icon,
   money,
   number,
   pad2,
@@ -32,6 +34,7 @@ import { app, hooks } from "./state.js";
 import { renderSortHeader, renderTableMore, sortRows, xEmpty, xMeter } from "./table.js";
 
 /** @typedef {import("../../web-types/api.d.ts").AnalyticsResponse} AnalyticsResponse */
+/** @typedef {import("../../web-types/api.d.ts").ModelAggregate} ModelAggregate */
 /** @typedef {import("../../web-types/api.d.ts").ProviderAggregate} ProviderAggregate */
 /** @typedef {import("../../web-types/api.d.ts").SortState} SortState */
 
@@ -40,18 +43,24 @@ const PROVIDER_LIMIT = 12;
 
 /** @type {"tokens" | "cost" | "requests"} */
 let providerMetric = "tokens";
+/** @type {Map<string, "tokens" | "cost" | "requests">} */
+let providerModelMetrics = new Map();
 let providerPeak = "";
 /** @type {SortState} */
 let providerSort = { key: "tokens", dir: "desc" };
-/** @type {string | null} */
-let providerSelected = null;
+/** @type {SortState} */
+let providerModelSort = { key: "tokens", dir: "desc" };
+/** @type {Set<string>} */
+let providerExpanded = new Set();
 let providerShown = PROVIDER_LIMIT;
 
 export function resetProviders() {
   providerPeak = "";
   providerMetric = "tokens";
+  providerModelMetrics = new Map();
   providerSort = { key: "tokens", dir: "desc" };
-  providerSelected = null;
+  providerModelSort = { key: "tokens", dir: "desc" };
+  providerExpanded = new Set();
   providerShown = PROVIDER_LIMIT;
 }
 
@@ -117,7 +126,7 @@ function providerStatGrid(groups) {
   )}</div>`;
 }
 
-/** @param {ProviderAggregate} group */
+/** @param {Pick<ProviderAggregate, "requests" | "failed">} group */
 function providerErrorCell(group) {
   const rate = group.requests > 0 ? (group.failed ?? 0) / group.requests : 0;
   const tone =
@@ -126,11 +135,267 @@ function providerErrorCell(group) {
 }
 
 /**
+ * Groups model aggregates by provider, pre-sorted by descending tokens then requests so ties remain
+ * deterministic across nested sorts.
+ * @param {ModelAggregate[]} models
+ * @returns {Map<string, ModelAggregate[]>}
+ */
+function providerModelsMap(models) {
+  /** @type {Map<string, ModelAggregate[]>} */
+  const grouped = new Map();
+  for (const model of models) {
+    const list = grouped.get(model.provider);
+    if (list) list.push(model);
+    else grouped.set(model.provider, [model]);
+  }
+  for (const list of grouped.values()) {
+    list.sort(
+      (a, b) =>
+        (b.tokens ?? -1) - (a.tokens ?? -1) ||
+        (b.requests ?? 0) - (a.requests ?? 0) ||
+        a.key.localeCompare(b.key),
+    );
+  }
+  return grouped;
+}
+
+/**
+ * Assigns stable color bands to models within a provider by descending tokens then requests.
+ * @param {ModelAggregate[]} models
+ * @returns {Map<string, string>}
+ */
+function providerModelColors(models) {
+  const palette = toolSeriesColors();
+  return new Map(
+    [...models]
+      .sort(
+        (a, b) =>
+          (b.tokens ?? -1) - (a.tokens ?? -1) ||
+          (b.requests ?? 0) - (a.requests ?? 0) ||
+          a.key.localeCompare(b.key),
+      )
+      .map((model, index) => [model.key, palette[index % palette.length]]),
+  );
+}
+
+/**
+ * @param {ProviderAggregate} group
+ * @param {ModelAggregate[]} models
+ * @param {Map<string, string>} colors
+ * @returns {import("./table.js").TableColumn<ModelAggregate>[]}
+ */
+function providerModelColumns(group, models, colors) {
+  const maxRequests = Math.max(0, ...models.map((model) => model.requests ?? 0));
+  const maxTokens = Math.max(0, ...models.map((model) => model.tokens ?? 0));
+  const providerRequests = group.requests ?? 0;
+  const providerTokens = group.tokens;
+  /** @type {Map<string, number>} */
+  const modelCounts = new Map();
+  for (const model of models) {
+    modelCounts.set(model.model, (modelCounts.get(model.model) ?? 0) + 1);
+  }
+  return [
+    {
+      key: "model",
+      header: "Model",
+      sort: (model) => model.model,
+      render: (model) => {
+        const color = colors.get(model.key) ?? TOOL_OTHER_COLOR;
+        const showKey =
+          Boolean(model.key) &&
+          ((modelCounts.get(model.model) ?? 0) > 1 ||
+            model.key !== `${group.provider}/${model.model}`);
+        return showKey
+          ? `<div class="x-row" style="gap:8px"><span class="x-swatch" style="background:${color}"></span><div class="x-stack" style="gap:0"><span class="x-mono x-cell-primary x-truncate">${h(model.model)}</span><span class="x-cell-secondary x-mono x-truncate">${h(model.key)}</span></div></div>`
+          : `<span class="x-row" style="gap:8px"><span class="x-swatch" style="background:${color}"></span><span class="x-mono x-cell-primary x-truncate">${h(model.model)}</span></span>`;
+      },
+    },
+    {
+      key: "requests",
+      header: "Requests",
+      align: "right",
+      sort: (model) => model.requests ?? 0,
+      render: (model) =>
+        `<span title="${h(`${ratioPercent(providerRequests > 0 ? (model.requests ?? 0) / providerRequests : 0)} of ${group.provider} requests`)}">${xMeter(model.requests ?? 0, maxRequests, number(model.requests))}</span>`,
+    },
+    {
+      key: "errors",
+      header: "Error rate",
+      align: "right",
+      sort: (model) => (model.requests > 0 ? (model.failed ?? 0) / model.requests : 0),
+      render: (model) => providerErrorCell(model),
+    },
+    {
+      key: "tokens",
+      header: "Tokens",
+      title: "Uncached input + cache reads + cache writes + output",
+      align: "right",
+      sort: (model) => model.tokens,
+      render: (model) =>
+        model.tokens == null
+          ? '<span class="x-num x-dim" title="Usage not reported">—</span>'
+          : `<span title="${h(number(model.tokens))}">${xMeter(model.tokens, maxTokens, short(model.tokens), colors.get(model.key) ?? TOOL_OTHER_COLOR)}</span>`,
+    },
+    {
+      key: "share",
+      header: "Share",
+      title: "Fraction of this provider's tokens",
+      align: "right",
+      sort: (model) =>
+        model.tokens != null && providerTokens != null && providerTokens > 0
+          ? model.tokens / providerTokens
+          : null,
+      render: (model) =>
+        model.tokens != null && providerTokens != null && providerTokens > 0
+          ? `<span class="x-num x-muted">${ratioPercent(model.tokens / providerTokens)}</span>`
+          : '<span class="x-num x-dim">—</span>',
+    },
+    {
+      key: "cache",
+      header: "Cache rate",
+      title: "Cache read tokens ÷ total input tokens",
+      align: "right",
+      sort: (model) => model.cache_hit_rate,
+      render: (model) => `<span class="x-num">${cacheRate(model)}</span>`,
+    },
+    {
+      key: "cost",
+      header: "Cost",
+      title: "API-equivalent estimate",
+      align: "right",
+      sort: (model) => model.cost,
+      render: (model) =>
+        `<span class="x-num"${(model.unpriced ?? 0) > 0 ? ` title="${h(`${number(model.unpriced)} unpriced`)}"` : ""}>${estimatedCost(model.cost, model.unpriced ?? 0)}</span>`,
+    },
+    {
+      key: "tps",
+      header: "Tokens/s",
+      title: "Average output throughput",
+      align: "right",
+      sort: (model) => model.tokens_per_second,
+      render: (model) => `<span class="x-num">${averageSpeed(model.tokens_per_second)}</span>`,
+    },
+    {
+      key: "ttft",
+      header: "TTFT",
+      title: "Average time to first token",
+      align: "right",
+      sort: (model) => model.avg_ttft_ms,
+      render: (model) => `<span class="x-num">${duration(model.avg_ttft_ms)}</span>`,
+    },
+  ];
+}
+
+/**
+ * @param {ProviderAggregate} group
+ * @param {ModelAggregate[]} models
+ * @param {Map<string, string>} colors
+ */
+function providerModelsTable(group, models, colors) {
+  if (!models.length) {
+    return '<div class="x-providers-models"><div class="x-section-label">Models (0)</div><div class="x-empty-hint">No model breakdown available for this provider.</div></div>';
+  }
+  const columns = providerModelColumns(group, models, colors);
+  const rows = sortRows(models, columns, providerModelSort);
+  const head = columns
+    .map((column) =>
+      renderSortHeader(column, providerModelSort, {
+        sortAttr: "data-provider-model-sort",
+        alignAttr: "data-provider-model-align",
+        focusAttr: "data-provider-focus",
+        focusPrefix: `model-sort-${encodeURIComponent(group.provider)}-`,
+      }),
+    )
+    .join("");
+  const body = rows
+    .map(
+      (model) =>
+        `<tr>${columns
+          .map(
+            (column) =>
+              `<td data-align="${column.align || "left"}" data-wrap="false">${column.render(model)}</td>`,
+          )
+          .join("")}</tr>`,
+    )
+    .join("");
+  return `<div class="x-providers-models"><div class="x-section-label">Models (${number(models.length)})</div><div class="x-providers-models-wrap"><table class="x-table" data-dense="true" data-provider-models="${h(group.provider)}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+}
+
+/**
+ * Renders the per-provider model share pie chart with a provider-local metric selector.
+ * @param {ProviderAggregate} group
+ * @param {ModelAggregate[]} models
+ * @param {Map<string, string>} colors
+ */
+function providerModelSharePie(group, models, colors) {
+  if (!models.length) return "";
+  /** @type {Map<string, number>} */
+  const modelCounts = new Map();
+  for (const model of models) {
+    modelCounts.set(model.model, (modelCounts.get(model.model) ?? 0) + 1);
+  }
+  const metric = providerModelMetrics.get(group.provider) ?? "tokens";
+  const cost = metric === "cost";
+  const parts = models.map((model) => ({
+    label:
+      (modelCounts.get(model.model) ?? 0) > 1 && model.key
+        ? `${model.model} (${model.key})`
+        : model.model,
+    color: colors.get(model.key) ?? TOOL_OTHER_COLOR,
+    value: model[metric],
+  }));
+  const ariaLabel = cost
+    ? `Estimated cost by model for ${group.provider}`
+    : metric === "tokens"
+      ? `Reported tokens by model for ${group.provider}`
+      : `Requests by model for ${group.provider}`;
+  const partialTokens =
+    metric === "tokens" &&
+    models.some((model) => model.tokens == null) &&
+    models.some((model) => model.tokens != null && model.tokens > 0);
+  const partialCost =
+    cost &&
+    models.some((model) => (model.unpriced ?? 0) > 0) &&
+    models.some((model) => model.cost != null && model.cost > 0);
+  const note = partialTokens
+    ? '<div class="x-pie-note">Shares use reported token counts only.</div>'
+    : partialCost
+      ? '<div class="x-pie-note">Shares exclude unpriced requests.</div>'
+      : "";
+  const providerEncoded = encodeURIComponent(group.provider);
+  const metricSwitcher = `<div class="x-segmented" data-size="sm" role="radiogroup" aria-label="${h(`Model share metric for ${group.provider}`)}"><span class="x-segmented-thumb"></span>${[
+    ["tokens", "Tokens"],
+    ["cost", "Cost", "API-equivalent estimate"],
+    ["requests", "Requests"],
+  ]
+    .map(
+      ([value, label, title]) =>
+        `<button type="button" class="x-segmented-option" role="radio" aria-checked="${metric === value}" data-active="${metric === value}"${title ? ` title="${h(title)}"` : ""} data-provider-model-metric="${value}" data-provider-model-target="${h(group.provider)}" data-provider-focus="model-metric-${h(providerEncoded)}-${value}">${h(label)}</button>`,
+    )
+    .join("")}</div>`;
+  return `<div class="x-providers-model-share" data-provider-model-pie="${h(group.provider)}"><div class="x-providers-pie-head"><div class="x-section-label">Model share</div>${metricSwitcher}</div>${sharePie(ariaLabel, parts, PROVIDER_TOP, cost)}${note}</div>`;
+}
+
+/**
+ * @param {ProviderAggregate} group
+ * @param {ModelAggregate[]} models
+ */
+function providerDetail(group, models) {
+  const colors = providerModelColors(models);
+  const modelPie = providerModelSharePie(group, models, colors);
+  const pies = modelPie
+    ? `<div class="x-providers-pies">${modelPie}<div class="x-providers-tokens">${tokenPie(group)}</div></div>`
+    : `<div class="x-providers-tokens">${tokenPie(group)}</div>`;
+  return `<div class="x-providers-mix x-providers-detail">${pies}${providerModelsTable(group, models, colors)}</div>`;
+}
+
+/**
  * @param {ProviderAggregate[]} groups
  * @param {Map<string, string>} colors
+ * @param {Map<string, ModelAggregate[]>} modelsByProvider
  * @returns {import("./table.js").TableColumn<ProviderAggregate>[]}
  */
-function providerColumns(groups, colors) {
+function providerColumns(groups, colors, modelsByProvider) {
   const maxRequests = Math.max(0, ...groups.map((group) => group.requests ?? 0));
   const maxTokens = Math.max(0, ...groups.map((group) => group.tokens ?? 0));
   const totalRequests = sum(groups.map((group) => group.requests)) ?? 0;
@@ -140,8 +405,10 @@ function providerColumns(groups, colors) {
       key: "provider",
       header: "Provider",
       sort: (group) => group.provider,
-      render: (group) =>
-        `<span class="x-row" style="gap:8px"><span class="x-swatch" style="background:${colors.get(group.provider) ?? TOOL_OTHER_COLOR}"></span><span class="x-mono x-cell-primary">${h(group.provider)}</span></span>`,
+      render: (group) => {
+        const open = providerExpanded.has(group.provider);
+        return `<span class="x-row" style="gap:8px"><span class="x-models-chevron" data-open="${open}">${icon("chevron", 14)}</span><span class="x-swatch" style="background:${colors.get(group.provider) ?? TOOL_OTHER_COLOR}"></span><span class="x-mono x-cell-primary">${h(group.provider)}</span></span>`;
+      },
     },
     {
       key: "requests",
@@ -164,7 +431,11 @@ function providerColumns(groups, colors) {
       title: "Distinct models used through this provider",
       align: "right",
       sort: (group) => group.models ?? 0,
-      render: (group) => `<span class="x-num">${number(group.models)}</span>`,
+      render: (group) => {
+        const names = (modelsByProvider.get(group.provider) ?? []).map((model) => model.model);
+        const title = names.length ? ` title="${h(names.join(", "))}"` : "";
+        return `<span class="x-num"${title}>${number(group.models)}</span>`;
+      },
     },
     {
       key: "tokens",
@@ -222,10 +493,11 @@ function providerColumns(groups, colors) {
 /**
  * @param {ProviderAggregate[]} groups
  * @param {Map<string, string>} colors
+ * @param {Map<string, ModelAggregate[]>} modelsByProvider
  */
-function providerTable(groups, colors) {
+function providerTable(groups, colors, modelsByProvider) {
   if (!groups.length) return xEmpty("No requests in this range");
-  const columns = providerColumns(groups, colors);
+  const columns = providerColumns(groups, colors, modelsByProvider);
   const rows = sortRows(groups, columns, providerSort);
   const shown = rows.slice(0, providerShown);
   const head = columns
@@ -239,7 +511,7 @@ function providerTable(groups, colors) {
     .join("");
   const body = shown
     .map((group) => {
-      const open = group.provider === providerSelected;
+      const open = providerExpanded.has(group.provider);
       const cells = columns
         .map(
           (column) =>
@@ -247,9 +519,9 @@ function providerTable(groups, colors) {
         )
         .join("");
       const detail = open
-        ? `<tr><td colspan="${columns.length}" data-wrap="true" style="padding:0"><div class="x-providers-mix">${tokenPie(group)}</div></td></tr>`
+        ? `<tr><td colspan="${columns.length}" data-wrap="true" style="padding:0">${providerDetail(group, modelsByProvider.get(group.provider) ?? [])}</td></tr>`
         : "";
-      return `<tr data-clickable="true" data-selected="${open}" data-provider-row="${h(group.provider)}" data-provider-focus="row-${h(group.provider)}" tabindex="0">${cells}</tr>${detail}`;
+      return `<tr data-clickable="true" data-selected="${open}" data-provider-row="${h(group.provider)}" data-provider-focus="row-${h(encodeURIComponent(group.provider))}" tabindex="0">${cells}</tr>${detail}`;
     })
     .join("");
   return `<div class="x-table-wrap"><table class="x-table" data-dense="false"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${renderTableMore(
@@ -427,12 +699,18 @@ export function providersPage() {
     (a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || a.provider.localeCompare(b.provider),
   );
   const colors = providerColors(groups);
+  const modelsByProvider = providerModelsMap(payload.models ?? []);
   const unpriced = payload.summary.unpriced ?? 0;
   const description =
     unpriced > 0
-      ? `Cost is an API-equivalent estimate and excludes ${number(unpriced)} unpriced subscription request${unpriced === 1 ? "" : "s"}. Select a row for its token mix.`
-      : "Cost is an API-equivalent estimate. Select a row for its token mix.";
-  return `<div class="x-page"><header class="x-page-header x-rise"><div><h1 class="x-page-title">Providers</h1><p class="x-page-description">Burn, reliability and subscription headroom per provider over ${h(rangeWindows[app.range])}.</p></div></header>${providerStatGrid(groups)}${providerBurnCard(groups, colors)}${toolCard(3, "Provider totals", description, "", providerTable(groups, colors), true)}${providerPeakCard(groups)}</div>`;
+      ? `Cost is an API-equivalent estimate and excludes ${number(unpriced)} unpriced subscription request${unpriced === 1 ? "" : "s"}. Select a row for its models and token mix.`
+      : "Cost is an API-equivalent estimate. Select a row for its models and token mix.";
+  const allExpanded =
+    groups.length > 0 && groups.every((group) => providerExpanded.has(group.provider));
+  const tableActions = groups.length
+    ? `<button type="button" class="x-btn" data-size="sm" data-variant="ghost" data-provider-expand-all="${allExpanded ? "collapse" : "expand"}" data-provider-focus="expand-all">${allExpanded ? "Collapse all" : "Expand all"}</button>`
+    : "";
+  return `<div class="x-page"><header class="x-page-header x-rise"><div><h1 class="x-page-title">Providers</h1><p class="x-page-description">Burn, reliability and subscription headroom per provider over ${h(rangeWindows[app.range])}.</p></div></header>${providerStatGrid(groups)}${providerBurnCard(groups, colors)}${toolCard(3, "Provider totals", description, tableActions, providerTable(groups, colors, modelsByProvider), true)}${providerPeakCard(groups)}</div>`;
 }
 
 /**
@@ -447,6 +725,44 @@ export function providersClick(e) {
     providerMetric = /** @type {"tokens" | "cost" | "requests"} */ (
       metricEl.dataset.providerMetric || "tokens"
     );
+    hooks.render();
+    return true;
+  }
+  const modelMetricEl = e.target.closest("[data-provider-model-metric]");
+  if (modelMetricEl instanceof HTMLElement) {
+    const provider = modelMetricEl.dataset.providerModelTarget ?? "";
+    const metric = /** @type {"tokens" | "cost" | "requests"} */ (
+      modelMetricEl.dataset.providerModelMetric || "tokens"
+    );
+    if (provider) providerModelMetrics.set(provider, metric);
+    hooks.render();
+    return true;
+  }
+  const expandAll = e.target.closest("[data-provider-expand-all]");
+  if (expandAll instanceof HTMLElement) {
+    const payload = /** @type {AnalyticsResponse | null} */ (app.data);
+    if (expandAll.dataset.providerExpandAll === "collapse") {
+      providerExpanded.clear();
+    } else {
+      for (const group of payload?.providers ?? []) providerExpanded.add(group.provider);
+    }
+    hooks.render();
+    return true;
+  }
+  const modelHeader = e.target.closest("[data-provider-model-sort]");
+  if (modelHeader instanceof HTMLElement) {
+    const key = modelHeader.dataset.providerModelSort ?? "";
+    providerModelSort = {
+      key,
+      dir:
+        providerModelSort.key === key
+          ? providerModelSort.dir === "asc"
+            ? "desc"
+            : "asc"
+          : modelHeader.dataset.providerModelAlign === "right"
+            ? "desc"
+            : "asc",
+    };
     hooks.render();
     return true;
   }
@@ -469,8 +785,9 @@ export function providersClick(e) {
   }
   const row = e.target.closest("[data-provider-row]");
   if (row instanceof HTMLElement) {
-    const key = row.dataset.providerRow ?? null;
-    providerSelected = providerSelected === key ? null : key;
+    const key = row.dataset.providerRow ?? "";
+    if (providerExpanded.has(key)) providerExpanded.delete(key);
+    else if (key) providerExpanded.add(key);
     hooks.render();
     return true;
   }
