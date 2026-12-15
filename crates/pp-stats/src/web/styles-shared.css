@@ -1,0 +1,138 @@
+/* Shared token bridge, base component alignment and custom-overview primitives across styles. */
+
+:root[data-style]:where(:not([data-style="default"])) {
+  --text: var(--ink-1);
+  --muted: var(--ink-3);
+  --line: var(--line-1);
+  --shadow: var(--shadow-1);
+  --green: var(--ok);
+  --red: var(--bad);
+  --live: var(--ok);
+  --brand: var(--accent);
+  --accent-a: var(--accent);
+  --focus: var(--accent);
+  --chart-primary: var(--accent);
+  --chart-secondary: var(--accent-b);
+  --chart-axis: var(--ink-3);
+  --chart-grid: var(--line-1);
+  --ok-soft: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 12%, transparent);
+  --bad-soft: color-mix(in srgb, var(--bad) 12%, transparent);
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+
+  .shell-ambient {
+    display: none;
+  }
+
+  .topbar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* Replace the default gradient-border surface with a solid border driven by style tokens. */
+  .x-card,
+  .x-stat-grid,
+  .panel {
+    border-radius: var(--r-card);
+    border: 1px solid var(--line-2);
+    background: var(--card);
+    box-shadow: var(--shadow-1);
+  }
+
+  .x-segmented,
+  .segmented {
+    border-radius: var(--r-control);
+  }
+
+  .badge,
+  .x-badge {
+    border-radius: var(--r-chip);
+  }
+
+  .badge {
+    color: var(--ok);
+    background: var(--ok-soft);
+  }
+
+  .badge.failed {
+    color: var(--bad);
+    background: var(--bad-soft);
+  }
+
+  .badge.aborted {
+    color: var(--warn);
+    background: var(--warn-soft);
+  }
+
+  #drawer,
+  #context-reader,
+  .trace-sheet {
+    border-radius: var(--r-panel);
+  }
+}
+
+/* Flat custom-chrome styles (Folio, Cyberpunk) share shadowless surfaces and stripped sidebar chrome. */
+:root:is([data-style="folio"], [data-style="cyberpunk"]) {
+  --accent-gradient: var(--accent);
+  --shadow-1: none;
+
+  .topbar-mark,
+  .sidebar-foot,
+  .nav-row kbd,
+  .nav-heading {
+    display: none;
+  }
+
+  .shell-panel {
+    border: 0;
+  }
+}
+
+/* Shared custom-overview structure and flex-column activity plot (Folio, Cyberpunk). */
+.style-overview {
+  font-variant-numeric: tabular-nums;
+}
+
+.style-overview :is(dl, dd) {
+  margin: 0;
+}
+
+.style-plot {
+  font: 11px var(--font-mono);
+}
+
+.style-plot-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  line-height: 0;
+}
+
+.style-plot-bars {
+  display: flex;
+  flex: 1;
+}
+
+.style-plot-bin {
+  position: relative;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  align-items: flex-end;
+}
+
+.style-plot-tick {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.style-mix-list > div {
+  display: grid;
+  align-items: baseline;
+}
+
+.style-mix-list dd {
+  text-align: right;
+}

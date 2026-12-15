@@ -3,12 +3,14 @@
  */
 
 import {
+  averageSpeed,
   cacheRate,
   costNote,
   fillBuckets,
   metric,
   overviewTable,
   pricingNotice,
+  tokenMixBreakdown,
 } from "./analytics-shared.js";
 import { cyberpunkOverview } from "./cyberpunk.js";
 import { folioOverview } from "./folio.js";
@@ -23,9 +25,10 @@ import {
   number,
   percent,
   short,
-  sum,
+  total,
 } from "./format.js";
 import { app } from "./state.js";
+import { rangeIntervalLabel } from "./style-shared.js";
 
 /** @typedef {import("../../web-types/api.d.ts").AnalyticsResponse} AnalyticsResponse */
 
@@ -99,16 +102,8 @@ export function overview() {
   if (app.style === "folio") return folioOverview(payload);
   const s = payload.summary;
   const buckets = fillBuckets(payload.buckets);
-  const tokenTotal =
-    s.input_tokens == null || s.output_tokens == null ? null : s.input_tokens + s.output_tokens;
-  /** @type {Array<[string, number | null, string]>} */
-  const mix = [
-    ["Uncached input", s.uncached_tokens, "var(--blue)"],
-    ["Cache read", s.cached_tokens, "var(--accent)"],
-    ["Cache write", s.cache_write_tokens, "var(--yellow)"],
-    ["Output", s.output_tokens, "var(--pink)"],
-  ];
-  const mixTotal = sum(mix.map((m) => m[1]));
+  const tokenTotal = total(s);
+  const { parts: mix, known: mixTotal, partial: mixPartial } = tokenMixBreakdown(s);
   return `<h1>Overview</h1><p class="subtitle">Everything pp did across your sessions in the ${descriptions[app.range]}.</p><div class="panel metrics">${metric(
     "API-equivalent cost",
     money(s.cost),
@@ -137,12 +132,12 @@ export function overview() {
     ["Cache write", short(s.cache_write_tokens)],
     ["Output", short(s.output_tokens)],
     ["Premium requests", "—"],
-    ["Tokens/s", s.tokens_per_second == null ? "—" : s.tokens_per_second.toFixed(1)],
+    ["Tokens/s", averageSpeed(s.tokens_per_second)],
     ["Avg latency", duration(s.avg_duration_ms)],
     ["Avg TTFT", duration(s.avg_ttft_ms)],
   ]
     .map(([label, value]) => metric(label, value))
     .join(
       "",
-    )}</div><div class="graphs"><section class="panel graph"><div class="panel-heading"><div><h2>Activity</h2><p class="panel-description">${app.range === "1h" ? "Per 5 minutes" : app.range === "24h" ? "Per hour" : "Per day"}</p></div><div class="segmented" role="radiogroup" aria-label="Activity metric">${["requests", "tokens", "cost"].map((v) => `<button role="radio" aria-checked="${app.activity === v}" data-activity="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div></div><div class="chart">${chart(buckets)}</div></section><section class="panel graph"><h2>Token mix</h2><p class="panel-description">Where conversation tokens went</p><div class="token-bar">${mix.map((m) => `<span style="width:${mixTotal ? (100 * (m[1] ?? 0)) / mixTotal : 0}%;background:${m[2]}" title="${h(m[0])}: ${number(m[1])}"></span>`).join("")}</div><div class="legend">${mix.map((m) => `<span><i class="dot" style="background:${m[2]}"></i>${m[0]} ${m[1] == null ? "—" : mixTotal ? `${Math.round((100 * m[1]) / mixTotal)}%` : "—"}</span>`).join("")}</div>${s.usage_known < s.requests || s.cache_known < s.requests || s.cache_write_known < s.requests ? '<div class="unavailable">Some requests did not report token or cache usage.</div>' : ""}<div class="agent-label">By agent</div><div class="token-bar"><span style="width:${s.requests ? 100 : 0}%;background:var(--accent)"></span></div><div class="agent-row"><i class="dot" style="background:var(--accent)"></i>Main agent <span class="muted num">${number(s.requests)} req</span><span class="num">${short(tokenTotal)}</span><span class="percentage">${s.requests ? "100%" : "—"}</span></div><div class="agent-row"><i class="dot" style="background:var(--pink)"></i>Subagents <span class="muted num">0 req</span><span class="num">0</span><span class="percentage">${s.requests ? "0%" : "—"}</span></div></section></div><section class="panel"><div class="requests-heading panel-heading"><div><h2><i class="live-dot"></i> &nbsp;Latest requests</h2><p class="panel-description">Most recent model calls across every session</p></div><a class="all-requests" href="#/requests?range=${app.range}">All requests ${icon("arrow")}</a></div>${overviewTable(payload.latest || [])}</section>${pricingNotice()}`;
+    )}</div><div class="graphs"><section class="panel graph"><div class="panel-heading"><div><h2>Activity</h2><p class="panel-description">Per ${rangeIntervalLabel(app.range)}</p></div><div class="segmented" role="radiogroup" aria-label="Activity metric">${["requests", "tokens", "cost"].map((v) => `<button role="radio" aria-checked="${app.activity === v}" data-activity="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div></div><div class="chart">${chart(buckets)}</div></section><section class="panel graph"><h2>Token mix</h2><p class="panel-description">Where conversation tokens went</p><div class="token-bar">${mix.map((m) => `<span style="width:${mixTotal ? (100 * (m.value ?? 0)) / mixTotal : 0}%;background:${m.color}" title="${h(m.label)}: ${number(m.value)}"></span>`).join("")}</div><div class="legend">${mix.map((m) => `<span><i class="dot" style="background:${m.color}"></i>${m.label} ${m.value == null ? "—" : mixTotal ? `${Math.round((100 * m.value) / mixTotal)}%` : "—"}</span>`).join("")}</div>${mixPartial ? '<div class="unavailable">Some requests did not report token or cache usage.</div>' : ""}<div class="agent-label">By agent</div><div class="token-bar"><span style="width:${s.requests ? 100 : 0}%;background:var(--accent)"></span></div><div class="agent-row"><i class="dot" style="background:var(--accent)"></i>Main agent <span class="muted num">${number(s.requests)} req</span><span class="num">${short(tokenTotal)}</span><span class="percentage">${s.requests ? "100%" : "—"}</span></div><div class="agent-row"><i class="dot" style="background:var(--pink)"></i>Subagents <span class="muted num">0 req</span><span class="num">0</span><span class="percentage">${s.requests ? "0%" : "—"}</span></div></section></div><section class="panel"><div class="requests-heading panel-heading"><div><h2><i class="live-dot"></i> &nbsp;Latest requests</h2><p class="panel-description">Most recent model calls across every session</p></div><a class="all-requests" href="#/requests?range=${app.range}">All requests ${icon("arrow")}</a></div>${overviewTable(payload.latest || [])}</section>${pricingNotice()}`;
 }
