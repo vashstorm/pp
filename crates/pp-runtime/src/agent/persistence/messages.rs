@@ -214,11 +214,6 @@ impl SessionJournal {
         Ok(())
     }
 
-    pub(in crate::agent) fn discard_partial_output(&mut self) {
-        self.capture = Default::default();
-        self.thinking.clear();
-    }
-
     pub(in crate::agent) fn cancelled(&mut self) -> Result<()> {
         self.pending_stats = None;
         self.write_display("aborted", None)?;

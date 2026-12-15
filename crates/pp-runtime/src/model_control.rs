@@ -12,7 +12,6 @@ use pp_config::config::RoleAssignment;
 use pp_config::config::RoleRoute;
 use pp_config::model_state::ModelState;
 use pp_config::model_state::Selection;
-use pp_core::cancellation::CancellationToken;
 use pp_core::model::ModelSource;
 use pp_core::model::ThinkLevel;
 use std::{
@@ -44,29 +43,13 @@ struct State {
     catalog: Option<Arc<ModelCatalog>>,
     /// Manual override target for the root agent; `selection == None` clears the override and follows the default.
     main: Option<Target>,
-    default: Option<(String, Target)>,
-    default_request: Option<(String, CancellationToken)>,
+    default: Option<Target>,
     /// PLAN is taken by the root agent while planning; other roles are taken by their bound subagents.
     roles: BTreeMap<ModelRole, Target>,
     /// Written only by `Change::Think`; consumed by the root agent only.
     think: Option<ThinkTarget>,
     reports: VecDeque<Report>,
     applied: BTreeMap<String, (u64, bool)>,
-}
-
-pub(crate) struct DefaultRequest<'a> {
-    registry: &'a Registry,
-    pub(crate) cancellation: CancellationToken,
-}
-
-impl Drop for DefaultRequest<'_> {
-    fn drop(&mut self) {
-        self.registry
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .default_request = None;
-    }
 }
 
 #[derive(Clone, Default)]
@@ -187,7 +170,7 @@ impl Binding {
                 .main
                 .iter()
                 .chain(plan)
-                .chain(default.map(|(_, target)| target))
+                .chain(default)
                 .max_by_key(|target| target.revision)
         } else {
             self.role.and_then(|role| state.roles.get(&role))
@@ -212,28 +195,6 @@ impl Binding {
             self.seen_think = think.revision;
         }
         (target, think)
-    }
-
-    /// A default change can interrupt the model stream, but never the task or its tools.
-    pub(crate) fn watch_default_request(
-        &self,
-        reference: &str,
-        task: &CancellationToken,
-    ) -> DefaultRequest<'_> {
-        let cancellation = task.child_token();
-        let mut state = self.registry.0.lock().unwrap_or_else(|e| e.into_inner());
-        if state
-            .default
-            .as_ref()
-            .is_some_and(|(model, target)| target.revision > self.seen && model != reference)
-        {
-            cancellation.cancel();
-        }
-        state.default_request = Some((reference.to_owned(), cancellation.clone()));
-        DefaultRequest {
-            registry: &self.registry,
-            cancellation,
-        }
     }
 
     /// Advances `seen_think` past any currently queued manual effort target so a
@@ -520,20 +481,12 @@ fn publish_default(models: &ModelState, state: &mut State, previous: Option<Sele
     if models.override_selection().is_some() || previous.as_ref() == Some(&selection) {
         return;
     }
-    if let Some((active, cancellation)) = &state.default_request
-        && active != &selection.reference
-    {
-        cancellation.cancel();
-    }
-    state.default = Some((
-        selection.reference,
-        Target {
-            revision: state.revision,
-            selection: None,
-            source: ModelSource::Default,
-            plan_route: None,
-        },
-    ));
+    state.default = Some(Target {
+        revision: state.revision,
+        selection: None,
+        source: ModelSource::Default,
+        plan_route: None,
+    });
 }
 
 fn publish_override(models: &Arc<ModelState>, registry: &Registry) {
