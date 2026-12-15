@@ -827,11 +827,7 @@ fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
             // The control thread confirms the pending target first, then publishes the boundary application result.
             let revision = wait_for_queued_think(&mut app, level);
             assert_eq!(app.think_level, previous);
-            assert!(
-                app.secondary_status
-                    .as_deref()
-                    .is_some_and(|status| status.contains("pending next request"))
-            );
+            assert!(draw(&mut app, 100, 30).contains("pending next request"));
             binding.report(pp_runtime::model_control::Report::ThinkApplied {
                 revision,
                 effort: level,
@@ -839,8 +835,8 @@ fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
             app.receive();
             assert_eq!(app.pending_think, None);
             assert_eq!(app.think_level, level);
-            assert!(app.secondary_status.is_none());
             let screen = draw(&mut app, 100, 30);
+            assert!(!screen.contains("pending next request"));
             assert!(
                 screen
                     .lines()

@@ -692,10 +692,20 @@ impl App {
         let context_width = context.as_ref().map_or(0, |context| {
             u16::try_from(context.width() + 2).unwrap_or(u16::MAX)
         });
+        let pending_model = match (&self.state, &self.pending_model, self.pending_think) {
+            (crate::State::Running, Some((_, reference)), _) => {
+                Some(format!("→ {reference} · pending next request"))
+            }
+            (crate::State::Running, None, Some((revision, level))) if revision > 0 => Some(
+                format!("thinking → {} · pending next request", level.label()),
+            ),
+            _ => None,
+        };
         let extra = self
             .secondary_status
             .as_deref()
             .filter(|text| !text.is_empty())
+            .or(pending_model.as_deref())
             .map(|extra| {
                 Line::styled(format!(" {extra} "), Style::default().fg(Color::DarkGray))
                     .alignment(Alignment::Right)

@@ -1,4 +1,6 @@
 mod integration {
+    mod switch_boundaries;
+
     use super::super::*;
     use crate::model_control::Binding;
     use crate::model_control::Change;
@@ -824,8 +826,6 @@ mod integration {
             let server = TestServer::start().unwrap();
             let address = server.addr().to_string();
             let mut agent = runtime_input_agent(dir.path(), protocol, &address, "");
-            add_other_provider(dir.path(), protocol, &address);
-            agent.reload_models().unwrap();
             agent
                 .save_model_role(role, role_with("fixture/one", ThinkLevel::Low))
                 .unwrap();
@@ -850,8 +850,18 @@ mod integration {
             let body: Value = request.json().unwrap();
             assert_eq!(body["model"], "one");
             assert_eq!(request_effort(protocol, &body), &json!("low"));
+            // The new provider was not part of the child's dispatch snapshot.
+            add_other_provider(dir.path(), protocol, &address);
+            agent.models().reload_models().unwrap();
             assert!(service.submit(Change::Role(role, role_with("other/two", ThinkLevel::High))));
             service.flush();
+            assert!(
+                binding.hub_snapshot().agents[0]
+                    .model_change
+                    .as_deref()
+                    .unwrap()
+                    .contains("other/two")
+            );
             tool_call_for(protocol, request, "read", r#"{"path":"marker.txt"}"#);
 
             // Second turn: switch to the new model and new effort within the same run.
@@ -878,7 +888,6 @@ mod integration {
             assert_eq!(result["jobs"].as_array().unwrap().len(), 1);
             assert_eq!(result["pending"], false);
             assert_eq!(result["jobs"][0]["status"], "completed");
-            agent.stop_subagents().unwrap();
             assert!(
                 service
                     .registry
@@ -887,6 +896,35 @@ mod integration {
                     .any(|report| matches!(report, Report::Applied { agent: Some(_), .. })),
                 "the child reports its applied role target"
             );
+            // A resident child can commit a second change without a follow-up run.
+            assert!(service.submit(Change::Role(
+                role,
+                role_with("fixture/one", ThinkLevel::Low)
+            )));
+            service.flush();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                if service.registry.reports().into_iter().any(|report| {
+                    matches!(report, Report::Applied { agent: Some(_), model, .. } if model.reference == "fixture/one")
+                }) {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "idle child did not switch"
+                );
+                std::thread::yield_now();
+            }
+            let snapshot = binding.hub_snapshot();
+            assert_eq!(snapshot.agents[0].record.spec.model, "fixture/one");
+            assert!(snapshot.agents[0].model_change.is_none());
+            assert_eq!(snapshot.runs[0].requests, 2);
+            agent.stop_subagents().unwrap();
+            assert!(service.submit(Change::Role(role, role_with("other/two", ThinkLevel::High))));
+            service.flush();
+            let parked = binding.hub_snapshot();
+            assert_eq!(parked.agents[0].record.status, "parked");
+            assert!(parked.agents[0].model_change.is_none());
         }
     }
 

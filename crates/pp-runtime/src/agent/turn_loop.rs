@@ -142,6 +142,13 @@ impl Agent {
                 // Files may also change during summarization; reload, re-estimate and re-check thresholds before sending the normal request.
                 continue;
             }
+            // Steering hooks and context preparation may outlast a model change.
+            // Rebuild for the new model without claiming more input, spending a
+            // turn or replaying the already committed tools.
+            if self.runtime_model_pending() {
+                claim_boundary = false;
+                continue;
+            }
             let metadata = Metadata {
                 role_route: self.role_route.as_ref(),
                 cwd: self.tools.cwd(),

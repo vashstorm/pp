@@ -10,7 +10,7 @@ use pp_core::plan::WorkMode;
 use pp_llm::OpenAiClient;
 
 impl Agent {
-    pub(super) fn runtime_model_pending(&self) -> bool {
+    pub(crate) fn runtime_model_pending(&self) -> bool {
         self.runtime_models.as_ref().is_some_and(|binding| {
             binding.pending(self.follows_plan_role(), self.follows_default_model())
         })
@@ -140,14 +140,14 @@ impl Agent {
                 }
             },
         };
-        let old_catalog = std::mem::replace(&mut self.catalog, self.models.catalog_snapshot());
+        // Children have an isolated dispatch-time ModelState. Keep the live catalog
+        // loaded from the registry instead of reverting to that old snapshot.
         let old_source = self.model_source;
         let result = match &target.plan_route {
             Some(route) => self.switch_plan_model(&selection, Some(route.clone()), target.source),
             None => self.switch_model_with_effort_result(&selection, target.source),
         };
         if let Err(error) = result {
-            self.catalog = old_catalog;
             self.model_source = old_source;
             self.report_model_failure(&target, format!("{error:#}"));
             return Ok(());
