@@ -1,6 +1,5 @@
 /**
- * Stats bucketing, card, table, cost breakdown and stacked bar primitives shared by Overview / Costs /
- * Projects.
+ * Shared stats bucketing, cards, tables, cost breakdowns, pie charts and stacked bars.
  */
 
 import {
@@ -8,6 +7,7 @@ import {
   descriptions,
   detailed,
   duration,
+  errorRateText,
   h,
   icon,
   localTime,
@@ -278,6 +278,81 @@ export function tokenMixBreakdown(summary, order = DEFAULT_TOKEN_MIX_ORDER) {
   return { parts, known, partial };
 }
 
+/** @typedef {{ label: string, color: string, value: number | null }} PiePart */
+
+/** @param {number | null} value @param {boolean} cost */
+function pieAmount(value, cost) {
+  if (value == null) return "—";
+  if (value < 1000) {
+    return cost
+      ? `$${value.toLocaleString("en-US", { maximumSignificantDigits: 8 })}`
+      : number(value);
+  }
+  const amount = value.toLocaleString("en-US", {
+    notation: "compact",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  });
+  return cost ? `$${amount}` : amount;
+}
+
+/**
+ * Only positive values occupy an arc. Keep unknown and zero components distinct in the legend.
+ * @param {string} label
+ * @param {PiePart[]} parts
+ * @param {boolean} [cost]
+ * @param {string} [customLegend] An alternative legend that also covers unpriced usage.
+ */
+export function pieChart(label, parts, cost = false, customLegend = "") {
+  const total = sum(parts.map(({ value }) => value));
+  if (!total) {
+    const message = cost
+      ? total === null
+        ? "No priced usage"
+        : "No estimated cost"
+      : total === null
+        ? "Usage not reported"
+        : "No usage in this range";
+    const empty = `<div class="x-pie-empty">${message}</div>`;
+    return customLegend ? `<div class="x-pie">${empty}${customLegend}</div>` : empty;
+  }
+  const format = cost ? money : short;
+  let offset = 0;
+  let slices = "";
+  let legend = "";
+  // Measure clockwise from twelve o'clock in a unit circle.
+  /** @param {number} amount */
+  const point = (amount) => {
+    const angle = (amount / total) * 2 * Math.PI;
+    return `${Math.sin(angle)} ${-Math.cos(angle)}`;
+  };
+  for (const { label: name, color, value } of parts) {
+    const share = value == null ? "—" : errorRateText(value / total);
+    const tooltip = h(`${name} · ${pieAmount(value, cost)} · ${share}`);
+    if (value != null && value > 0) {
+      const attrs = `fill="${color}" data-tooltip="${tooltip}"`;
+      slices +=
+        value === total
+          ? `<circle r="1" ${attrs}/>`
+          : `<path d="M0 0 L${point(offset)} A1 1 0 ${value > total / 2 ? 1 : 0} 1 ${point(offset + value)} Z" ${attrs}/>`;
+      offset += value;
+    }
+    if (!customLegend) {
+      legend += `<div class="x-pie-item" data-tooltip="${tooltip}" tabindex="0"><span class="x-swatch" style="background:${color}"></span><span class="x-truncate">${h(name)}</span><span class="x-num">${h(format(value))}</span><span class="x-num">${h(share)}</span></div>`;
+    }
+  }
+  return `<div class="x-pie"><svg viewBox="-1 -1 2 2" role="img" aria-label="${h(label)}">${slices}</svg>${customLegend || `<div class="x-pie-legend">${legend}</div>`}</div>`;
+}
+
+/** @param {AggregateTotals} group */
+export function tokenPie(group) {
+  const { parts, partial } = tokenMixBreakdown(group);
+  const note = partial
+    ? '<div class="x-pie-note">Shares use reported token counts only.</div>'
+    : "";
+  return `<div class="x-section-label">Token mix</div>${pieChart("Tokens by type", parts)}${note}`;
+}
+
 /** @param {Pick<AggregateTotals, "uncached_tokens" | "cached_tokens" | "cache_write_tokens" | "output_tokens" | "usage_known" | "cache_known" | "cache_write_known" | "requests">} g */
 export function tokenMix(g) {
   const { parts, known, partial } = tokenMixBreakdown(g);
@@ -285,7 +360,7 @@ export function tokenMix(g) {
 }
 
 /** @param {Pick<AggregateTotals, "cost" | "cost_components">} g */
-export function splitBar(g) {
+function splitBar(g) {
   return `<div class="cost-split" title="Input · cache read · cache write · output">${componentNames.map(([key, name, color]) => `<span style="width:${g.cost ? (100 * (g.cost_components?.[key] ?? 0)) / g.cost : 0}%;background:${color}" title="${name}: ${money(g.cost_components?.[key])}"></span>`).join("")}</div>`;
 }
 
@@ -423,12 +498,17 @@ export function stackedChart(groups, metricName, share = false, daily = false) {
 
 /**
  * @param {StackedSeriesGroup[]} groups
- * @param {"cost" | "requests" | "tokens"} metricName
- * @param {boolean} [share]
+ * @param {"cost" | "requests" | "tokens"} [metricName]
  */
-export function seriesLegend(groups, metricName, share = false) {
-  const denominator = sum(groups.map((g) => g[metricName]));
-  return `<div class="legend series-legend">${groups.map((g, i) => `<button data-series="${h(g.key)}" aria-pressed="${!app.hiddenSeries.has(g.key)}"><i class="dot" style="background:${g.color || colors[i % colors.length]}"></i>${h(g.label ?? g.key)} <span class="num">${share ? percent(g[metricName], denominator) : metricName === "cost" ? money(g[metricName]) : short(g[metricName])}</span></button>`).join("")}</div>`;
+export function seriesLegend(groups, metricName) {
+  return `<div class="legend series-legend">${groups
+    .map((g, i) => {
+      const value = metricName
+        ? `<span class="num">${metricName === "cost" ? money(g[metricName]) : short(g[metricName])}</span>`
+        : "";
+      return `<button data-series="${h(g.key)}" aria-pressed="${!app.hiddenSeries.has(g.key)}"><i class="dot" style="background:${g.color || colors[i % colors.length]}"></i>${h(g.label ?? g.key)}${value}</button>`;
+    })
+    .join("")}</div>`;
 }
 
 /**

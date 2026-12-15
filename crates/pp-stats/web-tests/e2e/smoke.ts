@@ -322,6 +322,12 @@ async function run(): Promise<void> {
     const seededPage = await seededContext.newPage();
     attachErrorListeners(seededPage, errors);
 
+    // Expected row selector, full-range share and selected row's token or cost share.
+    const pieCases: Record<string, [string, string, string]> = {
+      models: ["[data-model-row]", "96.1%", "35.7%"],
+      providers: ["[data-provider-row]", "66.0%", "35.7%"],
+      costs: ["[data-expand]", "50.0%", "76.9%"],
+    };
     for (const route of routes) {
       await seededPage.goto(`${server.baseUrl}/#/${route}?range=24h`, { waitUntil: "networkidle" });
       await seededPage.waitForFunction(
@@ -329,6 +335,53 @@ async function run(): Promise<void> {
           !document.querySelector("#page .loading") &&
           (document.getElementById("page")?.textContent?.trim().length ?? 0) > 0,
       );
+      const pieCase = pieCases[route];
+      if (!pieCase) continue;
+      const [row, share, detail] = pieCase;
+      await seededPage.waitForSelector(`${row}:has-text("anthropic")`);
+      await seededPage.waitForSelector(".x-share-grid .x-pie svg");
+      const overview = seededPage.locator(".x-share-grid .x-pie");
+      if (!(await overview.innerText()).includes(share)) {
+        throw new Error(`Incorrect ${route} pie share`);
+      }
+      if (route === "providers") {
+        await overview.locator("svg path").first().hover();
+        await seededPage.waitForSelector('#stats-tooltip:has-text("1.4K")');
+      }
+      await seededPage.click(`${row}:has-text("anthropic")`);
+      await seededPage.waitForSelector("td .x-pie svg");
+      const mix = seededPage.locator("td .x-pie");
+      if (
+        (await mix.locator("svg path").count()) !== 4 ||
+        !(await mix.innerText()).includes(detail)
+      ) {
+        throw new Error(`Incorrect ${route} row breakdown`);
+      }
+      if (route === "costs") {
+        const cacheRead = mix.locator('tr:has-text("Cache read") td');
+        const values = await cacheRead.allTextContents();
+        if (values.slice(1).join("|") !== "500|$0.30|$0.0005|2.6%") {
+          throw new Error("Cost legend mismatches recorded cache usage, rate or cost");
+        }
+        const estimate = seededPage.locator(".group-row.expanded td:nth-child(3)");
+        await estimate.hover();
+        await seededPage.waitForSelector('#stats-tooltip:has-text("50.0%")');
+        await seededPage.click('[data-expand]:has-text("unknown-model")');
+        await seededPage.waitForSelector(".expanded-detail .x-pie-empty");
+        await seededPage.click('[data-cost-split="component"]');
+        await seededPage.waitForSelector(".graph .component-list");
+        await seededPage.click('[data-cost-split="model"]');
+      } else {
+        await seededPage.click(
+          route === "models" ? '[data-model-metric="tokens"]' : '[data-provider-metric="requests"]',
+        );
+        if (
+          !(await overview.innerText()).includes(route === "models" ? "66.0%" : "96.1%") ||
+          !(await mix.innerText()).includes(detail)
+        ) {
+          throw new Error(`Switching ${route} metric lost the share or expanded row`);
+        }
+      }
     }
 
     const checkNavigation = async () => {

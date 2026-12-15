@@ -303,19 +303,98 @@ button.x-bar-list-row:hover {
   width: 8px;
   height: 8px;
 }
-.x-share-bar {
-  display: flex;
-  overflow: hidden;
-  background: var(--line-1);
-  border-radius: 3px;
-  gap: 2px;
-  width: 100%;
-  height: 8px;
+
+/* Full-range shares alongside the time series, and token mixes inside expanded rows. */
+.x-grid.x-share-grid,
+.graphs.x-share-grid {
+  grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr);
 }
-.x-share-bar-seg {
-  transition: flex-grow var(--dur-3) var(--ease-out);
-  min-width: 2px;
+@media (max-width: 1100px) {
+  .x-grid.x-share-grid,
+  .graphs.x-share-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .x-share-grid .x-pie {
+    grid-template-columns: 152px minmax(0, 360px);
+    justify-content: center;
+    gap: 28px;
+  }
+}
+.x-pie {
+  display: grid;
+  gap: 16px;
+  align-items: center;
+  align-content: center;
   height: 100%;
+  min-width: 0;
+}
+.x-share-grid > .graph:last-child {
+  display: flex;
+  flex-direction: column;
+}
+.graph > .x-pie {
+  flex: 1;
+  height: auto;
+  margin-top: 12px;
+}
+.x-pie svg {
+  display: block;
+  width: 152px;
+  max-width: 100%;
+  justify-self: center;
+  stroke: var(--panel);
+  stroke-width: 0.018;
+}
+.x-pie svg:has(> :hover) > :not(:hover) {
+  opacity: 0.6;
+}
+.x-pie-legend {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.x-pie-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 6ch;
+  gap: 8px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--ink-1);
+  line-height: 1.5;
+}
+.x-pie-item > :last-child {
+  text-align: right;
+  color: var(--ink-2);
+}
+.x-pie-item:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.x-pie-note,
+.x-pie-empty {
+  color: var(--ink-2);
+  font-size: 12px;
+  margin-top: 8px;
+}
+.x-cost-detail .x-pie {
+  grid-template-columns: 140px minmax(480px, 1fr);
+  height: auto;
+  gap: 24px;
+}
+.x-cost-detail .x-table th {
+  position: static;
+  background: transparent;
+  color: var(--ink-2);
+}
+.x-cost-detail .x-table th:not(:first-child) {
+  text-align: right;
+}
+:is(.x-providers-mix, .x-models-detail) .x-pie {
+  height: auto;
+  grid-template-columns: 116px minmax(0, 320px);
+}
+.x-models-detail .x-pie {
+  grid-template-columns: 92px minmax(0, 240px);
+  gap: 10px;
 }
 
 /* Tables */
@@ -633,12 +712,9 @@ button.x-legend-item:hover {
   max-width: 220px;
 }
 .x-providers-mix {
-  display: flex;
   background: var(--bg);
   border-top: 1px solid var(--line-1);
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px 14px;
+  padding: 16px;
 }
 
 /* Tools page */
@@ -705,7 +781,7 @@ button.x-legend-item:hover {
 }
 .x-models-detail {
   display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  grid-template-columns: 360px minmax(0, 1fr);
   gap: 24px;
   padding: 16px 16px 18px 44px;
   background: var(--panel);

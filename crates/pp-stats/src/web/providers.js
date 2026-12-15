@@ -3,10 +3,11 @@
  * hourly peaks.
  */
 
-import { averageSpeed, fillBuckets } from "./analytics-shared.js";
+import { averageSpeed, fillBuckets, tokenPie } from "./analytics-shared.js";
 import {
   pivotSeries,
   resetToolCharts,
+  sharePie,
   TOOL_OTHER_COLOR,
   toolCard,
   toolChart,
@@ -37,22 +38,6 @@ import { renderSortHeader, renderTableMore, sortRows, xEmpty, xMeter } from "./t
 const PROVIDER_TOP = 6;
 const PROVIDER_LIMIT = 12;
 
-/** @type {Array<[keyof ProviderAggregate, string, string]>} */
-const PROVIDER_MIX = [
-  ["uncached_tokens", "Uncached input", "#5b8cff"],
-  ["cached_tokens", "Cache read", "var(--chart-primary)"],
-  ["cache_write_tokens", "Cache write", "#f5b54a"],
-  ["output_tokens", "Output", "var(--chart-secondary)"],
-];
-
-/** @type {Array<[keyof ProviderAggregate, string, string]>} */
-const PROVIDER_MIX_THEMED = [
-  ["uncached_tokens", "Uncached input", "var(--blue)"],
-  ["cached_tokens", "Cache read", "var(--accent)"],
-  ["cache_write_tokens", "Cache write", "var(--yellow)"],
-  ["output_tokens", "Output", "var(--pink)"],
-];
-
 /** @type {"tokens" | "cost" | "requests"} */
 let providerMetric = "tokens";
 let providerPeak = "";
@@ -70,7 +55,6 @@ export function resetProviders() {
   providerShown = PROVIDER_LIMIT;
 }
 
-const providerMixSeries = () => (app.style === "default" ? PROVIDER_MIX : PROVIDER_MIX_THEMED);
 const providerBucketMs = () =>
   app.range === "1h" ? 300000 : app.range === "24h" ? 3600000 : 86400000;
 const providerBucketUnit = () =>
@@ -235,26 +219,6 @@ function providerColumns(groups, colors) {
   ];
 }
 
-/** @param {ProviderAggregate} group */
-function providerMix(group) {
-  const mix = providerMixSeries();
-  const known = sum(mix.map(([key]) => Number(group[key] ?? 0))) ?? 0;
-  const segments = mix
-    .filter(([key]) => Number(group[key] ?? 0) > 0)
-    .map(
-      ([key, label, color]) =>
-        `<div class="x-share-bar-seg" style="flex-grow:${known > 0 ? Number(group[key] ?? 0) / known : 0};background:${color}" title="${h(label)}: ${known > 0 ? ((100 * Number(group[key] ?? 0)) / known).toFixed(1) : "0.0"}%"></div>`,
-    )
-    .join("");
-  const items = mix
-    .map(
-      ([key, label, color]) =>
-        `<span class="x-legend-item" title="${h(label)}"><span class="x-swatch" style="background:${color}"></span><span class="x-truncate">${h(label)}</span><span class="x-legend-value">${short(Number(group[key] ?? 0))} · ${(group.tokens ?? 0) > 0 ? ratioPercent(Number(group[key] ?? 0) / /** @type {number} */ (group.tokens), 0) : "–"}</span></span>`,
-    )
-    .join("");
-  return `<div class="x-providers-mix"><div class="x-share-bar" style="height:8px" role="img">${segments}</div><div class="x-legend">${items}</div></div>`;
-}
-
 /**
  * @param {ProviderAggregate[]} groups
  * @param {Map<string, string>} colors
@@ -283,7 +247,7 @@ function providerTable(groups, colors) {
         )
         .join("");
       const detail = open
-        ? `<tr><td colspan="${columns.length}" data-wrap="true" style="padding:0">${providerMix(group)}</td></tr>`
+        ? `<tr><td colspan="${columns.length}" data-wrap="true" style="padding:0"><div class="x-providers-mix">${tokenPie(group)}</div></td></tr>`
         : "";
       return `<tr data-clickable="true" data-selected="${open}" data-provider-row="${h(group.provider)}" data-provider-focus="row-${h(group.provider)}" tabindex="0">${cells}</tr>${detail}`;
     })
@@ -359,13 +323,32 @@ function providerBurnCard(groups, colors) {
     "No provider activity in this range",
     { format, formatTooltip: cost ? money : number },
   );
-  return toolCard(
-    2,
+  const trend = toolCard(
+    1,
     "Burn by provider",
     description,
     providerMetricSegmented(),
     `<div class="x-stack" style="gap:12px">${chart}${toolLegend(burn.series, format)}</div>`,
   );
+  if (!groups.length) return trend;
+  const parts = groups.map((group) => ({
+    label: group.provider,
+    color: colors.get(group.provider) ?? TOOL_OTHER_COLOR,
+    value: group[providerMetric],
+  }));
+  const label = cost
+    ? "Estimated cost by provider"
+    : providerMetric === "tokens"
+      ? "Reported tokens by provider"
+      : "Requests by provider";
+  const share = toolCard(
+    2,
+    "Provider share",
+    label,
+    "",
+    sharePie(label, parts, PROVIDER_TOP, cost),
+  );
+  return `<div class="x-grid x-share-grid">${trend}${share}</div>`;
 }
 
 /** @param {ProviderAggregate[]} groups */
@@ -422,7 +405,7 @@ function providerPeakCard(groups) {
   );
   const select = `<select class="x-input x-providers-select" id="provider-peak" aria-label="Provider"><option value="">All providers</option>${groups.map((group) => `<option value="${h(group.provider)}"${group.provider === peak.selected ? " selected" : ""}>${h(group.provider)}</option>`).join("")}</select>`;
   return toolCard(
-    3,
+    4,
     "Peak burn hours",
     peak.hasData
       ? `Tokens by local hour of day; peak at ${pad2(peak.peak)}:00`
@@ -449,7 +432,7 @@ export function providersPage() {
     unpriced > 0
       ? `Cost is an API-equivalent estimate and excludes ${number(unpriced)} unpriced subscription request${unpriced === 1 ? "" : "s"}. Select a row for its token mix.`
       : "Cost is an API-equivalent estimate. Select a row for its token mix.";
-  return `<div class="x-page"><header class="x-page-header x-rise"><div><h1 class="x-page-title">Providers</h1><p class="x-page-description">Burn, reliability and subscription headroom per provider over ${h(rangeWindows[app.range])}.</p></div></header>${providerStatGrid(groups)}${toolCard(1, "Provider totals", description, "", providerTable(groups, colors), true)}<div class="x-grid x-grid-main-side">${providerBurnCard(groups, colors)}${providerPeakCard(groups)}</div></div>`;
+  return `<div class="x-page"><header class="x-page-header x-rise"><div><h1 class="x-page-title">Providers</h1><p class="x-page-description">Burn, reliability and subscription headroom per provider over ${h(rangeWindows[app.range])}.</p></div></header>${providerStatGrid(groups)}${providerBurnCard(groups, colors)}${toolCard(3, "Provider totals", description, "", providerTable(groups, colors), true)}${providerPeakCard(groups)}</div>`;
 }
 
 /**
