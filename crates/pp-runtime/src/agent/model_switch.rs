@@ -20,7 +20,7 @@ impl Agent {
         self.workflow.mode == WorkMode::Plan && self.models.override_selection().is_none()
     }
 
-    pub(super) fn follows_default_model(&self) -> bool {
+    fn follows_default_model(&self) -> bool {
         self.model_source != ModelSource::Role
             && self.models.override_selection().is_none()
             && (self.workflow.mode != WorkMode::Plan

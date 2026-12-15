@@ -1,13 +1,19 @@
 use super::*;
 
 #[test]
-fn tui_saving_default_restarts_the_in_flight_request_from_the_model_picker() {
+fn tui_saving_default_preserves_the_stream_until_the_next_request() {
     for protocol in ["completion", "response"] {
-        restart_default_request(protocol);
+        save_default_during_stream(protocol, protocol, false);
+        let other = if protocol == "completion" {
+            "response"
+        } else {
+            "completion"
+        };
+        save_default_during_stream(protocol, other, true);
     }
 }
 
-fn restart_default_request(protocol: &str) {
+fn save_default_during_stream(protocol: &str, next_protocol: &str, with_tool: bool) {
     let server = server();
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -17,60 +23,94 @@ fn restart_default_request(protocol: &str) {
     .unwrap();
     std::fs::write(
         config_path(home.path(), "models.yml"),
-        json!({"providers":{"fixture":slash_provider(&server, "fixture", protocol, json!({
-            "one":{"model":"one"}, "two":{"model":"two"}
-        }))}})
+        json!({"providers":{
+            "fixture":slash_provider(&server, "fixture", protocol, json!({"one":{"model":"one"}})),
+            "other":slash_provider(&server, "other", next_protocol, json!({"two":{"model":"two"}}))
+        }})
         .to_string(),
     )
     .unwrap();
 
+    std::fs::write(home.path().join("marker.txt"), "committed marker").unwrap();
     let mut pty = Pty::start_with_existing_files(home.path());
     pty.ready_model("fixture/one");
     pty.input("keep this prompt\r");
     let (pending, original) = pty.request_at(&server, api_path(protocol));
     assert_eq!(original["model"], "one");
     let mut partial = pending.start_sse().unwrap();
-    let unfinished = "unfinished answer from the old model";
-    streaming_delta(&mut partial, protocol, unfinished);
-    pty.text(unfinished);
+    let first = "answer from the original model";
+    streaming_delta(&mut partial, protocol, first);
+    pty.text(first);
 
     pty.function_key('p');
-    pty.text("fixture/two");
-    pty.input("fixture/two");
-    pty.model_search("fixture/two");
+    pty.text("other/two");
+    pty.input("other/two");
+    pty.model_search("other/two");
     pty.input("\x13");
-    let (request, restarted) = pty.request_at(&server, api_path(protocol));
-    assert_eq!(restarted["model"], "two");
-    let history = if protocol == "completion" {
+    pty.text("other/two ");
+    pty.input("\x1b");
+    pty.wait_for("current stream stays on the original model", |screen| {
+        let text = screen.contents();
+        text.contains(first)
+            && text
+                .lines()
+                .last()
+                .is_some_and(|line| line.contains("fixture/one"))
+    });
+    no_more(&server);
+
+    if with_tool {
+        finish_with_read(&mut partial, protocol, first);
+    } else {
+        streaming_complete(&mut partial, protocol, first);
+    }
+    drop(partial);
+    if !with_tool {
+        pty.completed_after(first);
+        pty.ready_model("other/two");
+        no_more(&server);
+        pty.input("continue the conversation\r");
+    }
+    let (request, next) = pty.request_at(&server, api_path(next_protocol));
+    assert_eq!(next["model"], "two");
+    pty.wait_for("next request shows the new default model", |screen| {
+        screen
+            .contents()
+            .lines()
+            .last()
+            .is_some_and(|line| line.contains("other/two"))
+    });
+    let history = if next_protocol == "completion" {
         "messages"
     } else {
         "input"
     };
-    assert_eq!(restarted[history], original[history]);
-    assert_eq!(restarted["tools"], original["tools"]);
-    drop(partial);
-    pty.wait_for(
-        "running status line shows the new default model",
-        |screen| {
-            screen
-                .contents()
-                .lines()
-                .last()
-                .is_some_and(|line| line.contains("fixture/two"))
-        },
-    );
-    pty.input("\x1b");
-    let answer = "default switch finished the same task";
+    let items = next[history].as_array().unwrap();
+    assert_eq!(next[history].to_string().matches(first).count(), 1);
+    if with_tool {
+        let last = items.last().unwrap();
+        let output = if next_protocol == "completion" {
+            result(last, "read-marker")
+        } else {
+            response_result(last, "read-marker")
+        };
+        assert!(output.to_string().contains("committed marker"), "{output}");
+    } else {
+        assert!(items.starts_with(original[history].as_array().unwrap()));
+        assert_eq!(next["tools"], original["tools"]);
+    }
+
+    let answer = "answer from the new model";
     let mut stream = request.start_sse().unwrap();
-    streaming_delta(&mut stream, protocol, answer);
-    streaming_complete(&mut stream, protocol, answer);
+    streaming_delta(&mut stream, next_protocol, answer);
+    streaming_complete(&mut stream, next_protocol, answer);
     drop(stream);
     pty.completed_after(answer);
     let screen = pty.parser.screen().contents();
     assert!(!screen.contains("Model attempt"), "{screen}");
-    assert!(!screen.contains(unfinished), "{screen}");
     pty.input("\x03");
     pty.finish();
+    no_more_after_exit(&server);
     let id = saved_session_id(home.path());
     let journal = session_text(
         &home
@@ -79,8 +119,33 @@ fn restart_default_request(protocol: &str) {
             .join(format!("{id}.zst")),
     );
     assert!(journal.contains(answer));
-    assert!(!journal.contains(unfinished));
+    assert!(journal.contains(first));
     assert!(!journal.contains("model_attempt_failed"));
+}
+
+fn finish_with_read(partial: &mut SseWriter, protocol: &str, first: &str) {
+    let args = json!({"path":"marker.txt"});
+    if protocol == "completion" {
+        let mut read = call("read-marker", "read", args);
+        read["index"] = json!(0);
+        partial
+            .event(&chat_chunk(json!({"tool_calls":[read]}), None))
+            .unwrap();
+        partial
+            .event(&chat_chunk(json!({}), Some("tool_calls")))
+            .unwrap();
+        partial.frame("[DONE]").unwrap();
+    } else {
+        partial
+            .event(&json!({
+                "type":"response.completed", "sequence_number":1,
+                "response":response_body(json!([
+                    response_message("msg-live", json!([response_text(first)])),
+                    response_call("read-marker", "read", args)
+                ]))
+            }))
+            .unwrap();
+    }
 }
 
 #[test]

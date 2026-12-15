@@ -221,11 +221,9 @@ impl Agent {
             }
             request_count += 1;
             emit(AgentEvent::AssistantStarted);
-            let follow_default = self.follows_default_model();
             let max_attempts = self.request_max_attempts();
-            let pending_user = user.take();
             let update = RequestUpdate {
-                user: pending_user,
+                user: user.take(),
                 instructions: self.pending_instructions.as_deref(),
                 debug: &mut self.debug,
                 pending_project_load: &mut self.pending_project_load,
@@ -233,10 +231,6 @@ impl Agent {
             };
             let mut plan_dirty = false;
             let resources = TurnResources {
-                default_model_binding: self
-                    .runtime_models
-                    .as_ref()
-                    .filter(|binding| binding.agent.is_none() && follow_default),
                 client: &mut self.client,
                 max_attempts,
                 skills: &self.request_skills,
@@ -263,37 +257,6 @@ impl Agent {
                 emit,
             );
             let finished = match finished {
-                Ok(TurnOutcome::RestartForDefault {
-                    request_sent,
-                    partial_output,
-                }) => {
-                    if !request_sent {
-                        self.persist_pending_input(pending_user)?;
-                    }
-                    let catalog = self.models.catalog_snapshot();
-                    let same_protocol = catalog
-                        .resolve(catalog.default_reference())
-                        .is_ok_and(|target| target.protocol == self.current_model.protocol);
-                    if same_protocol {
-                        // The next iteration retargets the committed request, not a failed turn.
-                        self.journal.discard_partial_output();
-                    } else if partial_output {
-                        let event = AgentEvent::ModelAttemptFailed {
-                            attempt: 1,
-                            model: self.current_model.reference.clone(),
-                            error: "Default model changed.".into(),
-                        };
-                        self.journal.event(&event);
-                        emit(event);
-                    }
-                    if !request_sent || same_protocol {
-                        request_count -= 1;
-                    }
-                    self.pending_instructions = None;
-                    claim_boundary = false;
-                    cached_usage = None;
-                    continue;
-                }
                 Ok(finished) => {
                     self.last_request_raw_tokens =
                         self.last_request.map(|_| pre_request_raw_tokens);

@@ -59,11 +59,16 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
             }
         }
         runtime_role_save(&mut pty, 0, "three");
-        // The parent's current request is replaced while the child keeps streaming.
+        // The parent switches after its tool batch while the child keeps streaming.
+        no_more(&fixture);
+        let read = response_call("read-parent", "read", json!({"path":"marker.txt"}));
+        ask_reply_calls(parent.take().unwrap(), protocol, json!([read]));
         let (request, body) = pty.request_at(&fixture, api_path(protocol));
         assert_eq!(body["model"], "three");
         assert!(body.to_string().contains("parent task"));
-        drop(parent.replace(request));
+        let output = response_result(body["input"].as_array().unwrap().last().unwrap(), "read-parent");
+        assert!(output.to_string().contains("child tool marker"));
+        parent = Some(request);
         pty.wait_for("running status line follows the new default", |screen| {
             screen.contents().lines().last().is_some_and(|line| line.contains("fixture/three"))
         });
