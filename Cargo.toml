@@ -97,11 +97,9 @@ brush-builtins = { path = "vendor/brush-builtins" }
 
 [dependencies]
 pp-core = { path = "crates/pp-core" }
-pp-bash = { path = "crates/pp-bash" }
 pp-config = { path = "crates/pp-config" }
 pp-stats = { path = "crates/pp-stats" }
 pp-mcp = { path = "crates/pp-mcp" }
-pp-lsp = { path = "crates/pp-lsp" }
 pp-mock-ai = { path = "crates/pp-mock-ai" }
 pp-permission = { path = "crates/pp-permission" }
 pp-runtime = { path = "crates/pp-runtime" }

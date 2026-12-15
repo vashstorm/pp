@@ -3251,11 +3251,9 @@ dependencies = [
  "image",
  "percent-encoding",
  "portable-pty",
- "pp-bash",
  "pp-cli",
  "pp-config",
  "pp-core",
- "pp-lsp",
  "pp-mcp",
  "pp-mock-ai",
  "pp-permission",
@@ -3378,7 +3376,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tracing",
  "xxhash-rust",
 ]
 
@@ -3480,7 +3477,6 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "toml",
  "tracing",
@@ -3495,7 +3491,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chrono",
- "futures-util",
  "getrandom 0.4.4",
  "handlebars",
  "ignore",
@@ -3519,12 +3514,8 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
- "tokio",
  "tracing",
- "unicode-segmentation",
- "unicode-width",
 ]
 
 [[package]]
@@ -3598,7 +3589,6 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "tracing",
  "unicode-normalization",
@@ -3638,7 +3628,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
- "vt100",
 ]
 
 [[package]]

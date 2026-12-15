@@ -4,7 +4,7 @@ For general conventions, see the [workspace root guidelines](../../AGENTS.md); r
 
 ## Responsibilities & Dependencies
 
-TUI application shell and event loop: assembles the `App` state machine, main/alternate screen and input-box layout/drawing, worker-thread command/event bridging, local input history thread, image attachments/terminal image probing, clipboard/resource bindings, desktop notifications, debug mock scenarios, and `App`-level integration unit tests. Depends on `pp-cli`, `pp-tui-render`, `pp-tui-panels`, and required core/runtime crates (`pp-core`, `pp-bash`, `pp-config`, `pp-mcp`, `pp-lsp`, `pp-workspace`, `pp-tools`, `pp-runtime`, `pp-sandbox`, `pp-permission`, `pp-mock-ai`); must not depend on `pp-llm` or `pp-stats`. `[dev-dependencies]` enables the `test-support` feature on `pp-runtime`, `pp-workspace`, `pp-tui-render`, and `pp-tui-panels`.
+TUI application shell and event loop: assembles the `App` state machine, main/alternate screen and input-box layout/drawing, worker-thread command/event bridging, local input history thread, image attachments/terminal image probing, clipboard/resource bindings, desktop notifications, debug mock scenarios, and `App`-level integration unit tests. Depends on `pp-cli`, `pp-tui-render`, `pp-tui-panels`, and required core/runtime crates (`pp-core`, `pp-bash`, `pp-config`, `pp-mcp`, `pp-lsp`, `pp-tools`, `pp-runtime`, `pp-sandbox`, `pp-permission`, `pp-mock-ai`); must not depend on `pp-llm` or `pp-stats`. `[dev-dependencies]` enables the `test-support` feature on `pp-runtime`, `pp-workspace`, `pp-tui-render`, and `pp-tui-panels`; `pp-workspace` is dev-only there (no direct reference) and serves solely as that feature carrier for in-process `Tools::new`.
 
 | Source | Responsibility |
 |---|---|
