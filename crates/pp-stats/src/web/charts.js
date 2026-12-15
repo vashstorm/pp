@@ -5,48 +5,13 @@
 
 import { $, compact, fixedCost, h, number, pad2, TOOL_RANGES } from "./format.js";
 import { app } from "./state.js";
+import { DEFAULT_SERIES_COLORS, STYLE_PALETTES, styleSeriesColors } from "./style-shared.js";
 
 /** @typedef {import("../../web-types/api.d.ts").StatsRange} StatsRange */
 
-export const TOOL_SERIES_COLORS = [
-  "#5ad8e6",
-  "#ed4abf",
-  "#9d7bff",
-  "#f5b54a",
-  "#4ade80",
-  "#5b8cff",
-  "#ff7a59",
-  "#2dd4bf",
-  "#c3e94f",
-  "#fb7185",
-];
-
-export const TOOL_MODERN_DARK_COLORS = [
-  "#b39aff",
-  "#5ddbc2",
-  "#ffc16a",
-  "#ff91c5",
-  "#74baff",
-  "#ff907c",
-  "#b6db77",
-  "#88dfeb",
-  "#e1a6f9",
-  "#aab9d2",
-];
-
-export const TOOL_MODERN_LIGHT_COLORS = [
-  "#6240d6",
-  "#078779",
-  "#cc8018",
-  "#cd457d",
-  "#3978ce",
-  "#d45637",
-  "#728c26",
-  "#2286a8",
-  "#9c49b4",
-  "#667797",
-];
-
+export const TOOL_SERIES_COLORS = DEFAULT_SERIES_COLORS;
+export const TOOL_MODERN_DARK_COLORS = STYLE_PALETTES.modern.dark;
+export const TOOL_MODERN_LIGHT_COLORS = STYLE_PALETTES.modern.light;
 export const TOOL_OTHER_COLOR = "#6c6c74";
 
 /**
@@ -55,63 +20,7 @@ export const TOOL_OTHER_COLOR = "#6c6c74";
  */
 export function toolSeriesColors() {
   const { style, theme } = document.documentElement.dataset;
-  if (style === "cyberpunk") {
-    return theme === "dark"
-      ? [
-          "#35f6e4",
-          "#ff55ab",
-          "#e2fd44",
-          "#ac8aff",
-          "#ff965c",
-          "#58aeff",
-          "#72ef92",
-          "#f87b81",
-          "#ffce63",
-          "#97a7c1",
-        ]
-      : [
-          "#007d78",
-          "#c00d68",
-          "#627600",
-          "#6e3bce",
-          "#bc4210",
-          "#0564bf",
-          "#008342",
-          "#d4344d",
-          "#9b6000",
-          "#526682",
-        ];
-  }
-  if (style === "folio") {
-    return theme === "dark"
-      ? [
-          "#78c6b1",
-          "#ff926a",
-          "#e1bc6a",
-          "#9cb5e5",
-          "#be9dcc",
-          "#a7bf75",
-          "#e58eaa",
-          "#73bbd0",
-          "#cd9974",
-          "#aab5b8",
-        ]
-      : [
-          "#16665c",
-          "#c34b2a",
-          "#b38422",
-          "#486eab",
-          "#885a91",
-          "#6c862d",
-          "#b04c72",
-          "#267d9b",
-          "#97613b",
-          "#72787c",
-        ];
-  }
-  if (style === "modern")
-    return theme === "dark" ? TOOL_MODERN_DARK_COLORS : TOOL_MODERN_LIGHT_COLORS;
-  return TOOL_SERIES_COLORS;
+  return styleSeriesColors(style, theme);
 }
 
 /**

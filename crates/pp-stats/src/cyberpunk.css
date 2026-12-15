@@ -1,5 +1,5 @@
 /* The rail and the activity display use night colors in both themes. */
-html[data-style="cyberpunk"] {
+:root[data-style="cyberpunk"] {
   --night: #090f21;
   --volt: #e1fc48;
   --laser: #38f3e3;
@@ -8,15 +8,15 @@ html[data-style="cyberpunk"] {
   --panel: #fafcff;
   --card: var(--panel);
   --raised: #e2e9f8;
-  --text: #101932;
-  --muted: #526583;
-  --line: #c6d2e6;
+  --ink-1: #101932;
+  --ink-3: #526583;
+  --line-1: #c6d2e6;
   --accent: #007771;
   --pink: #c00d68;
   --blue: #4149cb;
   --yellow: #976000;
-  --green: #007646;
-  --red: #c72a49;
+  --ok: #007646;
+  --bad: #c72a49;
   --ink-inverse: #fff;
   --topbar-h: 58px;
   --sidebar-w: 96px;
@@ -30,60 +30,36 @@ html[data-style="cyberpunk"] {
     --bg: #070b17;
     --panel: #0e162a;
     --raised: #192541;
-    --text: #eff6ff;
-    --muted: #a0b1d0;
-    --line: #263653;
+    --ink-1: #eff6ff;
+    --ink-3: #a0b1d0;
+    --line-1: #263653;
     --accent: var(--laser);
     --pink: #ff63b0;
     --blue: #9b95ff;
     --yellow: var(--volt);
-    --green: #69f39c;
-    --red: var(--flare);
+    --ok: #69f39c;
+    --bad: var(--flare);
     --ink-inverse: var(--night);
   }
 
-  --ink-1: var(--text);
-  --ink-2: color-mix(in srgb, var(--text) 40%, var(--muted));
-  --ink-3: var(--muted);
-  --ink-4: var(--muted);
-  --line-1: var(--line);
-  --line-2: var(--line);
-  --line-3: color-mix(in srgb, var(--muted) 55%, var(--line));
-  --line-4: var(--muted);
-  --brand: var(--accent);
-  --accent-a: var(--accent);
+  --ink-2: color-mix(in srgb, var(--ink-1) 40%, var(--ink-3));
+  --ink-4: var(--ink-3);
+  --line-2: var(--line-1);
+  --line-3: color-mix(in srgb, var(--ink-3) 55%, var(--line-1));
+  --line-4: var(--ink-3);
   --accent-b: var(--pink);
-  --accent-gradient: var(--accent);
-  --focus: var(--accent);
   --hover: color-mix(in srgb, var(--accent) 7%, transparent);
   --selected: color-mix(in srgb, var(--accent) 14%, transparent);
   --press: var(--selected);
   --accent-soft: var(--selected);
   --accent-line: color-mix(in srgb, var(--accent) 50%, transparent);
-  --ok: var(--green);
-  --live: var(--green);
-  --bad: var(--red);
   --warn: var(--yellow);
-  --chart-primary: var(--accent);
-  --chart-secondary: var(--pink);
-  --chart-axis: var(--muted);
-  --chart-grid: var(--line);
-  --shadow: none;
-  --shadow-1: none;
 
-  .shell-ambient,
-  .topbar-mark,
-  .sidebar-foot,
-  .nav-row kbd,
-  .nav-heading {
-    display: none;
-  }
   .topbar,
   .topbar[data-scrolled] {
     background: var(--panel);
     border-bottom: 1px solid var(--line);
     padding-inline: 24px;
-    backdrop-filter: none;
   }
   .topbar-brand,
   h1,
@@ -110,9 +86,7 @@ html[data-style="cyberpunk"] {
     font-weight: 780;
     letter-spacing: 0.06em;
   }
-  .x-segmented,
   .x-segmented-thumb,
-  .segmented,
   .segmented button,
   .badge,
   .panel,
@@ -120,10 +94,6 @@ html[data-style="cyberpunk"] {
   #drawer,
   #context-reader {
     border-radius: var(--r-control);
-  }
-  .x-card {
-    background: var(--panel);
-    border-color: var(--line);
   }
   .x-segmented-thumb {
     background: var(--accent);
@@ -187,7 +157,6 @@ html[data-style="cyberpunk"] {
   }
   .shell-panel {
     margin: var(--topbar-h) 0 0 var(--sidebar-w);
-    border: 0;
     background: none;
     border-radius: 0;
   }
@@ -215,25 +184,13 @@ html[data-style="cyberpunk"] {
     font: 600 11px var(--font-mono);
     text-transform: uppercase;
   }
-  .badge.ok {
-    color: var(--green);
-    background: var(--ok-soft);
-  }
-  .badge.failed {
-    color: var(--red);
-    background: var(--bad-soft);
-  }
 }
 
 .cy-overview {
   display: grid;
   gap: 18px;
-  font-variant-numeric: tabular-nums;
   grid-template-columns: minmax(0, 1fr);
   --space: clamp(16px, 1.6vw, 28px);
-}
-.cy-overview :is(dl, dd) {
-  margin: 0;
 }
 .cy-banner {
   display: flex;
@@ -386,32 +343,15 @@ html[data-style="cyberpunk"] {
   flex: 1;
   gap: 10px;
   color: var(--dim);
-  font: 11px var(--font-mono);
 }
 .cy-plot.empty {
   justify-content: center;
   align-items: center;
   font-size: 13px;
 }
-.cy-scale {
-  display: flex;
-  justify-content: space-between;
-  text-align: right;
-  flex-direction: column;
-  line-height: 0;
-}
 .cy-columns {
-  display: flex;
-  flex: 1;
   background: linear-gradient(#324464 1px, transparent 1px) 0 0 / 100% 25%;
   box-shadow: 0 1px #46577a;
-}
-.cy-column {
-  position: relative;
-  display: flex;
-  flex: 1;
-  justify-content: center;
-  align-items: end;
 }
 .cy-column:hover,
 .cy-column:focus-visible {
@@ -446,9 +386,7 @@ html[data-style="cyberpunk"] {
   right: 0;
 }
 .cy-column time {
-  position: absolute;
   top: calc(100% + 11px);
-  white-space: nowrap;
 }
 .cy-performance {
   display: grid;
@@ -490,15 +428,12 @@ html[data-style="cyberpunk"] {
   gap: 18px;
 }
 .cy-mix dl > div {
-  display: grid;
   grid-template-columns: 1fr auto 58px;
   gap: 8px;
   font-size: 13px;
-  align-items: baseline;
 }
 .cy-mix dd {
   font: 600 13px var(--font-mono);
-  text-align: right;
 }
 .cy-mix dd + dd {
   color: var(--muted);

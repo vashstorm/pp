@@ -61,6 +61,7 @@ import { overview } from "./web/overview.js";
 import { providersChange, providersClick, providersPage, resetProviders } from "./web/providers.js";
 import { requests } from "./web/requests.js";
 import { app, getJSON, registerHooks } from "./web/state.js";
+import { STYLE_LABELS } from "./web/style-shared.js";
 import { hideTooltip, initTooltip, prepareDetails } from "./web/tooltip.js";
 
 /** @typedef {import("../web-types/api.d.ts").RequestDetailResponse} RequestDetailResponse */
@@ -124,13 +125,6 @@ let toastTimer;
 
 /** @type {StatsTheme} */
 let theme = "system";
-/** @type {Record<StatsStyle, string>} */
-const styles = {
-  default: "Default",
-  modern: "Modern",
-  folio: "Folio",
-  cyberpunk: "Cyberpunk",
-};
 
 function readSavedTheme() {
   let saved = "system";
@@ -167,7 +161,7 @@ function applyTheme() {
 function applyStyle() {
   document.documentElement.dataset.style = app.style;
   const styleIcon = $("style-icon");
-  if (styleIcon) styleIcon.innerHTML = icon(`style${styles[app.style]}`, 15);
+  if (styleIcon) styleIcon.innerHTML = icon(`style${STYLE_LABELS[app.style]}`, 15);
   syncSegmented();
   traceRedraw();
   if ((app.data || app.requestData) && !(app.page === "traces" && getTraceRequest())) render();
@@ -188,7 +182,7 @@ async function requestStyle(next) {
   if (!response.ok)
     throw new Error("Style settings are unavailable. Try again from the Style menu.");
   const settings = /** @type {StyleSettingsResponse} */ (await response.json());
-  if (!Object.hasOwn(styles, settings.style)) {
+  if (!Object.hasOwn(STYLE_LABELS, settings.style)) {
     throw new Error("Invalid style settings. Try again from the Style menu.");
   }
   app.style = settings.style;
@@ -198,7 +192,7 @@ async function requestStyle(next) {
 function initStylePicker() {
   const picker = /** @type {HTMLSelectElement | null} */ ($("style"));
   if (!picker) return;
-  picker.innerHTML = Object.entries(styles)
+  picker.innerHTML = Object.entries(STYLE_LABELS)
     .map(([value, label]) => `<option value="${value}">${label}</option>`)
     .join("");
 
@@ -209,7 +203,7 @@ function initStylePicker() {
     try {
       await requestStyle(next);
       picker.querySelector('[value="retry"]')?.remove();
-      if (next) toast(`${styles[app.style]} style saved.`);
+      if (next) toast(`${STYLE_LABELS[app.style]} style saved.`);
     } catch (error) {
       if (!next && !picker.querySelector('[value="retry"]')) {
         picker.insertAdjacentHTML("beforeend", '<option value="retry">Retry loading</option>');

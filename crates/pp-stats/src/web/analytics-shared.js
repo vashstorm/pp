@@ -228,17 +228,60 @@ export function chartPanel(title, description, content, controls = "") {
   return `<section class="panel graph analytics-panel"><div class="panel-heading"><div><h2>${h(title)}</h2><p class="panel-description">${h(description)}</p></div>${controls}</div>${content}</section>`;
 }
 
+/**
+ * @typedef {"uncached" | "cache_read" | "cache_write" | "output"} TokenMixKey
+ * @typedef {{ key: TokenMixKey, label: string, value: number | null, color: string }} TokenMixPart
+ */
+
+/** @type {TokenMixKey[]} */
+const DEFAULT_TOKEN_MIX_ORDER = ["uncached", "cache_read", "cache_write", "output"];
+
+/**
+ * Computes the four token-mix slices, their reported sum and partial-usage flag.
+ * @param {Pick<AggregateTotals, "uncached_tokens" | "cached_tokens" | "cache_write_tokens" | "output_tokens" | "usage_known" | "cache_known" | "cache_write_known" | "requests">} summary
+ * @param {TokenMixKey[]} [order]
+ * @returns {{ parts: TokenMixPart[], known: number | null, partial: boolean }}
+ */
+export function tokenMixBreakdown(summary, order = DEFAULT_TOKEN_MIX_ORDER) {
+  /** @type {Record<TokenMixKey, TokenMixPart>} */
+  const catalog = {
+    uncached: {
+      key: "uncached",
+      label: "Uncached input",
+      value: summary.uncached_tokens,
+      color: colors[2],
+    },
+    cache_read: {
+      key: "cache_read",
+      label: "Cache read",
+      value: summary.cached_tokens,
+      color: colors[0],
+    },
+    cache_write: {
+      key: "cache_write",
+      label: "Cache write",
+      value: summary.cache_write_tokens,
+      color: colors[3],
+    },
+    output: {
+      key: "output",
+      label: "Output",
+      value: summary.output_tokens,
+      color: colors[1],
+    },
+  };
+  const parts = order.map((key) => catalog[key]);
+  const known = sum(parts.map((part) => part.value));
+  const partial =
+    Math.min(summary.usage_known, summary.cache_known, summary.cache_write_known) <
+    summary.requests;
+  return { parts, known, partial };
+}
+
 /** @param {Pick<AggregateTotals, "uncached_tokens" | "cached_tokens" | "cache_write_tokens" | "output_tokens" | "usage_known" | "cache_known" | "cache_write_known" | "requests">} g */
 export function tokenMix(g) {
-  /** @type {Array<[string, number | null, string]>} */
-  const parts = [
-    ["Uncached input", g.uncached_tokens, colors[2]],
-    ["Cache read", g.cached_tokens, colors[0]],
-    ["Cache write", g.cache_write_tokens, colors[3]],
-    ["Output", g.output_tokens, colors[1]],
-  ];
-  const known = sum(parts.map((p) => p[1]));
-  return `<div class="token-bar">${parts.map(([name, value, color]) => `<span style="width:${known ? (100 * (value ?? 0)) / known : 0}%;background:${color}" title="${h(name)}: ${number(value)}"></span>`).join("")}</div><div class="legend">${parts.map(([name, value, color]) => `<span><i class="dot" style="background:${color}"></i>${h(name)} ${short(value)} · ${percent(value, known)}</span>`).join("")}</div><p class="panel-description">${g.usage_known < g.requests || g.cache_known < g.requests || g.cache_write_known < g.requests ? "Some token or cache usage is unknown. " : ""}</p>`;
+  const { parts, known, partial } = tokenMixBreakdown(g);
+  return `<div class="token-bar">${parts.map((p) => `<span style="width:${known ? (100 * (p.value ?? 0)) / known : 0}%;background:${p.color}" title="${h(p.label)}: ${number(p.value)}"></span>`).join("")}</div><div class="legend">${parts.map((p) => `<span><i class="dot" style="background:${p.color}"></i>${h(p.label)} ${short(p.value)} · ${percent(p.value, known)}</span>`).join("")}</div><p class="panel-description">${partial ? "Some token or cache usage is unknown. " : ""}</p>`;
 }
 
 /** @param {Pick<AggregateTotals, "cost" | "cost_components">} g */
