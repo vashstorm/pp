@@ -124,13 +124,12 @@ let toastTimer;
 
 /** @type {StatsTheme} */
 let theme = "system";
-let styleReady = false;
-
-/** @type {Record<StatsStyle, {label: string, next: StatsStyle}>} */
+/** @type {Record<StatsStyle, string>} */
 const styles = {
-  default: { label: "Default", next: "modern" },
-  modern: { label: "Modern", next: "folio" },
-  folio: { label: "Folio", next: "default" },
+  default: "Default",
+  modern: "Modern",
+  folio: "Folio",
+  cyberpunk: "Cyberpunk",
 };
 
 function readSavedTheme() {
@@ -167,14 +166,9 @@ function applyTheme() {
 
 function applyStyle() {
   document.documentElement.dataset.style = app.style;
-  const { label, next } = styles[app.style];
-  const nextLabel = styles[next].label;
-  const styleEl = $("style");
-  if (styleEl) {
-    styleEl.innerHTML = icon(`style${label}`, 15);
-    styleEl.setAttribute("aria-label", `${label} style (click to switch to ${nextLabel})`);
-    styleEl.title = `${label} style — click to switch to ${nextLabel}`;
-  }
+  const styleIcon = $("style-icon");
+  if (styleIcon) styleIcon.innerHTML = icon(`style${styles[app.style]}`, 15);
+  syncSegmented();
   traceRedraw();
   if ((app.data || app.requestData) && !(app.page === "traces" && getTraceRequest())) render();
 }
@@ -191,25 +185,48 @@ async function requestStyle(next) {
         }
       : {}),
   });
-  if (!response.ok) throw new Error("Style settings are unavailable. Click Style to retry.");
+  if (!response.ok)
+    throw new Error("Style settings are unavailable. Try again from the Style menu.");
   const settings = /** @type {StyleSettingsResponse} */ (await response.json());
   if (!Object.hasOwn(styles, settings.style)) {
-    throw new Error("Invalid style settings. Click Style to retry.");
+    throw new Error("Invalid style settings. Try again from the Style menu.");
   }
   app.style = settings.style;
-  styleReady = true;
   applyStyle();
 }
 
-async function loadStyle() {
-  const styleBtn = /** @type {HTMLButtonElement | null} */ ($("style"));
-  try {
-    await requestStyle();
-  } catch (error) {
-    toast(error instanceof Error ? error.message : String(error));
-  } finally {
-    if (styleBtn) styleBtn.disabled = false;
-  }
+function initStylePicker() {
+  const picker = /** @type {HTMLSelectElement | null} */ ($("style"));
+  if (!picker) return;
+  picker.innerHTML = Object.entries(styles)
+    .map(([value, label]) => `<option value="${value}">${label}</option>`)
+    .join("");
+
+  /** @param {StatsStyle} [next] */
+  const update = async (next) => {
+    picker.disabled = true;
+    picker.value = app.style;
+    try {
+      await requestStyle(next);
+      picker.querySelector('[value="retry"]')?.remove();
+      if (next) toast(`${styles[app.style]} style saved.`);
+    } catch (error) {
+      if (!next && !picker.querySelector('[value="retry"]')) {
+        picker.insertAdjacentHTML("beforeend", '<option value="retry">Retry loading</option>');
+      }
+      toast(error instanceof Error ? error.message : String(error));
+    } finally {
+      picker.value = app.style;
+      picker.disabled = false;
+    }
+  };
+
+  picker.onchange = () => {
+    const value = picker.value;
+    if (value !== app.style)
+      update(value === "retry" ? undefined : /** @type {StatsStyle} */ (value));
+  };
+  update();
 }
 
 /** @param {StatsPage} next */
@@ -686,23 +703,8 @@ export function boot() {
     };
   }
 
-  const styleBtn = /** @type {HTMLButtonElement | null} */ ($("style"));
-  if (styleBtn) {
-    styleBtn.onclick = async () => {
-      styleBtn.disabled = true;
-      if (!styleReady) return loadStyle();
-      try {
-        await requestStyle(styles[app.style].next);
-        toast(`${styles[app.style].label} style saved.`);
-      } catch (error) {
-        toast(error instanceof Error ? error.message : String(error));
-      } finally {
-        styleBtn.disabled = false;
-      }
-    };
-  }
   applyStyle();
-  loadStyle();
+  initStylePicker();
 
   const menuBtn = $("menu");
   if (menuBtn) {

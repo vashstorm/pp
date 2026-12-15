@@ -1,5 +1,5 @@
 export type StatsRange = "1h" | "24h" | "7d" | "30d" | "90d" | "all";
-export type StatsStyle = "default" | "modern" | "folio";
+export type StatsStyle = "default" | "modern" | "folio" | "cyberpunk";
 export type StatsTheme = "system" | "light" | "dark";
 export type StatsPage =
   | "overview"

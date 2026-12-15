@@ -55,6 +55,33 @@ export const TOOL_OTHER_COLOR = "#6c6c74";
  */
 export function toolSeriesColors() {
   const { style, theme } = document.documentElement.dataset;
+  if (style === "cyberpunk") {
+    return theme === "dark"
+      ? [
+          "#35f6e4",
+          "#ff55ab",
+          "#e2fd44",
+          "#ac8aff",
+          "#ff965c",
+          "#58aeff",
+          "#72ef92",
+          "#f87b81",
+          "#ffce63",
+          "#97a7c1",
+        ]
+      : [
+          "#007d78",
+          "#c00d68",
+          "#627600",
+          "#6e3bce",
+          "#bc4210",
+          "#0564bf",
+          "#008342",
+          "#d4344d",
+          "#9b6000",
+          "#526682",
+        ];
+  }
   if (style === "folio") {
     return theme === "dark"
       ? [

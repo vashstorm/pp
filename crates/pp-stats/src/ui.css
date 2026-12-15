@@ -613,3 +613,53 @@ kbd {
   height: 28px;
   margin-top: 2px;
 }
+
+.style-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+#style {
+  appearance: none;
+  cursor: pointer;
+  width: 138px;
+  height: 32px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  color: var(--ink-1);
+  border-radius: var(--r-control);
+  font: 550 13px var(--font-sans);
+  padding: 0 24px 0 32px;
+}
+#style:hover:not(:disabled) {
+  border-color: var(--line-4);
+  background: var(--raised);
+}
+#style:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+#style option {
+  background: var(--card);
+  color: var(--ink-1);
+}
+#style-icon,
+.style-picker::after {
+  position: absolute;
+  pointer-events: none;
+}
+#style-icon {
+  display: flex;
+  left: 10px;
+  color: var(--brand);
+}
+.style-picker::after {
+  content: "";
+  right: 12px;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
