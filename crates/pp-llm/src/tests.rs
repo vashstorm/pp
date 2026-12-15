@@ -471,6 +471,45 @@ mod integration {
         )));
         assert_eq!(state.delay, None);
 
+        // Custom per-request cap (e.g. 4 attempts for non-final fallback models) stops early even with full budget.
+        let mut capped = RequestAttempts::with_max_attempts(Duration::from_secs(1022), 4);
+        for (index, seconds) in [2, 4, 8].into_iter().enumerate() {
+            capped.attempt = index as u32 + 1;
+            capped.finish(&Err::<(), _>(provider_failure(
+                api_error(503, None),
+                "fixture",
+            )));
+            let delay = capped
+                .delay
+                .take()
+                .expect("the 4-attempt cap should allow three retries");
+            assert_eq!(delay, Duration::from_secs(seconds));
+            capped.waited += delay;
+        }
+        assert_eq!(capped.waited, Duration::from_secs(14));
+        capped.attempt = 4;
+        capped.finish(&Err::<(), _>(provider_failure(
+            api_error(503, None),
+            "fixture",
+        )));
+        assert_eq!(capped.delay, None);
+
+        let mut min_clamped = RequestAttempts::with_max_attempts(Duration::from_secs(1022), 0);
+        min_clamped.attempt = 1;
+        min_clamped.finish(&Err::<(), _>(provider_failure(
+            api_error(503, None),
+            "fixture",
+        )));
+        assert_eq!(min_clamped.delay, None);
+
+        let mut max_clamped = RequestAttempts::with_max_attempts(Duration::from_secs(1022), 99);
+        max_clamped.attempt = 10;
+        max_clamped.finish(&Err::<(), _>(provider_failure(
+            api_error(503, None),
+            "fixture",
+        )));
+        assert_eq!(max_clamped.delay, None);
+
         let server = TestServer::start().unwrap();
         let mut client =
             test_client_with_rate_limit_budget(&format!("http://{}", server.addr()), 30);
@@ -603,6 +642,75 @@ mod integration {
                 .unwrap()
                 .is_none()
         );
+
+        // Verify per-request max_attempts=4 caps both protocols at 4 sends (3 retries) even with a large budget.
+        for responses in [false, true] {
+            let server = TestServer::start().unwrap();
+            let mut client =
+                test_client_with_rate_limit_budget(&format!("http://{}", server.addr()), 1022);
+            let token = CancellationToken::new();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for _ in 0..4 {
+                        let request = server
+                            .recv_timeout(Duration::from_secs(3))
+                            .unwrap()
+                            .unwrap();
+                        request
+                            .respond(
+                                Response::builder()
+                                    .status(503)
+                                    .header("Retry-After", "0")
+                                    .body(Body::empty())
+                                    .unwrap(),
+                            )
+                            .unwrap();
+                    }
+                });
+                let mut retries = Vec::new();
+                let mut emit = |event| {
+                    if let AgentEvent::RequestRetrying { attempt, .. } = event {
+                        retries.push(attempt);
+                    }
+                };
+                let error = if responses {
+                    client
+                        .respond_with_max_attempts(
+                            &CreateResponse::default(),
+                            &token,
+                            Some(4),
+                            &mut || Ok(()),
+                            &mut emit,
+                        )
+                        .err()
+                        .unwrap()
+                        .to_string()
+                } else {
+                    client
+                        .complete_with_max_attempts(
+                            &CreateChatCompletionRequest::default(),
+                            &token,
+                            Some(4),
+                            &mut || Ok(()),
+                            &mut emit,
+                        )
+                        .err()
+                        .unwrap()
+                        .to_string()
+                };
+                assert_eq!(retries, vec![1, 2, 3]);
+                assert!(
+                    error.contains("gave up after 3 retries"),
+                    "unexpected error for responses={responses}: {error}"
+                );
+            });
+            assert!(
+                server
+                    .recv_timeout(Duration::from_millis(50))
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     fn api_error(status: u16, code: Option<&str>) -> OpenAIError {

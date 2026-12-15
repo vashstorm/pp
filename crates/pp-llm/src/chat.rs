@@ -23,7 +23,25 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<CompletionTurn> {
-        self.complete_request(request, cancellation, on_request_sent, emit, false)
+        self.complete_request(request, cancellation, on_request_sent, emit, false, None)
+    }
+
+    pub fn complete_with_max_attempts(
+        &mut self,
+        request: &CreateChatCompletionRequest,
+        cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
+        on_request_sent: &mut dyn FnMut() -> Result<()>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<CompletionTurn> {
+        self.complete_request(
+            request,
+            cancellation,
+            on_request_sent,
+            emit,
+            false,
+            max_attempts,
+        )
     }
 
     pub fn complete_summary(
@@ -33,7 +51,25 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<CompletionTurn> {
-        self.complete_request(request, cancellation, on_request_sent, emit, true)
+        self.complete_request(request, cancellation, on_request_sent, emit, true, None)
+    }
+
+    pub fn complete_summary_with_max_attempts(
+        &mut self,
+        request: &CreateChatCompletionRequest,
+        cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
+        on_request_sent: &mut dyn FnMut() -> Result<()>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<CompletionTurn> {
+        self.complete_request(
+            request,
+            cancellation,
+            on_request_sent,
+            emit,
+            true,
+            max_attempts,
+        )
     }
 
     fn complete_request(
@@ -43,6 +79,7 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
         summary: bool,
+        max_attempts: Option<u32>,
     ) -> Result<CompletionTurn> {
         self.complete_request_with(
             request,
@@ -50,10 +87,12 @@ impl OpenAiClient {
             on_request_sent,
             emit,
             summary,
+            max_attempts,
             &mut |_| Ok(()),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn complete_request_with(
         &mut self,
         request: &CreateChatCompletionRequest,
@@ -61,6 +100,7 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
         summary: bool,
+        max_attempts: Option<u32>,
         precheck: &mut dyn FnMut(u32) -> Result<()>,
     ) -> Result<CompletionTurn> {
         self.run_request_with(
@@ -76,6 +116,7 @@ impl OpenAiClient {
             on_request_sent,
             emit,
             summary,
+            max_attempts,
             precheck,
             |client_self, wire, provider| {
                 inject_completion_reasoning(wire, &client_self.completion_reasoning, provider)

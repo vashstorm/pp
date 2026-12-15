@@ -497,6 +497,7 @@ trait CompactableRequest: Sized + Clone + serde::Serialize {
         &self,
         client: &mut OpenAiClient,
         cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
     ) -> Result<String>;
     fn split_off_suffix(&mut self, cutoff: usize) -> Vec<Self::Item>;
@@ -543,10 +544,17 @@ impl CompactableRequest for CreateChatCompletionRequest {
         &self,
         client: &mut OpenAiClient,
         cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
     ) -> Result<String> {
         client
-            .complete_summary(self, cancellation, on_sent, &mut |_| {})
+            .complete_summary_with_max_attempts(
+                self,
+                cancellation,
+                max_attempts,
+                on_sent,
+                &mut |_| {},
+            )
             .and_then(completion_summary_text)
     }
 
@@ -708,10 +716,17 @@ impl CompactableRequest for CreateResponse {
         &self,
         client: &mut OpenAiClient,
         cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
     ) -> Result<String> {
         client
-            .respond_summary(self, cancellation, on_sent, &mut |_| {})
+            .respond_summary_with_max_attempts(
+                self,
+                cancellation,
+                max_attempts,
+                on_sent,
+                &mut |_| {},
+            )
             .and_then(response_summary_text)
     }
 
@@ -861,7 +876,8 @@ fn summarize_request<R: CompactableRequest>(
     );
     let started = std::time::Instant::now();
     let mut on_request_sent = || journal.check();
-    let result = request.send_summary(client, cancellation, &mut on_request_sent);
+    let max_attempts = super::fallback::request_max_attempts(spec.fallback.is_some());
+    let result = request.send_summary(client, cancellation, max_attempts, &mut on_request_sent);
     journal.track_stats(client.take_stats_key(), false);
     log_model_request_finished(R::LOG_LABEL, started, &result);
     summarize_fallback(

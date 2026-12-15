@@ -53,6 +53,7 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
         summary: bool,
+        max_attempts: Option<u32>,
         precheck: &mut dyn FnMut(u32) -> Result<()>,
         mut prepare_wire: impl FnMut(
             &Self,
@@ -70,7 +71,10 @@ impl OpenAiClient {
     where
         Req: Serialize,
     {
-        let mut attempts = RequestAttempts::new(self.rate_limit_retry_budget);
+        let mut attempts = match max_attempts {
+            Some(limit) => RequestAttempts::with_max_attempts(self.rate_limit_retry_budget, limit),
+            None => RequestAttempts::new(self.rate_limit_retry_budget),
+        };
         attempts.summary = summary;
         let mut sent = false;
         let mut once_sent = || {

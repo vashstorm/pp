@@ -222,6 +222,7 @@ impl Agent {
             request_count += 1;
             emit(AgentEvent::AssistantStarted);
             let follow_default = self.follows_default_model();
+            let max_attempts = self.request_max_attempts();
             let pending_user = user.take();
             let update = RequestUpdate {
                 user: pending_user,
@@ -237,6 +238,7 @@ impl Agent {
                     .as_ref()
                     .filter(|binding| binding.agent.is_none() && follow_default),
                 client: &mut self.client,
+                max_attempts,
                 skills: &self.request_skills,
                 last_request: &mut self.last_request,
                 session_output_tokens: &mut self.session_output_tokens,

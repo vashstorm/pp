@@ -1,6 +1,16 @@
 //! In-task fallback model and model reversion at task boundaries; models switch only on complete message boundaries.
 use super::*;
 
+/// Maximum failed attempts for any non-final model in a role with fallback configured;
+/// only the final model uses `pp-llm`'s default retry limit.
+pub(super) const FALLBACK_PRECEDING_MAX_ATTEMPTS: u32 = 4;
+
+/// Returns the per-request attempt cap: `Some(4)` while another fallback model remains,
+/// or `None` for the final model (which uses `pp-llm`'s default limit).
+pub(super) fn request_max_attempts(has_fallback: bool) -> Option<u32> {
+    has_fallback.then_some(FALLBACK_PRECEDING_MAX_ATTEMPTS)
+}
+
 impl Agent {
     pub(super) fn checkpoint_route(&mut self) -> Result<()> {
         let metadata = persistence::Metadata {
@@ -55,18 +65,27 @@ impl Agent {
         Some((assignment.model.clone(), assignment.fallback.clone()?))
     }
 
-    /// In-task fallback model after a request failure: switches once, and [`Self::restore_resolved`] reverts at task end.
-    pub(super) fn activate_fallback(&mut self, emit: &mut dyn FnMut(AgentEvent)) -> Result<bool> {
+    /// Effective fallback target for the next failure of the current model, if any.
+    pub(super) fn fallback_target(&self) -> Option<RoleModel> {
         if self.model_source.is_fallback() {
-            return Ok(false);
+            return None;
         }
         // A subagent uses its own role's fallback model; the main Agent uses the active role's (usually DEFAULT) fallback model.
-        let Some((_, fallback)) = self.role_fallback() else {
+        let (_, fallback) = self.role_fallback()?;
+        (fallback.model != self.current_model.reference).then_some(fallback)
+    }
+
+    /// Attempt cap for the current model request: 4 failures when a fallback model follows,
+    /// otherwise `None` so the final model uses `pp-llm`'s default retry limit.
+    pub(super) fn request_max_attempts(&self) -> Option<u32> {
+        request_max_attempts(self.fallback_target().is_some())
+    }
+
+    /// In-task fallback model after a request failure: switches once, and [`Self::restore_resolved`] reverts at task end.
+    pub(super) fn activate_fallback(&mut self, emit: &mut dyn FnMut(AgentEvent)) -> Result<bool> {
+        let Some(fallback) = self.fallback_target() else {
             return Ok(false);
         };
-        if fallback.model == self.current_model.reference {
-            return Ok(false);
-        }
         let config = self.catalog.resolve(&fallback.model)?;
         ensure!(
             config.thinking.supports(fallback.effort),
@@ -189,15 +208,28 @@ pub(super) fn run_scratch_text_request(
     token: &CancellationToken,
 ) -> Result<String> {
     loop {
+        let max_attempts = request_max_attempts(fallback.is_some());
         let result = match session {
             Session::Completion(request) => client
-                .complete_summary(request, token, &mut || Ok(()), &mut |_| {})
+                .complete_summary_with_max_attempts(
+                    request,
+                    token,
+                    max_attempts,
+                    &mut || Ok(()),
+                    &mut |_| {},
+                )
                 .map(|turn| match turn.message.content {
                     Some(ChatCompletionRequestAssistantMessageContent::Text(text)) => text,
                     _ => String::new(),
                 }),
             Session::Response(request) => client
-                .respond_summary(request, token, &mut || Ok(()), &mut |_| {})
+                .respond_summary_with_max_attempts(
+                    request,
+                    token,
+                    max_attempts,
+                    &mut || Ok(()),
+                    &mut |_| {},
+                )
                 .map(|turn| turn.text),
         };
         match result {
