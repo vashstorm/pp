@@ -263,9 +263,30 @@ impl Agent {
                 emit,
             );
             let finished = match finished {
-                Ok(TurnOutcome::RestartForDefault { request_sent }) => {
+                Ok(TurnOutcome::RestartForDefault {
+                    request_sent,
+                    partial_output,
+                }) => {
                     if !request_sent {
                         self.persist_pending_input(pending_user)?;
+                    }
+                    let catalog = self.models.catalog_snapshot();
+                    let same_protocol = catalog
+                        .resolve(catalog.default_reference())
+                        .is_ok_and(|target| target.protocol == self.current_model.protocol);
+                    if same_protocol {
+                        // The next iteration retargets the committed request, not a failed turn.
+                        self.journal.discard_partial_output();
+                    } else if partial_output {
+                        let event = AgentEvent::ModelAttemptFailed {
+                            attempt: 1,
+                            model: self.current_model.reference.clone(),
+                            error: "Default model changed.".into(),
+                        };
+                        self.journal.event(&event);
+                        emit(event);
+                    }
+                    if !request_sent || same_protocol {
                         request_count -= 1;
                     }
                     self.pending_instructions = None;

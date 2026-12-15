@@ -206,7 +206,16 @@ impl Transcript {
                     self.append("Note", &format!("{}: {model}", source.describe()));
                 }
             }
-            AgentEvent::AssistantStarted => self.finish_markdown_streams(),
+            AgentEvent::AssistantStarted if self.replaying => self.finish_markdown_streams(),
+            AgentEvent::AssistantStarted => {
+                // A replacement request supersedes any stream without a terminal event.
+                for index in [self.assistant.take(), self.thinking.take()]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.entries[index].discard_preview();
+                }
+            }
             AgentEvent::ThinkingDelta { text } | AgentEvent::ReasoningSummaryDelta { text } => {
                 if text.is_empty() {
                     return;

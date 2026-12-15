@@ -64,13 +64,7 @@ impl Transcript {
 
     pub(super) fn clear_argument_previews(&mut self) {
         for index in std::mem::take(&mut self.argument_previews).into_values() {
-            let entry = &mut self.entries[index];
-            // Keep the index slot so the indices of the assistant, the scroll anchor and other tools do not shift.
-            entry.hidden = true;
-            entry.text = String::new();
-            entry.body = EntryBody::Plain;
-            entry.status = EntryStatus::Complete;
-            entry.layout = None;
+            self.entries[index].discard_preview();
         }
     }
 }

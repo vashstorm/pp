@@ -85,6 +85,7 @@ pub(super) enum TurnOutcome {
     Continue,
     RestartForDefault {
         request_sent: bool,
+        partial_output: bool,
     },
     Completed {
         awaiting_user_answer: bool,
@@ -299,16 +300,10 @@ fn run_protocol_turn<R: TurnProtocol>(
             .track_stats(client.take_stats_key(), outcome.is_ok());
         log_model_request_finished(R::LOG_LABEL, request_started, &outcome);
         if restart {
-            if partial_output {
-                let event = AgentEvent::ModelAttemptFailed {
-                    attempt: 1,
-                    model: metadata.model_reference.to_owned(),
-                    error: "Default model changed.".into(),
-                };
-                journal.borrow_mut().event(&event);
-                (*emit.borrow_mut())(event);
-            }
-            return Ok(TurnOutcome::RestartForDefault { request_sent });
+            return Ok(TurnOutcome::RestartForDefault {
+                request_sent,
+                partial_output,
+            });
         }
         outcome?
     };

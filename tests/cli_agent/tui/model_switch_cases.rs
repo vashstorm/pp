@@ -2,6 +2,12 @@ use super::*;
 
 #[test]
 fn tui_saving_default_restarts_the_in_flight_request_from_the_model_picker() {
+    for protocol in ["completion", "response"] {
+        restart_default_request(protocol);
+    }
+}
+
+fn restart_default_request(protocol: &str) {
     let server = server();
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -11,7 +17,7 @@ fn tui_saving_default_restarts_the_in_flight_request_from_the_model_picker() {
     .unwrap();
     std::fs::write(
         config_path(home.path(), "models.yml"),
-        json!({"providers":{"fixture":slash_provider(&server, "fixture", "completion", json!({
+        json!({"providers":{"fixture":slash_provider(&server, "fixture", protocol, json!({
             "one":{"model":"one"}, "two":{"model":"two"}
         }))}})
         .to_string(),
@@ -21,25 +27,27 @@ fn tui_saving_default_restarts_the_in_flight_request_from_the_model_picker() {
     let mut pty = Pty::start_with_existing_files(home.path());
     pty.ready_model("fixture/one");
     pty.input("keep this prompt\r");
-    let (pending, original) = pty.request(&server);
+    let (pending, original) = pty.request_at(&server, api_path(protocol));
     assert_eq!(original["model"], "one");
     let mut partial = pending.start_sse().unwrap();
-    partial
-        .event(&chat_chunk(
-            json!({"role":"assistant","content":"unfinished answer from the old model"}),
-            None,
-        ))
-        .unwrap();
-    pty.text("unfinished answer from the old model");
+    let unfinished = "unfinished answer from the old model";
+    streaming_delta(&mut partial, protocol, unfinished);
+    pty.text(unfinished);
 
     pty.function_key('p');
     pty.text("fixture/two");
     pty.input("fixture/two");
     pty.model_search("fixture/two");
     pty.input("\x13");
-    let (request, restarted) = pty.request(&server);
+    let (request, restarted) = pty.request_at(&server, api_path(protocol));
     assert_eq!(restarted["model"], "two");
-    assert_eq!(restarted["messages"], original["messages"]);
+    let history = if protocol == "completion" {
+        "messages"
+    } else {
+        "input"
+    };
+    assert_eq!(restarted[history], original[history]);
+    assert_eq!(restarted["tools"], original["tools"]);
     drop(partial);
     pty.wait_for(
         "running status line shows the new default model",
@@ -52,10 +60,27 @@ fn tui_saving_default_restarts_the_in_flight_request_from_the_model_picker() {
         },
     );
     pty.input("\x1b");
-    final_reply(request, "default switch finished the same task");
-    pty.completed_after("default switch finished the same task");
+    let answer = "default switch finished the same task";
+    let mut stream = request.start_sse().unwrap();
+    streaming_delta(&mut stream, protocol, answer);
+    streaming_complete(&mut stream, protocol, answer);
+    drop(stream);
+    pty.completed_after(answer);
+    let screen = pty.parser.screen().contents();
+    assert!(!screen.contains("Model attempt"), "{screen}");
+    assert!(!screen.contains(unfinished), "{screen}");
     pty.input("\x03");
     pty.finish();
+    let id = saved_session_id(home.path());
+    let journal = session_text(
+        &home
+            .path()
+            .join(".pp/agent/sessions")
+            .join(format!("{id}.zst")),
+    );
+    assert!(journal.contains(answer));
+    assert!(!journal.contains(unfinished));
+    assert!(!journal.contains("model_attempt_failed"));
 }
 
 #[test]
