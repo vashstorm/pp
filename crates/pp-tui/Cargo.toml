@@ -14,7 +14,6 @@ pp-bash = { path = "../pp-bash" }
 pp-config = { path = "../pp-config" }
 pp-mcp = { path = "../pp-mcp" }
 pp-lsp = { path = "../pp-lsp" }
-pp-workspace = { path = "../pp-workspace" }
 pp-tools = { path = "../pp-tools" }
 pp-runtime = { path = "../pp-runtime" }
 pp-sandbox = { path = "../pp-sandbox" }
@@ -34,9 +33,11 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-vt100 = { workspace = true }
 tempfile = { workspace = true }
 pp-runtime = { path = "../pp-runtime", features = ["test-support"] }
+# Not called directly: this dev-dependency only enables `test-support` so that
+# `Tools::new` in in-process mock runs takes the test host defaults instead of
+# the production panic path.
 pp-workspace = { path = "../pp-workspace", features = ["test-support"] }
 pp-tui-render = { path = "../pp-tui-render", features = ["test-support"] }
 pp-tui-panels = { path = "../pp-tui-panels", features = ["test-support"] }

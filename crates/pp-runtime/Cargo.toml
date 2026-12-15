@@ -21,14 +21,11 @@ async-openai = { workspace = true }
 libc = { workspace = true }
 rustix = { workspace = true }
 rusqlite = { workspace = true }
-tokio = { workspace = true, features = ["macros"] }
 chrono = { workspace = true }
 getrandom = { workspace = true }
 handlebars = { workspace = true }
 ignore = { workspace = true }
 regex = { workspace = true }
-unicode-segmentation = { workspace = true }
-unicode-width = { workspace = true }
 percent-encoding = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -39,10 +36,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
-futures-util = { workspace = true }
 pp-test-support = { workspace = true }
 pp-workspace = { path = "../pp-workspace", features = ["test-support"] }
-serde_yaml = { workspace = true }
 
 [features]
 test-support = []

@@ -40,4 +40,3 @@ xxhash-rust = { workspace = true }
 pp-workspace = { path = "../pp-workspace", features = ["test-support"] }
 base64 = { workspace = true }
 image = { workspace = true }
-serde_yaml = { workspace = true }
