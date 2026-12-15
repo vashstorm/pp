@@ -709,4 +709,195 @@ describe("pp-stats DOM smoke & invariants", () => {
       expect(statText(pageEl, "Failures").hint).toBe(`latest ${count} loaded`);
     }
   });
+
+  test("providers page expands per-model stats, sorts unknown values last, and toggles expand all", async () => {
+    const fixture = makeFixtures(false);
+    const [baseModel] = fixture.analytics.models;
+    const [baseProvider] = fixture.analytics.providers;
+    if (!baseModel || !baseProvider) throw new Error("Expected base analytics fixtures");
+
+    const sonnet = {
+      ...baseModel,
+      key: "anthropic/claude-sonnet-4-5",
+      model: "claude-sonnet-4-5",
+      provider: "anthropic",
+      requests: 3,
+      ok: 3,
+      failed: 0,
+      tokens: 3000,
+      cache_hit_rate: 0.6,
+      cost: 0.03,
+      tokens_per_second: 62.5,
+      avg_ttft_ms: 150,
+    };
+    const sonnetAlias = {
+      ...baseModel,
+      key: "anthropic/sonnet-fast",
+      model: "claude-sonnet-4-5",
+      provider: "anthropic",
+      requests: 1,
+      ok: 1,
+      failed: 0,
+      tokens: 1000,
+      cache_hit_rate: 0,
+      cost: 0.01,
+      tokens_per_second: 80.0,
+      avg_ttft_ms: 90,
+    };
+    const unknownAnthropic = {
+      ...baseModel,
+      key: `anthropic/unknown-${XSS}`,
+      model: `unknown-${XSS}`,
+      provider: "anthropic",
+      requests: 2,
+      ok: 0,
+      failed: 2,
+      tokens: null,
+      input_tokens: null,
+      output_tokens: null,
+      cached_tokens: null,
+      uncached_tokens: null,
+      cache_hit_rate: null,
+      cost: null,
+      priced: 0,
+      unpriced: 2,
+      tokens_per_second: null,
+      avg_ttft_ms: null,
+    };
+    const gpt = {
+      ...baseModel,
+      key: "openai/gpt-5",
+      model: "gpt-5",
+      provider: "openai",
+      requests: 2,
+      ok: 2,
+      failed: 0,
+      tokens: 2000,
+      cache_hit_rate: 0.25,
+      cost: 0.02,
+      tokens_per_second: 95.0,
+      avg_ttft_ms: 110,
+    };
+
+    activeFixture = {
+      ...fixture,
+      analytics: {
+        ...fixture.analytics,
+        models: [sonnet, sonnetAlias, unknownAnthropic, gpt],
+        providers: [
+          {
+            ...baseProvider,
+            key: "anthropic",
+            provider: "anthropic",
+            requests: 6,
+            ok: 4,
+            failed: 2,
+            tokens: 4000,
+            cost: 0.04,
+            priced: 4,
+            unpriced: 2,
+            models: 3,
+          },
+          {
+            ...baseProvider,
+            key: "openai",
+            provider: "openai",
+            requests: 2,
+            ok: 2,
+            failed: 0,
+            tokens: 2000,
+            cost: 0.02,
+            priced: 2,
+            unpriced: 0,
+            models: 1,
+          },
+        ],
+      },
+    };
+
+    const pageEl = await openRoute("providers");
+    expect(pageEl.querySelector("[data-provider-models]")).toBeNull();
+
+    const anthropicRow = pageEl.querySelector<HTMLElement>('[data-provider-row="anthropic"]');
+    expect(anthropicRow).not.toBeNull();
+    anthropicRow?.click();
+    expect(pageEl.dataset.enter).toBe("false");
+    expect(pageEl.querySelectorAll("script").length).toBe(0);
+    expect(pageEl.querySelectorAll("img[onerror]").length).toBe(0);
+
+    const anthropicTable = () =>
+      pageEl.querySelector<HTMLTableElement>('[data-provider-models="anthropic"]');
+    const anthropicPie = () =>
+      pageEl.querySelector<HTMLElement>('[data-provider-model-pie="anthropic"]');
+    expect(anthropicTable()).not.toBeNull();
+    expect(anthropicPie()?.querySelector(".x-pie svg")).not.toBeNull();
+    expect(pageEl.querySelector('[data-provider-models="openai"]')).toBeNull();
+
+    const pieText = anthropicPie()?.textContent ?? "";
+    expect(pieText).toContain("claude-sonnet-4-5 (anthropic/claude-sonnet-4-5)");
+    expect(pieText).toContain("claude-sonnet-4-5 (anthropic/sonnet-fast)");
+    expect(pieText).toContain("75.0%");
+    expect(pieText).toContain("25.0%");
+    expect(pieText).toContain("Shares use reported token counts only.");
+    expect(pieText).not.toContain("gpt-5");
+
+    anthropicPie()?.querySelector<HTMLElement>('[data-provider-model-metric="requests"]')?.click();
+    const requestPieText = anthropicPie()?.textContent ?? "";
+    expect(requestPieText).toContain("50.0%");
+    expect(requestPieText).toContain("33.3%");
+    expect(requestPieText).toContain("16.7%");
+    expect(requestPieText).not.toContain("Shares use reported token counts only.");
+    expect(
+      pageEl.querySelector('[data-provider-metric="tokens"]')?.getAttribute("data-active"),
+    ).toBe("true");
+
+    anthropicPie()?.querySelector<HTMLElement>('[data-provider-model-metric="cost"]')?.click();
+    const costPieText = anthropicPie()?.textContent ?? "";
+    expect(costPieText).toContain("$0.03");
+    expect(costPieText).toContain("$0.01");
+    expect(costPieText).toContain("Shares exclude unpriced requests.");
+
+    pageEl.querySelector<HTMLElement>('[data-provider-metric="requests"]')?.click();
+    expect(
+      pageEl.querySelector('[data-provider-metric="requests"]')?.getAttribute("data-active"),
+    ).toBe("true");
+    expect(
+      anthropicPie()
+        ?.querySelector('[data-provider-model-metric="cost"]')
+        ?.getAttribute("data-active"),
+    ).toBe("true");
+    expect(anthropicPie()?.textContent).toContain("$0.03");
+
+    const text = anthropicTable()?.textContent ?? "";
+    expect(text).toContain("claude-sonnet-4-5");
+    expect(text).toContain("anthropic/sonnet-fast");
+    expect(text).toContain("75.0%");
+    expect(text).toContain("25.0%");
+    expect(text).not.toContain("gpt-5");
+
+    const cacheHeader = () =>
+      anthropicTable()?.querySelector<HTMLTableCellElement>('[data-provider-model-sort="cache"]');
+    const cacheCells = () => {
+      const table = anthropicTable();
+      const index = cacheHeader()?.cellIndex ?? -1;
+      return Array.from(table?.querySelectorAll<HTMLTableRowElement>("tbody tr") ?? []).map(
+        (row) => row.cells[index]?.textContent?.trim() ?? "",
+      );
+    };
+    cacheHeader()?.click();
+    expect(cacheCells()).toEqual(["60.0%", "0.00%", "—"]);
+    cacheHeader()?.click();
+    expect(cacheCells()).toEqual(["0.00%", "60.0%", "—"]);
+
+    const expandAll = pageEl.querySelector<HTMLElement>('[data-provider-expand-all="expand"]');
+    expect(expandAll).not.toBeNull();
+    expandAll?.click();
+    expect(pageEl.querySelector('[data-provider-models="anthropic"]')).not.toBeNull();
+    expect(pageEl.querySelector('[data-provider-models="openai"]')?.textContent).toContain("gpt-5");
+
+    const collapseAll = pageEl.querySelector<HTMLElement>('[data-provider-expand-all="collapse"]');
+    expect(collapseAll).not.toBeNull();
+    collapseAll?.click();
+    expect(pageEl.querySelector("[data-provider-models]")).toBeNull();
+  });
 });

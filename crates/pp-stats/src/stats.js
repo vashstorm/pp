@@ -819,7 +819,7 @@ export function boot() {
   pageEl?.addEventListener("keydown", (e) => {
     if (!(e.target instanceof Element)) return;
     const action = e.target.closest(
-      "th[data-sort],tr[data-id],tr[data-expand],tr[data-error-signature],th[data-errorsort],tr[data-trace],th[data-toolsort],tr[data-toolselect],th[data-hooksort],tr[data-hookevent],th[data-provider-sort],tr[data-provider-row],tr[data-model-row]",
+      "th[data-sort],tr[data-id],tr[data-expand],tr[data-error-signature],th[data-errorsort],tr[data-trace],th[data-toolsort],tr[data-toolselect],th[data-hooksort],tr[data-hookevent],th[data-provider-sort],th[data-provider-model-sort],tr[data-provider-row],tr[data-model-row]",
     );
     if (
       (e.key === "Enter" || e.key === " ") &&

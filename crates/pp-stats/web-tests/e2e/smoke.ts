@@ -349,8 +349,9 @@ async function run(): Promise<void> {
         await seededPage.waitForSelector('#stats-tooltip:has-text("1.4K")');
       }
       await seededPage.click(`${row}:has-text("anthropic")`);
-      await seededPage.waitForSelector("td .x-pie svg");
-      const mix = seededPage.locator("td .x-pie");
+      const mixSelector = route === "providers" ? "td .x-providers-tokens .x-pie" : "td .x-pie";
+      await seededPage.waitForSelector(`${mixSelector} svg`);
+      const mix = seededPage.locator(mixSelector);
       if (
         (await mix.locator("svg path").count()) !== 4 ||
         !(await mix.innerText()).includes(detail)
@@ -372,6 +373,29 @@ async function run(): Promise<void> {
         await seededPage.waitForSelector(".graph .component-list");
         await seededPage.click('[data-cost-split="model"]');
       } else {
+        if (route === "providers") {
+          const modelsTable = seededPage.locator('[data-provider-models="anthropic"]');
+          await modelsTable.waitFor();
+          const modelsText = await modelsTable.innerText();
+          if (
+            !modelsText.includes("claude-sonnet-4-5") ||
+            !modelsText.includes("100.0%") ||
+            !modelsText.includes("50.0%") ||
+            modelsText.includes("gpt-5")
+          ) {
+            throw new Error(`Incorrect provider per-model breakdown: ${modelsText}`);
+          }
+          const modelPie = seededPage.locator('[data-provider-model-pie="anthropic"] .x-pie');
+          await modelPie.locator("svg").waitFor();
+          const modelPieText = await modelPie.innerText();
+          if (
+            !modelPieText.includes("claude-sonnet-4-5") ||
+            !modelPieText.includes("1.4K") ||
+            !modelPieText.includes("100.0%")
+          ) {
+            throw new Error(`Incorrect provider model share pie: ${modelPieText}`);
+          }
+        }
         await seededPage.click(
           route === "models" ? '[data-model-metric="tokens"]' : '[data-provider-metric="requests"]',
         );
@@ -380,6 +404,39 @@ async function run(): Promise<void> {
           !(await mix.innerText()).includes(detail)
         ) {
           throw new Error(`Switching ${route} metric lost the share or expanded row`);
+        }
+        if (route === "providers") {
+          const modelPieAfterTopSwitch = seededPage.locator(
+            '[data-provider-model-pie="anthropic"] .x-pie',
+          );
+          if (!(await modelPieAfterTopSwitch.innerText()).includes("1.4K")) {
+            throw new Error("Top provider burn metric unexpectedly changed model share pie");
+          }
+          await seededPage.click(
+            '[data-provider-model-pie="anthropic"] [data-provider-model-metric="cost"]',
+          );
+          const costModelPie = seededPage.locator('[data-provider-model-pie="anthropic"] .x-pie');
+          if (
+            !(await costModelPie.innerText()).includes("$0.02") ||
+            !(await overview.innerText()).includes("96.1%")
+          ) {
+            throw new Error("Provider model share metric did not stay independent of burn metric");
+          }
+          await seededPage.click('[data-provider-expand-all="expand"]');
+          await seededPage.waitForSelector('[data-provider-models="openai"]:has-text("gpt-5")');
+          await seededPage.waitForSelector(
+            '[data-provider-model-pie="openai"] .x-pie:has-text("720")',
+          );
+          await seededPage.waitForSelector(
+            '[data-provider-model-pie="unknown-provider"] .x-pie-empty',
+          );
+          await seededPage.waitForSelector(
+            '[data-provider-models="unknown-provider"]:has-text("unknown-model")',
+          );
+          await seededPage.click('[data-provider-expand-all="collapse"]');
+          if ((await seededPage.locator("[data-provider-models]").count()) !== 0) {
+            throw new Error("Collapse all did not collapse provider model details");
+          }
         }
       }
     }
