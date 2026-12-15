@@ -141,6 +141,7 @@ pub(super) enum Classified {
     Assistant(Vec<SummaryContent>, bool),
     /// User-assigned custom session title from `pp.title`; latest wins over the first prompt.
     Title(String),
+    Compaction,
     /// Remaining records (native state, events, tool results, ...) do not take part in the
     /// projection.
     Other(Option<bool>),
@@ -162,6 +163,14 @@ pub(super) fn classify_value(value: serde_json::Value) -> Result<Classified> {
 }
 
 fn classify_entry(entry: SummaryEntry) -> Result<Classified> {
+    if entry.custom_type == "pp.session_state"
+        && entry
+            .data
+            .as_ref()
+            .is_some_and(|data| data["compaction"] == true)
+    {
+        return Ok(Classified::Compaction);
+    }
     if entry.custom_type == "pp.title" {
         let title = entry
             .data
@@ -217,7 +226,7 @@ impl Classified {
         match self {
             Self::User(_) => Some(false),
             Self::Assistant(_, done) => Some(*done),
-            Self::Title(_) => None,
+            Self::Title(_) | Self::Compaction => None,
             Self::Other(status) => *status,
         }
     }
@@ -232,12 +241,14 @@ pub(super) struct Head {
     plan_open_summary: Option<String>,
     has_activity: bool,
     title: Option<String>,
+    compacted: bool,
     preview: String,
 }
 
 impl Head {
     pub(super) fn feed(&mut self, record: Classified) {
         match record {
+            Classified::Compaction => self.compacted = true,
             Classified::User(content) => {
                 if self.summary.is_none()
                     && self.plan_open_summary.is_none()
@@ -296,17 +307,22 @@ impl Head {
     /// Whether the first real user message (or active plan-open session) has been seen; this is
     /// the boundary for the bad-record "whole file invalid / keep prefix" decision.
     pub(super) fn has_summary(&self) -> bool {
-        self.summary.is_some() || (self.plan_open_summary.is_some() && self.has_activity)
+        self.compacted
+            || self.summary.is_some()
+            || (self.plan_open_summary.is_some() && self.has_activity)
     }
 
-    /// A file without a user message (or an unexecuted `/plan-list` selection stub with no
-    /// subsequent conversation) returns None and is not listed.
+    /// A compacted session can outlive its last user record. Never fabricate a
+    /// searchable user prompt just to keep the session in the picker.
     pub(super) fn finish(self) -> Option<(String, String)> {
-        let summary = self.summary.or_else(|| {
-            self.has_activity
-                .then_some(self.plan_open_summary)
-                .flatten()
-        })?;
+        let summary = self
+            .summary
+            .or_else(|| {
+                self.has_activity
+                    .then_some(self.plan_open_summary)
+                    .flatten()
+            })
+            .or_else(|| self.compacted.then(|| "Compacted session".to_owned()))?;
         Some((self.title.unwrap_or(summary), self.preview))
     }
 }

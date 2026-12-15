@@ -733,7 +733,7 @@ impl App {
                     self.send_submission(WorkerCommand::Reset, State::Resetting);
                 }
                 Some(Command::Compact(focus)) => {
-                    self.send_compaction(focus.map(str::to_owned));
+                    self.send_compaction(focus);
                 }
                 Some(Command::Btw(question)) => self.send_btw(question.to_owned()),
                 Some(Command::Context) => unreachable!("handled before the state match"),

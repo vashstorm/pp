@@ -97,6 +97,7 @@ pub(super) fn create(
                     truncate_to: None,
                     header_written: false,
                     tail: None,
+                    last_compaction: None,
                     used_ids: HashSet::new(),
                     storage: Storage::default(),
                     encoder: FrameEncoder::new(),

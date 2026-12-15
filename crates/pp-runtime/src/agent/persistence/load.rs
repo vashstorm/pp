@@ -75,6 +75,7 @@ fn load_with_options(
     let mut header: Option<Header> = None;
     let mut checkpoint: Option<Checkpoint> = None;
     let mut tail: Option<String> = None;
+    let mut last_compaction = None;
     let mut used_ids = HashSet::new();
     let mut projector = replay::Projector::default();
     let mut has_tree = false;
@@ -144,10 +145,18 @@ fn load_with_options(
             if let Payload::Custom {
                 custom: Custom::State(state),
             } = &entry.payload
-                && state.tree.is_some()
             {
-                has_tree = true;
-                projector = replay::Projector::default();
+                if state.compaction {
+                    ensure!(
+                        state.session.is_some() && state.tree.is_none(),
+                        "invalid compaction checkpoint"
+                    );
+                    last_compaction = Some(entry.id.clone());
+                }
+                if state.tree.is_some() {
+                    has_tree = true;
+                    projector = replay::Projector::default();
+                }
             }
             apply_native(
                 &mut checkpoint,
@@ -206,6 +215,7 @@ fn load_with_options(
                 truncate_to: truncated.then_some(physical_offset),
                 header_written: true,
                 tail,
+                last_compaction,
                 used_ids,
                 storage,
                 encoder: FrameEncoder::new(),

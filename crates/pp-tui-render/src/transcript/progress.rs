@@ -46,8 +46,11 @@ impl Transcript {
                 | AgentEvent::ModelRequestFinished { .. } => {}
                 // Runtime context management: a compaction start switches the stage; usage updates do not affect the activity display.
                 AgentEvent::ContextUpdated { .. } | AgentEvent::PlanProgressUpdated { .. } => {}
-                AgentEvent::CompactionStarted { .. } => activity.phase("Compacting context"),
-                AgentEvent::CompactionFinished { .. } => {}
+                AgentEvent::CompactionStarted { automatic: true } => {
+                    activity.phase("Compacting context")
+                }
+                AgentEvent::CompactionStarted { automatic: false }
+                | AgentEvent::CompactionFinished { .. } => {}
                 // User input acknowledgements are consumed by App; they do not reset the activity stage or produce duplicate cards.
                 AgentEvent::UserInputAccepted { .. } | AgentEvent::UserInputRejected { .. } => {}
                 // Hook diagnostics and auto_review only hint the stage; they do not change the conversation record structure.

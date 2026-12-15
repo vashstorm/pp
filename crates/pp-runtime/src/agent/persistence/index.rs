@@ -360,7 +360,8 @@ fn project_contents(
         )
         .map_err(unavailable)?;
     let mut head = Head::default();
-    let mut offset = reader.position() as i64;
+    let first_entry = reader.position() as i64;
+    let mut offset = first_entry;
     let mut done = false;
     loop {
         line.clear();
@@ -372,6 +373,10 @@ fn project_contents(
             if kind == "message"
                 || !storage.object_has_valid_opt_str_field(root, "customType")
                 || storage.object_str_field(root, "customType") == Some("pp.title")
+                // Two automatic compactions can occur within the same user turn.
+                // Inspect later checkpoints only until we have a listing summary.
+                || (offset != first_entry && !head.has_summary()
+                    && storage.object_str_field(root, "customType") == Some("pp.session_state"))
             {
                 return true;
             }

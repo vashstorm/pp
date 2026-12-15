@@ -226,6 +226,8 @@ pub struct Transcript {
     read_groups_key: Option<(usize, bool, bool)>,
     // The running stage shows above the input box; the final summary shows at the tail of the conversation.
     activity: Option<Activity>,
+    // Manual compaction replaces the footer but must retain the last task's timing.
+    last_task_seconds: Option<u64>,
     assistant: Option<usize>,
     thinking: Option<usize>,
     running_tools: Vec<(String, usize)>,
@@ -373,15 +375,24 @@ impl Transcript {
         self.activity = Some(Activity::new(Instant::now()));
     }
 
+    /// Manual compaction has its own progress line but no task completion footer.
+    pub fn begin_compaction(&mut self) {
+        let mut activity = Activity::new(Instant::now());
+        activity.phase("Compacting context...");
+        self.activity = Some(activity);
+    }
+
+    pub fn end_compaction(&mut self) {
+        self.activity = None;
+    }
+
     pub fn task_duration(&self) -> Option<String> {
-        self.activity.as_ref().and_then(|activity| {
-            let seconds = if activity.running {
-                Some(activity.run_seconds)
-            } else {
-                activity.seconds
-            };
-            seconds.map(Activity::format_duration)
-        })
+        let seconds = match &self.activity {
+            Some(activity) if activity.running => Some(activity.run_seconds),
+            Some(activity) => activity.seconds,
+            None => self.last_task_seconds,
+        };
+        seconds.map(Activity::format_duration)
     }
 
     pub fn tick(&mut self, now: Instant) -> bool {
@@ -494,6 +505,7 @@ impl Transcript {
         activity.running = false;
         activity.label = label.into();
         activity.seconds = elapsed.map(|elapsed| elapsed.as_secs());
+        self.last_task_seconds = activity.seconds;
         activity.entry.text = format!(
             "✻ {label} · {}",
             finished_at

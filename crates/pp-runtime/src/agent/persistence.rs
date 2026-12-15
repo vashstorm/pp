@@ -1,3 +1,4 @@
+mod compaction;
 mod format;
 mod gc;
 pub(crate) mod index;
@@ -150,6 +151,7 @@ struct Active {
     truncate_to: Option<u64>,
     header_written: bool,
     tail: Option<String>,
+    last_compaction: Option<String>,
     used_ids: HashSet<String>,
     storage: Storage,
     encoder: FrameEncoder,

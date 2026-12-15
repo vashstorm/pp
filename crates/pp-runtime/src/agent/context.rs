@@ -5,7 +5,7 @@
 //! summary history is never journaled (`on_request_sent` only checks the
 //! journal; the original session is saved beforehand) and never replaces the
 //! native session unless the compacted candidate has been committed with
-//! [`SessionJournal::replace_history`]. Every failure path restores the
+//! [`SessionJournal::commit_compaction`]. Every failure path restores the
 //! original native history and the stashed request controls first; no
 //! history or request is ever cloned, only moved.
 
@@ -955,8 +955,13 @@ fn compact_request<R: CompactableRequest>(
         }
         return Ok(CompactionOutcome::Unchanged);
     }
-    if let Err(error) = journal.replace_history(metadata, request.as_session_ref(), workflow) {
+    if let Err(error) =
+        journal.commit_compaction(metadata, request.as_session_ref(), workflow, cancellation)
+    {
         restore_removed(request, prefix, removed);
+        if error.is::<Cancelled>() {
+            return cancelled_outcome(spec.automatic);
+        }
         return Err(error);
     }
     Ok(CompactionOutcome::Compacted {
