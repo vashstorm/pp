@@ -46,6 +46,7 @@ pub(super) struct TurnResources<'a> {
     pub(super) default_model_binding: Option<&'a crate::model_control::Binding>,
     pub(super) skills: &'a [pp_config::skills::SkillHeader],
     pub(super) client: &'a mut OpenAiClient,
+    pub(super) max_attempts: Option<u32>,
     pub(super) last_request: &'a mut Option<TokenUsage>,
     /// Cumulative session output tokens, updated in lockstep with `last_request`.
     pub(super) session_output_tokens: &'a mut u64,
@@ -108,6 +109,7 @@ pub(in crate::agent) trait TurnProtocol: Sized {
         &self,
         client: &mut OpenAiClient,
         cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
         progress: &mut dyn FnMut(AgentEvent),
     ) -> Result<(Self::Output, String, Option<TokenUsage>, bool)>;
@@ -180,6 +182,7 @@ fn run_protocol_turn<R: TurnProtocol>(
     let TurnResources {
         default_model_binding,
         client,
+        max_attempts,
         skills,
         last_request,
         session_output_tokens,
@@ -278,8 +281,13 @@ fn run_protocol_turn<R: TurnProtocol>(
             let model_cancellation = guard
                 .as_ref()
                 .map_or(cancellation, |guard| &guard.cancellation);
-            let outcome =
-                request.send_request(client, model_cancellation, &mut sent, &mut progress);
+            let outcome = request.send_request(
+                client,
+                model_cancellation,
+                max_attempts,
+                &mut sent,
+                &mut progress,
+            );
             let switched = model_cancellation.is_cancelled() && !cancellation.is_cancelled();
             drop(guard);
             let restart = switched && outcome.as_ref().is_err_and(|error| error.is::<Cancelled>());

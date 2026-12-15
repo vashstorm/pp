@@ -163,10 +163,17 @@ impl Agent {
                 );
             }
             emit(AgentEvent::AssistantStarted);
+            let max_attempts = super::fallback::request_max_attempts(models.fallback.is_some());
             let final_text = match session {
                 Session::Completion(request) => {
                     let mut sent = || -> Result<()> { Ok(()) };
-                    let outcome = client.complete(request, cancellation, &mut sent, emit);
+                    let outcome = client.complete_with_max_attempts(
+                        request,
+                        cancellation,
+                        max_attempts,
+                        &mut sent,
+                        emit,
+                    );
                     let turn: CompletionTurn = match outcome {
                         Ok(turn) => turn,
                         Err(error)
@@ -189,7 +196,13 @@ impl Agent {
                 }
                 Session::Response(request) => {
                     let mut sent = || -> Result<()> { Ok(()) };
-                    let outcome = client.respond(request, cancellation, &mut sent, emit);
+                    let outcome = client.respond_with_max_attempts(
+                        request,
+                        cancellation,
+                        max_attempts,
+                        &mut sent,
+                        emit,
+                    );
                     let turn: ResponseTurn = match outcome {
                         Ok(turn) => turn,
                         Err(error)

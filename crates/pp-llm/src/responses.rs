@@ -29,7 +29,25 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<ResponseTurn> {
-        self.respond_request(request, cancellation, on_request_sent, emit, false)
+        self.respond_request(request, cancellation, on_request_sent, emit, false, None)
+    }
+
+    pub fn respond_with_max_attempts(
+        &mut self,
+        request: &CreateResponse,
+        cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
+        on_request_sent: &mut dyn FnMut() -> Result<()>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<ResponseTurn> {
+        self.respond_request(
+            request,
+            cancellation,
+            on_request_sent,
+            emit,
+            false,
+            max_attempts,
+        )
     }
 
     pub fn respond_summary(
@@ -39,7 +57,25 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<ResponseTurn> {
-        self.respond_request(request, cancellation, on_request_sent, emit, true)
+        self.respond_request(request, cancellation, on_request_sent, emit, true, None)
+    }
+
+    pub fn respond_summary_with_max_attempts(
+        &mut self,
+        request: &CreateResponse,
+        cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
+        on_request_sent: &mut dyn FnMut() -> Result<()>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<ResponseTurn> {
+        self.respond_request(
+            request,
+            cancellation,
+            on_request_sent,
+            emit,
+            true,
+            max_attempts,
+        )
     }
 
     fn respond_request(
@@ -49,6 +85,7 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
         summary: bool,
+        max_attempts: Option<u32>,
     ) -> Result<ResponseTurn> {
         self.respond_request_with(
             request,
@@ -56,10 +93,12 @@ impl OpenAiClient {
             on_request_sent,
             emit,
             summary,
+            max_attempts,
             &mut |_| Ok(()),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn respond_request_with(
         &mut self,
         request: &CreateResponse,
@@ -67,6 +106,7 @@ impl OpenAiClient {
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
         summary: bool,
+        max_attempts: Option<u32>,
         precheck: &mut dyn FnMut(u32) -> Result<()>,
     ) -> Result<ResponseTurn> {
         let model_name = request.model.as_deref().unwrap_or_default();
@@ -83,6 +123,7 @@ impl OpenAiClient {
             on_request_sent,
             emit,
             summary,
+            max_attempts,
             precheck,
             |_, _, _| Ok(()),
             |ctx, once_sent, progress| {

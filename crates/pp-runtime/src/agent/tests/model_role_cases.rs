@@ -357,4 +357,337 @@ mod integration {
         agent.apply_runtime_models().unwrap();
         assert_eq!(agent.model_source(), pp_core::model::ModelSource::Default);
     }
+
+    #[test]
+    fn role_fallback_caps_non_final_models_at_four_failures_and_keeps_full_retries_for_final_model()
+    {
+        use axum::{body::Body, response::Response};
+        use pp_config::config::RoleModel;
+        use std::sync::Arc;
+
+        fn retryable_503() -> Response<Body> {
+            Response::builder()
+                .status(503)
+                .header("Retry-After", "0")
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        fn two_model_agent(dir: &std::path::Path, protocol: &str, address: &str) -> Agent {
+            let settings = dir.join("settings.yml");
+            let models = dir.join("models.yml");
+            std::fs::write(
+                &settings,
+                "default_model: fixture/one\nrate_limit_retry_budget_seconds: 1022\n",
+            )
+            .unwrap();
+            std::fs::write(
+                &models,
+                json!({
+                    "providers": {
+                        "fixture": {
+                            "api_key": "fixture-key",
+                            "protocol": protocol,
+                            "base_url": format!("http://{address}/v1"),
+                            "models": {"one": {"model": "one"}}
+                        },
+                        "other": {
+                            "api_key": "fixture-key",
+                            "protocol": protocol,
+                            "base_url": format!("http://{address}/v1"),
+                            "models": {"two": {"model": "two"}}
+                        }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let agent = Agent::new(
+                ModelCatalog::from_files(&settings, &models).unwrap(),
+                Tools::new(dir.to_owned(), EditMode::Replace).unwrap(),
+                dir.join("sessions"),
+            )
+            .unwrap();
+            assert_eq!(agent.current_model.reference, "fixture/one");
+            agent
+        }
+
+        // 1. Main Agent turn loop: role with fallback fails 4 times on primary, then 10 times on fallback;
+        //    role without fallback keeps the full 10 failures on the sole model.
+        for has_fallback in [true, false] {
+            let server = Arc::new(TestServer::start().unwrap());
+            let address = server.addr().to_string();
+            let dir = tempfile::tempdir().unwrap();
+            let mut agent = two_model_agent(dir.path(), "response", &address);
+            agent
+                .save_model_role(
+                    ModelRole::Default,
+                    Some(RoleAssignment {
+                        enabled: true,
+                        model: "fixture/one".into(),
+                        effort: ThinkLevel::None,
+                        fallback: has_fallback.then(|| RoleModel {
+                            model: "other/two".into(),
+                            effort: ThinkLevel::None,
+                        }),
+                    }),
+                )
+                .unwrap();
+
+            let worker = Arc::clone(&server);
+            let expected_total = if has_fallback { 14 } else { 10 };
+            let handle = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                for _ in 0..expected_total {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    seen.push(body["model"].as_str().unwrap().to_owned());
+                    req.respond(retryable_503()).unwrap();
+                }
+                seen
+            });
+
+            let err = agent
+                .run(
+                    "check retry budget",
+                    &CancellationToken::new(),
+                    None,
+                    &mut |_| {},
+                )
+                .unwrap_err();
+            let seen = handle.join().unwrap();
+            assert!(
+                server
+                    .recv_timeout(std::time::Duration::from_millis(50))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(pp_llm::retry::model_request_failed(&err), "{err:#}");
+            if has_fallback {
+                let primary_count = seen.iter().filter(|m| m.as_str() == "one").count();
+                let fallback_count = seen.iter().filter(|m| m.as_str() == "two").count();
+                assert_eq!(primary_count, 4, "seen={seen:?}");
+                assert_eq!(fallback_count, 10, "seen={seen:?}");
+                assert!(seen[..4].iter().all(|m| m == "one"), "seen={seen:?}");
+                assert!(seen[4..].iter().all(|m| m == "two"), "seen={seen:?}");
+            } else {
+                assert_eq!(seen.len(), 10);
+                assert!(seen.iter().all(|m| m == "one"), "seen={seen:?}");
+            }
+        }
+
+        // 2. Scratch text requests (`auto_review` / `task_status`): primary caps at 4, fallback gets 10.
+        {
+            let server = Arc::new(TestServer::start().unwrap());
+            let address = server.addr().to_string();
+            let dir = tempfile::tempdir().unwrap();
+            let agent = two_model_agent(dir.path(), "completion", &address);
+            let config = agent.catalog.resolve("fixture/one").unwrap();
+            let mut client = pp_llm::OpenAiClient::new(&config).unwrap();
+            let mut session =
+                Session::new_without_tools(config.model, config.protocol, "sys".into());
+            append_user_to(&mut session, "hello");
+            let fallback = Some(RoleModel {
+                model: "other/two".into(),
+                effort: ThinkLevel::None,
+            });
+
+            let worker = Arc::clone(&server);
+            let handle = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                for _ in 0..14 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    seen.push(body["model"].as_str().unwrap().to_owned());
+                    req.respond(retryable_503()).unwrap();
+                }
+                seen
+            });
+
+            let err = fallback::run_scratch_text_request(
+                &mut client,
+                &mut session,
+                &agent.catalog,
+                fallback,
+                EditMode::Replace,
+                &CancellationToken::new(),
+            )
+            .unwrap_err();
+            let seen = handle.join().unwrap();
+            assert!(
+                server
+                    .recv_timeout(std::time::Duration::from_millis(50))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(pp_llm::retry::model_request_failed(&err), "{err:#}");
+            assert_eq!(seen[..4], ["one", "one", "one", "one"]);
+            assert_eq!(seen[4..].len(), 10);
+            assert!(seen[4..].iter().all(|m| m == "two"), "seen={seen:?}");
+        }
+
+        // 3. Plan review (`REVIEW` role with fallback): primary caps at 4, fallback is not capped at 4.
+        {
+            let server = Arc::new(TestServer::start().unwrap());
+            let address = server.addr().to_string();
+            let dir = tempfile::tempdir().unwrap();
+            let mut agent = two_model_agent(dir.path(), "response", &address);
+            agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, pp_core::plan::PlanStatus::Ready);
+            write_plan_file(&agent, PLAN_CONTENT);
+            seed_session(&mut agent, EXPLORATION);
+            let token = agent.read_plan().unwrap().token;
+            agent
+                .save_model_role(
+                    ModelRole::Review,
+                    Some(RoleAssignment {
+                        enabled: true,
+                        model: "fixture/one".into(),
+                        effort: ThinkLevel::None,
+                        fallback: Some(RoleModel {
+                            model: "other/two".into(),
+                            effort: ThinkLevel::None,
+                        }),
+                    }),
+                )
+                .unwrap();
+
+            let worker = Arc::clone(&server);
+            let handle = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                for _ in 0..4 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    seen.push(body["model"].as_str().unwrap().to_owned());
+                    req.respond(retryable_503()).unwrap();
+                }
+                for _ in 0..5 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    seen.push(body["model"].as_str().unwrap().to_owned());
+                    req.respond(retryable_503()).unwrap();
+                }
+                let req = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = req.json().unwrap();
+                seen.push(body["model"].as_str().unwrap().to_owned());
+                final_for("response", req, "## Findings\n\n- Looks good.", false);
+                seen
+            });
+
+            let report = agent
+                .review_plan(
+                    token,
+                    &input::InputQueue::default(),
+                    &CancellationToken::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+            let seen = handle.join().unwrap();
+            assert_eq!(report.model_reference, "other/two");
+            assert_eq!(seen[..4], ["one", "one", "one", "one"]);
+            assert_eq!(seen[4..].len(), 6);
+            assert!(seen[4..].iter().all(|m| m == "two"), "seen={seen:?}");
+        }
+
+        // 4. Compaction summary (`DEFAULT` role with fallback): primary caps at 4, fallback is not capped at 4.
+        {
+            let server = Arc::new(TestServer::start().unwrap());
+            let address = server.addr().to_string();
+            let dir = tempfile::tempdir().unwrap();
+            let mut agent = two_model_agent(dir.path(), "completion", &address);
+            agent
+                .save_model_role(
+                    ModelRole::Default,
+                    Some(RoleAssignment {
+                        enabled: true,
+                        model: "fixture/one".into(),
+                        effort: ThinkLevel::None,
+                        fallback: Some(RoleModel {
+                            model: "other/two".into(),
+                            effort: ThinkLevel::None,
+                        }),
+                    }),
+                )
+                .unwrap();
+
+            let worker = Arc::clone(&server);
+            let handle = std::thread::spawn(move || {
+                for reply in ["first reply", "second reply"] {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let _: Value = req.json().unwrap();
+                    final_for("completion", req, reply, true);
+                }
+                let mut seen = Vec::new();
+                for _ in 0..4 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    seen.push(body["model"].as_str().unwrap().to_owned());
+                    req.respond(retryable_503()).unwrap();
+                }
+                for _ in 0..5 {
+                    let req = worker
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .unwrap();
+                    let body: Value = req.json().unwrap();
+                    seen.push(body["model"].as_str().unwrap().to_owned());
+                    req.respond(retryable_503()).unwrap();
+                }
+                let req = worker
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let body: Value = req.json().unwrap();
+                seen.push(body["model"].as_str().unwrap().to_owned());
+                final_for("completion", req, "compacted summary", true);
+                seen
+            });
+
+            for idx in 0..2 {
+                assert_eq!(
+                    agent
+                        .run(
+                            &format!("turn {idx} payload {}", "z".repeat(1500)),
+                            &CancellationToken::new(),
+                            None,
+                            &mut |_| {},
+                        )
+                        .unwrap(),
+                    RunOutcome::Completed
+                );
+            }
+            let outcome = agent
+                .compact(None, &CancellationToken::new(), &mut |_| {})
+                .unwrap();
+            let seen = handle.join().unwrap();
+            assert!(matches!(
+                outcome,
+                context::CompactionOutcome::Compacted { .. }
+            ));
+            assert_eq!(agent.current_model.reference, "other/two");
+            assert_eq!(seen[..4], ["one", "one", "one", "one"]);
+            assert_eq!(seen[4..].len(), 6);
+            assert!(seen[4..].iter().all(|m| m == "two"), "seen={seen:?}");
+        }
+    }
 }

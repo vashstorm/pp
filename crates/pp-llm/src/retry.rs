@@ -54,6 +54,7 @@ pub(super) fn provider_failure(error: OpenAIError, api: &str) -> anyhow::Error {
 
 pub(super) struct RequestAttempts {
     pub(super) attempt: u32,
+    pub(super) max_attempts: u32,
     pub(super) waited: Duration,
     pub(super) budget: Duration,
     pub(super) delay: Option<Duration>,
@@ -69,8 +70,12 @@ pub(super) struct RequestAttempts {
 }
 impl RequestAttempts {
     pub(super) fn new(budget: Duration) -> Self {
+        Self::with_max_attempts(budget, REQUEST_MAX_ATTEMPTS)
+    }
+    pub(super) fn with_max_attempts(budget: Duration, max_attempts: u32) -> Self {
         Self {
             attempt: 0,
+            max_attempts: max_attempts.clamp(1, REQUEST_MAX_ATTEMPTS),
             waited: Duration::ZERO,
             budget,
             delay: None,
@@ -93,7 +98,7 @@ impl RequestAttempts {
             .and_then(|error| {
                 if error.retry_reason.is_none()
                     || error.context_overflow
-                    || self.attempt >= REQUEST_MAX_ATTEMPTS
+                    || self.attempt >= self.max_attempts
                     || self.waited >= self.budget
                 {
                     return None;
