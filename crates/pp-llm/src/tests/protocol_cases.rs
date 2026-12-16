@@ -429,3 +429,322 @@ fn chat_completion_reasoning_tokens_extracted_from_details() {
         })
     );
 }
+
+#[test]
+fn streaming_chat_recovers_dsml_tool_calls_from_reasoning_and_rejects_empty_reasoning() {
+    use async_openai::types::chat::ChatCompletionMessageToolCalls;
+
+    let server = TestServer::start().unwrap();
+    let mut client = test_client(&format!("http://{}", server.addr()));
+    client.rate_limit_retry_budget = Duration::ZERO;
+
+    let dsml_reasoning = "Need to update CSS.\n\n\
+<｜DSML｜ calls>\n\
+<｜DSML｜ invoke name=\"edit\">\n\
+<｜DSML｜ parameter name=\"edits\" string=\"false\">[{\"oldText\": \"a\", \"newText\": \"b\"}]</｜DSML｜ parameter>\n\
+<｜DSML｜ parameter name=\"path\" string=\"true\">src/styles.css</｜DSML｜ parameter>\n\
+</｜DSML｜ invoke>\n\
+</｜DSML｜ calls>";
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // 1) delta.reasoning with valid trailing DSML block (opencode-go DeepSeek shape)
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(
+                    &chat_chunk(
+                        json!({"role":"assistant","reasoning": dsml_reasoning}),
+                        None,
+                    )
+                    .to_string(),
+                )
+                .unwrap();
+            writer
+                .frame(&chat_chunk(json!({}), Some("stop")).to_string())
+                .unwrap();
+            writer.frame("[DONE]").unwrap();
+            writer.finish();
+
+            // 2) delta.reasoning_content with valid trailing DSML block -> cleans reasoning_content
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(
+                    &chat_chunk(
+                        json!({"role":"assistant","reasoning_content": dsml_reasoning}),
+                        None,
+                    )
+                    .to_string(),
+                )
+                .unwrap();
+            writer
+                .frame(&chat_chunk(json!({}), Some("stop")).to_string())
+                .unwrap();
+            writer.frame("[DONE]").unwrap();
+            writer.finish();
+
+            // 3) reasoning with no DSML and no content -> still fails validation
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(
+                    &chat_chunk(
+                        json!({"role":"assistant","reasoning":"Still thinking..."}),
+                        None,
+                    )
+                    .to_string(),
+                )
+                .unwrap();
+            writer
+                .frame(&chat_chunk(json!({}), Some("stop")).to_string())
+                .unwrap();
+            writer.frame("[DONE]").unwrap();
+            writer.finish();
+
+            // 4) normal content present -> DSML inside reasoning is never parsed
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(
+                    &chat_chunk(
+                        json!({"role":"assistant","reasoning": dsml_reasoning, "content": "Done."}),
+                        Some("stop"),
+                    )
+                    .to_string(),
+                )
+                .unwrap();
+            writer.frame("[DONE]").unwrap();
+            writer.finish();
+        });
+
+        let token = CancellationToken::new();
+        let turn = client
+            .complete(
+                &CreateChatCompletionRequest::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(turn.message.content.is_none());
+        let calls = turn.message.tool_calls.as_deref().unwrap();
+        assert_eq!(calls.len(), 1);
+        let ChatCompletionMessageToolCalls::Function(call) = &calls[0] else {
+            panic!("expected function tool call");
+        };
+        assert_eq!(call.function.name, "edit");
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.function.arguments).unwrap(),
+            json!({"edits": [{"oldText": "a", "newText": "b"}], "path": "src/styles.css"})
+        );
+
+        let turn2 = client
+            .complete(
+                &CreateChatCompletionRequest::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            turn2.reasoning_content.as_deref(),
+            Some("Need to update CSS.")
+        );
+        assert_eq!(turn2.message.tool_calls.as_deref().map(<[_]>::len), Some(1));
+
+        let err = client
+            .complete(
+                &CreateChatCompletionRequest::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .err()
+            .expect("empty reasoning should fail");
+        assert!(
+            err.to_string()
+                .contains("Chat Completions protocol: response has neither text nor tool calls"),
+            "{err:#}"
+        );
+
+        let turn4 = client
+            .complete(
+                &CreateChatCompletionRequest::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(turn4.message.tool_calls.is_none());
+        assert_eq!(
+            turn4.message.content,
+            Some(ChatCompletionRequestAssistantMessageContent::Text(
+                "Done.".into()
+            ))
+        );
+    });
+}
+
+#[test]
+fn streaming_responses_recovers_dsml_tool_calls_from_reasoning_and_rejects_empty_reasoning() {
+    use async_openai::types::responses::{OutputItem, ReasoningItemContent, SummaryPart};
+
+    let server = TestServer::start().unwrap();
+    let mut client = test_client(&format!("http://{}", server.addr()));
+    client.rate_limit_retry_budget = Duration::ZERO;
+
+    let dsml_summary = "Inspect camera.\n\n\
+<｜DSML｜ calls>\n\
+<｜DSML｜ invoke name=\"read\">\n\
+<｜DSML｜ parameter name=\"path\" string=\"true\">src/solar/camera.ts</｜DSML｜ parameter>\n\
+</｜DSML｜ invoke>\n\
+</｜DSML｜ calls>";
+
+    let dsml_content = "Check todo.\n\
+<｜DSML｜function_calls>\n\
+<｜DSML｜invoke name=\"todo\">\n\
+</｜DSML｜invoke>\n\
+</｜DSML｜function_calls>";
+
+    let completed_reasoning = |item: Value| {
+        json!({
+            "type": "response.completed",
+            "sequence_number": 2,
+            "response": {
+                "id": "resp-dsml",
+                "object": "response",
+                "created_at": 0,
+                "model": "deepseek/deepseek-v4.1-flash",
+                "status": "completed",
+                "output": [item]
+            }
+        })
+        .to_string()
+    };
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // 1) Reasoning summary_text with trailing DSML (command-code DeepSeek shape)
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(&completed_reasoning(json!({
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "status": "completed",
+                    "summary": [{"type": "summary_text", "text": dsml_summary}]
+                })))
+                .unwrap();
+            writer.finish();
+
+            // 2) Reasoning content reasoning_text with trailing v3.2 DSML
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(&completed_reasoning(json!({
+                    "type": "reasoning",
+                    "id": "rs_2",
+                    "status": "completed",
+                    "summary": [],
+                    "content": [{"type": "reasoning_text", "text": dsml_content}]
+                })))
+                .unwrap();
+            writer.finish();
+
+            // 3) Reasoning without DSML -> still fails validation
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut writer = req.start_sse().unwrap();
+            writer
+                .frame(&completed_reasoning(json!({
+                    "type": "reasoning",
+                    "id": "rs_3",
+                    "status": "completed",
+                    "summary": [{"type": "summary_text", "text": "Only thinking, no calls."}]
+                })))
+                .unwrap();
+            writer.finish();
+        });
+
+        let token = CancellationToken::new();
+        let turn1 = client
+            .respond(
+                &CreateResponse::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(turn1.has_calls);
+        assert_eq!(turn1.output.len(), 2);
+        let OutputItem::Reasoning(reasoning) = &turn1.output[0] else {
+            panic!("expected reasoning item first");
+        };
+        let SummaryPart::SummaryText(part) = &reasoning.summary[0];
+        assert_eq!(part.text, "Inspect camera.");
+        let OutputItem::FunctionCall(call) = &turn1.output[1] else {
+            panic!("expected recovered function call");
+        };
+        assert_eq!(call.name, "read");
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.arguments).unwrap(),
+            json!({"path": "src/solar/camera.ts"})
+        );
+
+        let turn2 = client
+            .respond(
+                &CreateResponse::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(turn2.has_calls);
+        let OutputItem::Reasoning(reasoning) = &turn2.output[0] else {
+            panic!("expected reasoning item first");
+        };
+        let ReasoningItemContent::ReasoningText(part) = &reasoning.content.as_deref().unwrap()[0];
+        assert_eq!(part.text, "Check todo.");
+        let OutputItem::FunctionCall(call) = &turn2.output[1] else {
+            panic!("expected recovered function call");
+        };
+        assert_eq!(call.name, "todo");
+        assert_eq!(call.arguments, "{}");
+
+        let err = client
+            .respond(
+                &CreateResponse::default(),
+                &token,
+                &mut || Ok(()),
+                &mut |_| {},
+            )
+            .err()
+            .expect("empty reasoning should fail");
+        assert!(
+            err.to_string()
+                .contains("Responses protocol: response has neither text nor tool calls"),
+            "{err:#}"
+        );
+    });
+}
