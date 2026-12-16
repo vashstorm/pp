@@ -215,6 +215,14 @@ impl OpenAiClient {
                                     }
                                 }
                                 if let Some(mut turn) = output.push(event, progress)? {
+                                    if ctx.record
+                                        && turn.has_calls
+                                        && stop_reason.as_deref() != Some("tool_calls")
+                                    {
+                                        snapshot =
+                                            serde_json::to_value(&turn.output).unwrap_or_default();
+                                        stop_reason = Some("tool_calls".to_owned());
+                                    }
                                     turn.usage = usage;
                                     // response.completed is authoritative; do not wait for HTTP EOF.
                                     return Ok(turn);

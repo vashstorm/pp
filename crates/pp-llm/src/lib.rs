@@ -17,6 +17,7 @@ use tokio::runtime::Runtime;
 use pp_config::auth::http as auth;
 mod chat;
 mod driver;
+mod dsml;
 pub mod http;
 pub mod keepalive;
 pub(crate) mod parse;

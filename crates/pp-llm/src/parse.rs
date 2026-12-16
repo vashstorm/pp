@@ -6,7 +6,10 @@ use async_openai::types::{
         ChatCompletionMessageToolCalls, ChatCompletionRequestAssistantMessage, CompletionUsage,
         CreateChatCompletionResponse, FinishReason, Role,
     },
-    responses::{OutputItem, OutputMessageContent, OutputStatus, Response, Status},
+    responses::{
+        FunctionToolCall, OutputItem, OutputMessageContent, OutputStatus, ReasoningItemContent,
+        Response, Status, SummaryPart,
+    },
 };
 use std::collections::HashSet;
 
@@ -186,8 +189,34 @@ pub(super) fn into_response_turn(response: Response) -> Result<ResponseTurn> {
                 .any(|part| matches!(part, OutputMessageContent::Refusal(_))),
             _ => false,
         });
-    let output = response.output;
+    let mut output = response.output;
     let text = response_text(&output);
+    let mut has_calls = has_calls;
+    if !has_calls
+        && !refusal
+        && text.trim().is_empty()
+        && let Some(recovered) = recover_reasoning_dsml_calls(&mut output)
+    {
+        tracing::warn!(
+            event = "dsml_tool_calls_recovered",
+            pid = std::process::id(),
+            api = "Responses",
+            count = recovered.len(),
+        );
+        for call in recovered {
+            output.push(OutputItem::FunctionCall(FunctionToolCall {
+                arguments: call.arguments,
+                call_id: call.id,
+                name: call.name,
+                id: None,
+                status: Some(OutputStatus::Completed),
+                namespace: None,
+                caller: None,
+                r#async: None,
+            }));
+        }
+        has_calls = true;
+    }
     ensure!(
         has_calls || !text.trim().is_empty(),
         "Responses protocol: response has neither text nor tool calls"
@@ -227,4 +256,38 @@ fn response_text(output: &[OutputItem]) -> String {
     } else {
         text
     }
+}
+
+fn recover_reasoning_dsml_calls(
+    output: &mut [OutputItem],
+) -> Option<Vec<super::dsml::RecoveredCall>> {
+    let reasoning = output.iter_mut().rev().find_map(|item| match item {
+        OutputItem::Reasoning(reasoning) => Some(reasoning),
+        _ => None,
+    })?;
+    if let Some(content) = &mut reasoning.content {
+        for part in content.iter_mut().rev() {
+            let ReasoningItemContent::ReasoningText(text) = part;
+            if text.text.trim().is_empty() {
+                continue;
+            }
+            if let Some((cleaned, calls)) = super::dsml::extract_trailing(&text.text) {
+                text.text = cleaned;
+                return Some(calls);
+            }
+            break;
+        }
+    }
+    for part in reasoning.summary.iter_mut().rev() {
+        let SummaryPart::SummaryText(text) = part;
+        if text.text.trim().is_empty() {
+            continue;
+        }
+        if let Some((cleaned, calls)) = super::dsml::extract_trailing(&text.text) {
+            text.text = cleaned;
+            return Some(calls);
+        }
+        break;
+    }
+    None
 }

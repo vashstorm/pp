@@ -166,6 +166,7 @@ impl OpenAiClient {
                             }
                         }
                     }
+                    output.recover_dsml_calls();
                     if ctx.record || ctx.task_accounting {
                         snapshot = output.stats_snapshot();
                     }

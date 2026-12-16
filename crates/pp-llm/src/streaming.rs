@@ -423,6 +423,7 @@ pub(super) struct ChatStream {
     role: Option<Role>,
     content: String,
     refusal: String,
+    thinking: String,
     reasoning_content: String,
     has_reasoning_content: bool,
     calls: BTreeMap<u32, ChatCompletionMessageToolCall>,
@@ -496,6 +497,7 @@ impl ChatStream {
                 "Chat Completions protocol: choice continued after finish_reason"
             );
             bytes = bytes.saturating_add(chunk.thinking.len() as u64);
+            self.thinking.push_str(&chunk.thinking);
             emit(AgentEvent::ThinkingDelta {
                 text: chunk.thinking,
             });
@@ -578,8 +580,51 @@ impl ChatStream {
         Ok(())
     }
 
+    /// Recovers structured tool calls when a model leaks a complete trailing DSML block into
+    /// reasoning and leaves both content and native `tool_calls` empty.
+    pub(super) fn recover_dsml_calls(&mut self) {
+        if self.termination.is_some()
+            || !self.content.trim().is_empty()
+            || !self.refusal.trim().is_empty()
+            || !self.calls.is_empty()
+            || !matches!(
+                self.finish_reason,
+                Some(FinishReason::Stop | FinishReason::ToolCalls)
+            )
+        {
+            return;
+        }
+        let Some((cleaned, recovered)) = super::dsml::extract_trailing(&self.thinking) else {
+            return;
+        };
+        tracing::warn!(
+            event = "dsml_tool_calls_recovered",
+            pid = std::process::id(),
+            api = "Chat Completions",
+            count = recovered.len(),
+        );
+        self.thinking = cleaned;
+        if self.has_reasoning_content
+            && let Some((cleaned_rc, _)) = super::dsml::extract_trailing(&self.reasoning_content)
+        {
+            self.reasoning_content = cleaned_rc;
+        }
+        for (index, item) in recovered.into_iter().enumerate() {
+            let call = ChatCompletionMessageToolCall {
+                id: item.id,
+                function: async_openai::types::chat::FunctionCall {
+                    name: item.name,
+                    arguments: item.arguments,
+                },
+            };
+            self.calls.insert(index as u32, call);
+        }
+        self.finish_reason = Some(FinishReason::ToolCalls);
+    }
+
     #[allow(deprecated)] // SDK response construction requires deprecated nullable fields.
     pub(super) fn finish(mut self) -> Result<CreateChatCompletionResponse> {
+        self.recover_dsml_calls();
         ensure!(
             self.termination != Some(ChatTermination::Error),
             "Chat Completions stream error: provider could not complete the response"
