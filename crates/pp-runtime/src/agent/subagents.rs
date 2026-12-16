@@ -102,8 +102,9 @@ impl Agent {
         } else {
             self.journal.directory().join(format!("{id}.subagents"))
         };
-        // A subagent's requests and tool records go to the same stats database as the parent.
-        let stats_db = self.journal.stats_database().to_owned();
+        // Subagents share the process-wide stats handle with the parent so concurrent writes
+        // serialize on one SQLite connection instead of contending across separate connections.
+        let stats_db = self.journal.stats_handle().clone();
         // Config is frozen within the process: subagents reuse the parent's compiled result and never re-read settings.
         let hooks = self.hooks.clone();
         let hooks_enabled = self.hooks_enabled;

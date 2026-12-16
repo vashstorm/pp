@@ -13,6 +13,8 @@ pub(super) struct Aggregate {
     input: Option<i64>,
     output: Option<i64>,
     cached: Option<i64>,
+    cache_rate_input: Option<i64>,
+    cache_rate_cached: Option<i64>,
     cache_write: Option<i64>,
     cache_write_known: u64,
     reasoning: Option<i64>,
@@ -45,6 +47,13 @@ impl Aggregate {
         add(&mut self.input, r.input_tokens);
         add(&mut self.output, r.output_tokens);
         add(&mut self.cached, r.cached_tokens);
+        if let (Some(input), Some(cached)) = (r.input_tokens, r.cached_tokens)
+            && input >= 0
+            && cached >= 0
+        {
+            add(&mut self.cache_rate_input, Some(input));
+            add(&mut self.cache_rate_cached, Some(cached));
+        }
         add(&mut self.cache_write, r.cache_write_tokens);
         self.cache_write_known += u64::from(r.cache_write_tokens.is_some());
         add(&mut self.reasoning, r.reasoning_tokens);
@@ -91,8 +100,8 @@ impl Aggregate {
             }
         };
         let tokens = |v: Option<i64>| if self.requests == 0 { Some(0) } else { v };
-        let cache_hit_rate = match (self.cached, self.input) {
-            (Some(cached), Some(input)) if input > 0 && cached >= 0 => {
+        let cache_hit_rate = match (self.cache_rate_cached, self.cache_rate_input) {
+            (Some(cached), Some(input)) if input > 0 => {
                 Some((cached as f64 / input as f64).clamp(0.0, 1.0))
             }
             _ => None,
@@ -170,11 +179,20 @@ fn series(buckets: &BTreeMap<i64, Aggregate>) -> Value {
             .collect::<Vec<_>>()
     )
 }
+fn is_subagent_request(r: &RequestRow) -> bool {
+    r.purpose == "subagent"
+        || r.session_file
+            .as_deref()
+            .is_some_and(|file| file.contains(".subagents/sessions/"))
+}
+
 impl Store {
     pub(super) fn analytics(&self, range: Range, now: i64) -> Result<Value> {
         let mut statement = self.conn.prepare(&format!("SELECT {COLUMNS} FROM requests WHERE timestamp>=?1 AND timestamp<=?2 ORDER BY timestamp,id"))?;
         let rows = statement.query_map(params![range.since(now), now], row)?;
         let mut all = Group::default();
+        let mut main_agent = Aggregate::default();
+        let mut subagent = Aggregate::default();
         let mut models = BTreeMap::<String, Group>::new();
         let mut providers = BTreeMap::<String, Group>::new();
         let mut names = BTreeMap::new();
@@ -191,6 +209,11 @@ impl Store {
             };
             let cost = r.cost();
             all.push(&r, cost.as_ref(), bucket, day, hour);
+            if is_subagent_request(&r) {
+                subagent.push(&r, cost.as_ref());
+            } else {
+                main_agent.push(&r, cost.as_ref());
+            }
             models.entry(r.model_reference.clone()).or_default().push(
                 &r,
                 cost.as_ref(),
@@ -240,7 +263,7 @@ impl Store {
             })
             .collect();
         Ok(
-            json!({"summary":all.totals.value(),"buckets":series(&all.buckets),"daily":series(&all.daily),"hours":all.hours_value(),"models":model_values,"providers":provider_values,"active_days":all.daily.len(),"range":range.label(),"updated_at":now}),
+            json!({"summary":all.totals.value(),"by_agent":{"main":main_agent.value(),"subagent":subagent.value()},"buckets":series(&all.buckets),"daily":series(&all.daily),"hours":all.hours_value(),"models":model_values,"providers":provider_values,"active_days":all.daily.len(),"range":range.label(),"updated_at":now}),
         )
     }
 }
@@ -501,12 +524,41 @@ providers:
             legacy.reasoning_tokens = None;
             store.insert(&legacy, &Value::Null).unwrap();
 
+            // A request without reported cache usage must not dilute the cache hit rate denominator
+            // of requests that did report cached tokens; subagent requests roll into `by_agent.subagent`.
+            let mut sub_no_cache = fixture("subagent-no-cache", now - 500);
+            sub_no_cache.purpose = "subagent".into();
+            sub_no_cache.input_tokens = Some(2000);
+            sub_no_cache.output_tokens = Some(400);
+            sub_no_cache.cached_tokens = None;
+            sub_no_cache.reasoning_tokens = None;
+            store.insert(&sub_no_cache, &Value::Null).unwrap();
+
+            let mut sub_compact = fixture("subagent-compact", now - 250);
+            sub_compact.purpose = "compact".into();
+            sub_compact.session_file = Some(
+                dir.path()
+                    .join("root.subagents/sessions/child.zst")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            sub_compact.input_tokens = Some(500);
+            sub_compact.output_tokens = Some(50);
+            sub_compact.cached_tokens = None;
+            sub_compact.reasoning_tokens = None;
+            store.insert(&sub_compact, &Value::Null).unwrap();
+
             let analytics = store.analytics(Range::All, now).unwrap();
             assert_eq!(analytics["summary"]["reasoning_tokens"], 180);
             assert_eq!(analytics["summary"]["reasoning_known"], 1);
             assert!((analytics["summary"]["cache_hit_rate"].as_f64().unwrap() - 0.5).abs() < 1e-12);
             assert_eq!(analytics["models"][0]["reasoning_tokens"], 180);
             assert_eq!(analytics["providers"][0]["reasoning_tokens"], 180);
+            assert_eq!(analytics["by_agent"]["main"]["requests"], 2);
+            assert_eq!(analytics["by_agent"]["main"]["tokens"], 2400);
+            assert_eq!(analytics["by_agent"]["subagent"]["requests"], 2);
+            assert_eq!(analytics["by_agent"]["subagent"]["tokens"], 2950);
+            assert!(analytics["by_agent"]["subagent"]["cache_hit_rate"].is_null());
 
             // The session restore path also restores reasoning_tokens.
             let restored = store.session_usage(&session).unwrap();

@@ -91,6 +91,34 @@ export function chart(buckets, mode = app.activity) {
   return `${grid}<g class="chart-bars">${bars}</g>${annotations}</svg>`;
 }
 
+/** @param {AnalyticsResponse} payload */
+function agentBreakdown(payload) {
+  const s = payload.summary;
+  const main = payload.by_agent?.main ?? s;
+  const sub = payload.by_agent?.subagent ?? {
+    requests: 0,
+    tokens: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+  };
+  const mainTokens = main.tokens ?? total(main);
+  const subTokens = sub.tokens ?? total(sub);
+  const bothTokensKnown =
+    (main.requests === 0 || mainTokens != null) && (sub.requests === 0 || subTokens != null);
+  const knownTokens = bothTokensKnown ? (mainTokens ?? 0) + (subTokens ?? 0) : null;
+  const totalReqs = main.requests + sub.requests;
+  const useTokens = knownTokens != null && knownTokens > 0;
+  const denom = useTokens ? knownTokens : totalReqs;
+  const mainShare = denom > 0 ? (useTokens ? (mainTokens ?? 0) : main.requests) : null;
+  const subShare = denom > 0 ? (useTokens ? (subTokens ?? 0) : sub.requests) : null;
+  /** @param {number | null} value */
+  const barWidth = (value) => (value != null && denom > 0 ? (100 * value) / denom : 0);
+  /** @param {number | null} value */
+  const shareText = (value) =>
+    value != null && denom > 0 ? `${Math.round((100 * value) / denom)}%` : "—";
+  return `<div class="agent-label">By agent</div><div class="token-bar"><span style="width:${barWidth(mainShare)}%;background:var(--accent)" title="${h(`Main agent: ${number(main.requests)} req · ${short(mainTokens)}`)}"></span><span style="width:${barWidth(subShare)}%;background:var(--pink)" title="${h(`Subagents: ${number(sub.requests)} req · ${short(subTokens)}`)}"></span></div><div class="agent-row"><i class="dot" style="background:var(--accent)"></i>Main agent <span class="muted num">${number(main.requests)} req</span><span class="num">${short(mainTokens)}</span><span class="percentage">${shareText(mainShare)}</span></div><div class="agent-row"><i class="dot" style="background:var(--pink)"></i>Subagents <span class="muted num">${number(sub.requests)} req</span><span class="num">${short(subTokens)}</span><span class="percentage">${shareText(subShare)}</span></div>`;
+}
+
 /**
  * Renders the Overview page.
  * @returns {string}
@@ -139,5 +167,5 @@ export function overview() {
     .map(([label, value]) => metric(label, value))
     .join(
       "",
-    )}</div><div class="graphs"><section class="panel graph"><div class="panel-heading"><div><h2>Activity</h2><p class="panel-description">Per ${rangeIntervalLabel(app.range)}</p></div><div class="segmented" role="radiogroup" aria-label="Activity metric">${["requests", "tokens", "cost"].map((v) => `<button role="radio" aria-checked="${app.activity === v}" data-activity="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div></div><div class="chart">${chart(buckets)}</div></section><section class="panel graph"><h2>Token mix</h2><p class="panel-description">Where conversation tokens went</p><div class="token-bar">${mix.map((m) => `<span style="width:${mixTotal ? (100 * (m.value ?? 0)) / mixTotal : 0}%;background:${m.color}" title="${h(m.label)}: ${number(m.value)}"></span>`).join("")}</div><div class="legend">${mix.map((m) => `<span><i class="dot" style="background:${m.color}"></i>${m.label} ${m.value == null ? "—" : mixTotal ? `${Math.round((100 * m.value) / mixTotal)}%` : "—"}</span>`).join("")}</div>${mixPartial ? '<div class="unavailable">Some requests did not report token or cache usage.</div>' : ""}<div class="agent-label">By agent</div><div class="token-bar"><span style="width:${s.requests ? 100 : 0}%;background:var(--accent)"></span></div><div class="agent-row"><i class="dot" style="background:var(--accent)"></i>Main agent <span class="muted num">${number(s.requests)} req</span><span class="num">${short(tokenTotal)}</span><span class="percentage">${s.requests ? "100%" : "—"}</span></div><div class="agent-row"><i class="dot" style="background:var(--pink)"></i>Subagents <span class="muted num">0 req</span><span class="num">0</span><span class="percentage">${s.requests ? "0%" : "—"}</span></div></section></div><section class="panel"><div class="requests-heading panel-heading"><div><h2><i class="live-dot"></i> &nbsp;Latest requests</h2><p class="panel-description">Most recent model calls across every session</p></div><a class="all-requests" href="#/requests?range=${app.range}">All requests ${icon("arrow")}</a></div>${overviewTable(payload.latest || [])}</section>${pricingNotice()}`;
+    )}</div><div class="graphs"><section class="panel graph"><div class="panel-heading"><div><h2>Activity</h2><p class="panel-description">Per ${rangeIntervalLabel(app.range)}</p></div><div class="segmented" role="radiogroup" aria-label="Activity metric">${["requests", "tokens", "cost"].map((v) => `<button role="radio" aria-checked="${app.activity === v}" data-activity="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div></div><div class="chart">${chart(buckets)}</div></section><section class="panel graph"><h2>Token mix</h2><p class="panel-description">Where conversation tokens went</p><div class="token-bar">${mix.map((m) => `<span style="width:${mixTotal ? (100 * (m.value ?? 0)) / mixTotal : 0}%;background:${m.color}" title="${h(m.label)}: ${number(m.value)}"></span>`).join("")}</div><div class="legend">${mix.map((m) => `<span><i class="dot" style="background:${m.color}"></i>${m.label} ${m.value == null ? "—" : mixTotal ? `${Math.round((100 * m.value) / mixTotal)}%` : "—"}</span>`).join("")}</div>${mixPartial ? '<div class="unavailable">Some requests did not report token or cache usage.</div>' : ""}${agentBreakdown(payload)}</section></div><section class="panel"><div class="requests-heading panel-heading"><div><h2><i class="live-dot"></i> &nbsp;Latest requests</h2><p class="panel-description">Most recent model calls across every session</p></div><a class="all-requests" href="#/requests?range=${app.range}">All requests ${icon("arrow")}</a></div>${overviewTable(payload.latest || [])}</section>${pricingNotice()}`;
 }
