@@ -34,6 +34,27 @@ fn settle(app: &mut App) {
 }
 
 #[test]
+fn input_history_eviction_keeps_images_with_their_text_without_a_database() {
+    let (mut app, _, _) = resource_app();
+    app.remember_text("expired".into());
+    app.insert_images(vec![image()]);
+    app.remember_input();
+    app.clear_input();
+    for index in 1..=199 {
+        app.remember_text(format!("later {index}"));
+    }
+    assert_eq!(app.input_history.len(), 200);
+    app.show_history(0);
+    assert_eq!(app.resources.active_images(&app.input_text()).len(), 1);
+    app.remember_text("latest".into());
+    app.show_history(0);
+    assert_eq!(app.input_text(), "later 1");
+    assert!(app.resources.history_images.is_empty());
+    app.navigate_history(true);
+    assert_eq!(app.input_text(), "later 1");
+}
+
+#[test]
 fn resource_images_paste_queue_and_snapshots() {
     scenario_resource_image_markers_submission_and_queue_snapshots();
     scenario_resource_errors_paste_paths_plan_and_directory();

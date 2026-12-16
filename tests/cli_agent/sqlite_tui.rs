@@ -4,7 +4,6 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     let home = tempfile::tempdir().unwrap();
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
-    let cwd_a = a.path().canonicalize().unwrap().to_string_lossy().into_owned();
     std::fs::write(config_path(home.path(), "settings.yml"), fixture_settings()).unwrap();
     std::fs::write(config_path(home.path(), "models.yml"), fixture_models(&server)).unwrap();
     let original = "sqlite multiline original\nsecond line retained";
@@ -26,7 +25,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     first.input("\x03");
     first.finish();
 
-    let mut second = Pty::start_with_args(a.path(), home.path(), &[]);
+    let mut second = Pty::start_with_args(b.path(), home.path(), &[]);
     second.ready_model("fixture/primary");
     second.input("sqlite draft retained");
     second.draft("sqlite draft retained");
@@ -51,17 +50,17 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     let mut database = rusqlite::Connection::open(&path).unwrap();
     for text in [original, "/help", "!printf sqlite-shell"] {
         let events: i64 = database.query_row(
-            "SELECT COUNT(*) FROM input_history WHERE cwd=?1 AND text=?2",
-            rusqlite::params![cwd_a, text], |row| row.get(0),
+            "SELECT COUNT(*) FROM input_history WHERE text=?1",
+            [text], |row| row.get(0),
         ).unwrap();
         assert_eq!(events, 1, "an accepted input must be saved exactly once");
     }
     {
         let transaction = database.transaction().unwrap();
-        for index in 0..130 {
+        for index in 0..197 {
             transaction.execute(
-                "INSERT INTO input_history(cwd,text,created_at_ms) VALUES (?1,?2,?3)",
-                rusqlite::params![cwd_a,format!("sqlite-page-{index}"),index],
+                "INSERT INTO input_history(text,created_at_ms) VALUES (?1,?2)",
+                rusqlite::params![format!("sqlite-page-{index}"), index],
             ).unwrap();
         }
         transaction.commit().unwrap();
@@ -72,26 +71,34 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     paged.input("sqlite draft retained");
     paged.draft("sqlite draft retained");
     paged.input("\x1b[A");
-    paged.draft("sqlite-page-129");
+    paged.draft("sqlite-page-196");
     paged.input(&"\x1b[A".repeat(99));
-    paged.draft("sqlite-page-30");
+    paged.draft("sqlite-page-97");
     paged.input("\x1b[A");
-    paged.draft("sqlite-page-29");
+    paged.draft("sqlite-page-96");
     paged.input(&"\x1b[B".repeat(101));
     paged.draft("sqlite draft retained");
+    paged.input("\x01\x0b/help\r");
+    paged.text("Session & History");
+    paged.input("\x1b");
+    paged.text("▄▄▄██▀▀██");
     paged.input("\x03");
     paged.finish();
 
-    let mut isolated = Pty::start_with_args(b.path(), home.path(), &[]);
-    isolated.ready_model("fixture/primary");
-    isolated.input("\x1b[A/help\r");
-    isolated.text("Session & History");
-    isolated.input("\x1b");
-    isolated.text("▄▄▄██▀▀██");
-    isolated.draft("");
-    assert!(!isolated.parser.screen().contents().contains("sqlite-page-"));
-    assert!(!isolated.parser.screen().contents().contains("sqlite multiline original"));
-    isolated.input("\x03");
-    isolated.finish();
+    let mut shared = Pty::start_with_args(b.path(), home.path(), &[]);
+    shared.ready_model("fixture/primary");
+    shared.input("\x1b[A");
+    shared.draft("/help");
+    shared.input("\x1b[A");
+    shared.draft("sqlite-page-196");
+    shared.input("\x03");
+    shared.finish();
+    let database = rusqlite::Connection::open(&path).unwrap();
+    let (total, oldest): (i64, String) = database.query_row(
+        "SELECT COUNT(*), (SELECT text FROM input_history ORDER BY id LIMIT 1) FROM input_history",
+        [], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    assert_eq!(total, 200);
+    assert_eq!(oldest, "/help");
     no_more(&server);
 }

@@ -26,7 +26,7 @@ impl App {
         }
         match resources::start(
             operation,
-            self.history_cwd.clone(),
+            self.launch_cwd.clone(),
             self.raw_input_text(),
             kind,
             self.input.cursor(),

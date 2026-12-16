@@ -1,14 +1,11 @@
 use crate::{
     App, Level,
-    history::{self, Reply, Request},
+    history::{self, INPUT_PAGE_SIZE, Reply, Request},
 };
 use anyhow::Result;
+use pp_runtime::history::INPUT_HISTORY_LIMIT;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Fixed at 100 entries per page; matches the paging convention of persistent input recall
-/// and adds no configuration key.
-const HISTORY_PAGE: usize = 100;
 
 /// The only user-visible hint when `history.db` is unavailable: shared by startup and
 /// runtime and shown once.
@@ -33,7 +30,6 @@ impl App {
         self.history_request_id = 1;
         let request = Request::LoadInputs {
             request_id: 1,
-            cwd: self.history_cwd.clone(),
             before_id: None,
         };
         if worker.requests.send(request).is_err() {
@@ -246,18 +242,18 @@ impl App {
                     "Could not load older input history; recall keeps the loaded pages.",
                 );
             }
-            Ok(entries) => {
-                let count = entries.len();
+            Ok(mut entries) => {
+                // A local submission may have filled part of the page while it was in flight.
+                let available = INPUT_HISTORY_LIMIT - self.input_history.len();
+                let count = entries.len().min(available);
+                self.history_has_more = count == INPUT_PAGE_SIZE && count < available;
                 if count == 0 {
-                    self.history_has_more = false;
                     self.history_waiting_up = false;
                     return;
                 }
-                let oldest = entries.first().map(|entry| entry.id);
-                self.resources.history_images = std::mem::take(&mut self.resources.history_images)
-                    .into_iter()
-                    .map(|(index, images)| (index + count, images))
-                    .collect();
+                entries.drain(..entries.len() - count);
+                self.history_oldest_id = Some(entries[0].id);
+                self.shift_history_images(count as isize);
                 let texts: Vec<String> = entries
                     .into_iter()
                     .enumerate()
@@ -274,10 +270,6 @@ impl App {
                     *index += count;
                 }
                 self.input_history.splice(0..0, texts);
-                if let Some(oldest) = oldest {
-                    self.history_oldest_id = Some(oldest);
-                }
-                self.history_has_more = count == HISTORY_PAGE;
                 if self.history_waiting_up {
                     // Complete this suspended Up: show the newest entry of the page just loaded.
                     self.history_waiting_up = false;
@@ -285,6 +277,13 @@ impl App {
                 }
             }
         }
+    }
+
+    fn shift_history_images(&mut self, offset: isize) {
+        self.resources.history_images = std::mem::take(&mut self.resources.history_images)
+            .into_iter()
+            .filter_map(|(index, images)| index.checked_add_signed(offset).map(|i| (i, images)))
+            .collect();
     }
 
     /// Requests the next page (100 older entries); only issued when no page is pending.
@@ -302,7 +301,6 @@ impl App {
         };
         let request = Request::LoadInputs {
             request_id,
-            cwd: self.history_cwd.clone(),
             before_id: self.history_oldest_id,
         };
         if worker.requests.send(request).is_ok() {
@@ -407,17 +405,23 @@ impl App {
         } else {
             Vec::new()
         };
+        if self.input_history.len() == INPUT_HISTORY_LIMIT {
+            self.input_history.remove(0);
+            self.shift_history_images(-1);
+        }
         if !images.is_empty() {
             self.resources
                 .history_images
                 .insert(self.input_history.len(), images.clone());
         }
         self.input_history.push(text.clone());
+        if self.input_history.len() == INPUT_HISTORY_LIMIT {
+            self.history_has_more = false;
+        }
         let Some(worker) = &self.history_worker else {
             return;
         };
         let request = Request::AppendInput {
-            cwd: self.history_cwd.clone(),
             text,
             images,
             created_at_ms: now_ms(),
@@ -489,7 +493,7 @@ mod tests {
         let cwd = std::path::Path::new(".");
         pp_runtime::history::Store::open(&path)
             .unwrap()
-            .append_input_images(cwd, "previous process", &[], 0)
+            .append_input_images("previous process", &[], 0)
             .unwrap();
         let mut ok_app = App::new_with_skills(
             Err(anyhow::anyhow!("fixture")),
@@ -566,6 +570,22 @@ mod tests {
         stale.apply_history_page(9, None, Ok(Vec::new()));
         assert!(!stale.history_has_more && !stale.history_waiting_up);
         assert!(stale.history_page_pending.is_none() && stale.input_history.is_empty());
+    }
+
+    #[test]
+    fn input_history_keeps_new_submissions_when_an_older_page_arrives_late() {
+        let mut app = App::new(Err(anyhow::anyhow!("fixture"))).unwrap();
+        app.apply_history_page(1, None, Ok(page(101, 100)));
+        app.history_page_pending = Some(2);
+        app.remember_text("local".into());
+        app.apply_history_page(2, Some(101), Ok(page(1, 100)));
+        assert_eq!(app.input_history.len(), 200);
+        assert_eq!(app.input_history[0], "prompt-2");
+        assert_eq!(app.input_history[199], "local");
+        app.show_history(0);
+        app.navigate_history(true);
+        assert_eq!(app.input.lines(), &["prompt-2"]);
+        assert!(app.history_page_pending.is_none() && !app.history_waiting_up);
     }
 
     #[test]

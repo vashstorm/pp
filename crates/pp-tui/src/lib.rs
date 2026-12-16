@@ -788,10 +788,9 @@ struct App {
     input_history: Vec<String>,
     history_index: Option<usize>,
     history_draft: Option<(TextArea<'static>, bool)>,
-    // Persistent input recall: a dedicated worker owns history.db and the startup cwd
-    // stays fixed.
+    launch_cwd: std::path::PathBuf,
+    // Persistent input recall is global across launch directories.
     history_worker: Option<history::Worker>,
-    history_cwd: std::path::PathBuf,
     // Oldest loaded record id; None means the initial page has not returned yet or the
     // store is empty.
     history_oldest_id: Option<i64>,

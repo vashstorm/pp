@@ -268,7 +268,7 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
         .sync_sessions(dir.path(), &pp_core::cancellation::CancellationToken::new())
         .unwrap();
     history.set_session_pinned(&id, true).unwrap();
-    history.append_input(dir.path(), "keep input", 10).unwrap();
+    history.append_input("keep input", 10).unwrap();
     drop(history);
 
     pp_stats::hook(
@@ -344,7 +344,7 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(history.load_inputs(dir.path(), None, 10).unwrap().len(), 1);
+    assert_eq!(history.load_inputs(None, 10).unwrap().len(), 1);
     let pin_count: i64 = rusqlite::Connection::open(&history_path)
         .unwrap()
         .query_row("SELECT COUNT(*) FROM session_pins", [], |r| r.get(0))

@@ -3,6 +3,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
 
 pub(super) const UNAVAILABLE: &str = "History database unavailable.";
+const SCHEMA_VERSION: i64 = 4;
 const UNSUPPORTED_VERSION: &str = "History database schema version is not supported.";
 const CORRUPT: &str = "History database is corrupt.";
 
@@ -105,18 +106,34 @@ impl Store {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(unavailable)?;
-        ensure!(version <= 3, UNSUPPORTED_VERSION);
-        if version < 1 {
+        ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
+        if version != 0 {
+            for table in REQUIRED_TABLES
+                .iter()
+                .copied()
+                .chain((version >= 3).then_some("session_pins"))
+            {
+                ensure!(
+                    conn.query_row(
+                        "SELECT 1 FROM sqlite_master WHERE name=?1 AND type='table'",
+                        [table],
+                        |_| Ok(()),
+                    )
+                    .is_ok(),
+                    CORRUPT
+                );
+            }
+        }
+        if version < SCHEMA_VERSION {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(unavailable)?;
-            // Re-read the version under the write lock to avoid racing a concurrent initialization.
+            // Another process may have finished the upgrade while we waited for the lock.
             let version: i64 = tx
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .map_err(unavailable)?;
-            ensure!(version <= 3, UNSUPPORTED_VERSION);
+            ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
             if version == 0 {
-                // Existing objects SQLite does not recognize mean the file was not the empty database this module creates; refuse to overwrite.
                 let existing: i64 = tx
                     .query_row(
                         "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('input_history',
@@ -127,75 +144,28 @@ impl Store {
                     .map_err(unavailable)?;
                 ensure!(existing == 0, CORRUPT);
                 tx.execute_batch(SCHEMA).map_err(unavailable)?;
-                tx.pragma_update(None, "user_version", 1)
-                    .map_err(unavailable)?;
             }
-            tx.commit().map_err(unavailable)?;
-        } else {
-            let missing = REQUIRED_TABLES
-                .iter()
-                .filter(|table| {
-                    !matches!(
-                        conn.query_row(
-                            "SELECT 1 FROM sqlite_master WHERE name=?1 AND type='table'",
-                            [table],
-                            |_| Ok(()),
-                        ),
-                        Ok(())
-                    )
-                })
-                .count();
-            ensure!(missing == 0, CORRUPT);
-        }
-        // Check the version inside a write transaction so several pp processes can upgrade an old database concurrently.
-        if conn
-            .pragma_query_value::<i64, _>(None, "user_version", |row| row.get(0))
-            .map_err(unavailable)?
-            < 2
-        {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(unavailable)?;
-            let version: i64 = tx
-                .pragma_query_value(None, "user_version", |row| row.get(0))
-                .map_err(unavailable)?;
-            if version == 1 {
+            if version < 2 {
                 tx.execute_batch(
                     "ALTER TABLE input_history ADD COLUMN images TEXT NOT NULL DEFAULT '[]';",
                 )
                 .map_err(unavailable)?;
-                tx.pragma_update(None, "user_version", 2)
-                    .map_err(unavailable)?;
             }
-            tx.commit().map_err(unavailable)?;
-        }
-        if conn
-            .pragma_query_value::<i64, _>(None, "user_version", |row| row.get(0))
-            .map_err(unavailable)?
-            < 3
-        {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(unavailable)?;
-            let version: i64 = tx
-                .pragma_query_value(None, "user_version", |row| row.get(0))
-                .map_err(unavailable)?;
-            if version == 2 {
+            if version < 3 {
                 tx.execute_batch(PIN_SCHEMA).map_err(unavailable)?;
-                tx.pragma_update(None, "user_version", 3)
+            }
+            if version < 4 {
+                // Trim before rewriting the table so discarded image snapshots are never copied.
+                tx.execute_batch("DROP INDEX IF EXISTS input_history_cwd_id;")
+                    .map_err(unavailable)?;
+                super::input::trim_inputs(&tx)?;
+                tx.execute_batch("ALTER TABLE input_history DROP COLUMN cwd;")
                     .map_err(unavailable)?;
             }
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(unavailable)?;
             tx.commit().map_err(unavailable)?;
         }
-        ensure!(
-            conn.query_row(
-                "SELECT 1 FROM sqlite_master WHERE name='session_pins' AND type='table'",
-                [],
-                |_| Ok(())
-            )
-            .is_ok(),
-            CORRUPT
-        );
         Ok(Self { conn })
     }
 }
@@ -205,6 +175,48 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn input_history_migrates_v3_across_projects_and_preserves_pins() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("history.db");
+        let mut conn = pp_core::sqlite::open(&path).unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(SCHEMA).unwrap();
+        tx.execute_batch("ALTER TABLE input_history ADD COLUMN images TEXT NOT NULL DEFAULT '[]';")
+            .unwrap();
+        tx.execute_batch(PIN_SCHEMA).unwrap();
+        tx.execute_batch("INSERT INTO session_pins VALUES ('pinned'); PRAGMA user_version=3;")
+            .unwrap();
+        for id in 1..=202 {
+            let project = if id % 2 == 0 { "/a" } else { "/b" };
+            tx.execute(
+                "INSERT INTO input_history(cwd,text,created_at_ms) VALUES (?1,?2,0)",
+                rusqlite::params![project, format!("{project}-{id}")],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        drop(conn);
+
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(
+            super::super::fixtures::count(&store.conn, "SELECT COUNT(*) FROM input_history"),
+            200
+        );
+        let entries = store.load_inputs(None, 200).unwrap();
+        assert_eq!(entries[0].text, "/b-3");
+        assert_eq!(entries[1].text, "/a-4");
+        assert_eq!(entries[199].text, "/a-202");
+        assert_eq!(store.append_input("next", 0).unwrap(), 203);
+        assert_eq!(
+            super::super::fixtures::count(
+                &store.conn,
+                "SELECT COUNT(*) FROM session_pins WHERE session_id='pinned'"
+            ),
+            1
+        );
+    }
 
     #[test]
     fn sqlite_open_rejects_corruption_and_foreign_schema() {
@@ -224,7 +236,10 @@ mod tests {
             let path = root.path().join("history.db");
             {
                 let store = Store::open(&path).unwrap();
-                store.conn.pragma_update(None, "user_version", 4).unwrap();
+                store
+                    .conn
+                    .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+                    .unwrap();
             }
             let error = Store::open(&path).err().unwrap();
             assert_eq!(error.to_string(), UNSUPPORTED_VERSION);
