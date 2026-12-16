@@ -160,7 +160,7 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         .unwrap();
     history.set_session_pinned(&expired, true).unwrap();
     history
-        .append_input_images(home.path(), "independent input", &[], 10)
+        .append_input_images("independent input", &[], 10)
         .unwrap();
     assert_eq!(
         history.search_sessions(None, "expiredneedle").unwrap()[0].id,
@@ -310,7 +310,7 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         live
     );
     assert_eq!(
-        history.load_inputs(home.path(), None, 10).unwrap()[0].text,
+        history.load_inputs(None, 10).unwrap()[0].text,
         "independent input"
     );
     let history_db = Connection::open(history_path).unwrap();

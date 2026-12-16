@@ -738,10 +738,7 @@ mod tests {
                     stopped()
                 ),
             );
-            fixture
-                .store
-                .append_input(Path::new("/project"), "kept input", 1)
-                .unwrap();
+            fixture.store.append_input("kept input", 1).unwrap();
             fixture.sync();
             assert_eq!(fixture.search("needle_old"), vec![id.clone()]);
             let old: (i64, i64) = fixture
@@ -834,7 +831,7 @@ mod tests {
             );
             fixture
                 .store
-                .append_input(Path::new("/project"), "original input kept", 1)
+                .append_input("original input kept", 1)
                 .unwrap();
             fixture.sync();
             let bytes = fs::read(fixture.path(4)).unwrap();

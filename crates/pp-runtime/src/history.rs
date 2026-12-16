@@ -12,7 +12,7 @@ mod input;
 mod schema;
 mod search;
 
-pub use input::InputEntry;
+pub use input::{INPUT_HISTORY_LIMIT, InputEntry};
 pub use schema::Store;
 
 #[cfg(test)]

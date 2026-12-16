@@ -104,7 +104,7 @@ impl App {
             history_index: None,
             history_draft: None,
             history_worker: None,
-            history_cwd: cwd.to_path_buf(),
+            launch_cwd: cwd.to_path_buf(),
             history_oldest_id: None,
             history_has_more: false,
             history_page_pending: None,
@@ -427,7 +427,7 @@ impl App {
         let task_status_view = self.task_status_view.clone();
         let worker_plugins = self.plugins.clone();
         let worker_skills = self.shared_skills.clone();
-        let worker_cwd = self.history_cwd.clone();
+        let worker_cwd = self.launch_cwd.clone();
         let worker_agent_dir = agent
             .models()
             .catalog_snapshot()

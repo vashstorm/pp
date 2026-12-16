@@ -11,18 +11,16 @@ use std::{
 };
 
 const UNAVAILABLE: &str = "History database unavailable.";
-const INPUT_PAGE_SIZE: usize = 100;
+pub(super) const INPUT_PAGE_SIZE: usize = 100;
 
 pub(super) enum Request {
     AppendInput {
-        cwd: PathBuf,
         text: String,
         images: Vec<pp_runtime::user_input::Image>,
         created_at_ms: i64,
     },
     LoadInputs {
         request_id: u64,
-        cwd: PathBuf,
         before_id: Option<i64>,
     },
     SyncAndSearch {
@@ -159,19 +157,17 @@ fn reply_to(
 ) -> Option<Reply> {
     Some(match request {
         Request::AppendInput {
-            cwd,
             text,
             images,
             created_at_ms,
-        } => Reply::InputAppended(store.append_input_images(&cwd, &text, &images, created_at_ms)),
+        } => Reply::InputAppended(store.append_input_images(&text, &images, created_at_ms)),
         Request::LoadInputs {
             request_id,
-            cwd,
             before_id,
         } => Reply::InputsLoaded {
             request_id,
             before_id,
-            result: store.load_inputs(&cwd, before_id, INPUT_PAGE_SIZE),
+            result: store.load_inputs(before_id, INPUT_PAGE_SIZE),
         },
         Request::SyncAndSearch {
             panel_generation,
@@ -240,7 +236,7 @@ mod tests {
             .send(Request::SyncAndSearch {
                 panel_generation: 3,
                 request_id: 7,
-                cwd: Some(cwd.clone()),
+                cwd: Some(cwd),
                 query: String::new(),
             })
             .unwrap();
@@ -248,7 +244,6 @@ mod tests {
             worker
                 .requests
                 .send(Request::AppendInput {
-                    cwd: cwd.clone(),
                     text: format!("accepted {index}"),
                     images: Vec::new(),
                     created_at_ms: index,
@@ -266,10 +261,10 @@ mod tests {
             _ => panic!("expected cancelled scan reply"),
         }
         let store = Store::open(&path).unwrap();
-        let entries = store.load_inputs(&cwd, None, 100).unwrap();
+        let entries = store.load_inputs(None, 100).unwrap();
         assert_eq!(entries.first().unwrap().text, "accepted 50");
         assert_eq!(entries.last().unwrap().text, "accepted 149");
-        let previous = store.load_inputs(&cwd, Some(entries[0].id), 100).unwrap();
+        let previous = store.load_inputs(Some(entries[0].id), 100).unwrap();
         assert_eq!(previous.first().unwrap().text, "accepted 0");
         assert_eq!(previous.last().unwrap().text, "accepted 49");
     }
@@ -278,24 +273,21 @@ mod tests {
     fn sqlite_history_worker_load_precedes_local_appends() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("history.db");
-        let cwd = directory.path().join("project");
         Store::open(&path)
             .unwrap()
-            .append_input_images(&cwd, "previous process", &[], 0)
+            .append_input_images("previous process", &[], 0)
             .unwrap();
         let mut worker = Worker::new(path.clone()).unwrap();
         worker
             .requests
             .send(Request::LoadInputs {
                 request_id: 1,
-                cwd: cwd.clone(),
                 before_id: None,
             })
             .unwrap();
         worker
             .requests
             .send(Request::AppendInput {
-                cwd: cwd.clone(),
                 text: "this process".into(),
                 images: Vec::new(),
                 created_at_ms: 1,
@@ -319,10 +311,7 @@ mod tests {
             }
             _ => panic!("expected first input page"),
         }
-        let entries = Store::open(&path)
-            .unwrap()
-            .load_inputs(&cwd, None, 100)
-            .unwrap();
+        let entries = Store::open(&path).unwrap().load_inputs(None, 100).unwrap();
         assert_eq!(
             entries
                 .iter()
@@ -343,7 +332,6 @@ mod tests {
             .requests
             .send(Request::LoadInputs {
                 request_id: 1,
-                cwd: blocker.clone(),
                 before_id: None,
             })
             .unwrap();
@@ -357,7 +345,6 @@ mod tests {
                 .requests
                 .send(Request::LoadInputs {
                     request_id: 2,
-                    cwd: blocker,
                     before_id: None,
                 })
                 .is_ok()

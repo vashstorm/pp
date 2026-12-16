@@ -266,10 +266,7 @@ mod tests {
             [ids[1].clone(), ids[0].clone(), ids[2].clone()]
         );
         assert!(rows[0].pinned && rows[1].pinned && !rows[2].pinned);
-        assert_eq!(
-            store.load_inputs(project, None, 100).unwrap()[0].text,
-            "kept input"
-        );
+        assert_eq!(store.load_inputs(None, 100).unwrap()[0].text, "kept input");
         store.set_session_pinned(&ids[0], false).unwrap();
         assert_eq!(
             summary_ids(&store.search_sessions(None, "").unwrap()),
@@ -438,7 +435,7 @@ mod tests {
         assert!(store.search_sessions(None, "needle_43").unwrap().is_empty());
 
         // The derived projection rebuilds completely: clearing sessions with its cascade then rebuilding restores search while input_history is untouched.
-        store.append_input(&project_a, "kept input", 1).unwrap();
+        store.append_input("kept input", 1).unwrap();
         let diagnostics = store.rebuild_sessions(&sessions).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         assert_eq!(
@@ -449,10 +446,7 @@ mod tests {
             summary_ids(&store.search_sessions(None, "模型切").unwrap()),
             [id_a.clone(), id_c.clone()]
         );
-        assert_eq!(
-            store.load_inputs(&project_a, None, 100).unwrap()[0].text,
-            "kept input"
-        );
+        assert_eq!(store.load_inputs(None, 100).unwrap()[0].text, "kept input");
 
         // SQLite/FTS query errors must surface the search failure, never silently degrade to a title-only search.
         store.conn.execute("DROP TABLE prompt_fts", []).unwrap();

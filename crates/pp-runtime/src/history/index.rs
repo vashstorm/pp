@@ -99,7 +99,7 @@ mod tests {
         let (root, mut store) = temp_store("history.db");
         let a = cwd(root.path(), "project-a");
         store
-            .append_input(&a, "修复模型切换失败 needle_42", 1000)
+            .append_input("修复模型切换失败 needle_42", 1000)
             .unwrap();
 
         store
@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(count(&store.conn, "SELECT COUNT(*) FROM session_fts"), 0);
         assert_eq!(count(&store.conn, "SELECT COUNT(*) FROM prompt_fts"), 0);
         assert_eq!(
-            store.load_inputs(&a, None, 100).unwrap()[0].text,
+            store.load_inputs(None, 100).unwrap()[0].text,
             "修复模型切换失败 needle_42"
         );
 

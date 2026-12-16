@@ -142,7 +142,7 @@ impl App {
             return false;
         }
         match Worker::start(
-            &self.history_cwd,
+            &self.launch_cwd,
             self.settings_path.as_deref(),
             command,
             call_id,
