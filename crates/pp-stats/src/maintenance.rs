@@ -124,7 +124,6 @@ pub(crate) fn maintain(conn: &mut Connection) -> Result<()> {
 
 pub struct GarbageCollection {
     store: Option<Store>,
-    requests_removed: u64,
     changed: bool,
 }
 
@@ -146,36 +145,35 @@ impl GarbageCollection {
         };
         Ok(Self {
             store,
-            requests_removed: 0,
             changed: false,
         })
     }
 
-    /// Removes the stats of a root session and its subagents under the session lock.
+    /// Removes first-request context snapshots of a root session and its subagents under the
+    /// session lock while retaining request, tool, and hook metrics until time-based GC expiry.
     pub fn remove_session(&mut self, root: &Path) -> Result<()> {
         let Some(store) = &mut self.store else {
             return Ok(());
         };
         let scope = SessionScope::for_root(root)?;
-        let (removed, changed) = remove_session_in(&mut store.conn, &scope)?;
-        self.requests_removed += removed;
-        self.changed |= changed;
+        self.changed |= remove_session_contexts_in(&mut store.conn, &scope)?;
         Ok(())
     }
 
-    /// Lightweight cleanup of a single session (and its subagents); it does not run `VACUUM` and does not
+    /// Lightweight cleanup of a single session's (and its subagents') first-request context
+    /// snapshots; preserves request, tool, and hook metrics, does not run `VACUUM`, and does not
     /// create an empty database when the stats database is missing.
     pub fn delete_session(database: &super::Database, root: &Path) -> Result<()> {
         let scope = SessionScope::for_root(root)?;
         database.with_existing_store(|store| {
-            remove_session_in(&mut store.conn, &scope)?;
+            remove_session_contexts_in(&mut store.conn, &scope)?;
             Ok(())
         })?;
         Ok(())
     }
 
-    /// Enumerates the root session file name IDs whose paths fall inside `sessions_dir` (subagent paths
-    /// fold into the root).
+    /// Enumerates the root session file name IDs under `sessions_dir` that still own
+    /// `request_contexts` snapshots (subagent paths fold into the root).
     pub fn orphan_session_ids(&self, sessions_dir: &Path) -> Result<Vec<String>> {
         let Some(store) = &self.store else {
             return Ok(Vec::new());
@@ -185,17 +183,17 @@ impl GarbageCollection {
             format!("{}/", sessions_dir.to_string_lossy().trim_end_matches('/')),
         )?;
         let mut ids = std::collections::BTreeSet::new();
-        for table in ["requests", "tool_calls", "hook_runs"] {
-            let mut statement = store.conn.prepare(&format!(
-                "SELECT DISTINCT session_file FROM {table} \
-                 WHERE session_file >= ?1 AND session_file < ?2"
-            ))?;
-            let mut rows = statement.query(params![scope.prefix, scope.upper])?;
-            while let Some(row) = rows.next()? {
-                let path: String = row.get(0)?;
-                if let Some(id) = extract_root_session_id(&scope.prefix, &path) {
-                    ids.insert(id.to_owned());
-                }
+        let mut statement = store.conn.prepare(
+            "SELECT DISTINCT r.session_file \
+             FROM requests r \
+             JOIN request_contexts c ON c.request_id = r.id \
+             WHERE r.session_file >= ?1 AND r.session_file < ?2",
+        )?;
+        let mut rows = statement.query(params![scope.prefix, scope.upper])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            if let Some(id) = extract_root_session_id(&scope.prefix, &path) {
+                ids.insert(id.to_owned());
             }
         }
         Ok(ids.into_iter().collect())
@@ -223,23 +221,21 @@ impl GarbageCollection {
             store.conn.execute_batch("VACUUM;")?;
         }
         progress(6, 6);
-        Ok((
-            total + self.requests_removed,
-            removed + self.requests_removed,
-        ))
+        Ok((total, removed))
     }
 }
 
-fn remove_session_in(conn: &mut Connection, scope: &SessionScope) -> Result<(u64, bool)> {
+fn remove_session_contexts_in(conn: &mut Connection, scope: &SessionScope) -> Result<bool> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let result = delete_records(
-        &tx,
-        "session_file = ?1 OR (session_file >= ?2 AND session_file < ?3)",
+    let removed = tx.execute(
+        "DELETE FROM request_contexts WHERE request_id IN ( \
+             SELECT id FROM requests \
+             WHERE session_file = ?1 OR (session_file >= ?2 AND session_file < ?3) \
+         )",
         params![scope.root, scope.prefix, scope.upper],
-        || {},
     )?;
     tx.commit()?;
-    Ok(result)
+    Ok(removed > 0)
 }
 
 fn extract_root_session_id<'a>(prefix: &str, session_file: &'a str) -> Option<&'a str> {
@@ -361,16 +357,28 @@ mod tests {
                 .path()
                 .join("sessions-other/2026-10-17T01-02-03-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.zst");
 
-            for (key, file) in [
-                ("k-none", None),
-                ("k-a1", Some(&root_a)),
-                ("k-a2", Some(&child_a)),
-                ("k-out", Some(&outside)),
-                ("k-adj", Some(&adjacent)),
+            let snapshot = crate::RequestSnapshot {
+                request: serde_json::json!({ "text": "context" }),
+                skills: Vec::new(),
+            };
+            for (key, file, with_context) in [
+                ("k-none", None, true),
+                ("k-a1", Some(&root_a), true),
+                ("k-a2", Some(&child_a), true),
+                ("k-b1", Some(&child_b), true),
+                ("k-c1", Some(&root_c), false),
+                ("k-out", Some(&outside), true),
+                ("k-adj", Some(&adjacent), true),
             ] {
                 let mut rec = fixture(key, 1000);
                 rec.session_file = file.map(|p| p.to_string_lossy().into_owned());
-                store.insert(&rec, &serde_json::Value::Null).unwrap();
+                store
+                    .insert_with_context(
+                        &rec,
+                        &serde_json::Value::Null,
+                        with_context.then_some(&snapshot),
+                    )
+                    .unwrap();
             }
             store
                 .tool(&ToolCall {
@@ -399,13 +407,14 @@ mod tests {
                 .unwrap();
             drop(store);
 
+            // Only sessions that still hold `request_contexts` snapshots are reported as stats
+            // orphans; retained metrics-only rows (`root_c`) do not re-trigger orphan sweeps.
             let gc = GarbageCollection::open_at(&db_path).unwrap();
             assert_eq!(
                 gc.orphan_session_ids(&sessions).unwrap(),
                 vec![
                     "2026-10-17T01-02-03-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
                     "2026-10-17T01-02-03-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
-                    "2026-10-17T01-02-03-cccccccccccccccccccccccccccccccc".to_owned(),
                 ]
             );
         }
@@ -426,8 +435,8 @@ mod tests {
             let mut store = open_store(&db_path).unwrap();
             for (key, file, payload) in [
                 ("r1", &root, Some(format!("\"{}\"", "x".repeat(128 * 1024)))),
-                ("c1", &child, None),
-                ("k1", &keep, None),
+                ("c1", &child, Some("\"child-context\"".to_owned())),
+                ("k1", &keep, Some("\"keep-context\"".to_owned())),
             ] {
                 let mut rec = fixture(key, 1000);
                 rec.session_file = Some(file.to_string_lossy().into_owned());
@@ -474,26 +483,38 @@ mod tests {
 
             GarbageCollection::delete_session(&database, &root).unwrap();
             let store = open_store(&db_path).unwrap();
+            let all_files = vec![
+                root.to_string_lossy().into_owned(),
+                child.to_string_lossy().into_owned(),
+                keep.to_string_lossy().into_owned(),
+            ];
             for table in ["requests", "tool_calls", "hook_runs"] {
                 let remaining: Vec<String> = store
                     .conn
-                    .prepare(&format!("SELECT session_file FROM {table}"))
+                    .prepare(&format!("SELECT session_file FROM {table} ORDER BY id"))
                     .unwrap()
                     .query_map([], |row| row.get(0))
                     .unwrap()
                     .collect::<rusqlite::Result<_>>()
                     .unwrap();
-                assert_eq!(
-                    remaining,
-                    vec![keep.to_string_lossy().into_owned()],
-                    "{table}"
-                );
+                assert_eq!(remaining, all_files, "{table}");
             }
-            let ctx_count: i64 = store
+            let remaining_tools: i64 = store
                 .conn
-                .query_row("SELECT COUNT(*) FROM request_contexts", [], |r| r.get(0))
+                .query_row("SELECT COUNT(*) FROM request_tools", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(ctx_count, 0);
+            assert_eq!(remaining_tools, 3);
+            let remaining_contexts: Vec<String> = store
+                .conn
+                .prepare(
+                    "SELECT r.request_key FROM request_contexts c JOIN requests r ON r.id = c.request_id ORDER BY r.id",
+                )
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(remaining_contexts, vec!["k1".to_owned()]);
         }
     }
 }

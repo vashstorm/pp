@@ -271,32 +271,46 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
     history.append_input("keep input", 10).unwrap();
     drop(history);
 
-    pp_stats::hook(
-        &stats,
-        &pp_stats::HookRun {
-            session_file: &path,
-            cwd: dir.path(),
-            event: pp_config::config::HookEvent::Stop,
-            tool: None,
-            status: pp_stats::HookStatus::Ok,
-            modified: false,
-            timestamp: 1000,
-            duration_ms: 1.0,
-        },
-    );
-    pp_stats::hook(
-        &stats,
-        &pp_stats::HookRun {
-            session_file: &subagents.join("sessions/child.zst"),
-            cwd: dir.path(),
-            event: pp_config::config::HookEvent::Stop,
-            tool: None,
-            status: pp_stats::HookStatus::Ok,
-            modified: false,
-            timestamp: 1000,
-            duration_ms: 1.0,
-        },
-    );
+    let child_path = subagents.join("sessions/child.zst");
+    for (idx, session_file) in [&path, &child_path].into_iter().enumerate() {
+        pp_stats::hook(
+            &stats,
+            &pp_stats::HookRun {
+                session_file,
+                cwd: dir.path(),
+                event: pp_config::config::HookEvent::Stop,
+                tool: None,
+                status: pp_stats::HookStatus::Ok,
+                modified: false,
+                timestamp: 1000,
+                duration_ms: 1.0,
+            },
+        );
+        let context = pp_stats::RequestContext {
+            database: stats.clone(),
+            model_reference: "fixture/primary".into(),
+            cwd: dir.path().to_path_buf(),
+            purpose: if idx == 0 { "task" } else { "subagent" },
+            session_file: Some(session_file.to_path_buf()),
+            unlinked_requests: None,
+            first_request: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            skills: Vec::new(),
+        };
+        let mut obs = pp_stats::Observation::new();
+        obs.request_context = context.capture(&serde_json::json!({"prompt": "delete me"}));
+        let outcome: Result<()> = Ok(());
+        assert!(
+            pp_stats::save(
+                &context,
+                "fixture-model",
+                "completion",
+                obs,
+                std::time::Instant::now(),
+                &outcome,
+            )
+            .is_some()
+        );
+    }
 
     let guard = SessionLock::acquire(&locks, &id).unwrap();
     assert!(
@@ -352,10 +366,18 @@ fn deletion_rejects_locked_sessions_symlinks_and_invalid_ids() {
     assert_eq!(pin_count, 0);
 
     let stats_conn = rusqlite::Connection::open(&stats_path).unwrap();
+    let context_count: i64 = stats_conn
+        .query_row("SELECT COUNT(*) FROM request_contexts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(context_count, 0);
+    let request_count: i64 = stats_conn
+        .query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(request_count, 2);
     let hook_count: i64 = stats_conn
         .query_row("SELECT COUNT(*) FROM hook_runs", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(hook_count, 0);
+    assert_eq!(hook_count, 2);
     assert!(delete(dir.path(), &locks, &stats, &history_path, &id).is_err());
 }
 

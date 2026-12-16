@@ -900,4 +900,64 @@ describe("pp-stats DOM smoke & invariants", () => {
     collapseAll?.click();
     expect(pageEl.querySelector("[data-provider-models]")).toBeNull();
   });
+
+  test("overview renders real Main agent vs Subagents breakdown and avoids zero-filling unknown tokens", async () => {
+    const base = makeFixtures(false);
+    const main = {
+      ...base.analytics.summary,
+      requests: 3,
+      ok: 3,
+      failed: 0,
+      input_tokens: 2400,
+      output_tokens: 600,
+      tokens: 3000,
+    };
+    const sub = {
+      ...base.analytics.summary,
+      requests: 1,
+      ok: 1,
+      failed: 0,
+      input_tokens: 800,
+      output_tokens: 200,
+      tokens: 1000,
+    };
+    activeFixture = {
+      ...base,
+      analytics: {
+        ...base.analytics,
+        summary: { ...main, requests: 4, input_tokens: 3200, output_tokens: 800, tokens: 4000 },
+        by_agent: { main, subagent: sub },
+      },
+    };
+
+    const readAgentRows = (root: HTMLElement) =>
+      Array.from(root.querySelectorAll(".agent-row")).map((row) =>
+        Array.from(row.childNodes)
+          .map((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim())
+          .filter(Boolean),
+      );
+
+    const pageEl = await openRoute("overview");
+    expect(readAgentRows(pageEl)).toEqual([
+      ["Main agent", "3 req", "3K", "75%"],
+      ["Subagents", "1 req", "1K", "25%"],
+    ]);
+
+    // When one side has unknown tokens, shares fall back to request counts rather than zero-filling.
+    activeFixture = {
+      ...base,
+      analytics: {
+        ...base.analytics,
+        by_agent: {
+          main,
+          subagent: { ...sub, input_tokens: null, output_tokens: null, tokens: null },
+        },
+      },
+    };
+    const unknownPageEl = await openRoute("overview");
+    expect(readAgentRows(unknownPageEl)).toEqual([
+      ["Main agent", "3 req", "3K", "75%"],
+      ["Subagents", "1 req", "—", "25%"],
+    ]);
+  });
 });

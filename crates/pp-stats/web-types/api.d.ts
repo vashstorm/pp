@@ -132,6 +132,10 @@ export interface ProviderAggregate extends AggregateTotals {
 
 export interface AnalyticsResponse {
   summary: AggregateTotals;
+  by_agent?: {
+    main: AggregateTotals;
+    subagent: AggregateTotals;
+  };
   buckets: AggregateBucket[];
   daily: AggregateBucket[];
   hours: AggregateHour[];

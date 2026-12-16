@@ -168,8 +168,15 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
     );
 
     let now = chrono::Utc::now().timestamp_millis();
+    let old_ms = now - 10 * 24 * 60 * 60 * 1000;
     let stats = pp_stats::Database::new(home.path().join(".pp/stats/stats.db"));
-    for session_file in [&journal, &child, &live_journal, &adjacent] {
+    for (session_file, timestamp) in [
+        (&journal, now),
+        (&child, now),
+        (&live_journal, now),
+        (&adjacent, now),
+        (&journal, old_ms),
+    ] {
         pp_stats::hook(
             &stats,
             &pp_stats::HookRun {
@@ -179,22 +186,23 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
                 tool: None,
                 status: pp_stats::HookStatus::Ok,
                 modified: false,
-                timestamp: now,
+                timestamp,
                 duration_ms: 1.0,
             },
         );
     }
     let db = database(home.path());
-    for (id, file) in [
-        (1, &journal),
-        (2, &child),
-        (3, &live_journal),
-        (4, &adjacent),
+    for (id, file, timestamp) in [
+        (1, &journal, now),
+        (2, &child, now),
+        (3, &live_journal, now),
+        (4, &adjacent, now),
+        (5, &journal, old_ms),
     ] {
         db.execute(
             "INSERT INTO requests(id,request_key,timestamp,model,provider,model_reference,api,project,cwd,purpose,duration_ms,status,session_file)
              VALUES (?1,?1,?2,'m','p','p/m','completion','project','/project','task',1,'ok',?3)",
-            rusqlite::params![id, now, file.to_str().unwrap()],
+            rusqlite::params![id, timestamp, file.to_str().unwrap()],
         ).unwrap();
         db.execute(
             "INSERT INTO request_contexts(request_id,request_json) VALUES (?1,'{}')",
@@ -208,8 +216,8 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         .unwrap();
         db.execute(
             "INSERT INTO tool_calls(id,request_key,session_file,call_id,tool,timestamp,status,duration_ms)
-             VALUES (?1,?1,?2,'call','read',?3,'ok',1)",
-            rusqlite::params![id, file.to_str().unwrap(), now],
+             VALUES (?1,?1,?2,?3,'read',?4,'ok',1)",
+            rusqlite::params![id, file.to_str().unwrap(), format!("call-{id}"), timestamp],
         ).unwrap();
     }
 
@@ -252,7 +260,7 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         gc_counts(&output),
         [
             vec![3, 1, 2],
-            vec![4, 2, 2],
+            vec![5, 1, 4],
             vec![2, 1, 1],
             vec![3, 1, 2],
             vec![1, 1]
@@ -271,7 +279,9 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
     assert_eq!(fs::read(&live_journal).unwrap(), live_before_bytes);
     let second_gc = Cli::spawn(home.path(), &["gc", "7"], &[]).finish();
     assert!(second_gc.status.success());
-    assert!(!String::from_utf8_lossy(&second_gc.stdout).contains("Recompressed:"));
+    let second_stdout = String::from_utf8_lossy(&second_gc.stdout);
+    assert!(!second_stdout.contains("Recompressed:"));
+    assert!(!second_stdout.contains("Orphans:"));
     assert!(!journal.exists());
     assert!(!expired_lock.exists());
     assert!(!sessions.join(&expired).exists());
@@ -318,9 +328,18 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
         .query_row("SELECT COUNT(*) FROM session_pins", [], |r| r.get(0))
         .unwrap();
     assert_eq!(pending_pins, 0);
+    // Session cleanup deletes only `request_contexts` for the expired session while preserving
+    // non-expired metrics rows; time-based GC deletes the expired row (`id=5`) across all tables.
+    let context_ids: Vec<i64> = db
+        .prepare("SELECT request_id FROM request_contexts ORDER BY request_id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(context_ids, [3, 4], "request_contexts");
     for (table, column) in [
         ("requests", "id"),
-        ("request_contexts", "request_id"),
         ("request_tools", "request_id"),
         ("tool_calls", "id"),
         ("hook_runs", "id"),
@@ -332,7 +351,7 @@ fn gc_removes_expired_sessions_and_owned_data_but_preserves_live_and_recent_sess
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(ids, [3, 4], "{table}");
+        assert_eq!(ids, [1, 2, 3, 4], "{table}");
     }
 }
 
