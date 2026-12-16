@@ -129,6 +129,52 @@ fn subscription(dir: &Path, provider: Provider, ids: &[&str]) {
 }
 
 #[test]
+fn opencode_go_legacy_cache_resolves_responses_without_login_or_rewrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Provider::OpencodeGo;
+    let mut credential = service::api_key_credential(provider, "fixture").unwrap();
+    credential.generation = "original".into();
+    let mut store = Store::default();
+    store.credentials.insert(provider, credential);
+    store.save(&dir.path().join("agent.db")).unwrap();
+    let path = dir.path().join("models-sub.yml");
+    let legacy = r#"providers:
+  opencode-go:
+    auth: opencode-go
+    generation: original
+    protocol: completion
+    models:
+      deepseek:
+        model: deepseek-v4.1-flash
+        protocol: completion
+        context_window: 1000000
+        efforts: [low, high, max]
+      glm:
+        model: glm-5.3
+"#;
+    fs::write(&path, legacy).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let catalog = crate::config::ModelCatalog::from_files(
+        &dir.path().join("settings.yml"),
+        &dir.path().join("models.yml"),
+    )
+    .unwrap();
+    for reference in ["opencode-go/deepseek", "opencode-go/glm"] {
+        let config = catalog.resolve(reference).unwrap();
+        assert_eq!(config.protocol, crate::models::Protocol::Response);
+        assert_eq!(
+            config.base_url.as_str(),
+            "https://opencode.ai/inference/go/openai/v1"
+        );
+        assert_eq!(config.auth.unwrap().generation, "original");
+    }
+    let config = catalog.resolve("opencode-go/deepseek").unwrap();
+    assert_eq!(config.model, "deepseek-v4.1-flash");
+    assert_eq!(config.context_window, Some(1_000_000));
+    assert_eq!(fs::read_to_string(path).unwrap(), legacy);
+}
+
+#[test]
 fn auth_catalog_bootstrap_merge_and_logout() {
     {
         let dir = tempfile::tempdir().unwrap();
@@ -463,7 +509,7 @@ fn auth_manual_models_commandcode_and_opencode_validation() {
             (
                 "opencode-go",
                 Provider::OpencodeGo,
-                "https://opencode.ai/zen/go/v1",
+                "https://opencode.ai/inference/go/openai/v1",
             ),
         ] {
             assert_eq!(provider.id(), auth);
@@ -481,6 +527,14 @@ fn auth_manual_models_commandcode_and_opencode_validation() {
                 let providers = crate::models::load_models(&path).unwrap();
                 assert_eq!(providers[0].auth, Some(provider));
                 assert_eq!(
+                    providers[0].protocol,
+                    if protocol == "response" {
+                        crate::models::Protocol::Response
+                    } else {
+                        crate::models::Protocol::Completion
+                    }
+                );
+                assert_eq!(
                     providers[0].models[0].thinking,
                     crate::models::ModelThinking::default()
                 );
@@ -493,6 +547,14 @@ fn auth_manual_models_commandcode_and_opencode_validation() {
             )
             .unwrap();
             let providers = crate::models::load_models(&path).unwrap();
+            assert_eq!(
+                providers[0].protocol,
+                if provider == Provider::OpencodeGo {
+                    crate::models::Protocol::Response
+                } else {
+                    crate::models::Protocol::Completion
+                }
+            );
             assert_eq!(
                 providers[0].models[0].thinking.levels().collect::<Vec<_>>(),
                 [pp_core::model::ThinkLevel::Low]

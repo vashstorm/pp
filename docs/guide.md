@@ -78,7 +78,7 @@ pp
 | `zai` | 国际版 Z.AI Coding Plan API key | `completion` |
 | `command-code` | Command Code Studio API key | 按模型选择 `response` 或 `completion` |
 | `opencode-zen` | OpenCode Zen API key | 按模型选择 `response` 或 `completion` |
-| `opencode-go` | OpenCode Go API key | 按模型选择 `response` 或 `completion` |
+| `opencode-go` | OpenCode Go API key | `response` |
 
 设备码登录显示浏览器地址、验证码和等待状态。GLM／Z.AI／Command Code／OpenCode Zen／OpenCode Go 从控制台获取 API key 后在独立面板输入或粘贴，输入始终遮蔽，不进入普通消息及输入历史。`/login`、`/logout` 只在终端界面提供；行模式会提示使用终端界面，`-p` 不解析斜杠命令。旧 `pp auth …` 参数入口已移除。
 
@@ -90,7 +90,10 @@ Copilot 按每个模型的 `supported_endpoints` 选择协议：包含 `/respons
 
 Command Code 使用 [Provider API](https://commandcode.ai/docs/provider-api)，自动打开 [Studio](https://commandcode.ai/studio/) 后，从 API keys 页面获取密钥并粘贴到授权面板。模型目录来自 `https://api.commandcode.ai/provider/v1/models`，按 `supported_endpoints` 优先选择 `/responses`，其次 `/chat/completions`；仅支持 `/messages` 的 Claude 模型及其他不兼容端点不列入。未知端点元数据沿用 `completion`。手动模型可使用 `auth: command-code`（兼容别名 `commandcode`），并显式设置 `protocol: response` 或 `completion`；模型 ID 保留完整的供应商前缀，例如 `moonshotai/Kimi-K2.5`。密钥沿用现有数据库保存与 `/logout` 流程，不读取 Command Code 自身的凭证文件或环境变量。公开模型目录不验证密钥或套餐权限，首次实际调用仍可能返回认证或权限错误。
 
-OpenCode Zen 与 OpenCode Go 自动打开 [OpenCode 认证页](https://opencode.ai/auth) 后获取 API key 并粘贴到授权面板，分别使用 `https://opencode.ai/zen/v1` 与 `https://opencode.ai/zen/go/v1` 作为基址；模型目录来自各自公开的 `/models` 接口，按每条模型的 `api` 映射优先选择 `responses`，其次 `chat-completions`，仅支持 `messages`（如 Claude）或 `generate-content`（如 Gemini）等其他协议的模型不列入。登录时生成稳定的 `x-opencode-session` 会话头随请求发送（Go 网关强制要求该头），并按 `/models` 返回的 `capabilities.reasoning` 限制可用 effort 档位（未声明时默认全部 effort 档位可用）；Chat Completions 协议下会自动剥离不兼容参数（`prompt_cache_key`、`prompt_cache_retention`、`strict`）、将 `developer` 消息映射为 `system`，并在多轮工具调用与会话恢复时自动回传 `reasoning_content`。公开模型目录匿名可读，不验证密钥或套餐权限，首次实际调用仍可能返回认证或额度错误。
+OpenCode Zen 和 OpenCode Go 登录时会自动打开 [OpenCode 认证页](https://opencode.ai/auth)。获取 API key 后，将其粘贴到授权面板。pp 会生成稳定的 `x-opencode-session` 会话头，并按模型目录中的 `capabilities.reasoning` 限制可用 effort 档位。未声明时默认允许全部档位。公开目录不验证密钥或套餐权限，实际调用仍可能返回认证或额度错误。
+
+- OpenCode Go 从 [Go 模型目录](https://opencode.ai/inference/go/v1/models) 发现模型，统一向 `https://opencode.ai/inference/go/openai/v1/responses` 发送请求。[Go 网关](https://opencode.ai/docs/console/harnesses/#base-urls) 负责转换原生协议不同的文本模型。旧版 `models-sub.yml` 中的 Go 模型在加载时自动切换到 `response`，无需重新登录。手动配置 `auth: opencode-go` 时默认使用 `response`，显式设置的 `protocol: completion` 仍生效。
+- OpenCode Zen 使用 `https://opencode.ai/zen/v1` 作为基址。pp 按 `/models` 返回的 `api` 优先选择 `responses`，其次选择 `chat-completions`，跳过仅支持其他协议的模型。使用 Chat Completions 时，pp 会移除 `prompt_cache_key`、`prompt_cache_retention` 和 `strict`，将 `developer` 消息映射为 `system`，并在多轮工具调用与会话恢复时回传 `reasoning_content`。
 
 模型发现失败或返回空列表时，保留授权并提示在 `/login` 中重试，不补造内置默认模型。只有能确认同一身份才保留旧缓存；缓存绑定授权版本，换账号后忽略旧目录。价格、上下文容量等未知元数据保持未知。
 

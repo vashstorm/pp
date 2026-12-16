@@ -247,11 +247,24 @@ fn auth_discovery_filters_and_wire_adaptation() {
                 ]}),
             )
             .unwrap();
-            assert_eq!(models.len(), 5);
+            let go = provider == Provider::OpencodeGo;
+            assert_eq!(models.len(), if go { 7 } else { 5 });
             assert_eq!(models["gpt-5"].protocol, Some(Protocol::Response));
             assert_eq!(models["gpt-5"].context_window, Some(400_000));
             assert_eq!(models["gpt-5"].efforts, None);
-            assert_eq!(models["big-pickle"].protocol, Some(Protocol::Completion));
+            if go {
+                assert!(
+                    models
+                        .values()
+                        .all(|model| model.protocol == Some(Protocol::Response))
+                );
+                assert_eq!(
+                    discovery_url(provider, &Credential::api_key("fixture".into())),
+                    "https://opencode.ai/inference/go/v1/models"
+                );
+            } else {
+                assert_eq!(models["big-pickle"].protocol, Some(Protocol::Completion));
+            }
             assert_eq!(models["big-pickle"].context_window, Some(200_000));
             assert_eq!(
                 models["deepseek-v4.1-flash"].efforts,
@@ -274,7 +287,7 @@ fn auth_discovery_filters_and_wire_adaptation() {
                 models["no-thinking"].efforts,
                 Some(vec![pp_core::model::ThinkLevel::None])
             );
-            assert!(
+            assert_eq!(
                 discovered_models(
                     provider,
                     &json!({"data":[
@@ -282,7 +295,8 @@ fn auth_discovery_filters_and_wire_adaptation() {
                         {"id":"gemini", "type":"chat", "api":{"generate-content":{}}}
                     ]})
                 )
-                .is_err()
+                .is_ok(),
+                go
             );
         }
     }
@@ -349,7 +363,7 @@ mod integration {
                         models::Entry {
                             auth: provider,
                             generation: credential.generation.clone(),
-                            protocol: Protocol::Completion,
+                            protocol: provider.protocol(),
                             models: discovered,
                         },
                     )]),
@@ -366,11 +380,16 @@ mod integration {
                     crate::config::ModelCatalog::from_files(&settings_path, &models_path).unwrap();
                 assert_eq!(catalog.default_reference(), &format!("{id}/a-response"));
                 assert_eq!(catalog.choices().len(), 4);
+                let default_protocol = if provider == Provider::OpencodeGo {
+                    Protocol::Response
+                } else {
+                    Protocol::Completion
+                };
                 for (id, protocol) in [
                     ("a-response", Protocol::Response),
-                    ("vendor/b-chat", Protocol::Completion),
+                    ("vendor/b-chat", default_protocol),
                     ("c-response", Protocol::Response),
-                    ("d-legacy", Protocol::Completion),
+                    ("d-legacy", default_protocol),
                 ] {
                     let reference = format!("{}/{id}", provider.id());
                     let config = catalog.resolve(&reference).unwrap();

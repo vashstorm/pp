@@ -98,7 +98,7 @@ fn auth_client_reloads_credentials_headers_and_observes_logout() {
     });
     client.prepare_auth(&cancellation, "user", false).unwrap();
     let sdk = &client.sdk_config;
-    assert_eq!(sdk.api_base(), "https://opencode.ai/zen/go/v1");
+    assert_eq!(sdk.api_base(), "https://opencode.ai/inference/go/openai/v1");
     assert_eq!(sdk.headers()["authorization"], "Bearer sk-opencode-fixture");
     assert_eq!(sdk.headers()["x-opencode-session"], "pp-opencode-session");
     assert_eq!(sdk.headers()["x-opencode-client"], "pp");

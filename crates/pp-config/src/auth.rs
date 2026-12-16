@@ -67,12 +67,12 @@ impl Provider {
             Self::Zai => "https://api.z.ai/api/coding/paas/v4",
             Self::CommandCode => "https://api.commandcode.ai/provider/v1",
             Self::OpencodeZen => "https://opencode.ai/zen/v1",
-            Self::OpencodeGo => "https://opencode.ai/zen/go/v1",
+            Self::OpencodeGo => "https://opencode.ai/inference/go/openai/v1",
         }
     }
 
     pub fn protocol(self) -> crate::models::Protocol {
-        if self == Self::OpenaiCodex {
+        if matches!(self, Self::OpenaiCodex | Self::OpencodeGo) {
             crate::models::Protocol::Response
         } else {
             crate::models::Protocol::Completion

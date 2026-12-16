@@ -31,25 +31,29 @@ pub struct Model {
 
 impl Catalog {
     pub fn load(path: &Path) -> Result<Self> {
-        let catalog: Self = read_yaml(path, "subscription models")?.unwrap_or_default();
-        for (id, entry) in &catalog.providers {
+        let mut catalog: Self = read_yaml(path, "subscription models")?.unwrap_or_default();
+        for (id, entry) in &mut catalog.providers {
             ensure!(
                 id == entry.auth.id() && !entry.generation.is_empty(),
                 "invalid subscription model source"
             );
+            // Older Go caches recorded the native protocol at both levels.
+            if entry.auth == Provider::OpencodeGo {
+                entry.protocol = entry.auth.protocol();
+            }
             ensure!(
                 entry.protocol == entry.auth.protocol(),
                 "invalid subscription model protocol"
             );
             ensure!(!entry.models.is_empty(), "subscription model list is empty");
-            for (id, model) in &entry.models {
+            for (id, model) in &mut entry.models {
+                if entry.auth == Provider::OpencodeGo {
+                    model.protocol = Some(entry.protocol);
+                }
                 ensure!(
                     matches!(
                         entry.auth,
-                        Provider::GithubCopilot
-                            | Provider::CommandCode
-                            | Provider::OpencodeZen
-                            | Provider::OpencodeGo
+                        Provider::GithubCopilot | Provider::CommandCode | Provider::OpencodeZen
                     ) || model
                         .protocol
                         .is_none_or(|protocol| protocol == entry.protocol),
