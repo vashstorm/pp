@@ -49,14 +49,7 @@ impl Http {
         credential: &Credential,
         cancellation: &pp_core::cancellation::CancellationToken,
     ) -> Result<std::collections::BTreeMap<String, crate::auth::models::Model>> {
-        let base = credential
-            .api_endpoint
-            .as_deref()
-            .unwrap_or(provider.base_url());
-        let mut url = format!("{base}/models");
-        if provider == Provider::OpenaiCodex {
-            url.push_str("?client_version=0.159.0");
-        }
+        let url = discovery_url(provider, credential);
         self.runtime.block_on(async {
             cancellation
                 .run_until_cancelled(discover_at(&self.client, provider, credential, &url))
@@ -88,6 +81,20 @@ fn client() -> Result<reqwest::Client> {
         .user_agent(concat!("pp/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| anyhow::anyhow!("failed to initialize the auth HTTP client"))
+}
+
+fn discovery_url(provider: Provider, credential: &Credential) -> String {
+    match provider {
+        Provider::OpencodeGo => "https://opencode.ai/inference/go/v1/models".into(),
+        Provider::OpenaiCodex => format!("{}/models?client_version=0.159.0", provider.base_url()),
+        _ => {
+            let base = credential
+                .api_endpoint
+                .as_deref()
+                .unwrap_or(provider.base_url());
+            format!("{base}/models")
+        }
+    }
 }
 
 async fn discover_at(
@@ -146,7 +153,23 @@ fn discovered_models(
             continue;
         }
         let mut protocol = provider.protocol();
-        if matches!(provider, Provider::OpencodeZen | Provider::OpencodeGo) {
+        if provider == Provider::OpencodeGo {
+            // Go translates text models to Responses even when their native API differs.
+            if let Some(apis) = value["api"].as_object()
+                && !apis.keys().any(|api| {
+                    matches!(
+                        api.as_str(),
+                        "responses"
+                            | "chat-completions"
+                            | "messages"
+                            | "generate-content"
+                            | "interactions"
+                    )
+                })
+            {
+                continue;
+            }
+        } else if provider == Provider::OpencodeZen {
             if let Some(apis) = value["api"].as_object() {
                 if apis.contains_key("responses") {
                     protocol = crate::models::Protocol::Response;
