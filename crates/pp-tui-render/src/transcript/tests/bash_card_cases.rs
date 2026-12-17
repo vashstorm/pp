@@ -24,6 +24,13 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
                 result: json!({"ok":true,"task_id":"bg-1","status":"running","stdout":output,"stderr":""}),
             });
             let rendered = screen(&render(&mut transcript, 100, 30));
+            assert!(
+                rendered
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .contains("Task bg-1: running")
+            );
             assert_eq!(rendered.matches("Task bg-1: running").count(), 1);
             let entry = &transcript.entries[0];
             assert_eq!(entry.text, output.trim_end_matches('\n'));
@@ -66,7 +73,7 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
     let failed = render(&mut transcript, 80, 20);
     let text = screen(&failed);
     assert!(text.lines().next().unwrap().contains(" Bash ─"));
-    assert!(text.contains("Exit: 1"));
+    assert!(!text.contains("Exit:"));
     assert_eq!(failed[(0, 0)].fg, palette::removed());
     let output_row = text
         .lines()
@@ -76,7 +83,6 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
     for (needle, color) in [
         ("checking crate", palette::muted()),
         ("compiler diagnostic", palette::removed()),
-        ("Exit: 1", palette::muted()),
     ] {
         let row = text.lines().position(|line| line.contains(needle)).unwrap() as u16;
         assert_eq!(failed[(2, row)].fg, color);
@@ -85,12 +91,12 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
 }
 
 #[test]
-fn bash_footer_timeout_elapsed_and_pipelines() {
-    scenario_bash_footer_timeout_and_elapsed_border();
-    scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background_results();
+fn bash_footer_shows_only_timing() {
+    scenario_bash_footer_timing_and_failure_border();
+    scenario_bash_footer_hides_pipeline_failures_in_live_replayed_and_background_results();
 }
 
-fn scenario_bash_footer_timeout_and_elapsed_border() {
+fn scenario_bash_footer_timing_and_failure_border() {
     for (seconds, expected) in [
         (0, "Timeout: none"),
         (1, "Timeout: 1s"),
@@ -116,25 +122,21 @@ fn scenario_bash_footer_timeout_and_elapsed_border() {
         assert!(text.contains(expected), "{text}");
     }
 
-    for (result, expected, border) in [
+    for (result, border) in [
         (
             json!({"ok":true,"exit_code":0,"stdout":"done"}),
-            "Wall:",
             palette::classic_tool_theme("bash").border,
         ),
         (
             json!({"ok":true,"exit_code":100,"stdout":"failed","artifact_id":227}),
-            "Artifact: 227 · Exit: 100",
             palette::removed(),
         ),
         (
             json!({"ok":false,"exit_code":null,"timed_out":true}),
-            "timed out",
             palette::removed(),
         ),
         (
             json!({"ok":false,"exit_code":null,"cancelled":true}),
-            "cancelled",
             palette::removed(),
         ),
     ] {
@@ -148,16 +150,15 @@ fn scenario_bash_footer_timeout_and_elapsed_border() {
             json!({"command":"cargo nextest run --locked"}),
         );
         let live = screen(&render(&mut transcript, 100, 20));
-        assert!(live.contains("╰─ Elapsed: 0s · Timeout: 300s"), "{live}");
-        assert!(!live.contains("Wall:") && !live.contains("Exit:"));
+        assert!(live.contains("╰─ Wall: 0s · Timeout: 300s"), "{live}");
         let started = transcript.entries[0].started.unwrap();
         assert!(transcript.tick(started + Duration::from_secs(8)));
         let live = screen(&render(&mut transcript, 100, 20));
-        assert!(live.contains("Elapsed: 8s · Timeout: 300s"), "{live}");
+        assert!(live.contains("Wall: 8s · Timeout: 300s"), "{live}");
         assert!(!transcript.tick(started + Duration::from_millis(8500)));
         transcript.progress(AgentEvent::ToolFinished {
             id: "b".into(),
-            result: result.clone(),
+            result,
         });
         let buffer = render(&mut transcript, 100, 20);
         let text = screen(&buffer);
@@ -165,23 +166,23 @@ fn scenario_bash_footer_timeout_and_elapsed_border() {
             .lines()
             .position(|line| line.contains("Wall:"))
             .unwrap() as u16;
-        assert!(text.contains(expected), "{text}");
-        assert!(text.contains("Timeout: 300s"), "{text}");
-        assert!(!text.contains("Elapsed:") && !text.contains("Exit: 0"));
+        let footer = text.lines().nth(usize::from(row)).unwrap();
+        let (wall, timeout) = footer.split_once(" · ").expect("both timing fields");
+        assert!(wall.starts_with("╰─ Wall: "), "{footer}");
+        assert!(
+            timeout.starts_with("Timeout: 300s ─") && !timeout.contains(" · "),
+            "{footer}"
+        );
         assert_eq!(buffer[(0, row)].symbol(), "╰");
         assert_eq!(buffer[(99, row)].symbol(), "╯");
         for y in 0..=row {
             assert_eq!(buffer[(0, y)].fg, border);
             assert_eq!(buffer[(99, y)].fg, border);
         }
-        assert_eq!(
-            text.contains("Artifact:"),
-            result.get("artifact_id").is_some()
-        );
     }
 }
 
-fn scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background_results() {
+fn scenario_bash_footer_hides_pipeline_failures_in_live_replayed_and_background_results() {
     let failures = json!({"count":1,"stages":[{"pipeline":1,"stage":1,"status":7}]});
     let mut transcript = Transcript::new();
     tool(
@@ -205,21 +206,12 @@ fn scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background
         }),
     };
     transcript.progress(finish.clone());
-    let buffer = render(&mut transcript, 120, 20);
-    let text = screen(&buffer);
+    let text = screen(&render(&mut transcript, 120, 20));
     assert!(
         text.contains("final-output") && !text.contains("live-output"),
         "{text}"
     );
-    let (row, column) = text
-        .lines()
-        .enumerate()
-        .find_map(|(row, line)| {
-            line.find("Non-zero pipeline stages: 1")
-                .map(|column| (row, column))
-        })
-        .expect("pipeline warning in footer");
-    assert_eq!(buffer[(column as u16, row as u16)].fg, palette::accent());
+    assert!(!text.contains("Non-zero pipeline stages"), "{text}");
     assert_eq!(transcript.entries[0].status, EntryStatus::Complete);
 
     let mut restored = Transcript::new();
@@ -236,7 +228,11 @@ fn scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background
     );
     restored.progress_recorded(finish, Some(1_500), 2_000, now);
     let text = screen(&render(&mut restored, 120, 20));
-    assert!(text.contains("Non-zero pipeline stages: 1"), "{text}");
+    assert!(
+        text.contains("final-output") && text.contains("Timeout:"),
+        "{text}"
+    );
+    assert!(!text.contains("Non-zero pipeline stages"), "{text}");
 
     let mut bg = Transcript::new();
     tool(
@@ -266,9 +262,10 @@ fn scenario_bash_footer_tracks_pipeline_failures_in_live_replayed_and_background
     });
     let text = screen(&render(&mut bg, 120, 20));
     assert!(
-        text.contains("Non-zero pipeline stages: 1") && text.contains("last"),
+        text.contains("Task task-1: exited") && text.contains("last"),
         "{text}"
     );
+    assert!(!text.contains("Non-zero pipeline stages"), "{text}");
 }
 
 fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {

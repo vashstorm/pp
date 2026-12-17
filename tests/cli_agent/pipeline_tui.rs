@@ -8,11 +8,11 @@ fn pipeline_tui_shows_final_output_and_no_stage_panel() {
     let mut pty = bang_shell_start(&provider, home.path(), project.path(), "completion", "");
 
     pty.input("!{ cat input.txt; exit 7; } | tail -n 1\r");
-    pty.wait_for("final output and the failing stage are visible", |screen| {
-        let text = screen.contents();
-        text.contains("visible-line") && text.contains("Non-zero pipeline stages: 1")
-    });
-    assert!(!pty.contents().contains("intermediate-only-marker"));
+    pty.text("visible-line");
+    bang_shell_wait_footer(&mut pty, "pipeline finished with a timing footer");
+    let text = pty.contents();
+    assert!(!text.contains("intermediate-only-marker"), "{text}");
+    assert!(!text.contains("Non-zero pipeline stages"), "{text}");
 
     pty.input("draft");
     pty.draft("draft");

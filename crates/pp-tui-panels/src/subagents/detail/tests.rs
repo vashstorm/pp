@@ -710,11 +710,11 @@ fn scenario_detail_unknown_timing_and_cancel_keep_partial_output_without_duplica
         detail.ingest(&first, &[run("r1", "running")], &BTreeSet::new(), 10_000);
         let screen = text(&mut detail.transcript);
         if timestamp.is_some() {
-            assert!(screen.contains("Elapsed: 9s"), "{screen}");
+            assert!(screen.contains("Wall: 9s"), "{screen}");
         } else {
             detail.tick(Instant::now() + Duration::from_secs(90));
             let screen = text(&mut detail.transcript);
-            assert!(!screen.contains("Elapsed:"));
+            assert!(!screen.contains("Wall:"));
         }
         let cancelled = page(vec![state(3, "r1", "cancelled", None)], false);
         detail.ingest(
@@ -731,7 +731,7 @@ fn scenario_detail_unknown_timing_and_cancel_keep_partial_output_without_duplica
         );
         let screen = text(&mut detail.transcript);
         assert!(screen.contains("partial tool output") && screen.contains("Cancelled · —"));
-        assert!(!screen.contains("Wall:") && !screen.contains("Elapsed:"));
+        assert!(!screen.contains("Wall:"));
         assert_eq!(detail.transcript.entry_count(), 2);
     }
 }

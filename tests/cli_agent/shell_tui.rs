@@ -33,26 +33,16 @@ fn bang_shell_sessions_dir(home: &Path) -> std::path::PathBuf {
     home.join(".pp/agent/sessions")
 }
 
-// Bash card completion barrier: the footer line must contain Wall together with Timeout or the failure
-// status; an idle input box alone does not prove the local shell finished.
-fn bang_shell_wait_footer(pty: &mut Pty, description: &str, status: &str) {
-    let compact = status.replace(' ', "");
+// The running timer uses whole seconds; a finished Bash card shows a decimal wall time.
+fn bang_shell_wait_footer(pty: &mut Pty, description: &str) {
     pty.wait_for(description, |screen| {
-        screen
-            .contents()
-            .lines()
-            .rfind(|line| {
-                line.contains("╰") && (line.contains("Wall:") || line.contains("Elapsed:"))
-            })
-            .is_some_and(|line| {
-                let line = line.split_whitespace().collect::<String>();
-                line.contains("Wall:")
-                    && line.contains(&compact)
-                    && (status != "Timeout:"
-                        || (!line.contains("Exit:")
-                            && !line.contains("cancelled")
-                            && !line.contains("timedout")))
-            })
+        screen.contents().lines().any(|line| {
+            line.contains('╰')
+                && line
+                    .split_once("Wall: ")
+                    .and_then(|(_, timing)| timing.split_once(" · Timeout: "))
+                    .is_some_and(|(wall, timeout)| wall.contains('.') && !timeout.contains(" · "))
+        })
     });
 }
 

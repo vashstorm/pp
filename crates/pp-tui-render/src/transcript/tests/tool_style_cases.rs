@@ -238,6 +238,12 @@ fn scenario_new_styles_align_body_columns_and_right_status_consistently() {
         let buffer = render(&mut t, 80, 50);
         let text = screen(&buffer);
 
+        let footer = text
+            .lines()
+            .find(|line| line.contains("Wall:"))
+            .expect("Bash timing footer");
+        assert!(footer.contains(" · Timeout:"), "{style:?}: {footer}");
+
         // Verify that Bash / Grep / Edit / MCP bodies start their first character in the same column
         let bash_row = text
             .lines()

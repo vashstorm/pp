@@ -294,6 +294,16 @@ pub(super) fn paint_chrome(
                     title_style.fg(palette::eval_title()),
                 ));
             }
+            if bash
+                && budget > 0
+                && let Some(status) = entry.result.as_ref().and_then(background_status)
+            {
+                let status = tool_display::clip(&status, budget, true);
+                header.spans.push(Span::styled(
+                    format!("{separator}{status} "),
+                    base_style.fg(palette::muted()),
+                ));
+            }
             header.render(Rect::new(area.x + 2, row, width, 1), buffer);
         }
     } else if edit {

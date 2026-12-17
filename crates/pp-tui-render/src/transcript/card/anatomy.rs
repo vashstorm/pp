@@ -314,17 +314,17 @@ pub(super) fn subject_and_meta(
     }
 
     if entry.kind == EntryKind::Bash {
-        let compact_meta = compact_footer(&entry.footer);
         if let Some(cmd) = inline_bash {
-            return (vec![Span::styled(cmd, text_style)], compact_meta);
+            return (vec![Span::styled(cmd, text_style)], String::new());
         }
         let task_badge = entry
-            .footer
-            .split(" · ")
-            .find(|s| s.trim().starts_with("Task "))
-            .map(|s| vec![Span::styled(s.trim().to_owned(), meta_style)])
-            .unwrap_or_default();
-        return (task_badge, compact_meta);
+            .result
+            .as_ref()
+            .and_then(background_status)
+            .map(|status| Span::styled(status, meta_style))
+            .into_iter()
+            .collect();
+        return (task_badge, String::new());
     }
 
     if entry.kind == EntryKind::Eval {

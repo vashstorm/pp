@@ -68,9 +68,7 @@ fn has_important_footer(entry: &TranscriptEntry) -> bool {
     }
     entry.footer.split(" · ").any(|seg| {
         let seg = seg.trim();
-        seg.starts_with("Exit:")
-            || seg.starts_with("Artifact:")
-            || seg.starts_with("Task ")
+        seg.starts_with("Artifact:")
             || seg.starts_with("Cell #")
             || matches!(seg, "cancelled" | "timed out" | "failed" | "reset")
     })
@@ -98,7 +96,7 @@ pub(super) fn build_layout(
     let has_output = !output_lines.is_empty();
     let has_body = has_input || has_output;
     let has_footer = match style {
-        ToolStyle::Hanging => has_important_footer(entry),
+        ToolStyle::Hanging if entry.kind != EntryKind::Bash => has_important_footer(entry),
         _ => !entry.footer.is_empty() || !entry.footer_warning.is_empty(),
     };
 

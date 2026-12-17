@@ -20,7 +20,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     first.input("\x1b");
     first.text("sqlite-input-accepted");
     first.input("!printf sqlite-shell\r");
-    bang_shell_wait_footer(&mut first, "SQLite shell finished normally", "Timeout:");
+    bang_shell_wait_footer(&mut first, "SQLite shell finished normally");
     bang_shell_wait_done(&mut first);
     first.input("\x03");
     first.finish();

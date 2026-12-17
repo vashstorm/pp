@@ -50,7 +50,6 @@ pub(super) fn tool_result(kind: EntryKind, name: &str, result: &Value) -> String
         if !notice.is_empty() {
             lines.push(notice);
         }
-        // The background status already shows in the Bash footer, so it does not consume output body and tail-window lines.
         for (field, label) in [("stdout", "stdout"), ("stderr", "stderr")] {
             if let Some(text) = result
                 .get(field)

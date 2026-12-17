@@ -41,7 +41,12 @@ impl TranscriptEntry {
 
     fn format_elapsed(&self, elapsed: std::time::Duration) -> String {
         if self.status == EntryStatus::Running {
-            format!("Elapsed: {}s", elapsed.as_secs())
+            let label = if self.kind == EntryKind::Bash {
+                "Wall"
+            } else {
+                "Elapsed"
+            };
+            format!("{label}: {}s", elapsed.as_secs())
         } else {
             format!("Wall: {:.2}s", elapsed.as_secs_f64())
         }
@@ -60,7 +65,7 @@ impl TranscriptEntry {
             return false;
         }
         // Running bash/eval cards render `Source::Bottom` directly from `entry.footer` on draw;
-        // updating `Elapsed: Ns` keeps the layout intact when the footer slot already exists.
+        // updating the elapsed time keeps the layout intact when the footer slot already exists.
         let keep_layout = self.layout.is_some()
             && self.status == EntryStatus::Running
             && matches!(self.kind, EntryKind::Bash | EntryKind::Eval)
@@ -84,41 +89,7 @@ impl TranscriptEntry {
         if let Some(seconds) = self.bash_timeout_seconds {
             parts.push(Self::format_timeout(seconds));
         }
-        if let Some(result) = &self.result {
-            if let Some(artifact) = result.get("artifact_id").filter(|value| !value.is_null()) {
-                let artifact = artifact
-                    .as_str()
-                    .map_or_else(|| artifact.to_string(), str::to_owned);
-                parts.push(format!(
-                    "Artifact: {}",
-                    pp_core::text::display_text(&artifact)
-                ));
-            }
-            if let Some(status) = super::background_status(result) {
-                parts.push(status);
-            }
-            if result["cancelled"] == true {
-                parts.push("cancelled".into());
-            } else if result["timed_out"] == true {
-                parts.push("timed out".into());
-            }
-            if let Some(code) = result["exit_code"].as_i64().filter(|code| *code != 0) {
-                parts.push(format!("Exit: {code}"));
-            } else if self.status == EntryStatus::Failed
-                && result["cancelled"] != true
-                && result["timed_out"] != true
-            {
-                parts.push("failed".into());
-            }
-        } else if self.status == EntryStatus::Failed {
-            parts.push("failed".into());
-        }
-        let footer_warning = self
-            .result
-            .as_ref()
-            .and_then(pp_workspace::output::pipeline_failure_notice)
-            .unwrap_or_default();
-        self.apply_footer(parts.join(" · "), footer_warning)
+        self.apply_footer(parts.join(" · "), String::new())
     }
 
     pub(super) fn update_eval_footer(&mut self, elapsed: Option<std::time::Duration>) -> bool {
