@@ -163,6 +163,13 @@ pub fn speed_fast_icon(icons: IconMode) -> &'static str {
         IconMode::Ascii => "^",
     }
 }
+fn speed_flame_icon(icons: IconMode) -> &'static str {
+    match icons {
+        IconMode::Nerd => "\u{f06d}",
+        IconMode::Unicode => "🔥",
+        IconMode::Ascii => "!",
+    }
+}
 pub fn io_icon(icons: IconMode) -> &'static str {
     match icons {
         IconMode::Nerd => "\u{f04e2}",
@@ -217,9 +224,10 @@ const SEPARATOR_WIDTH: usize = 3;
 const FIELD_ICON_WIDTH: usize = ICON_WIDTH + 1;
 // Below this width for the directory field, hide git first and then shorten the model rather than squeezing the directory to nothing.
 const MIN_DIRECTORY: usize = 8;
-// Speed icon thresholds (tok/s): reaching the medium tier, reaching the high tier.
+// Speed icon thresholds in tok/s.
 const SPEED_MEDIUM_RATE: f64 = 60.0;
 const SPEED_FAST_RATE: f64 = 120.0;
+const SPEED_FLAME_RATE: f64 = 180.0;
 
 fn compact(text: &str, width: usize, keep_end: bool) -> String {
     if Span::raw(text).width() <= width {

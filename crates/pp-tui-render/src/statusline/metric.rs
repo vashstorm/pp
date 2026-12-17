@@ -26,19 +26,26 @@ fn abbreviate_metric(value: f64) -> String {
     format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
 }
 
-/// Speed icon: below 60 tok/s is low, 60 to 120 is medium, 120 and above is high.
-fn speed_icon(rate: Option<f64>) -> &'static str {
+fn speed_icon(rate: Option<f64>) -> (&'static str, Color) {
     let icons = theme::current_icons();
-    match rate {
+    let icon = match rate {
+        Some(rate) if rate > SPEED_FLAME_RATE => {
+            return (speed_flame_icon(icons), Color::Rgb(255, 0, 0));
+        }
         Some(rate) if rate >= SPEED_FAST_RATE => speed_fast_icon(icons),
         Some(rate) if rate >= SPEED_MEDIUM_RATE => speed_medium_icon(icons),
         _ => speed_slow_icon(icons),
-    }
+    };
+    (icon, speed_color())
 }
 
 pub(super) fn field(icon: &str, text: String, color: Color) -> Line<'static> {
+    field_with_icon((icon, color), text, color)
+}
+
+fn field_with_icon((icon, icon_color): (&str, Color), text: String, color: Color) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("{icon} "), Style::default().fg(color)),
+        Span::styled(format!("{icon} "), Style::default().fg(icon_color)),
         Span::styled(text, Style::default().fg(color)),
     ])
 }
@@ -163,7 +170,7 @@ pub(super) fn speed_field(rate: Option<f64>) -> Line<'static> {
             format!("{rate} tok/s")
         },
     );
-    field(speed_icon(rate), speed_text, speed_color())
+    field_with_icon(speed_icon(rate), speed_text, speed_color())
 }
 
 fn subagent_fields(counts: SubagentCounts) -> [Option<Line<'static>>; 2] {
@@ -487,6 +494,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn speed_flame_only_colors_the_icon_above_180() {
+        let (active_theme, active_icons) = theme::current();
+        for (mode, flame, width) in [
+            (IconMode::Nerd, "\u{f06d}", 1),
+            (IconMode::Unicode, "🔥", 2),
+            (IconMode::Ascii, "!", 1),
+        ] {
+            theme::set_active(active_theme, mode);
+            let line = speed_field(Some(180.1));
+            assert_eq!(line_text(&line), format!("{flame} 180.1 tok/s"));
+            assert_eq!(line.width(), width + " 180.1 tok/s".len());
+            assert_eq!(line.spans[0].style.fg, Some(Color::Rgb(255, 0, 0)));
+            assert_eq!(line.spans[1].style.fg, Some(speed_color()));
+        }
+        theme::set_active(active_theme, active_icons);
+    }
+
     fn scenario_speed_context_and_cost_fields_formatting() {
         let icons = theme::current_icons();
         let slow = speed_slow_icon(icons);
@@ -499,9 +524,9 @@ mod tests {
             (Some(60.0), medium),
             (Some(119.9), medium),
             (Some(120.0), fast),
-            (Some(240.0), fast),
+            (Some(180.0), fast),
         ] {
-            assert_eq!(speed_icon(rate), icon, "{rate:?}");
+            assert_eq!(speed_icon(rate), (icon, speed_color()), "{rate:?}");
         }
         for icon in [slow, medium, fast] {
             assert_eq!(Line::from(icon).width(), 1, "{icon}");
@@ -697,7 +722,7 @@ mod tests {
             title,
             cache,
             io,
-            speed_icon(Some(rate)),
+            speed_slow_icon(icons),
             cost,
             timer,
             context,

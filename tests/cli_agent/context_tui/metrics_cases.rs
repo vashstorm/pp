@@ -84,16 +84,24 @@ fn context_tui_token_metrics_live_then_authoritative_both_protocols() {
             previous = column;
             assert_eq!(screen.cell(row, column).unwrap().fgcolor(), color);
         }
-        // The speed icon has three tiers by tok/s (the mapping is covered by pp-ui unit tests); here only verify it shows in the status bar in pink.
-        let (speed_row, speed_icon_column) = ["\u{f0f86}", "\u{f0f85}", "\u{f04c5}"]
+        let pink = vt100::Color::Rgb(255, 95, 162);
+        assert_eq!(screen.cell(row, speed_column).unwrap().fgcolor(), pink);
+        let (speed_row, speed_icon_column) = ["\u{f0f86}", "\u{f0f85}", "\u{f04c5}", "\u{f06d}"]
             .into_iter()
             .find_map(|icon| context_tui_locate(screen, icon))
             .expect("the status bar must show a speed tier icon");
         assert_eq!(speed_row, row);
-        assert_eq!(
-            screen.cell(row, speed_icon_column).unwrap().fgcolor(),
-            vt100::Color::Rgb(255, 95, 162)
-        );
+        let icon = screen.cell(row, speed_icon_column).unwrap();
+        // The displayed rate is rounded to one decimal place.
+        if rate != 180.0 {
+            assert_eq!(icon.contents() == "\u{f06d}", rate > 180.0);
+        }
+        let expected = if icon.contents() == "\u{f06d}" {
+            vt100::Color::Rgb(255, 0, 0)
+        } else {
+            pink
+        };
+        assert_eq!(icon.fgcolor(), expected);
         for (icon, color) in [
             ("\u{f04e2}", vt100::Color::Rgb(125, 207, 255)),
             ("\u{f01bc}", vt100::Color::Rgb(187, 154, 247)),
