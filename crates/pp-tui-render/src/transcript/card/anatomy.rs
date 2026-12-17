@@ -512,8 +512,6 @@ fn compact_footer(footer: &str) -> String {
             parts.push(elapsed.to_owned());
         } else if let Some(code) = seg.strip_prefix("Exit: ") {
             parts.push(format!("exit {code}"));
-        } else if matches!(seg, "cancelled" | "timed out" | "failed") {
-            parts.push(seg.to_owned());
         }
     }
     parts.join(" · ")

@@ -100,7 +100,7 @@ impl TranscriptEntry {
             .and_then(|result| result["execution_count"].as_u64())
             .filter(|count| *count > 0)
         {
-            parts.push(format!("Cell #{count}"));
+            parts.push(format!("#{count}"));
         }
         if let Some(elapsed) = elapsed {
             parts.push(self.format_elapsed(elapsed));
@@ -126,15 +126,6 @@ impl TranscriptEntry {
                     pp_core::text::display_text(&artifact)
                 ));
             }
-            if result["cancelled"] == true {
-                parts.push("cancelled".into());
-            } else if result["timed_out"] == true {
-                parts.push("timed out".into());
-            } else if self.status == EntryStatus::Failed {
-                parts.push("failed".into());
-            }
-        } else if self.status == EntryStatus::Failed {
-            parts.push("failed".into());
         }
         let footer_warning = if self
             .result

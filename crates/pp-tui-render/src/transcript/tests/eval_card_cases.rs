@@ -212,7 +212,7 @@ fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_e
     });
     let silent_text = screen(&render(&mut transcript, 90, 12));
     assert!(!silent_text.contains("├─ Output ─"), "{silent_text}");
-    assert!(silent_text.contains("Cell #3"), "{silent_text}");
+    assert!(silent_text.contains("╰─ #3 · "), "{silent_text}");
     assert!(silent_text.contains("Timeout: 25s"), "{silent_text}");
     assert!(silent_text.contains("reset"), "{silent_text}");
     assert!(silent_text.contains("Wall:"), "{silent_text}");
@@ -253,7 +253,7 @@ fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_e
         "{fail_text}"
     );
     assert!(fail_text.contains("Artifact: art-99"), "{fail_text}");
-    assert!(fail_text.contains("timed out"), "{fail_text}");
+    assert!(!fail_text.contains(" · timed out"), "{fail_text}");
     assert!(fail_text.contains("Kernel restarted"), "{fail_text}");
     let (warn_col, warn_row) = col_of(&fail_text, "Kernel restarted");
     assert_eq!(fail_buf[(warn_col, warn_row)].fg, palette::accent());
@@ -277,6 +277,7 @@ fn scenario_eval_card_lifecycle_hides_empty_output_and_renders_repl_footer_and_e
     });
     let err_buf = render(&mut err_only, 90, 12);
     let err_text = screen(&err_buf);
+    assert!(!err_text.contains(" · failed"), "{err_text}");
     let err_row = row_of(&err_text, "JavaScript cell timed out");
     assert_eq!(err_buf[(2, err_row)].fg, palette::removed());
 }
@@ -343,7 +344,7 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
         "{replayed_folded}"
     );
     assert!(!replayed_folded.contains("Eval · "), "{replayed_folded}");
-    assert!(replayed_folded.contains("Cell #2"), "{replayed_folded}");
+    assert!(replayed_folded.contains("╰─ #2"), "{replayed_folded}");
     assert!(replayed_folded.contains("out-17"), "{replayed_folded}");
     assert!(!replayed_folded.contains("out-00"), "{replayed_folded}");
 
@@ -370,5 +371,9 @@ fn scenario_eval_card_folds_long_code_and_output_expands_with_toggle_and_replays
         "{rail}"
     );
     assert_eq!(rail.matches("long cell").count(), 1, "{rail}");
+    theme::set_active_appearance(theme, IconMode::Ascii, ToolStyle::Hanging);
+    replayed.invalidate_theme();
+    let hanging = screen(&render(&mut replayed, 90, 30));
+    assert!(hanging.contains("#2"), "{hanging}");
     theme::set_active_appearance(theme, icons, style);
 }
