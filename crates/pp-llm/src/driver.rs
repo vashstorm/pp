@@ -27,6 +27,7 @@ pub(super) struct AttemptContext<'a, 'w, Req> {
     pub(super) wire: &'a auth::WireRequest<'w, Req>,
     pub(super) record: bool,
     pub(super) task_accounting: bool,
+    pub(super) socket: Option<crate::websocket::Attempt<'a>>,
     #[cfg(debug_assertions)]
     pub(super) mock_script: Option<std::sync::Arc<serde_json::Value>>,
 }
@@ -55,6 +56,7 @@ impl OpenAiClient {
         summary: bool,
         max_attempts: Option<u32>,
         precheck: &mut dyn FnMut(u32) -> Result<()>,
+        mut agent: Option<crate::transport::AgentInput<'_, '_>>,
         mut prepare_wire: impl FnMut(
             &Self,
             &mut auth::WireRequest<'_, Req>,
@@ -101,6 +103,7 @@ impl OpenAiClient {
                     request,
                     model_name,
                     &mut prepared_wire,
+                    agent.as_mut(),
                     cancellation,
                     &mut once_sent,
                     emit,
@@ -112,6 +115,11 @@ impl OpenAiClient {
                 ),
                 Err(error) => Err(error),
             };
+            if agent.is_some() && outcome.is_err() {
+                self.socket.reset("request_failed");
+                prepared_wire = None;
+                attempts.prompt_tokens = None;
+            }
             if let Err(error) = &outcome
                 && model_request_failed(error)
                 && attempts.partial
@@ -172,6 +180,7 @@ impl OpenAiClient {
         request: &'a Req,
         model_name: &str,
         prepared_wire: &mut Option<(auth::WireRequest<'a, Req>, &'static str, bool)>,
+        agent: Option<&mut crate::transport::AgentInput<'_, '_>>,
         cancellation: &CancellationToken,
         on_request_sent: &mut dyn FnMut() -> Result<()>,
         emit: &mut dyn FnMut(AgentEvent),
@@ -194,23 +203,108 @@ impl OpenAiClient {
     {
         self.ensure_ready()?;
         let provider = self.auth.as_ref().map(|auth| auth.provider);
-        if prepared_wire.is_none() {
-            let mut wire = auth::wire_request(request, provider)?;
-            prepare_wire(self, &mut wire, provider)?;
-            let (initiator, has_images) = auth::request_metadata(&wire);
-            *prepared_wire = Some((wire, initiator, has_images));
-        }
-        let (wire, initiator, has_images) = {
-            let (wire, initiator, has_images) = prepared_wire.as_ref().expect("just inserted");
-            (wire, *initiator, *has_images)
-        };
-        self.prepare_auth(cancellation, initiator, has_images)?;
         #[cfg(debug_assertions)]
         let mock_script = if meta.consume_mock_script {
             self.take_mock_script()?
         } else {
             None
         };
+        let mut socket = None;
+        let mut incremental = false;
+        if let Some(input) = agent {
+            let websocket = self.transport.websocket
+                && self.socket.enabled()
+                && matches!(input.items, crate::transport::Items::Responses(_));
+            let limit = self.transport.max_request_bytes.map(|n| n.get());
+            let mut start = if websocket {
+                self.socket.start(input.layout)?
+            } else {
+                0
+            };
+            let mut build = |client: &Self, start, cutoff| -> Result<auth::WireRequest<'a, Req>> {
+                let mut wire = auth::WireRequest::Adapted(input.body(start, provider, cutoff)?);
+                prepare_wire(client, &mut wire, provider)?;
+                if websocket && let auth::WireRequest::Adapted(body) = &mut wire {
+                    client.socket.envelope(body, start);
+                }
+                Ok(wire)
+            };
+            let (wire, initiator, images) = loop {
+                let old = *input.layout.omitted_through;
+                let measure = start == 0
+                    && limit.is_some()
+                    && input
+                        .layout
+                        .images
+                        .iter()
+                        .any(|g| g.exchange > old && g.exchange <= input.layout.removable);
+                let mut wire = build(
+                    self,
+                    start,
+                    if measure { input.layout.removable } else { old },
+                )?;
+                let mut cutoff = old;
+                if measure
+                    && let Some(limit) = limit
+                    && let auth::WireRequest::Adapted(body) = &wire
+                {
+                    match input.select_cutoff(body, limit) {
+                        Ok(selected) => cutoff = selected,
+                        Err(error) => {
+                            on_request_sent()?;
+                            return Err(error);
+                        }
+                    }
+                    if input
+                        .layout
+                        .images
+                        .iter()
+                        .any(|g| g.exchange > cutoff && g.exchange <= input.layout.removable)
+                    {
+                        wire = build(self, start, cutoff)?;
+                    }
+                }
+                let (initiator, images) = auth::request_metadata(&wire);
+                self.prepare_auth(cancellation, initiator, images)?;
+                // Rotation and request-specific headers can retire an active connection.
+                if start != 0 && self.socket.start(input.layout)? == 0 {
+                    start = 0;
+                    continue;
+                }
+                let auth::WireRequest::Adapted(body) = &wire else {
+                    unreachable!()
+                };
+                let bytes = crate::transport::size(body)?;
+                if let Some(limit) = limit
+                    && bytes > limit
+                {
+                    on_request_sent()?;
+                    return Err(crate::retry::payload_limit(limit));
+                }
+                *input.layout.omitted_through = cutoff;
+                input.report(body, start, websocket, bytes);
+                break (wire, initiator, images);
+            };
+            if websocket {
+                incremental = start != 0;
+                socket = Some(self.socket.attempt(
+                    input.layout,
+                    &self.sdk_config,
+                    self.request_timeout,
+                )?);
+            }
+            *prepared_wire = Some((wire, initiator, images));
+        } else {
+            if prepared_wire.is_none() {
+                let mut wire = auth::wire_request(request, provider)?;
+                prepare_wire(self, &mut wire, provider)?;
+                let (initiator, has_images) = auth::request_metadata(&wire);
+                *prepared_wire = Some((wire, initiator, has_images));
+            }
+            let (_, initiator, has_images) = prepared_wire.as_ref().expect("just inserted");
+            self.prepare_auth(cancellation, initiator, *has_images)?;
+        }
+        let (wire, _, _) = prepared_wire.as_ref().expect("prepared request");
         let new_request = attempts.attempt == 1 || !attempts.pending_open;
         let had_pending = attempts.pending_open;
         if new_request {
@@ -235,7 +329,11 @@ impl OpenAiClient {
         let accounting_rate = attempts.accounting_rate;
         let prompt_tokens = if accounting_rate.is_some() {
             if attempts.prompt_tokens.is_none() {
-                attempts.prompt_tokens = pp_core::context::estimate_tokens(&wire).ok();
+                attempts.prompt_tokens = if incremental {
+                    pp_core::context::estimate_tokens(request).ok()
+                } else {
+                    pp_core::context::estimate_tokens(&wire).ok()
+                };
             }
             attempts.prompt_tokens
         } else {
@@ -281,6 +379,7 @@ impl OpenAiClient {
                 wire,
                 record,
                 task_accounting: self.task_accounting.is_some(),
+                socket,
                 #[cfg(debug_assertions)]
                 mock_script,
             },
@@ -320,6 +419,7 @@ impl OpenAiClient {
                     retry_reason: Some(pp_core::events::RequestRetryReason::ModelError),
                     retry_after: None,
                     context_overflow,
+                    resync: false,
                 }
                 .into()
             }
@@ -354,7 +454,11 @@ impl OpenAiClient {
                 && attempts.request_context.is_none()
                 && let Some(context) = &self.stats_context
             {
-                attempts.request_context = context.capture(&wire);
+                attempts.request_context = if incremental {
+                    context.capture(request)
+                } else {
+                    context.capture(&wire)
+                };
             }
             observation.usage = accounting_usage;
             observation.stop_reason = stop_reason;

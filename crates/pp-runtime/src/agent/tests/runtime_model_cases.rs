@@ -1,5 +1,6 @@
 mod integration {
     mod switch_boundaries;
+    mod transport;
 
     use super::super::*;
     use crate::model_control::Binding;

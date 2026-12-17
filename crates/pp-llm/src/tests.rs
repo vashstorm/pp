@@ -124,6 +124,7 @@ pub(crate) fn test_client_at(base_url: &str, budget_seconds: u64, reference: &st
         thinking: pp_config::models::ModelThinking::default(),
         base_url: base_url.parse().unwrap(),
         context_window: None,
+        transport: Default::default(),
         prompt_cache_key: true,
         prompt_cache_retention: None,
         agent_db_path: dir.path().join("agent.db"),
@@ -380,6 +381,14 @@ mod integration {
             state.delay
         };
         let budget = Duration::from_secs(300);
+        let payload = provider_failure(api_error(413, Some("pp-retry-after:0")), "fixture");
+        assert!(crate::retry::is_payload_too_large(&payload));
+        assert!(!crate::retry::is_context_overflow(&payload));
+        assert_eq!(delay(payload, Duration::ZERO, budget, 1), None);
+        assert!(crate::retry::body_indicates_context_overflow(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            br#"{"error":{"code":"context_length_exceeded"}}"#
+        ));
         for (attempt, seconds) in [(1, 2), (2, 4), (4, 16)] {
             assert_eq!(
                 delay(

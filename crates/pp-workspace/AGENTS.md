@@ -22,6 +22,7 @@ Safe file saving within managed workspaces, real diff construction, image encodi
 - Directory resource operations (recursive snapshots and LSP virtual overlay verification) enforce a 256 MiB total regular-file byte cap (defined in `src/save/walk.rs` and re-exported as `pp_workspace::save::RESOURCE_BYTE_LIMIT`): accumulated across recursion, exceeding it rejects only that suggestion without committing any files; the existing 1000-file and directory-depth limits remain unchanged. Disk reads perform both a metadata pre-check and a bounded `take(remaining + 1)` read instead of allocating directly from oversized metadata.
 - `host_defaults::install` is called once by root `main` before any threads spawn; `#[cfg(test)]` unit tests in downstream crates must explicitly use `HostDefaults::test_default()` or call `install` in their own test entrypoints rather than assuming dependency crates are compiled with `cfg(test)`.
 - `decode_image` is the sole encoding path for all image entrypoints; the hard limits of 8000 px per side (`MAX_IMAGE_SIDE`), 20 MiB, and 32 million pixels must not be relaxed. Images exceeding `VISION_MAX_IMAGE_SIDE` (1568 px) are proportionally downscaled by default; images with an alpha channel preserve PNG, while opaque images compare PNG and JPEG sizes and pick the smaller one.
+- `ImageCache` shares the same encoder with `decode_image`. Cache only successfully encoded, source-independent data by SHA-256 and resize policy, at most 32 entries and 64 MiB per cache. Rebuild source metadata for each caller.
 
 ## Entrypoints & Verification
 

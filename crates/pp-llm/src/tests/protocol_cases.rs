@@ -372,6 +372,7 @@ fn retry_precheck_failure_closes_pending_request_lifecycle() {
                         false,
                         None,
                         &mut precheck,
+                        None,
                     )
                     .map(|_| ())
             } else {
@@ -384,6 +385,7 @@ fn retry_precheck_failure_closes_pending_request_lifecycle() {
                         false,
                         None,
                         &mut precheck,
+                        None,
                     )
                     .map(|_| ())
             };

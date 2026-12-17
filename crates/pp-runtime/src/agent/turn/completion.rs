@@ -21,14 +21,10 @@ impl TurnProtocol for CreateChatCompletionRequest {
         max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
         progress: &mut dyn FnMut(AgentEvent),
+        layout: Option<&mut pp_llm::transport::Layout<'_>>,
     ) -> Result<(Self::Output, String, Option<TokenUsage>, bool)> {
-        let turn = client.complete_with_max_attempts(
-            self,
-            cancellation,
-            max_attempts,
-            on_sent,
-            progress,
-        )?;
+        let turn =
+            client.complete_agent(self, cancellation, max_attempts, on_sent, progress, layout)?;
         let usage = turn.usage;
         let message = turn.message;
         let text = match &message.content {

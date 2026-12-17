@@ -2,7 +2,12 @@ use ::image::{DynamicImage, ImageFormat, ImageReader as Decoder, Limits, imageop
 use anyhow::{Result, ensure};
 use base64::Engine;
 use serde_json::{Value, json};
-use std::io::Cursor;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::VecDeque,
+    io::Cursor,
+    sync::{Arc, Mutex},
+};
 
 /// Per-input byte limit for image encoding (kept in sync with `pp_llm::http::MAX_INPUT_BYTES`).
 pub const MAX_IMAGE_INPUT_BYTES: usize = 20 * 1024 * 1024;
@@ -25,7 +30,79 @@ pub struct DecodedImage {
     pub images: Vec<ToolImage>,
 }
 
+struct Encoded {
+    data_url: String,
+    mime: &'static str,
+    sent: (u32, u32),
+    original: (u32, u32),
+    gif: bool,
+}
+
+#[derive(Default, Clone)]
+pub struct ImageCache(Arc<Mutex<VecDeque<Entry>>>);
+
+struct Entry {
+    key: ([u8; 32], u32),
+    image: Arc<Encoded>,
+}
+
+impl ImageCache {
+    pub fn decode(&self, source: &str, bytes: &[u8]) -> Result<DecodedImage> {
+        ensure!(
+            bytes.len() <= MAX_IMAGE_INPUT_BYTES,
+            "image exceeds 20 MiB limit"
+        );
+        let key = (
+            Sha256::digest(bytes).into(),
+            VISION_MAX_IMAGE_SIDE.min(MAX_IMAGE_SIDE),
+        );
+        let hit = self.0.lock().ok().and_then(|mut entries| {
+            let index = entries.iter().position(|entry| entry.key == key)?;
+            let entry = entries.remove(index)?;
+            let image = Arc::clone(&entry.image);
+            entries.push_back(entry);
+            Some(image)
+        });
+        let image = match hit {
+            Some(image) => image,
+            None => {
+                // Do not hold the cache lock during decoding, resizing or base64 encoding.
+                let image = Arc::new(encode(bytes)?);
+                if let Ok(mut entries) = self.0.lock() {
+                    entries.retain(|entry| entry.key != key);
+                    entries.push_back(Entry {
+                        key,
+                        image: Arc::clone(&image),
+                    });
+                    while entries.len() > 32
+                        || entries
+                            .iter()
+                            .map(|e| e.image.data_url.len())
+                            .sum::<usize>()
+                            > 64 * 1024 * 1024
+                    {
+                        entries.pop_front();
+                    }
+                }
+                image
+            }
+        };
+        Ok(describe(
+            source,
+            bytes.len(),
+            &image,
+            image.data_url.clone(),
+        ))
+    }
+}
+
 pub fn decode_image(source: &str, bytes: &[u8]) -> Result<DecodedImage> {
+    let mut image = encode(bytes)?;
+    let data_url = std::mem::take(&mut image.data_url);
+    Ok(describe(source, bytes.len(), &image, data_url))
+}
+
+fn encode(bytes: &[u8]) -> Result<Encoded> {
     ensure!(
         bytes.len() <= MAX_IMAGE_INPUT_BYTES,
         "image exceeds 20 MiB limit"
@@ -80,6 +157,19 @@ pub fn decode_image(source: &str, bytes: &[u8]) -> Result<DecodedImage> {
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(data)
     );
+    Ok(Encoded {
+        data_url,
+        mime,
+        sent,
+        original: (width, height),
+        gif: format == ImageFormat::Gif,
+    })
+}
+
+fn describe(source: &str, len: usize, image: &Encoded, data_url: String) -> DecodedImage {
+    let (width, height) = image.original;
+    let (sent, mime) = (image.sent, image.mime);
+    let target_side = VISION_MAX_IMAGE_SIDE.min(MAX_IMAGE_SIDE);
     // The size the model sees is the usable size; also report the original size so resolution is not misread.
     let resized = if sent == (width, height) {
         String::new()
@@ -90,22 +180,18 @@ pub fn decode_image(source: &str, bytes: &[u8]) -> Result<DecodedImage> {
         "Image: {source}\nFormat: {mime}\nDimensions: {} x {}\nBytes: {}{}{}",
         sent.0,
         sent.1,
-        bytes.len(),
-        if format == ImageFormat::Gif {
-            "\nGIF: first frame"
-        } else {
-            ""
-        },
+        len,
+        if image.gif { "\nGIF: first frame" } else { "" },
         resized
     );
-    let mut value = json!({"ok":true,"kind":"image","content":content,"mime_type":mime,"width":sent.0,"height":sent.1,"bytes":bytes.len()});
+    let mut value = json!({"ok":true,"kind":"image","content":content,"mime_type":mime,"width":sent.0,"height":sent.1,"bytes":len});
     if source.starts_with("skill://") {
         value["source"] = source.into();
     }
-    Ok(DecodedImage {
+    DecodedImage {
         value,
         images: vec![ToolImage { data_url }],
-    })
+    }
 }
 
 /// After scaling, keep lossless PNG when alpha is present; otherwise compare PNG and JPEG sizes and take the smaller one,
@@ -134,4 +220,35 @@ fn encode_image(image: &DynamicImage) -> Result<(Vec<u8>, &'static str)> {
 
 pub fn is_image(bytes: &[u8]) -> bool {
     ::image::guess_format(bytes).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_encoding_preserves_current_source_and_distinguishes_changed_pixels() {
+        let cache = ImageCache::default();
+        let png = |width| {
+            let mut out = Cursor::new(Vec::new());
+            DynamicImage::new_rgb8(width, 3)
+                .write_to(&mut out, ImageFormat::Png)
+                .unwrap();
+            out.into_inner()
+        };
+        let first = cache.decode("first.png", &png(2)).unwrap();
+        let second = cache.decode("skill://fixture/image", &png(2)).unwrap();
+        assert_eq!(first.images, second.images);
+        assert_eq!(second.value["source"], "skill://fixture/image");
+        assert!(
+            !second.value["content"]
+                .as_str()
+                .unwrap()
+                .contains("first.png")
+        );
+        let changed = cache.decode("first.png", &png(4)).unwrap();
+        assert_ne!(changed.images, first.images);
+        assert_eq!(changed.value["width"], 4);
+        assert!(cache.decode("first.png", b"invalid").is_err());
+    }
 }

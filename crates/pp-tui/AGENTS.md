@@ -20,6 +20,7 @@ TUI application shell and event loop: assembles the `App` state machine, main/al
 ## Key Constraints
 
 - A dedicated worker thread runs `Agent::run` and sends events back to the main loop over a bounded `std::sync::mpsc::sync_channel` of capacity 256; **network calls and blocking I/O must never run inside the TUI draw/event loop**.
+- The input resource state shares a bounded [image cache](../pp-workspace/AGENTS.md) across its background attachment jobs. Never encode or hash images in the event loop.
 - `Worker::new` in `history.rs` creates only the channel and thread and returns immediately; `Store::open` happens inside the worker so the first frame never waits on `history.db`. Open failures uniformly report `Input history is unavailable; recall is limited to this run.`; on exit, `App::drop` sends `Shutdown` and joins the thread.
 - Input recall uses the [runtime history limit](../pp-runtime/AGENTS.md) across all projects. Apply it to local submissions and late page replies, keeping image snapshots aligned with their text even when persistence is unavailable.
 - Permission mode switching (`Shift + Tab` and `/permissions`) is independent of task/queue/panel state; `/permissions rules` and `revoke` execute on a dedicated `"pp-permissions"` thread; the `/setting` `General` tab reads/writes via the `"pp-settings"` thread and immediately synchronizes settings such as `FrameClock`.

@@ -96,6 +96,7 @@ providers:
 - `protocol`: `response` uses the Responses API (default); `completion` uses the Chat Completions API.
 - `base_url`: the provider's API root. pp appends the endpoint for the selected protocol and does not add `/v1` automatically.
 - Multiple providers and models are supported. Without a configured default, pp uses the first model in the file.
+- Optional `provider_transport.<provider_id>` in `models.yml` enables Responses WebSocket continuations with `websocket: true` and limits ordinary agent requests with `max_request_bytes`. Both options are off by default and apply to subscription models too. See [transport settings](docs/guide.md#供应商传输设置).
 
 <details>
 <summary><strong>Optional: application settings, multiple models, and reasoning levels</strong></summary>

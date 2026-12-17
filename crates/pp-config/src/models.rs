@@ -131,10 +131,27 @@ impl ThinkingEntry {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+pub struct ProviderTransport {
+    #[serde(default)]
+    pub websocket: bool,
+    #[serde(default, deserialize_with = "deserialize_present_option")]
+    pub max_request_bytes: Option<std::num::NonZeroUsize>,
+}
+
 #[derive(Deserialize)]
 struct ModelsFile {
-    #[serde(deserialize_with = "deserialize_named_entries")]
-    providers: Vec<(String, ProviderEntry)>,
+    #[serde(default)]
+    provider_transport: BTreeMap<String, ProviderTransport>,
+    #[serde(default, deserialize_with = "deserialize_providers")]
+    providers: Option<Vec<(String, ProviderEntry)>>,
+}
+
+// An explicit empty mapping is the normal subscription-only startup file.
+fn deserialize_providers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<(String, ProviderEntry)>>, D::Error> {
+    deserialize_named_entries(deserializer).map(Some)
 }
 
 // Collect mappings in file order so the default model and menu order never change.
@@ -471,12 +488,34 @@ pub struct ValidatedModel {
 
 // Validate every provider and model before selecting anything.
 pub fn load_models(path: &Path) -> Result<Vec<ValidatedProvider>> {
+    load_catalog(path).map(|(providers, _)| providers)
+}
+
+pub(crate) fn load_catalog(
+    path: &Path,
+) -> Result<(Vec<ValidatedProvider>, BTreeMap<String, ProviderTransport>)> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("reading YAML models config {}", path.display()))?;
-    let ModelsFile { providers } = yaml::parse(&text, "models")
+    let ModelsFile {
+        providers,
+        provider_transport,
+    } = yaml::parse(&text, "models")
         .with_context(|| format!("loading YAML models config {}", path.display()))?;
-    validate_providers(providers)
-        .with_context(|| format!("loading YAML models config {}", path.display()))
+    ensure!(
+        providers.is_some() || !provider_transport.is_empty(),
+        "loading YAML models config {}: missing required field `providers`",
+        path.display()
+    );
+    for id in provider_transport.keys() {
+        ensure!(
+            !id.trim().is_empty() && !id.contains('/'),
+            "loading YAML models config {}: invalid transport provider id",
+            path.display()
+        );
+    }
+    let providers = validate_providers(providers.unwrap_or_default())
+        .with_context(|| format!("loading YAML models config {}", path.display()))?;
+    Ok((providers, provider_transport))
 }
 
 fn validate_providers(providers: Vec<(String, ProviderEntry)>) -> Result<Vec<ValidatedProvider>> {

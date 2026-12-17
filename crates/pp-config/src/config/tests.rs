@@ -657,3 +657,25 @@ fn config_provider_protocol_base_url_and_unselected_validation() {
         }
     }
 }
+
+#[test]
+fn provider_transport_is_opt_in_and_validated_per_provider() {
+    let mut config: serde_json::Value = serde_json::from_str(VALID_MODELS).unwrap();
+    assert_eq!(
+        load(None, Some(VALID_MODELS)).unwrap().transport,
+        models::ProviderTransport::default()
+    );
+    config["provider_transport"] = json!({"fixture":{"websocket":true,"max_request_bytes":29360128},"other":{"websocket":false}});
+    let transport = load(None, Some(&config.to_string())).unwrap().transport;
+    assert!(transport.websocket);
+    assert_eq!(transport.max_request_bytes.unwrap().get(), 29360128);
+    for invalid in [
+        json!({"max_request_bytes":0}),
+        json!({"max_request_bytes":-1}),
+        json!({"max_request_bytes":null}),
+        json!({"websocket":"yes"}),
+    ] {
+        config["provider_transport"]["fixture"] = invalid;
+        assert!(load(None, Some(&config.to_string())).is_err());
+    }
+}

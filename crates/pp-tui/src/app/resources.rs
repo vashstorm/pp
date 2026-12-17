@@ -25,6 +25,7 @@ impl App {
             return;
         }
         match resources::start(
+            self.resources.image_cache.clone(),
             operation,
             self.launch_cwd.clone(),
             self.raw_input_text(),

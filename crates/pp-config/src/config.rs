@@ -61,6 +61,7 @@ pub use web_search::{
 
 // Deliberately not Debug: this owns the API credential.
 pub struct Config {
+    pub transport: models::ProviderTransport,
     pub auth: Option<crate::auth::Config>,
     pub thinking: models::ModelThinking,
     pub protocol: models::Protocol,
@@ -79,6 +80,7 @@ pub struct Config {
 // Deliberately not Debug: the catalog owns all startup credentials.
 #[derive(Clone)]
 pub struct ModelCatalog {
+    provider_transport: std::collections::BTreeMap<String, models::ProviderTransport>,
     settings: Settings,
     settings_path: PathBuf,
     agent_db_path: PathBuf,
@@ -601,10 +603,10 @@ impl ModelCatalog {
         let preferences = agent_store.preferences()?;
         preferences.validate()?;
         let store = agent_store.load_auth()?;
-        let mut providers = if models_path.try_exists()? {
-            models::load_models(models_path)?
+        let (mut providers, provider_transport) = if models_path.try_exists()? {
+            models::load_catalog(models_path)?
         } else {
-            Vec::new()
+            Default::default()
         };
         let pricing = models::ModelPricing::from_providers(&providers);
         providers.retain(|provider| {
@@ -642,6 +644,7 @@ impl ModelCatalog {
             agent_db_path,
             agent_store: Arc::new(Mutex::new(agent_store)),
             providers,
+            provider_transport,
             pricing,
             preferences,
             default_reference,
@@ -830,6 +833,7 @@ impl ModelCatalog {
             None,
         )?;
         self.providers = next.providers;
+        self.provider_transport = next.provider_transport;
         self.pricing = next.pricing;
         self.auth_generations = next.auth_generations;
         self.default_reference = next.default_reference;
@@ -868,6 +872,11 @@ impl ModelCatalog {
             })
             .context("model not found; use /model to list configured models")?;
         Ok(Config {
+            transport: self
+                .provider_transport
+                .get(provider_id)
+                .copied()
+                .unwrap_or_default(),
             auth: provider.auth.map(|provider| crate::auth::Config {
                 provider,
                 path: self.agent_db_path.clone(),

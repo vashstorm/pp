@@ -108,6 +108,7 @@ pub(in crate::agent) trait TurnProtocol: Sized {
         max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
         progress: &mut dyn FnMut(AgentEvent),
+        layout: Option<&mut pp_llm::transport::Layout<'_>>,
     ) -> Result<(Self::Output, String, Option<TokenUsage>, bool)>;
     fn push_assistant_only(&mut self, output: Self::Output);
     fn batch_calls(output: &Self::Output) -> Vec<BatchCall<'_>>;
@@ -142,6 +143,7 @@ pub(in crate::agent) trait TurnProtocol: Sized {
 pub(in crate::agent) fn run_turn(
     resources: TurnResources<'_>,
     session: &mut Session,
+    layout: Option<&mut pp_llm::transport::Layout<'_>>,
     metadata: &Metadata<'_>,
     update: RequestUpdate<'_>,
     cancellation: &CancellationToken,
@@ -150,6 +152,7 @@ pub(in crate::agent) fn run_turn(
     match session {
         Session::Completion(request) => run_protocol_turn(
             resources,
+            layout,
             &mut **request,
             metadata,
             update,
@@ -158,6 +161,7 @@ pub(in crate::agent) fn run_turn(
         ),
         Session::Response(request) => run_protocol_turn(
             resources,
+            layout,
             &mut **request,
             metadata,
             update,
@@ -169,6 +173,7 @@ pub(in crate::agent) fn run_turn(
 
 fn run_protocol_turn<R: TurnProtocol>(
     resources: TurnResources<'_>,
+    layout: Option<&mut pp_llm::transport::Layout<'_>>,
     request: &mut R,
     metadata: &Metadata<'_>,
     mut update: RequestUpdate<'_>,
@@ -258,7 +263,15 @@ fn run_protocol_turn<R: TurnProtocol>(
                 journal.check()?;
                 Ok(())
             };
-            request.send_request(client, cancellation, max_attempts, &mut sent, &mut progress)
+            // A provider's body limit only affects transport. Journal and append to the native request.
+            request.send_request(
+                client,
+                cancellation,
+                max_attempts,
+                &mut sent,
+                &mut progress,
+                layout,
+            )
         };
         journal
             .borrow_mut()

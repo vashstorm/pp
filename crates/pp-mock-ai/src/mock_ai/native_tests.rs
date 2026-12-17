@@ -37,6 +37,7 @@ mod integration {
             model: model.into(),
             model_reference: reference.into(),
             context_window: Some(128_000),
+            transport: Default::default(),
             prompt_cache_key: true,
             prompt_cache_retention: None,
             base_url: base_url.parse().unwrap(),

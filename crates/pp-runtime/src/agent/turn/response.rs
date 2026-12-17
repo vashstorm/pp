@@ -21,14 +21,10 @@ impl TurnProtocol for CreateResponse {
         max_attempts: Option<u32>,
         on_sent: &mut dyn FnMut() -> Result<()>,
         progress: &mut dyn FnMut(AgentEvent),
+        layout: Option<&mut pp_llm::transport::Layout<'_>>,
     ) -> Result<(Self::Output, String, Option<TokenUsage>, bool)> {
-        let turn = client.respond_with_max_attempts(
-            self,
-            cancellation,
-            max_attempts,
-            on_sent,
-            progress,
-        )?;
+        let turn =
+            client.respond_agent(self, cancellation, max_attempts, on_sent, progress, layout)?;
         let items: Vec<InputItem> = turn.output.into_iter().map(InputItem::from).collect();
         Ok((items, turn.text, turn.usage, turn.has_calls))
     }

@@ -755,6 +755,11 @@ pub fn wire_request<T: serde::Serialize>(
     };
     let mut body = serde_json::to_value(request)
         .map_err(|_| anyhow::anyhow!("failed to serialize the model request"))?;
+    adapt_wire_body(&mut body, provider)?;
+    Ok(WireRequest::Adapted(body))
+}
+
+pub fn adapt_wire_body(body: &mut Value, provider: Provider) -> Result<()> {
     if provider == Provider::OpenaiCodex {
         let object = body
             .as_object_mut()
@@ -819,7 +824,7 @@ pub fn wire_request<T: serde::Serialize>(
             .expect("the serialized request is an object")
             .remove("reasoning_effort");
     }
-    Ok(WireRequest::Adapted(body))
+    Ok(())
 }
 
 fn adapt_non_openai_chat(object: &mut serde_json::Map<String, Value>) {

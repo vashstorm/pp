@@ -78,6 +78,27 @@ impl OpenAiClient {
         )
     }
 
+    pub fn respond_agent(
+        &mut self,
+        request: &CreateResponse,
+        cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
+        on_request_sent: &mut dyn FnMut() -> Result<()>,
+        emit: &mut dyn FnMut(AgentEvent),
+        layout: Option<&mut crate::transport::Layout<'_>>,
+    ) -> Result<ResponseTurn> {
+        self.respond_request_with(
+            request,
+            cancellation,
+            on_request_sent,
+            emit,
+            false,
+            max_attempts,
+            &mut |_| Ok(()),
+            layout,
+        )
+    }
+
     fn respond_request(
         &mut self,
         request: &CreateResponse,
@@ -95,6 +116,7 @@ impl OpenAiClient {
             summary,
             max_attempts,
             &mut |_| Ok(()),
+            None,
         )
     }
 
@@ -108,6 +130,7 @@ impl OpenAiClient {
         summary: bool,
         max_attempts: Option<u32>,
         precheck: &mut dyn FnMut(u32) -> Result<()>,
+        layout: Option<&mut crate::transport::Layout<'_>>,
     ) -> Result<ResponseTurn> {
         let model_name = request.model.as_deref().unwrap_or_default();
         self.run_request_with(
@@ -125,8 +148,17 @@ impl OpenAiClient {
             summary,
             max_attempts,
             precheck,
+            layout.and_then(|layout| match &request.input {
+                async_openai::types::responses::InputParam::Items(items) => {
+                    Some(crate::transport::AgentInput {
+                        layout,
+                        items: crate::transport::Items::Responses(items),
+                    })
+                }
+                _ => None,
+            }),
             |_, _, _| Ok(()),
-            |ctx, once_sent, progress| {
+            |mut ctx, once_sent, progress| {
                 let mut snapshot = serde_json::Value::Null;
                 let mut stop_reason = None;
                 let mut reported_usage = None;
@@ -135,46 +167,71 @@ impl OpenAiClient {
                 let mut stream_opened = false;
                 let mut local_failure = false;
                 let result: Result<ResponseTurn> = ctx.runtime.block_on(async {
-                    let responses = ctx.client.responses();
-                    let opened = cancellation
-                        .run_until_cancelled(async {
-                            attempted = true;
-                            #[cfg(debug_assertions)]
-                            if let Some(script) = &ctx.mock_script {
-                                let body = MockWire {
-                                    wire: ctx.wire,
-                                    mock_script: script.as_ref(),
-                                };
-                                return responses
-                                    .create_stream_byot::<_, ResponseEvent>(body)
-                                    .await;
-                            }
-                            responses
-                                .create_stream_byot::<_, ResponseEvent>(ctx.wire)
-                                .await
-                        })
-                        .await;
-                    if let Err(error) = once_sent() {
-                        local_failure = true;
-                        return Err(error);
-                    }
-                    let opened = match opened {
-                        Some(opened) => opened,
-                        None => return Err(Cancelled.into()),
+                    let mut stream = if let Some(socket) = ctx.socket.as_mut() {
+                        attempted = true;
+                        let opened = cancellation
+                            .run_until_cancelled(socket.send(ctx.wire))
+                            .await;
+                        if let Err(error) = once_sent() {
+                            local_failure = true;
+                            return Err(error);
+                        }
+                        opened.ok_or(Cancelled)??;
+                        None
+                    } else {
+                        let responses = ctx.client.responses();
+                        let opened = cancellation
+                            .run_until_cancelled(async {
+                                attempted = true;
+                                #[cfg(debug_assertions)]
+                                if let Some(script) = &ctx.mock_script {
+                                    let body = MockWire {
+                                        wire: ctx.wire,
+                                        mock_script: script.as_ref(),
+                                    };
+                                    return responses
+                                        .create_stream_byot::<_, ResponseEvent>(body)
+                                        .await;
+                                }
+                                responses
+                                    .create_stream_byot::<_, ResponseEvent>(ctx.wire)
+                                    .await
+                            })
+                            .await;
+                        if let Err(error) = once_sent() {
+                            local_failure = true;
+                            return Err(error);
+                        }
+                        let opened = match opened {
+                            Some(opened) => opened,
+                            None => return Err(Cancelled.into()),
+                        };
+                        Some(opened.map_err(|error| provider_failure(error, "Responses"))?)
                     };
-                    let mut stream =
-                        opened.map_err(|error| provider_failure(error, "Responses"))?;
                     stream_opened = true;
                     let mut output = ResponsesStream::default();
                     loop {
-                        match cancellation.run_until_cancelled(stream.next()).await {
+                        let next = async {
+                            if let Some(socket) = ctx.socket.as_mut() {
+                                Some(socket.next().await)
+                            } else {
+                                stream
+                                    .as_mut()
+                                    .expect("HTTP stream")
+                                    .next()
+                                    .await
+                                    .map(|event| {
+                                        event.map_err(|error| provider_failure(error, "Responses"))
+                                    })
+                            }
+                        };
+                        match cancellation.run_until_cancelled(next).await {
                             None => return Err(Cancelled.into()),
                             Some(None) => {
                                 bail!("Responses protocol: stream ended before response.completed")
                             }
                             Some(Some(event)) => {
-                                let ResponseEvent(event, usage, raw) =
-                                    event.map_err(|error| provider_failure(error, "Responses"))?;
+                                let ResponseEvent(event, usage, raw) = event?;
                                 // Wire text ownership goes straight to the failure context with no extra clone.
                                 failure_context.push(raw);
                                 if ctx.record || ctx.task_accounting {

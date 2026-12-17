@@ -4,6 +4,7 @@ use pp_config::config::ToolLimits;
 use pp_core::cancellation::CancellationToken;
 use pp_core::cancellation::Cancelled;
 use pp_tools::read;
+pub use pp_workspace::image::ImageCache;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
@@ -181,15 +182,23 @@ pub fn resolve(path: &str, cwd: &Path) -> Result<PathBuf> {
 }
 
 pub fn image_file(path: &Path) -> Result<Image> {
+    image_file_cached(path, &Default::default())
+}
+
+pub fn image_file_cached(path: &Path, cache: &ImageCache) -> Result<Image> {
     let mut bytes = Vec::new();
     read::open_local_file(path)?
         .take(pp_llm::http::MAX_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    image_bytes(&path.display().to_string(), &bytes)
+    image_bytes_cached(&path.display().to_string(), &bytes, cache)
 }
 
 pub fn image_bytes(source: &str, bytes: &[u8]) -> Result<Image> {
-    let result = read::decode_image(source, bytes)?;
+    image_bytes_cached(source, bytes, &Default::default())
+}
+
+pub fn image_bytes_cached(source: &str, bytes: &[u8], cache: &ImageCache) -> Result<Image> {
+    let result = cache.decode(source, bytes)?;
     Ok(Image {
         marker: String::new(),
         source_range: None,
@@ -294,6 +303,26 @@ pub fn prepare(
     limits: ToolLimits,
     cancellation: &CancellationToken,
 ) -> Result<UserInput> {
+    prepare_cached(
+        source,
+        text,
+        images,
+        cwd,
+        limits,
+        cancellation,
+        &Default::default(),
+    )
+}
+
+pub fn prepare_cached(
+    source: String,
+    text: &str,
+    images: Vec<Image>,
+    cwd: &Path,
+    limits: ToolLimits,
+    cancellation: &CancellationToken,
+    cache: &ImageCache,
+) -> Result<UserInput> {
     let mut input = UserInput {
         display: source.clone(),
         source,
@@ -369,7 +398,7 @@ pub fn prepare(
                 meta.is_file() || meta.is_dir(),
                 "cannot reference a special file: {path}"
             );
-            let result = read::local_reference(&local, limits, cancellation)
+            let result = read::local_reference_cached(&local, limits, cancellation, cache)
                 .with_context(|| format!("cannot reference {path}"))?;
             let content = result.value["content"].as_str().unwrap_or_default();
             ensure!(!content.contains('\0'), "file is not text: {path}");

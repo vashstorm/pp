@@ -72,6 +72,27 @@ impl OpenAiClient {
         )
     }
 
+    pub fn complete_agent(
+        &mut self,
+        request: &CreateChatCompletionRequest,
+        cancellation: &CancellationToken,
+        max_attempts: Option<u32>,
+        on_request_sent: &mut dyn FnMut() -> Result<()>,
+        emit: &mut dyn FnMut(AgentEvent),
+        layout: Option<&mut crate::transport::Layout<'_>>,
+    ) -> Result<CompletionTurn> {
+        self.complete_request_with(
+            request,
+            cancellation,
+            on_request_sent,
+            emit,
+            false,
+            max_attempts,
+            &mut |_| Ok(()),
+            layout,
+        )
+    }
+
     fn complete_request(
         &mut self,
         request: &CreateChatCompletionRequest,
@@ -89,6 +110,7 @@ impl OpenAiClient {
             summary,
             max_attempts,
             &mut |_| Ok(()),
+            None,
         )
     }
 
@@ -102,6 +124,7 @@ impl OpenAiClient {
         summary: bool,
         max_attempts: Option<u32>,
         precheck: &mut dyn FnMut(u32) -> Result<()>,
+        layout: Option<&mut crate::transport::Layout<'_>>,
     ) -> Result<CompletionTurn> {
         self.run_request_with(
             ProtocolMeta {
@@ -118,6 +141,10 @@ impl OpenAiClient {
             summary,
             max_attempts,
             precheck,
+            layout.map(|layout| crate::transport::AgentInput {
+                layout,
+                items: crate::transport::Items::Chat(&request.messages),
+            }),
             |client_self, wire, provider| {
                 inject_completion_reasoning(wire, &client_self.completion_reasoning, provider)
             },

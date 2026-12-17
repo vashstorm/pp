@@ -172,6 +172,20 @@ fn opencode_go_legacy_cache_resolves_responses_without_login_or_rewrite() {
     assert_eq!(config.model, "deepseek-v4.1-flash");
     assert_eq!(config.context_window, Some(1_000_000));
     assert_eq!(fs::read_to_string(path).unwrap(), legacy);
+    let mut catalog = catalog;
+    fs::write(
+        dir.path().join("models.yml"),
+        "provider_transport:\n  opencode-go:\n    websocket: true\n",
+    )
+    .unwrap();
+    catalog.reload_models().unwrap();
+    assert!(
+        catalog
+            .resolve("opencode-go/deepseek")
+            .unwrap()
+            .transport
+            .websocket
+    );
 }
 
 #[test]

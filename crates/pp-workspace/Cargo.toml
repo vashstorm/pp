@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+sha2 = { workspace = true }
 pp-core = { path = "../pp-core" }
 pp-config = { path = "../pp-config" }
 anyhow = { workspace = true }

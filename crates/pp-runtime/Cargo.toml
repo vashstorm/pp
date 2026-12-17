@@ -35,6 +35,7 @@ tempfile = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+tokio-tungstenite = { workspace = true }
 axum = { workspace = true }
 pp-test-support = { workspace = true }
 pp-workspace = { path = "../pp-workspace", features = ["test-support"] }

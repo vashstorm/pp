@@ -63,6 +63,7 @@ pub(super) struct Draft {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub image_cache: user_input::ImageCache,
     pub images: Vec<Image>,
     pub history_images: std::collections::BTreeMap<usize, Vec<Image>>,
     pub history_draft: Option<Draft>,
@@ -291,6 +292,7 @@ impl Drop for State {
 }
 
 pub(super) fn start(
+    cache: user_input::ImageCache,
     operation: Operation,
     cwd: PathBuf,
     source: String,
@@ -311,17 +313,17 @@ pub(super) fn start(
                         text,
                         images,
                         limits,
-                    } => Output::Prepared(user_input::prepare(
-                        source, &text, images, &cwd, limits, &token,
+                    } => Output::Prepared(user_input::prepare_cached(
+                        source, &text, images, &cwd, limits, &token, &cache,
                     )?),
                     Operation::Paste(text) => {
                         if let Some(paths) = user_input::pasted_paths(&text, &cwd) {
-                            Output::Images(load_paths(paths, &token)?)
+                            Output::Images(load_paths(paths, &token, &cache)?)
                         } else {
                             Output::Text(text)
                         }
                     }
-                    Operation::Clipboard => clipboard(&cwd, &token)?,
+                    Operation::Clipboard => clipboard(&cwd, &token, &cache)?,
                     Operation::References(references) => {
                         let mut replacements = Vec::new();
                         for reference in references {
@@ -332,7 +334,7 @@ pub(super) fn start(
                             )?;
                             replacements.push((
                                 reference.start..reference.end,
-                                user_input::image_file(&path)?,
+                                user_input::image_file_cached(&path, &cache)?,
                             ));
                         }
                         Output::References(replacements)
@@ -355,18 +357,26 @@ pub(super) fn start(
     })
 }
 
-fn load_paths(paths: Vec<PathBuf>, token: &CancellationToken) -> Result<Vec<Image>> {
+fn load_paths(
+    paths: Vec<PathBuf>,
+    token: &CancellationToken,
+    cache: &user_input::ImageCache,
+) -> Result<Vec<Image>> {
     paths
         .iter()
         .map(|path| {
             check(token)?;
-            user_input::image_file(path)
+            user_input::image_file_cached(path, cache)
                 .with_context(|| format!("cannot attach image {}", path.display()))
         })
         .collect()
 }
 
-fn clipboard(cwd: &std::path::Path, token: &CancellationToken) -> Result<Output> {
+fn clipboard(
+    cwd: &std::path::Path,
+    token: &CancellationToken,
+    cache: &user_input::ImageCache,
+) -> Result<Output> {
     // The system clipboard in an SSH session belongs to the remote machine and cannot
     // stand in for the user's terminal clipboard.
     ensure!(
@@ -375,7 +385,7 @@ fn clipboard(cwd: &std::path::Path, token: &CancellationToken) -> Result<Output>
     );
     let mut clipboard =
         arboard::Clipboard::new().context("system clipboard unavailable; use @path")?;
-    read_clipboard(&mut clipboard, cwd, token)
+    read_clipboard(&mut clipboard, cwd, token, cache)
 }
 
 /// Write text to the system clipboard on a background thread so the TUI event loop never blocks.
@@ -423,6 +433,7 @@ fn read_clipboard(
     clipboard: &mut impl ClipboardSource,
     cwd: &std::path::Path,
     token: &CancellationToken,
+    cache: &user_input::ImageCache,
 ) -> Result<Output> {
     // Finder provides both file URLs and an icon bitmap, so prefer the real files.
     if let Ok(paths) = clipboard.files() {
@@ -431,7 +442,7 @@ fn read_clipboard(
             .filter(|p| user_input::image_extension(p))
             .collect();
         if !images.is_empty() {
-            return Ok(Output::Images(load_paths(images, token)?));
+            return Ok(Output::Images(load_paths(images, token, cache)?));
         }
     }
     check(token)?;
@@ -453,9 +464,10 @@ fn read_clipboard(
             .context("clipboard image data is invalid")?;
             let mut png = std::io::Cursor::new(Vec::new());
             image::DynamicImage::ImageRgba8(rgba).write_to(&mut png, image::ImageFormat::Png)?;
-            Ok(Output::Images(vec![user_input::image_bytes(
+            Ok(Output::Images(vec![user_input::image_bytes_cached(
                 "clipboard",
                 png.get_ref(),
+                cache,
             )?]))
         }
         Err(arboard::Error::ContentNotAvailable) => {
@@ -465,7 +477,7 @@ fn read_clipboard(
                 Err(error) => return Err(error).context("failed to read clipboard text"),
             };
             if let Some(paths) = user_input::pasted_paths(&text, cwd) {
-                Ok(Output::Images(load_paths(paths, token)?))
+                Ok(Output::Images(load_paths(paths, token, cache)?))
             } else {
                 Ok(Output::Text(text))
             }
@@ -521,9 +533,13 @@ mod tests {
             text: Ok(String::new()),
             image_reads: 0,
         };
-        let Output::Images(images) =
-            read_clipboard(&mut source, dir.path(), &CancellationToken::new()).unwrap()
-        else {
+        let Output::Images(images) = read_clipboard(
+            &mut source,
+            dir.path(),
+            &CancellationToken::new(),
+            &Default::default(),
+        )
+        .unwrap() else {
             panic!()
         };
         assert_eq!(images.len(), 2);
@@ -540,17 +556,25 @@ mod tests {
             text: Ok("unused".into()),
             image_reads: 0,
         };
-        let Output::Images(images) =
-            read_clipboard(&mut source, dir.path(), &CancellationToken::new()).unwrap()
-        else {
+        let Output::Images(images) = read_clipboard(
+            &mut source,
+            dir.path(),
+            &CancellationToken::new(),
+            &Default::default(),
+        )
+        .unwrap() else {
             panic!()
         };
         assert_eq!(images.len(), 1);
         assert!(images[0].data_url.starts_with("data:image/png;base64,"));
         source.bitmap = false;
-        let Output::Text(text) =
-            read_clipboard(&mut source, dir.path(), &CancellationToken::new()).unwrap()
-        else {
+        let Output::Text(text) = read_clipboard(
+            &mut source,
+            dir.path(),
+            &CancellationToken::new(),
+            &Default::default(),
+        )
+        .unwrap() else {
             panic!()
         };
         assert_eq!(text, "unused");
@@ -572,7 +596,12 @@ mod tests {
                 text: Err(error),
                 image_reads: 0,
             };
-            let result = read_clipboard(&mut source, dir.path(), &CancellationToken::new());
+            let result = read_clipboard(
+                &mut source,
+                dir.path(),
+                &CancellationToken::new(),
+                &Default::default(),
+            );
             if unavailable {
                 assert!(matches!(result, Ok(Output::Empty)));
             } else {

@@ -44,6 +44,7 @@ impl Agent {
         let mut stop_continues = 0u8;
         let mut pruned_since_progress = false;
         let mut overflow_stage = 0u8;
+        let mut payload_retried = false;
         let mut cached_usage: Option<pp_core::context::ContextUsage> = None;
         // Incremental usage accounting for this task run: only new messages are serialized, and wholesale history replacement invalidates it explicitly.
         let mut estimate = SessionEstimate::default();
@@ -248,9 +249,16 @@ impl Agent {
                 cache_keepalive: self.catalog.cache_keepalive_settings(),
             };
             let pre_request_raw_tokens = usage.estimated_tokens;
+            let mut layout = self.transmission.prepare(
+                &mut self.session,
+                &self.current_model.reference,
+                resources.client.transport(),
+                false,
+            )?;
             let finished = turn::run_turn(
                 resources,
                 &mut self.session,
+                layout.as_mut(),
                 &metadata,
                 update,
                 cancellation,
@@ -258,8 +266,11 @@ impl Agent {
             );
             let finished = match finished {
                 Ok(finished) => {
-                    self.last_request_raw_tokens =
-                        self.last_request.map(|_| pre_request_raw_tokens);
+                    // A reduced wire request cannot calibrate the full session's token estimate.
+                    self.last_request_raw_tokens = self
+                        .last_request
+                        .filter(|_| !self.transmission.reduced(&self.current_model.reference))
+                        .map(|_| pre_request_raw_tokens);
                     if self
                         .subagent
                         .as_ref()
@@ -290,6 +301,7 @@ impl Agent {
                                 subagent_tokens.saturating_add(pre_request_raw_tokens);
                         }
                     }
+                    payload_retried = false;
                     pruned_since_progress = false;
                     overflow_stage = 0;
                     finished
@@ -337,6 +349,18 @@ impl Agent {
                 }
                 Err(error) if pp_llm::retry::model_request_failed(&error) => {
                     cancellation::check(cancellation)?;
+                    if pp_llm::retry::is_payload_too_large(&error)
+                        && !payload_retried
+                        && self.max_turns.is_none_or(|limit| request_count < limit)
+                        && self
+                            .transmission
+                            .recover(&self.current_model.reference, &mut self.session)?
+                    {
+                        tracing::info!(event = "retry_without_old_images", status = 413);
+                        payload_retried = true;
+                        claim_boundary = false;
+                        continue;
+                    }
                     // A failed main-model request still consumes the --max-turns budget: once turns are exhausted,
                     // terminate at the limit instead of activating the fallback model or issuing extra requests;
                     // a fallback's own failure keeps the existing semantics and surfaces the model error directly.
@@ -349,6 +373,7 @@ impl Agent {
                     self.pending_instructions = None;
                     if self.activate_fallback(emit)? {
                         claim_boundary = false;
+                        payload_retried = false;
                         // The fallback model may switch protocols and rebuild history.
                         estimate.invalidate();
                         continue;

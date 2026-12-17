@@ -277,6 +277,7 @@ impl Agent {
                 auto_prune_threshold_percent: config.settings.auto_prune_threshold_percent,
                 last_request: None,
                 last_request_raw_tokens: None,
+                transmission: Default::default(),
                 session_output_tokens: 0,
                 thinking_history: Vec::new(),
                 // A subagent only consumes role config: its own ModelState has no manual override.

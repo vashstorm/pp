@@ -19,7 +19,7 @@ const PRUNE_KEEP_EXCHANGES: usize = 6;
 /// Number of recent complete exchanges kept during emergency over-window pruning.
 const AGGRESSIVE_KEEP_EXCHANGES: usize = 2;
 /// Number of recent complete exchanges whose historical images are kept (older images become placeholders).
-const IMAGE_KEEP_EXCHANGES: usize = 2;
+pub(super) const IMAGE_KEEP_EXCHANGES: usize = 2;
 /// Only old tool output above this byte count is pruned; small output stays as is so the trade is not a loss.
 const MIN_PRUNE_OUTPUT_BYTES: usize = 2048;
 /// Idempotency marker: an already pruned stub is not processed again.
@@ -524,6 +524,8 @@ impl Agent {
             return Err(error);
         }
         self.last_request = None;
+        self.transmission = Default::default();
+        self.client.reset_continuation();
         self.last_request_raw_tokens = None;
         self.tools.invalidate_read_dedup();
         super::context_diagnosis::trim_for_retained_turns(
@@ -603,6 +605,51 @@ mod tests {
                 caller: None,
             },
         )));
+    }
+
+    #[test]
+    fn payload_limit_keeps_tool_text_and_reasoning_on_the_wire() {
+        let Session::Response(mut request) = Session::new(
+            "fixture/model".into(),
+            Protocol::Response,
+            "system".into(),
+            EditMode::Replace,
+        ) else {
+            unreachable!();
+        };
+        let caption =
+            json!({"ok": true, "kind": "image", "content": "Image\nFull caption"}).to_string();
+        let large = "original tool output ".repeat(200);
+        make_response_tool_exchange(&mut request, 0, caption.clone(), true, true);
+        make_response_tool_exchange(&mut request, 1, large.clone(), false, false);
+        make_response_tool_exchange(&mut request, 2, caption.clone(), false, true);
+        make_response_tool_exchange(&mut request, 3, "latest".into(), false, false);
+
+        let mut session = Session::Response(request);
+        let mut state = crate::agent::transmission::Transmission::default();
+        assert!(state.recover("fixture/model", &mut session).unwrap());
+        let layout = state
+            .prepare(&mut session, "fixture/model", Default::default(), false)
+            .unwrap()
+            .unwrap();
+        let Session::Response(request) = &session else {
+            unreachable!()
+        };
+        let mut items = serde_json::to_value(&request.input).unwrap();
+        for group in layout.images {
+            if group.exchange <= *layout.omitted_through {
+                items[group.index] = group.replacement.unwrap();
+            }
+        }
+        assert_eq!(items[1]["id"], "rs_0");
+        assert_eq!(items[3]["output"][0]["text"], caption);
+        assert_eq!(items[3]["output"][1]["type"], "input_text");
+        assert_eq!(items[6]["output"], large);
+        assert_eq!(items[9]["output"][1]["type"], "input_image");
+        assert_eq!(
+            serde_json::to_value(&request.input).unwrap()[3]["output"][1]["type"],
+            "input_image"
+        );
     }
 
     #[test]

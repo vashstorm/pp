@@ -2,7 +2,6 @@
 
 use super::*;
 use pp_core::cancellation::Cancelled;
-use pp_workspace::image::decode_image;
 use std::cell::Cell;
 
 impl Tools {
@@ -138,7 +137,12 @@ impl Tools {
                 omitted_images += 1;
                 continue;
             }
-            match decode_image(&format!("eval:{}", captured.mime_type), &captured.bytes) {
+            match self
+                .web_cache
+                .borrow()
+                .images
+                .decode(&format!("eval:{}", captured.mime_type), &captured.bytes)
+            {
                 Ok(decoded) => {
                     let remaining = MAX_EVAL_IMAGES.saturating_sub(images.len());
                     if decoded.images.len() > remaining {

@@ -23,6 +23,7 @@ mod subagents;
 mod task_status;
 mod todo;
 mod tool_images;
+mod transmission;
 mod turn;
 
 mod bootstrap;
@@ -232,6 +233,7 @@ pub struct Agent {
     subagents_enabled: bool,
     task_max_concurrency: usize,
     client: OpenAiClient,
+    transmission: transmission::Transmission,
     tools: Tools,
     session: Session,
     auto_compact: bool,

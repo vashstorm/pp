@@ -89,6 +89,7 @@ providers:
 - `protocol`：`response` 使用响应接口（默认）；`completion` 使用聊天补全接口。
 - `base_url`：填写供应商的接口根地址，程序按协议追加端点，不自动补 `/v1`。
 - 支持多个供应商与模型；未设置默认模型时，使用文件中的第一个模型。
+- 可在 `models.yml` 的 `provider_transport.<供应商 ID>` 下设置 `websocket: true` 开启 Responses 增量续传，或用 `max_request_bytes` 限制普通请求体大小。两项均默认关闭，也适用于订阅模型。详见[供应商传输设置](docs/guide.md#供应商传输设置)。
 
 <details>
 <summary><strong>可选：应用设置、多模型与思考档位</strong></summary>

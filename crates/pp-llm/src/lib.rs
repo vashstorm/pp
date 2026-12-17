@@ -25,7 +25,9 @@ mod read_guard;
 mod responses;
 pub mod retry;
 mod streaming;
+pub mod transport;
 pub mod web_search;
+mod websocket;
 
 pub use keepalive::KeepaliveOutcome;
 
@@ -45,6 +47,8 @@ enum UsageStore {
 }
 
 pub struct OpenAiClient {
+    transport: pp_config::models::ProviderTransport,
+    socket: websocket::Session,
     auth: Option<pp_config::auth::Config>,
     sdk_config: OpenAIConfig,
     http: Option<reqwest::Client>,
@@ -256,6 +260,8 @@ impl OpenAiClient {
             .with_org_id("")
             .with_project_id("");
         Ok(Self {
+            transport: config.transport,
+            socket: Default::default(),
             auth: config.auth.clone(),
             sdk_config,
             http: None,
@@ -411,6 +417,7 @@ impl OpenAiClient {
         if self.sdk_config.api_base() != sdk.api_base()
             || self.sdk_config.headers() != sdk.headers()
         {
+            self.socket.reset("auth_changed");
             self.sdk_config = sdk;
             if let Some(http) = &self.http {
                 // Reuse the underlying reqwest::Client (TLS & HTTP/2 keep-alive pool) across per-request header changes
@@ -421,12 +428,21 @@ impl OpenAiClient {
         Ok(())
     }
 
+    pub fn transport(&self) -> pp_config::models::ProviderTransport {
+        self.transport
+    }
+
+    pub fn reset_continuation(&mut self) {
+        self.socket.reset("history_changed");
+    }
+
     /// Retires the runtime once the synchronous caller's `block_on` has
     /// already returned for a cancelled task. `shutdown_background`
     /// synchronously drops the SDK's owned stream tasks and closes their
     /// connections without waiting for unstoppable blocking DNS work; the
     /// next request rebuilds everything lazily via `ensure_ready`.
     pub fn cancel_pending_io(&mut self) {
+        self.socket.reset("cancelled");
         self.read_http = None;
         self.search_http = None;
         self.client = None;

@@ -18,6 +18,7 @@ pub(super) struct ModelFailure {
     pub(super) retry_reason: Option<RequestRetryReason>,
     pub(super) retry_after: Option<u64>,
     pub(super) context_overflow: bool,
+    pub(super) resync: bool,
 }
 impl std::fmt::Display for ModelFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -25,6 +26,19 @@ impl std::fmt::Display for ModelFailure {
     }
 }
 impl std::error::Error for ModelFailure {}
+
+pub(super) fn payload_limit(limit: usize) -> anyhow::Error {
+    ModelFailure {
+        message: format!(
+            "Request exceeds the configured {limit} byte limit after protecting recent images"
+        ),
+        retry_reason: None,
+        retry_after: None,
+        resync: false,
+        context_overflow: false,
+    }
+    .into()
+}
 
 pub fn model_request_failed(error: &anyhow::Error) -> bool {
     error.is::<ModelFailure>()
@@ -37,6 +51,14 @@ pub fn is_context_overflow(error: &anyhow::Error) -> bool {
         .is_some_and(|failure| failure.context_overflow)
 }
 
+/// A byte limit on the HTTP body does not imply that the model ran out of tokens.
+pub fn is_payload_too_large(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<ModelFailure>().is_some_and(|failure| {
+        !failure.context_overflow
+            && failure.retry_reason == Some(RequestRetryReason::HttpStatus(413))
+    })
+}
+
 pub(super) fn provider_failure(error: OpenAIError, api: &str) -> anyhow::Error {
     let retry_reason = request_retry_reason(&error);
     let retry_after = retry_after_seconds(&error);
@@ -47,6 +69,7 @@ pub(super) fn provider_failure(error: OpenAIError, api: &str) -> anyhow::Error {
         message,
         retry_reason,
         retry_after,
+        resync: false,
         context_overflow,
     }
     .into()
@@ -66,6 +89,7 @@ pub(super) struct RequestAttempts {
     pub(super) summary: bool,
     pub(super) accounting_id: u64,
     pub(super) accounting_rate: Option<pp_config::models::ModelCost>,
+    resynced: bool,
     pub(super) prompt_tokens: Option<u64>,
 }
 impl RequestAttempts {
@@ -87,6 +111,7 @@ impl RequestAttempts {
             summary: false,
             accounting_id: 0,
             accounting_rate: None,
+            resynced: false,
             prompt_tokens: None,
         }
     }
@@ -96,8 +121,17 @@ impl RequestAttempts {
             .err()
             .and_then(|e| e.downcast_ref::<ModelFailure>())
             .and_then(|error| {
+                if error.resync
+                    && !self.resynced
+                    && !self.partial
+                    && self.attempt < self.max_attempts
+                {
+                    self.resynced = true;
+                    return Some(Duration::ZERO);
+                }
                 if error.retry_reason.is_none()
                     || error.context_overflow
+                    || error.retry_reason == Some(RequestRetryReason::HttpStatus(413))
                     || self.attempt >= self.max_attempts
                     || self.waited >= self.budget
                 {
@@ -395,9 +429,6 @@ pub(super) fn body_indicates_opencode_go_region_restriction(
 pub(super) fn body_indicates_context_overflow(status: reqwest::StatusCode, body: &[u8]) -> bool {
     if !matches!(status.as_u16(), 400 | 413 | 422) {
         return false;
-    }
-    if status.as_u16() == 413 {
-        return true;
     }
     let text = String::from_utf8_lossy(body);
     text_indicates_context_overflow(&text)

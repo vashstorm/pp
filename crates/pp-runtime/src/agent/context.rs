@@ -1148,6 +1148,8 @@ impl Agent {
         };
         // Compaction only rewrites history and does not change session identity: cumulative session output is kept.
         self.last_request = None;
+        self.transmission = Default::default();
+        self.client.reset_continuation();
         self.last_request_raw_tokens = None;
         // The history prefix was rebuilt: clear the session read dedup cache so a re-read of compacted content does not hit a stale stub.
         self.tools.invalidate_read_dedup();

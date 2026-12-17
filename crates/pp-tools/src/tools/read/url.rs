@@ -19,7 +19,10 @@ use std::{
 const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
-pub(crate) struct WebCache(VecDeque<(String, WebText)>);
+pub(crate) struct WebCache {
+    pages: VecDeque<(String, WebText)>,
+    pub(crate) images: pp_workspace::image::ImageCache,
+}
 
 #[derive(Clone)]
 struct WebText {
@@ -30,30 +33,37 @@ struct WebText {
 }
 
 impl WebCache {
+    pub(super) fn with_images(images: pp_workspace::image::ImageCache) -> Self {
+        Self {
+            images,
+            ..Self::default()
+        }
+    }
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.pages.clear();
+        self.images = Default::default();
     }
 
     fn get(&mut self, key: &str) -> Option<WebText> {
-        let index = self.0.iter().position(|(k, _)| k == key)?;
-        let item = self.0.remove(index)?;
+        let index = self.pages.iter().position(|(k, _)| k == key)?;
+        let item = self.pages.remove(index)?;
         let value = item.1.clone();
-        self.0.push_back(item);
+        self.pages.push_back(item);
         Some(value)
     }
 
     fn insert(&mut self, key: String, value: WebText) {
-        self.0.retain(|(k, _)| k != &key);
+        self.pages.retain(|(k, _)| k != &key);
         if value.text.len() > MAX_CACHE_BYTES {
             return;
         }
-        while self.0.len() >= 4
-            || self.0.iter().map(|(_, v)| v.text.len()).sum::<usize>() + value.text.len()
+        while self.pages.len() >= 4
+            || self.pages.iter().map(|(_, v)| v.text.len()).sum::<usize>() + value.text.len()
                 > MAX_CACHE_BYTES
         {
-            self.0.pop_front();
+            self.pages.pop_front();
         }
-        self.0.push_back((key, value));
+        self.pages.push_back((key, value));
     }
 }
 
@@ -70,7 +80,7 @@ impl Read for UrlReader {
     ) -> Result<ReadResult> {
         let key = format!("{}\n{}", target.source, target.raw);
         if !target.explicit {
-            context.cache.0.retain(|(k, _)| k != &key);
+            context.cache.pages.retain(|(k, _)| k != &key);
         }
         let text = if let Some(cached) = context.cache.get(&key) {
             cached
@@ -316,10 +326,10 @@ mod tests {
                 },
             );
         }
-        assert_eq!(cache.0.len(), 4);
-        assert!(cache.0.iter().map(|(_, v)| v.text.len()).sum::<usize>() <= MAX_CACHE_BYTES);
+        assert_eq!(cache.pages.len(), 4);
+        assert!(cache.pages.iter().map(|(_, v)| v.text.len()).sum::<usize>() <= MAX_CACHE_BYTES);
         cache.clear();
-        assert!(cache.0.is_empty());
+        assert!(cache.pages.is_empty());
 
         // Boilerplate tags and extra blank lines are removed from the extracted text.
         let html = "<html><head><style>.a{color:red}</style></head><body>\

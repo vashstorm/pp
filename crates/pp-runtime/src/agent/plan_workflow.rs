@@ -214,6 +214,7 @@ impl Agent {
                 .set_completion_reasoning(self.client.completion_reasoning().clone());
         }
         self.catalog = self.models.catalog_snapshot();
+        self.transmission.invalidate_input();
         self.client = model.client;
         self.current_model = model.choice;
         self.think_level = model.effort;

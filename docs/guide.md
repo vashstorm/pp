@@ -255,6 +255,24 @@ chmod 600 ~/.pp/agent/models.yml
 
 **API 密钥以明文保存在 `~/.pp/agent/models.yml`。** 仓库根目录的 `models.yml`、`settings.yml` 及旧版 `models.jsonc` 已加入 `.gitignore`，避免误提交个人配置。read、bash、搜索与 MCP 无文件系统沙箱，仍可能读取敏感配置；不要让模型读取或输出含密钥文件。如果 MCP 的命令参数、环境变量或字面请求头含凭证，`mcp.json` 也属于敏感配置，应限制权限并避免提交。
 
+### 供应商传输设置
+
+在 `~/.pp/agent/models.yml` 顶层添加 `provider_transport`，键使用供应商 ID。手动模型和订阅模型共用这份配置。仅使用订阅模型时，可单独填写这一段，无需编辑自动生成的 `models-sub.yml`。以下示例给支持 Responses WebSocket 的服务开启增量传输，并给另一个服务配置 28 MiB 请求体上限。
+
+```yaml
+provider_transport:
+  openai:
+    websocket: true
+  command-code:
+    max_request_bytes: 29360128
+```
+
+- `websocket` 默认关闭。开启后，普通 Agent 的 Responses 请求使用与 HTTP 同源的 WebSocket 连接，首轮发送完整输入。后续请求在已确认的输入、输出和模型参数匹配时，复用 `previous_response_id`，仅追加新输入和工具结果。保持 `store: false`，响应 ID 仅保留在内存中。切换模型、重建历史、连接中断或响应 ID 失效后需要全量同步。握手明确不受支持时，当前客户端回退到 HTTP。Chat Completions、摘要、计划审阅、标题和保活请求继续走 HTTP。
+- `max_request_bytes` 是可选正整数，按发送的 JSON 字节计量，适用于两种协议的普通 Agent 请求。完整请求超限时，从最早的完整交互开始批量省略图片，尽量降到上限的 80%。同一会话和模型会沿用已确定的边界，新增一轮不会自动淘汰一轮旧图。增量续传只检查本次发送的内容。该限制无法保证服务端命中前缀缓存。
+- 未配置字节上限时，没有本地预设值。服务端返回请求体过大的 413 时，若有可省略的图片且轮次预算允许，会省略较早图片并重试一次。最近两个完整交互和当前输入的图片保留原精度。仍然超限时按现有模型失败规则切换备用模型或报错。不同模型单独确定边界，备用模型无法复用主模型的响应 ID。
+- 图片编码缓存按图片内容和缩放参数索引，每个缓存最多 32 项、64 MiB。命中时仍使用本次读取的路径和描述。缓存不改变原有图片格式及分辨率规则。
+- 可在诊断日志中查看 `model_transport` 的传输方式、增量标志、请求与图片字节数、已省略图片数以及输入项数。`transport_reset` 记录重新同步的原因。服务端实际用量和缓存命中情况仍以 `pp stats` 为准。
+
 ### 校验与模型选择
 
 - 每模型 `thinking.efforts` 是严格白名单：非空时仅接受 `low`、`medium`、`high`、`xhigh`、`max`，不隐式附加 `none`，也不接受 `default`。重复值去重，菜单及循环始终按 `none → low → medium → high → xhigh → max` 的允许子集排序。省略 `thinking`、`thinking: {}`、省略 `efforts` 或 `efforts: []` 均不限制原有六档。`thinking.defaultLevel` 支持六档及 `default`→`none` 别名；有非空白名单时默认值必须在其中。显式 null、错误类型和档位的大小写或空白变体仍会报错。未选中的模型也会校验。
@@ -930,7 +948,8 @@ cargo nextest run --locked --workspace lsp_
 - **任务短标题。** TUI 主 Agent 在每次独立任务开始时后台生成标题，优先使用已启用的 `fast` 角色及其备用模型。角色未启用时使用当前主模型。批准计划并开始执行时，根据已批准的计划标题生成新的任务短标题。提示词要求使用用户任务的语言，输出一行最多 128 个 token 的纯文本。生成请求省略输出 token 上限，状态栏按可用空间最多显示 48 列。后续轮次、Steering 和继续任务沿用标题。每次独立任务、新建、恢复或树导航都会清空上一个标题。任务结束时取消尚未完成的标题请求。标题请求使用独立的无工具上下文，以 `task_title` 用途写入统计。
 - **会话费用。** 状态栏显示主模型、备用模型、子 Agent、压缩、计划审阅与标题请求的已结算金额之和。跨任务、切模型、切档位、Shell 命令和同一会话的树导航保留费用，新会话重新累计。请求落定后按服务端 usage 累加可计价金额，即使统计库写入失败也会累计。费用字段只显示 `cost.currency` 对应的图标和按 `cost.exchange_rate` 换算后的金额。金额大于 10 时保留两位小数，其余保留三位。没有可显示的小计时隐藏费用字段。
 - **恢复费用。** `/resume` 和启动时恢复会话按统计库为这些请求记录的费用快照汇总可关联到该会话的请求，包括各分支和子 Agent。状态栏在恢复完成后立即显示可用的历史小计，后续实时费用接着累计。修改模型配置不改变历史小计，历史范围取决于本地统计记录，`pp gc` 清理或旧请求缺少会话关联／缺少费用快照会减少可回算范围。
-- **估算不是 tokenizer。** 新建空会话及 `/new` 后显示零用量，未发送的输入草稿不计入用量。有对话历史后，`~N` 是整份当前原生请求序列化为 UTF-8 JSON 后的字节数向上除以 3，包括 system/instructions、工具 schema、参数、结果及原生／加密 reasoning 的 JSON 开销；不保证准确率或一定不会超限。CLI 百分比向下取整，TUI 保留一位小数，均允许超过 100%。最近请求的服务端 usage 独立显示，不累计为上下文占用，也不重复计算 cached/reasoning 明细；没有 usage 时 CLI 显示 `unavailable`，TUI 计数字段显示 `—`。初始化、恢复、`/new`、切模型／effort、会话树跳转和压缩成功后清空最近 usage，摘要请求不覆盖它；累计 `out` 只在初始化、恢复、`/new`、树跳转和 Plan 交接时归零。
+- **估算不是 tokenizer。** 新建空会话及 `/new` 后显示零用量，未发送的输入草稿不计入用量。有对话历史后，`~N` 按当前会话原生请求的 UTF-8 JSON 字节数除以 3 向上取整，内嵌图片按每张 4096 个 token 估算。计入的内容包括 system/instructions、工具 schema、参数、结果及原生／加密 reasoning 的 JSON 开销；不保证准确率或一定不会超限。CLI 百分比向下取整，TUI 保留一位小数，均允许超过 100%。最近请求的服务端 usage 独立显示，不累计为上下文占用，也不重复计算 cached/reasoning 明细；没有 usage 时 CLI 显示 `unavailable`，TUI 计数字段显示 `—`。初始化、恢复、`/new`、切模型／effort、会话树跳转和压缩成功后清空最近 usage，摘要请求不覆盖它；累计 `out` 只在初始化、恢复、`/new`、树跳转和 Plan 交接时归零。
+- **请求体和上下文分别计量。** [供应商传输设置](#供应商传输设置)只调整发出的普通请求，省略旧图不会改写本地会话。状态栏继续按本地完整上下文估算，缩减后的服务端 usage 不参与完整历史的阈值校准。明确的 token 超限仍会触发紧急裁剪，必要时再进行摘要压缩。
 - **容量必须显式配置。** 每模型 `context_window` 为可选的正整数 token 数；省略表示未知，拒绝 null、0、负数、小数、字符串及溢出，未选中的模型也校验。不根据模型名猜容量；订阅模型仅采用模型目录明确返回的容量。`auto_compact` 默认 true，`auto_compact_threshold_percent` 默认 80 且必须为 1..=99 的整数；修改后重启生效，无运行时开关命令。当前模型没有容量时显示 `Auto compact: inactive (context_window not configured)`，不显示虚构的百分比；明确关闭则显示 `off`。切模型只用目标模型的容量，恢复只用当前模型目录配置，不继承旧模型或日志中的容量。
 - **主动 `/compact [focus]`，自动在每次普通请求前检查。** `/compact` 支持可选聚焦说明（可多行），支持 TUI 和行模式；`-p '/compact'` 仍是普通提示词。自动检查包含刚接受的用户输入及同一任务内完整工具批次的增长；用量达到阈值时先摘要，再继续任务。手动压缩不要求已知容量；空历史、只有待回复用户输入或只有一个完整 exchange 时返回 `Nothing to compact.`，不发请求、不创建空日志。TUI 仅空闲时接受命令，运行中草稿可编辑，Esc 等待实际取消终态后恢复；自动压缩仍属于当前任务。手动压缩成功后，消息区显示压缩前后的估算 token 数；无需压缩、已取消或失败时，也会显示相应结果。命令回显只在当前界面可见，不作为普通用户消息写入会话，也不会额外显示任务完成标记。
 - **当前模型总结旧前缀，近期交互原生保留。** 完整 assistant 回复或 assistant calls 与该批全部 tool results 构成安全 exchange；Responses 的 reasoning 与输出／calls/results 不拆开。至少保留最后一个完整 exchange 和其后待回复用户输入；后缀预算为 `min(16384, context_window / 5)`，容量未知为 16384 tokens，最后一个 exchange 超预算也整体保留。旧摘要参与再次摘要，不叠加摘要链。摘要只发送当前 system/instructions、旧原生前缀和固定摘要请求，不发送近期后缀，不配置或执行工具，不改变当前 effort。摘要目标为 `min(2048, max(1, context_window / 16))` tokens（未知容量为 2048），输出上限为目标的两倍；候选为一个 `[Context summary]` 用户消息加原生后缀。当前终端中已显示的消息仍可向上翻阅。可从磁盘恢复的范围见[会话持久化与恢复](#会话持久化与恢复)。
@@ -1149,7 +1168,7 @@ Bash／bash_task 的模型工具结果在存在 artifact 或保存失败时附�
 
 以下请求结构适用于普通任务；专用摘要请求不带工具和 tool choice。`async-openai` 以类型化 SSE 流消费两种协议，仅提供流式执行路径。Tokio runtime 连接同步 Agent 与 SDK，不在 TUI 绘制线程执行请求。模型请求不设总耗时上限；`request_timeout_seconds`（默认 300）限制建连和连续无响应数据的闲置等待，收到数据后重新计时，正文、思考及 SSE 心跳均可保活。保留原配置名，已显式配置的数值仍生效；修改后需重启。禁止自动重定向。供应商 HTTP 错误、连接故障、超时、流中断和响应解析错误共享重试额度。已识别的上下文超限或 OpenCode Go 工作区区域限制会跳过当前模型的退避重试。取消、本地配置、持久化和清理错误直接停止。沿用兼容配置名 `rate_limit_retry_budget_seconds`（默认 1022，0 关闭重试）作为累计退避等待预算，每次尝试仍受上述建连及闲置超时限制，总耗时可能超过等待预算。重试间隔从 2 秒开始逐次翻倍，最长 512 秒，且不超过剩余预算。若服务端返回整数秒 `Retry-After`，则取该值、本次指数退避时间和剩余预算的最小值。`Retry-After: 0` 允许立即重试，仍计入尝试次数。默认含首次请求最多十次尝试（设置了 fallback 的角色中，非最后一个模型限制为 4 次）；等待和重新建连均可取消。CLI stderr 显示脱敏原因、重试次数及等待时长；TUI 在输入框上方显示固定重试信息框，剩余时间向上取整并按整秒递减，最终失败显示红框错误，不写入会话或重复采集统计。建连超时并不保证上游未处理原请求，重试可能产生额外模型费用；已执行的本地工具不会重放。显式覆盖 SDK 从环境派生的凭据、API 地址、organization 和 project，仍只用文件配置。
 
-- **`response`（默认）**：发送 `model`、`instructions`、本地 `input` 历史、function `tools`、`tool_choice: auto`、`stream: true`、`store: false` 和 `include: ["reasoning.encrypted_content"]`，不使用 `previous_response_id` 或服务端 conversations。正文和拒绝按输出项及内容顺序显示；可读思考单独展示，不重复 delta／done／completed，不显示参数分片和加密思考。仅以 `response.completed.response` 提交输出和调用，收到后立即结束轮次，不等待 HTTP EOF 或 `[DONE]`。response／message／reasoning／function-call 状态须通过完成校验；原生保留消息、思考及调用顺序，结果匹配 `call_id`。`/new` 清空 input，保留 instructions。
+- **`response`（默认）**：发送 `model`、`instructions`、本地 `input` 历史、function `tools`、`tool_choice: auto`、`stream: true`、`store: false` 和 `include: ["reasoning.encrypted_content"]`，HTTP 路径不使用 `previous_response_id` 或服务端 conversations。可单独[启用 WebSocket 续传](#供应商传输设置)。正文和拒绝按输出项及内容顺序显示；可读思考单独展示，不重复 delta／done／completed，不显示参数分片和加密思考。仅以 `response.completed.response` 提交输出和调用，收到后立即结束轮次，不等待 HTTP EOF 或 `[DONE]`。response／message／reasoning／function-call 状态须通过完成校验；原生保留消息、思考及调用顺序，结果匹配 `call_id`。`/new` 清空 input，保留 instructions。
 - **`completion`**：发送 `model`、`messages`、function `tools`、`tool_choice: auto`、`stream: true` 和 `stream_options.include_usage: true`。chunk 使用 SDK schema，只消费 choice 0；保留最后一次非空 usage，包括 choices 为空的 usage-only chunk，缺 usage 不重试或回退。必须有实际 assistant role 和 `stop`／`tool_calls` finish reason。工具片段按 index 累积，无错误结束后才校验；截断、过滤和 finish 前 EOF 均失败。SDK 内部消费 `[DONE]`，服务端省略时仍接受合法 finish 加正常结束。`/new` 只保留 system 消息。
 
 两种协议都在保存助手输出或执行工具前校验整批调用：只接受 function，ID／名称不能空白，批内 call ID 不可重复；坏批次中即使存在合法 write 也不执行。既无可读文本也无调用时视为协议错误。工具轮次也拼接全部文本，正文优先于拒绝；Responses 最终文本可补缺失后缀，与已流出的非空内容冲突则在执行工具前失败。流中断保留可见半成品并标记失败，返回脱敏错误，不提交不完整助手／工具历史，保留用户输入及此前工具结果。参数在执行时按工具类型解码。不支持旧 Chat `function_call` 或托管工具；Chat 额外读取 choice 0 的 `delta.reasoning_content`／`delta.reasoning` 字符串，仅展示思考，不并入回答。错误不输出供应商原始消息、响应体或密钥。

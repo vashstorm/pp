@@ -324,6 +324,7 @@ impl Agent {
         let same_source = self.client.same_source(&config);
         if reference == self.current_model.reference
             && same_source
+            && config.transport == self.client.transport()
             && config.model == self.current_model.model
             && config.protocol == self.current_model.protocol
             && config.thinking == self.current_model.thinking
@@ -455,6 +456,7 @@ impl Agent {
             client.set_completion_reasoning(self.client.completion_reasoning().clone());
         }
         client.set_task_accounting(self.task_status.accounting.clone());
+        self.transmission.invalidate_input();
         self.client = client;
         self.current_model = choice;
         self.think_level = target_level;

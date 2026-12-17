@@ -280,6 +280,15 @@ pub fn local_reference(
     limits: ToolLimits,
     cancellation: &CancellationToken,
 ) -> Result<ReadResult> {
+    local_reference_cached(path, limits, cancellation, &Default::default())
+}
+
+pub fn local_reference_cached(
+    path: &Path,
+    limits: ToolLimits,
+    cancellation: &CancellationToken,
+    images: &pp_workspace::image::ImageCache,
+) -> Result<ReadResult> {
     if cancellation.is_cancelled() {
         return Err(pp_core::cancellation::Cancelled.into());
     }
@@ -310,7 +319,7 @@ pub fn local_reference(
         }
     }
     let target = Target::literal(path.to_string_lossy().into_owned());
-    let mut cache = WebCache::default();
+    let mut cache = WebCache::with_images(images.clone());
     let mut fetch = |_: &str, _: &CancellationToken| {
         anyhow::bail!("local references do not support network reads")
     };

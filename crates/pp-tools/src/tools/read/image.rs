@@ -22,10 +22,10 @@ impl Read for ImageReader {
     fn read(
         &self,
         ImageInput { target, bytes }: Self::Input,
-        _context: &mut ReadContext<'_, '_>,
+        context: &mut ReadContext<'_, '_>,
     ) -> Result<ReadResult> {
         target.validate_image()?;
-        let decoded = decode_image(&target.source, &bytes)?;
+        let decoded = context.cache.images.decode(&target.source, &bytes)?;
         Ok(ReadResult {
             value: decoded.value,
             images: decoded.images,
