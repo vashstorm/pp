@@ -226,7 +226,7 @@ fn agent_hub_detail_shows_retry_and_model_error() {
         config_path(home.path(), "settings.yml"),
         json!({
             "default_model": "fixture/primary",
-            "rate_limit_retry_budget_seconds": 4,
+            "rate_limit_retry_budget_seconds": 3,
             "model_roles": {"fast": {"model": "fixture/primary", "effort": "none"}}
         })
         .to_string(),
@@ -260,7 +260,7 @@ fn agent_hub_detail_shows_retry_and_model_error() {
         .respond(
             Response::builder()
                 .status(429)
-                .header("Retry-After", "4")
+                .header("Retry-After", "2990")
                 .body(Body::from("private-provider-body fixture-key"))
                 .unwrap(),
         )
@@ -268,7 +268,7 @@ fn agent_hub_detail_shows_retry_and_model_error() {
     pty.wait_for("child retry box shows the status and countdown", |screen| {
         let text = screen.contents();
         text.contains("Retrying")
-            && text.contains("retrying in")
+            && text.contains("retrying in 2s")
             && text.contains("Responses HTTP status 429")
             && text.contains("Esc back")
             && !text.contains("Esc cancels")
@@ -279,6 +279,21 @@ fn agent_hub_detail_shows_retry_and_model_error() {
     pty.wait_for("retry box disappears when the request resumes", |screen| {
         !screen.contents().contains("Retrying")
     });
+    retry
+        .respond(
+            Response::builder()
+                .status(429)
+                .header("Retry-After", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .unwrap();
+    pty.wait_for("second retry shows the shorter wait", |screen| {
+        let text = screen.contents();
+        text.contains("attempt 2 failed") && text.contains("retrying in 1s")
+    });
+    let (retry, body) = pty.request_at(&fixture, api_path(protocol));
+    assert!(hub_is_child(&body));
     retry
         .respond(
             Response::builder()

@@ -416,7 +416,7 @@ mod integration {
                 provider_failure(api_error(503, Some("pp-retry-after:7")), "fixture"),
                 Duration::from_secs(296),
                 budget,
-                1
+                3
             ),
             Some(Duration::from_secs(4))
         );
@@ -473,10 +473,17 @@ mod integration {
 
         // Custom per-request cap (e.g. 4 attempts for non-final fallback models) stops early even with full budget.
         let mut capped = RequestAttempts::with_max_attempts(Duration::from_secs(1022), 4);
-        for (index, seconds) in [2, 4, 8].into_iter().enumerate() {
+        for (index, (code, seconds)) in [
+            ("pp-retry-after:2990", 2),
+            ("pp-retry-after:1", 1),
+            ("pp-retry-after:2990", 8),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             capped.attempt = index as u32 + 1;
             capped.finish(&Err::<(), _>(provider_failure(
-                api_error(503, None),
+                api_error(429, Some(code)),
                 "fixture",
             )));
             let delay = capped
@@ -486,10 +493,10 @@ mod integration {
             assert_eq!(delay, Duration::from_secs(seconds));
             capped.waited += delay;
         }
-        assert_eq!(capped.waited, Duration::from_secs(14));
+        assert_eq!(capped.waited, Duration::from_secs(11));
         capped.attempt = 4;
         capped.finish(&Err::<(), _>(provider_failure(
-            api_error(503, None),
+            api_error(429, Some("pp-retry-after:0")),
             "fixture",
         )));
         assert_eq!(capped.delay, None);

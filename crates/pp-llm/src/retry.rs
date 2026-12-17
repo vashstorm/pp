@@ -103,10 +103,9 @@ impl RequestAttempts {
                 {
                     return None;
                 }
-                let delay = error
-                    .retry_after
-                    .map(Duration::from_secs)
-                    .unwrap_or_else(|| Duration::from_secs(1 << self.attempt));
+                let backoff = 1_u64 << self.attempt;
+                let seconds = error.retry_after.map_or(backoff, |hint| hint.min(backoff));
+                let delay = Duration::from_secs(seconds);
                 Some(delay.min(self.budget - self.waited))
             });
     }
