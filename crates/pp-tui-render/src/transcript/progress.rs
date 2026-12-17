@@ -199,9 +199,9 @@ impl Transcript {
                 // switches from other sources (manual, default, role) only record one ordinary note.
                 if source.is_fallback() {
                     self.append_notice(
-                        "Fallback",
+                        "Fallback model",
                         &format!(
-                            "Primary model failed.\nUsing the fallback model.\nModel: {model} (effort {})\nApplies to the rest of this task;\nthe next task uses the primary again.",
+                            "Primary model failed; switched to the fallback.\n→ {model} · effort {}\nApplies to the rest of this task; the next task uses the primary again.",
                             effort.as_str()
                         ),
                     );

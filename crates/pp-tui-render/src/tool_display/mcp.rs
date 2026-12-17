@@ -6,7 +6,7 @@ use super::{
 use crate::transcript::wrap_block;
 use pp_config::config::IconMode;
 use ratatui::{
-    style::Style,
+    style::{Modifier, Style},
     text::{Line, Span},
 };
 
@@ -41,38 +41,68 @@ pub(super) fn body(view: View<'_>, width: u16) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
     if let Some(fields) = args.as_object().filter(|fields| !fields.is_empty()) {
         if view.expanded {
-            rows.push(Line::styled("Args", dim()));
+            rows.push(section("Arguments", dim(), ascii));
             tree_rows(&mut rows, args, width, ascii);
             if !view.running || !view.text.is_empty() {
                 rows.push(Line::default());
             }
         } else if view.running {
             let hook = if ascii { " \\- " } else { " └─ " };
-            let mut summary = hook.to_owned();
+            let width = usize::from(width);
+            let key_style = Style::default().fg(palette::muted());
+            let value_style = Style::default().fg(palette::text());
+            let mut spans = vec![Span::styled(hook, dim())];
+            let mut used = Span::raw(hook).width();
             for (index, (key, value)) in fields.iter().enumerate() {
+                let mut part = vec![];
                 if index > 0 {
-                    summary.push_str(", ");
+                    part.push(Span::styled(", ", dim()));
                 }
-                summary.push_str(&pp_core::text::display_text(key).replace(['\n', '\t'], " "));
-                summary.push('=');
-                summary.push_str(&match value {
-                    Value::Array(items) => format!("[{} items]", items.len()),
-                    Value::Object(fields) => format!("{{{} keys}}", fields.len()),
-                    Value::String(s) => {
-                        Value::String(clip(s, usize::from(width), true)).to_string()
-                    }
-                    scalar => scalar.to_string(),
-                });
-                if Span::raw(&summary).width() > usize::from(width) {
+                let key = pp_core::text::display_text(key).replace(['\n', '\t'], " ");
+                part.push(Span::styled(key, key_style));
+                part.push(Span::styled("=", dim()));
+                part.push(Span::styled(
+                    match value {
+                        Value::Array(items) => format!("[{} items]", items.len()),
+                        Value::Object(fields) => format!("{{{} keys}}", fields.len()),
+                        Value::String(s) => Value::String(clip(s, width, true)).to_string(),
+                        scalar => scalar.to_string(),
+                    },
+                    value_style,
+                ));
+                used += part.iter().map(Span::width).sum::<usize>();
+                spans.extend(part);
+                if used > width {
                     break;
                 }
             }
-            rows.push(Line::styled(
-                clip(&summary, usize::from(width), true),
-                dim(),
-            ));
+            rows.push(crate::text::fit_line(Line::from(spans), width, true));
         }
     }
+    let result = result_rows(&view, width, ascii);
+    if view.expanded && !rows.is_empty() && !result.is_empty() {
+        let (label, color) = if view.failed {
+            ("Error", palette::removed())
+        } else {
+            ("Result", palette::muted())
+        };
+        rows.push(section(label, Style::default().fg(color), ascii));
+    }
+    rows.extend(result);
+    rows
+}
+
+/// Section heading used in the expanded view to separate arguments from the result.
+fn section(label: &str, style: Style, ascii: bool) -> Line<'static> {
+    let caret = if ascii { "v " } else { "▾ " };
+    Line::from(vec![
+        Span::styled(caret, dim()),
+        Span::styled(label.to_owned(), style.add_modifier(Modifier::BOLD)),
+    ])
+}
+
+fn result_rows(view: &View<'_>, width: u16, ascii: bool) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
     let payload = view.result.map(|r| &r["result"]).unwrap_or(&Value::Null);
     let content = text_content(payload);
     let structured = payload
@@ -90,7 +120,7 @@ pub(super) fn body(view: View<'_>, width: u16) -> Vec<Line<'static>> {
         .unwrap_or(if empty { "" } else { view.text })
         .trim_end();
     if let Some(value) = structured {
-        json_rows(&mut rows, value, &view, width, ascii);
+        json_rows(&mut rows, value, view, width, ascii);
         return rows;
     } else if text.is_empty() {
         if !view.running {
@@ -100,7 +130,7 @@ pub(super) fn body(view: View<'_>, width: u16) -> Vec<Line<'static>> {
     } else if !view.failed && text.trim_start().starts_with(['{', '[']) {
         let parsed = serde_json::from_str::<Value>(text).ok();
         if let Some(value @ (Value::Object(_) | Value::Array(_))) = parsed.as_ref() {
-            json_rows(&mut rows, value, &view, width, ascii);
+            json_rows(&mut rows, value, view, width, ascii);
             return rows;
         }
     }
@@ -143,14 +173,15 @@ fn json_rows(
     if view.expanded {
         tree_rows(rows, value, width, ascii);
     } else {
-        let gutter = if ascii { "  * " } else { "  • " };
-        let mut preview = mcp_preview::preview(value, width.saturating_sub(4));
+        let mut preview = mcp_preview::preview(value, width.saturating_sub(3));
         let hint = preview.pop();
+        let count = preview.len();
         for (index, item) in preview.into_iter().enumerate() {
-            let prefix = if index == 0 && !ascii {
-                "╰ • "
-            } else {
-                gutter
+            let prefix = match (ascii, index + 1 == count) {
+                (true, true) => "\\- ",
+                (true, false) => "+- ",
+                (false, true) => "└─ ",
+                (false, false) => "├─ ",
             };
             let (key, rest) = item.split_once(": ").unwrap_or(("", &item));
             let mut spans = vec![Span::styled(prefix, dim())];
@@ -241,14 +272,11 @@ impl Tree<'_> {
             return false;
         }
         let last = index + 1 == count;
-        let marker = match (depth, self.ascii, index, last) {
-            (0, false, 0, _) => "╰ • ",
-            (0, false, _, _) => "  • ",
-            (0, true, _, _) => "  * ",
-            (_, true, _, true) => "\\- ",
-            (_, true, _, false) => "+- ",
-            (_, false, _, true) => "└─ ",
-            (_, false, _, false) => "├─ ",
+        let marker = match (self.ascii, last) {
+            (true, true) => "\\- ",
+            (true, false) => "+- ",
+            (false, true) => "└─ ",
+            (false, false) => "├─ ",
         };
         let (text, color, children) = match value {
             Value::Object(fields) => (
@@ -310,9 +338,7 @@ impl Tree<'_> {
         }
         if children {
             if depth + 1 < 6 {
-                let branch = if depth == 0 {
-                    "    "
-                } else if last {
+                let branch = if last {
                     "   "
                 } else if self.ascii {
                     "|  "

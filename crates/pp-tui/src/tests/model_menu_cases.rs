@@ -1440,7 +1440,7 @@ fn scenario_model_picker_submits_override_and_statusline_hides_source_until_fall
         }));
         let screen = draw(&mut app, 130, 30);
         assert!(screen.contains("Fallback"), "{screen}");
-        assert!(screen.contains("Using the fallback model."), "{screen}");
+        assert!(screen.contains("→ fixture/two"), "{screen}");
         assert!(screen.contains("fixture/two"), "{screen}");
         let status = screen.lines().last().unwrap();
         assert!(!status.contains("fallback"), "{status}");

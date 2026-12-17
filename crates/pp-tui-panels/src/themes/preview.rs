@@ -399,8 +399,8 @@ fn build_preview_transcript(theme: Theme) -> Transcript {
 
     // 5. Runtime Notice, Error & Completion activity line
     t.append_notice(
-        "Fallback",
-        "Primary model failed.\nUsing fallback: openai/gpt-5 (effort high)",
+        "Fallback model",
+        "Primary model failed; switched to the fallback.\n→ openai/gpt-5 · effort high\nApplies to the rest of this task; the next task uses the primary again.",
     );
     t.append_error("Tool execution timed out after 30s (exit code 124).");
     t.finish_run_with_timing("Completed", Some(Duration::from_secs(4)), None);

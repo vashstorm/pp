@@ -54,7 +54,9 @@ fn scenario_mcp_preview_title_colors_and_global_tool_folding() {
         transcript.toggle_tool_output();
         let expanded = screen(&render(&mut transcript, 110, 30));
         assert!(expanded.contains("expanded detail"), "{expanded}");
-        assert!(expanded.contains(r#"╰ • scope: "src""#), "{expanded}");
+        assert!(expanded.contains(r#"└─ scope: "src""#), "{expanded}");
+        assert!(expanded.contains("▾ Arguments"), "{expanded}");
+        assert!(expanded.contains("▾ Result"), "{expanded}");
         assert!(expanded.contains("└─ retained:"), "{expanded}");
         assert!(!expanded.contains("mcp__codebase__"), "{expanded}");
         assert_eq!(transcript.entries[0].result.as_ref(), Some(&result));

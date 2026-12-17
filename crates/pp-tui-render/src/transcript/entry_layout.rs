@@ -118,7 +118,31 @@ impl TranscriptEntry {
                 ));
             }
             let inner = if width >= 6 { width - 4 } else { width };
-            for mut line in wrap_block(block_line(self.text.clone(), text_style), inner, "") {
+            // Notices style each source line by role: bold headline, highlighted `→ ` target line, muted details.
+            let source_lines: Vec<Line<'static>> = if notice {
+                self.text
+                    .split('\n')
+                    .enumerate()
+                    .map(|(index, text)| {
+                        let style = if index == 0 {
+                            text_style.add_modifier(Modifier::BOLD)
+                        } else if text.starts_with("→ ") {
+                            Style::default()
+                                .fg(palette::accent())
+                                .add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default().fg(palette::muted())
+                        };
+                        block_line(text.to_owned(), style)
+                    })
+                    .collect()
+            } else {
+                vec![block_line(self.text.clone(), text_style)]
+            };
+            for mut line in source_lines
+                .into_iter()
+                .flat_map(|line| wrap_block(line, inner, ""))
+            {
                 if width >= 6 {
                     let padding = usize::from(inner).saturating_sub(line.width());
                     line.spans.insert(0, Span::styled("│ ", border_style));
