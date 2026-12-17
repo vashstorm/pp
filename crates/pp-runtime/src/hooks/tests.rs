@@ -974,7 +974,7 @@ fn hooks_runner_order_policies_matching_stdin_and_stop() {
 }
 
 #[test]
-fn claude_plugin_hooks_bridge_env_status_and_mapping() {
+fn plugin_hooks_bridge_env_status_and_mapping() {
     let home = tempfile::tempdir().unwrap();
     let global_dir = home.path().join(".pp/agent");
     let plugins_dir = home.path().join(".pp/plugins");

@@ -34,7 +34,7 @@ pub(super) fn binding(dir: &Path, settings: TaskSettings) -> Binding {
 }
 
 #[test]
-fn claude_plugin_agent_disallowed_tools_inherit_and_max_turns() {
+fn plugin_agent_disallowed_tools_inherit_and_max_turns() {
     let dir = tempfile::tempdir().unwrap();
     let plugin_root = dir.path().join("plugin");
     let plugin_agents = plugin_root.join("agents");

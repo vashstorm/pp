@@ -1,6 +1,6 @@
 //! Hook stdin input envelope and stdout decision protocol.
 //!
-//! Field names and exit-code semantics are Claude Code compatible, but tool names, tool
+//! Field names and exit-code semantics follow the plugin hook convention, but tool names, tool
 //! arguments and results keep pp's native format. Unknown control fields are always treated
 //! as protocol errors, never silently allowed.
 
@@ -340,7 +340,7 @@ fn interpret(
                 tracing::debug!(
                     hook = event.as_str(),
                     field = other,
-                    "ignoring Claude plugin hook field"
+                    "ignoring plugin hook field"
                 );
             }
             other => bail!(
@@ -458,7 +458,7 @@ fn apply_specific(
                 tracing::debug!(
                     hook = event.as_str(),
                     field = other,
-                    "ignoring Claude plugin hookSpecificOutput field"
+                    "ignoring plugin hookSpecificOutput field"
                 );
             }
             other => bail!(

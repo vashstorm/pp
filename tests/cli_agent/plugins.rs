@@ -253,7 +253,7 @@ fn plugin_marketplace_install_impeccable_end_to_end() {
         "{out_str}"
     );
 
-    // Verify hooks executed cleanly with Claude plugin protocol translation.
+    // Verify hooks executed cleanly with plugin protocol translation.
     let hook_entries = std::fs::read_to_string(&hook_log).unwrap();
     assert!(hook_entries.contains("SessionStart|"), "{hook_entries}");
     assert!(hook_entries.contains("Stop|"), "{hook_entries}");
@@ -516,7 +516,7 @@ fn plugin_strict_false_renames_and_marketplace_auto_update_cli() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let work = dir.path().join("workspace");
-    let mkt = dir.path().join("claude-compat-mkt");
+    let mkt = dir.path().join("compat-mkt");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(mkt.join(".claude-plugin")).unwrap();
     std::fs::create_dir_all(mkt.join("plugins/clangd-lsp")).unwrap();
@@ -529,7 +529,7 @@ fn plugin_strict_false_renames_and_marketplace_auto_update_cli() {
     std::fs::write(
         mkt.join(".claude-plugin/marketplace.json"),
         json!({
-            "name": "claude-compat",
+            "name": "compat",
             "renames": {
                 "legacy-lsp": "clangd-lsp",
                 "removed-pkg": null
@@ -572,13 +572,7 @@ fn plugin_strict_false_renames_and_marketplace_auto_update_cli() {
     let auto = run_pp_cmd(
         &work,
         home,
-        &[
-            "plugins",
-            "marketplace",
-            "auto-update",
-            "claude-compat",
-            "on",
-        ],
+        &["plugins", "marketplace", "auto-update", "compat", "on"],
     );
     assert!(
         auto.status.success(),
@@ -589,14 +583,14 @@ fn plugin_strict_false_renames_and_marketplace_auto_update_cli() {
     let removed = run_pp_cmd(
         &work,
         home,
-        &["plugins", "install", "removed-pkg@claude-compat", "--yes"],
+        &["plugins", "install", "removed-pkg@compat", "--yes"],
     );
     assert!(!removed.status.success());
 
     let install_lsp = run_pp_cmd(
         &work,
         home,
-        &["plugins", "install", "legacy-lsp@claude-compat", "--yes"],
+        &["plugins", "install", "legacy-lsp@compat", "--yes"],
     );
     assert!(
         install_lsp.status.success(),
@@ -614,7 +608,7 @@ fn plugin_strict_false_renames_and_marketplace_auto_update_cli() {
     let install_skills = run_pp_cmd(
         &work,
         home,
-        &["plugins", "install", "my-skills@claude-compat", "--yes"],
+        &["plugins", "install", "my-skills@compat", "--yes"],
     );
     assert!(
         install_skills.status.success(),

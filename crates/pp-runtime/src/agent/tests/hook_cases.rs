@@ -783,10 +783,10 @@ echo ran >> {}",
                 "mark.sh",
                 &format!("cat > /dev/null\necho ran >> {}", marker.display()),
             );
-            // Claude's project config files are not a source: pp reads only its own hooks.yml and .pp/hooks.yml.
-            std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+            // Third-party project config files are not a source: pp reads only its own hooks.yml and .pp/hooks.yml.
+            std::fs::create_dir_all(dir.path().join(".other-tool")).unwrap();
             std::fs::write(
-            dir.path().join(".claude/settings.json"),
+            dir.path().join(".other-tool/settings.json"),
             serde_json::json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": script}]}]}})
                 .to_string(),
         )
@@ -802,7 +802,7 @@ echo ran >> {}",
                 .unwrap();
             assert!(
                 !marker.exists(),
-                "neither the manual shell nor the foreign .claude config may start scripts"
+                "neither the manual shell nor the foreign config may start scripts"
             );
         }
     }

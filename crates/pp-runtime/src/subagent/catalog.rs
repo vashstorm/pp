@@ -42,8 +42,8 @@ where
     Ok(Some(items))
 }
 
-/// Normalizes Claude Code / title-case agent tool names into `pp` native tool names.
-/// Returns `None` for Claude-only tools (`NotebookEdit`, `WebFetch`, etc.) that do not exist in `pp`.
+/// Normalizes third-party / title-case agent tool names into `pp` native tool names.
+/// Returns `None` for third-party-only tools (`NotebookEdit`, `WebFetch`, etc.) that do not exist in `pp`.
 pub(super) fn normalize_tool_name(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -264,7 +264,7 @@ mod tests {
         assert!(role.blocking);
         assert_eq!(role.output.unwrap()["type"], "object");
         let role = Definition::parse(
-            "---\nname: claude-reviewer\ndescription: Finish reviewer\ndisallowedTools: Write, Edit, NotebookEdit\nmodel: inherit\neffort: medium\nmaxTurns: 12\n---\nReview.",
+            "---\nname: external-reviewer\ndescription: Finish reviewer\ndisallowedTools: Write, Edit, NotebookEdit\nmodel: inherit\neffort: medium\nmaxTurns: 12\n---\nReview.",
         )
         .unwrap();
         assert_eq!(

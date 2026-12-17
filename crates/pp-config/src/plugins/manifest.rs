@@ -789,7 +789,7 @@ pub(crate) fn load_installed_plugin(record: &PluginRecord) -> Result<LoadedPlugi
     Ok(loaded)
 }
 
-/// Parses a Claude Code `hooks.json` object (supports both `{"hooks": {...}}` wrapper and direct event keys).
+/// Parses a plugin `hooks.json` object (supports both `{"hooks": {...}}` wrapper and direct event keys).
 pub fn parse_plugin_hooks_value(value: &Value) -> Result<HooksSettings> {
     let object = value
         .as_object()

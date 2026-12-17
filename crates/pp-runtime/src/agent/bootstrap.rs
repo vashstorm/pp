@@ -120,7 +120,7 @@ impl Agent {
         let lock_dir = sessions_dir.join(".locks");
         let stats_db = sessions_dir.join(".stats/stats.db");
         // Each unit test holds its own isolated manager: the `/mcp reload` of a Plan handoff test reads the temporary `mcp.json` this
-        // catalog points at, and must not fall back to real user config or Claude/Codex sources under HOME.
+        // catalog points at, and must not fall back to real user config or third-party sources under HOME.
         let cwd = tools.cwd().to_owned();
         let plan_home = sessions_dir.join(".plan-home");
         let cache_home = sessions_dir

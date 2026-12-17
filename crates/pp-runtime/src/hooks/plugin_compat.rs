@@ -1,5 +1,5 @@
-//! Compatibility bridge for Claude Code plugin `hooks.json` handlers:
-//! maps `pp` native tool names/inputs to Claude Code equivalents and converts
+//! Compatibility bridge for third-party plugin `hooks.json` handlers:
+//! maps `pp` native tool names/inputs to third-party equivalents and converts
 //! `updatedInput` aliases back to `pp` native argument fields.
 
 use pp_config::config::HookEvent;
@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::path::Path;
 
-/// Maps a `pp` native tool name to the Claude Code hook convention (`Edit`, `Write`, `Read`, `Grep`, `Glob`, `Bash`, ...).
-pub(crate) fn pp_tool_to_claude(name: &str) -> Cow<'_, str> {
+/// Maps a `pp` native tool name to the third-party hook convention (`Edit`, `Write`, `Read`, `Grep`, `Glob`, `Bash`, ...).
+pub(crate) fn pp_tool_to_plugin(name: &str) -> Cow<'_, str> {
     match name {
         "edit" => Cow::Borrowed("Edit"),
         "write" => Cow::Borrowed("Write"),
@@ -29,7 +29,7 @@ pub(crate) fn expand_vars(text: &str, plugin_root: &Path) -> String {
     pp_config::plugins::expand_plugin_vars(text, plugin_root)
 }
 
-/// Adapts a `pp` hook stdin JSON envelope for a Claude Code plugin hook handler.
+/// Adapts a `pp` hook stdin JSON envelope for a third-party plugin hook handler.
 pub(crate) fn adapt_input(event: HookEvent, input: &Value) -> Value {
     let mut cloned = input.clone();
     let Some(root) = cloned.as_object_mut() else {
@@ -45,7 +45,7 @@ pub(crate) fn adapt_input(event: HookEvent, input: &Value) -> Value {
     else {
         return cloned;
     };
-    let mapped_name = pp_tool_to_claude(&pp_name).into_owned();
+    let mapped_name = pp_tool_to_plugin(&pp_name).into_owned();
     root.insert("tool_name".to_owned(), Value::String(mapped_name));
 
     if let Some(Value::Object(tool_input)) = root.get_mut("tool_input") {
@@ -71,7 +71,7 @@ pub(crate) fn adapt_input(event: HookEvent, input: &Value) -> Value {
     cloned
 }
 
-/// Converts Claude-style `updatedInput` keys (`file_path`, `old_string`, `new_string`)
+/// Converts third-party-style `updatedInput` keys (`file_path`, `old_string`, `new_string`)
 /// back into `pp` native tool argument keys so strict tool deserializers accept them.
 pub(crate) fn adapt_updated_input(pp_tool_name: Option<&str>, updated: &mut Value) {
     let Some(pp_tool_name) = pp_tool_name else {

@@ -93,7 +93,7 @@ impl Runner {
                     };
                     let plugin_name = match &group.protocol {
                         HookProtocol::Native => None,
-                        HookProtocol::ClaudePlugin { plugin_name, .. } => Some(plugin_name),
+                        HookProtocol::PluginHandler { plugin_name, .. } => Some(plugin_name),
                     };
                     entries.extend(group.handlers.iter().map(|handler| HookEntry {
                         command: handler.command.clone(),

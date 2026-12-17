@@ -5,9 +5,9 @@
 //! through stdout JSON and the exit code. Any process whose reaping cannot be confirmed is escalated to
 //! `CleanupError`, and the caller must stop the task.
 
-mod claude_compat;
 mod exec;
 mod management;
+mod plugin_compat;
 pub(crate) mod protocol;
 
 #[cfg(test)]
@@ -50,7 +50,7 @@ pub(crate) struct HookEffect {
 #[derive(Clone, Debug)]
 enum HookProtocol {
     Native,
-    ClaudePlugin {
+    PluginHandler {
         plugin_name: String,
         plugin_root: PathBuf,
     },
@@ -117,9 +117,8 @@ impl Matcher {
         }
     }
 
-    fn matches(&self, native_value: Option<&str>, claude_alias: Option<&str>) -> bool {
-        self.matches_one(native_value)
-            || claude_alias.is_some_and(|alias| self.matches_one(Some(alias)))
+    fn matches(&self, native_value: Option<&str>, alias: Option<&str>) -> bool {
+        self.matches_one(native_value) || alias.is_some_and(|alias| self.matches_one(Some(alias)))
     }
 }
 
@@ -144,7 +143,7 @@ impl Runner {
         }
     }
 
-    /// Compiles native `hooks.yml` files strictly and appends enabled Claude plugin `hooks.json` handlers.
+    /// Compiles native `hooks.yml` files strictly and appends enabled plugin `hooks.json` handlers.
     pub(crate) fn load_with_plugins(
         user: &Path,
         project: &Path,
@@ -173,7 +172,7 @@ impl Runner {
             match parsed.and_then(|settings| {
                 Self::compile_groups(
                     &settings,
-                    HookProtocol::ClaudePlugin {
+                    HookProtocol::PluginHandler {
                         plugin_name: plugin_name.clone(),
                         plugin_root: plugin_root.clone(),
                     },
@@ -291,8 +290,8 @@ impl Runner {
         } else {
             None
         };
-        let claude_tool = if event.is_tool_event() {
-            tool.map(claude_compat::pp_tool_to_claude)
+        let plugin_tool = if event.is_tool_event() {
+            tool.map(plugin_compat::pp_tool_to_plugin)
         } else {
             None
         };
@@ -308,11 +307,11 @@ impl Runner {
         // Each handler sees the envelope as rewritten by its predecessors: `updatedToolOutput` is passed on to later handlers.
         let mut envelope = input.clone();
         let mut encoded_native: Option<Vec<u8>> = None;
-        let mut encoded_claude: Option<Vec<u8>> = None;
+        let mut encoded_plugin: Option<Vec<u8>> = None;
         for group in &self.events[event_index(event)] {
             let match_alias = match &group.protocol {
                 HookProtocol::Native => None,
-                HookProtocol::ClaudePlugin { .. } => claude_tool.as_deref(),
+                HookProtocol::PluginHandler { .. } => plugin_tool.as_deref(),
             };
             if !group.matcher.matches(match_primary, match_alias) {
                 continue;
@@ -341,26 +340,26 @@ impl Runner {
                             Vec::new(),
                         )
                     }
-                    HookProtocol::ClaudePlugin { plugin_root, .. } => {
-                        let bytes = match &encoded_claude {
+                    HookProtocol::PluginHandler { plugin_root, .. } => {
+                        let bytes = match &encoded_plugin {
                             Some(bytes) => bytes,
                             None => {
-                                let adapted = claude_compat::adapt_input(event, &envelope);
+                                let adapted = plugin_compat::adapt_input(event, &envelope);
                                 let bytes = serde_json::to_vec(&adapted)
                                     .context("serializing plugin hook input as JSON")?;
-                                encoded_claude = Some(bytes);
-                                encoded_claude.as_ref().expect("just inserted")
+                                encoded_plugin = Some(bytes);
+                                encoded_plugin.as_ref().expect("just inserted")
                             }
                         };
                         let root_str = plugin_root.to_string_lossy().into_owned();
-                        let command = std::borrow::Cow::Owned(claude_compat::expand_vars(
+                        let command = std::borrow::Cow::Owned(plugin_compat::expand_vars(
                             &handler.command,
                             plugin_root,
                         ));
                         let args = handler.args.as_ref().map(|items| {
                             items
                                 .iter()
-                                .map(|item| claude_compat::expand_vars(item, plugin_root))
+                                .map(|item| plugin_compat::expand_vars(item, plugin_root))
                                 .collect::<Vec<_>>()
                         });
                         let env = vec![("PP_PLUGIN_ROOT".to_owned(), root_str)];
@@ -404,7 +403,7 @@ impl Runner {
                         && event == HookEvent::PreToolUse
                         && let Some(updated) = parsed.updated_input.as_mut()
                     {
-                        claude_compat::adapt_updated_input(tool, updated);
+                        plugin_compat::adapt_updated_input(tool, updated);
                     }
                     Ok(parsed)
                 });
@@ -498,7 +497,7 @@ impl Runner {
                 {
                     object.insert("tool_response".to_owned(), updated);
                     encoded_native = None;
-                    encoded_claude = None;
+                    encoded_plugin = None;
                 }
                 merge(event, &mut effect, output);
                 if effect.stop_reason.is_some() {

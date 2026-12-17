@@ -3,7 +3,7 @@
 //!
 //! Only the configuration shape and structural validation live here; regex compilation, event matching and process execution are in runtime.
 //! Strict parsing: unknown event names and unknown handler fields are always rejected instead of being
-//! silently ignored for Claude configuration compatibility.
+//! silently ignored for third-party configuration compatibility.
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};

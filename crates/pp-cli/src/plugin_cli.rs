@@ -225,7 +225,7 @@ pub fn execute_command(
         PluginCommand::SyncOfficial { force } => {
             let synced = registry.sync_official_marketplace(*force, token)?;
             let message = if synced {
-                "Synced official Claude plugins marketplace.".to_owned()
+                "Synced official plugins marketplace.".to_owned()
             } else {
                 "Official marketplace is already synced.".to_owned()
             };

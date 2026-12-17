@@ -410,10 +410,10 @@ fn expand_skill_and_plugin_vars_prefers_pp_and_keeps_compat_placeholders() {
 }
 
 #[test]
-fn claude_marketplace_schema_strict_false_renames_and_install_counts() {
+fn third_party_marketplace_schema_strict_false_renames_and_install_counts() {
     let home = tempfile::tempdir().unwrap();
     let plugins_dir = home.path().join(".pp/plugins");
-    let mkt_src = home.path().join("claude-mkt");
+    let mkt_src = home.path().join("third-party-mkt");
     fs::create_dir_all(mkt_src.join(".claude-plugin")).unwrap();
 
     // 1. `strict: false` plugin without plugin.json (e.g. `clangd-lsp` pattern).
@@ -439,7 +439,7 @@ fn claude_marketplace_schema_strict_false_renames_and_install_counts() {
     fs::write(
         mkt_src.join(".claude-plugin/marketplace.json"),
         json!({
-            "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+            "$schema": "https://example.com/marketplace.schema.json",
             "name": "custom-official",
             "owner": { "name": "Anthropic", "email": "support@anthropic.com" },
             "metadata": {
