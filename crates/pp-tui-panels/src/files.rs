@@ -119,15 +119,35 @@ pub struct Entry<'a> {
     pub directory: bool,
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum MatchRank {
+    Exact,
+    Prefix(usize),
+    Substring(usize),
+    Descendant,
+}
+
+fn match_rank(label: &str, prefix: &str) -> MatchRank {
+    let name = label.trim_end_matches('/');
+    if prefix.is_empty() || name == prefix || (label.ends_with('/') && prefix.starts_with(label)) {
+        return MatchRank::Exact;
+    }
+    match name.find(prefix) {
+        Some(0) => MatchRank::Prefix(name.chars().count()),
+        Some(offset) => MatchRank::Substring(name[..offset].chars().count()),
+        None => MatchRank::Descendant,
+    }
+}
+
 // Paths come from scan in lexical order. A directory is represented by the
 // first matching file below it; ignored files never create directory entries.
 pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<Entry<'a>> {
     let mut entries: Vec<Entry<'a>> = Vec::new();
     for (index, path) in paths.iter().enumerate() {
-        if !path.contains(prefix) {
+        let Some(relative) = path.strip_prefix(directory) else {
             continue;
-        }
-        if path == directory {
+        };
+        if relative.is_empty() || !relative.contains(prefix) {
             continue;
         }
         let Some((path, directory)) = child(path, directory) else {
@@ -142,7 +162,10 @@ pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<En
             directory,
         });
     }
-    entries.sort_unstable_by(|a, b| b.directory.cmp(&a.directory).then(a.path.cmp(b.path)));
+    entries.sort_unstable_by_key(|entry| {
+        let label = &entry.path[directory.len()..];
+        (match_rank(label, prefix), !entry.directory, label)
+    });
     entries
 }
 
@@ -339,6 +362,49 @@ mod tests {
         for _ in 0..col {
             input.move_cursor(CursorMove::Forward);
         }
+    }
+
+    #[test]
+    fn file_picker_ranks_visible_names_before_descendant_matches() {
+        let paths = [
+            ".config/nextest.toml",
+            "crates/src/main.rs",
+            "docs/guide.md",
+            "readme",
+            "readme-old/",
+            "scripts/",
+            "setup.md",
+            "src-extra/",
+            "src/",
+            "src/main.rs",
+            "src/tests/",
+            "src/util/",
+            "tests/",
+        ]
+        .map(String::from);
+        let visible = |directory, prefix| {
+            entries(&paths, directory, prefix)
+                .into_iter()
+                .map(|entry| entry.path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            visible("", "s"),
+            [
+                "src/",
+                "scripts/",
+                "setup.md",
+                "src-extra/",
+                "tests/",
+                "docs/",
+                "crates/",
+                ".config/"
+            ]
+        );
+        assert_eq!(visible("", "src"), ["src/", "src-extra/", "crates/"]);
+        assert_eq!(visible("", "src/ma"), ["src/", "crates/"]);
+        assert_eq!(visible("", "readme"), ["readme", "readme-old/"]);
+        assert_eq!(visible("src/", "s"), ["src/tests/", "src/main.rs"]);
     }
 
     #[test]
