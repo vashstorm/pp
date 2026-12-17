@@ -29,11 +29,11 @@ This guide covers everything you need to install, configure, automate, extend, a
 
 ### Building from Source
 
-Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). `make install-dev` also requires `jq`.
+Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets also require `uv` (they regenerate `dist/index.html` from `docs/guide.md` and `docs/guide.zh-CN.md` first); `make install-dev` additionally requires `jq`.
 
 ```sh
 make install            # Build release binary and install to ~/.local/bin/pp (same as make install-release)
-make install-dev        # Build dev binary and install to ~/.local/bin/pp (reuses fresh cargo b artifacts)
+make install-dev        # Build dev binary and install to ~/.local/bin/pp (cargo build, no release packaging)
 ```
 
 For manual Cargo builds:
@@ -44,7 +44,7 @@ cargo build --release --locked  # Release build -> ./target/release/pp
 ```
 
 - All profiles (`dev`, `test`, `release`) use the default LLVM backend (no Cranelift or nightly flags).
-- Target linker settings live in `.cargo/config.toml`: macOS ARM64 uses `ld64.lld` on `PATH` (compatible with the active macOS SDK; LLD 23.1.5 is verified locally); Linux x86_64 GNU on Rust 1.90+ uses the bundled LLD.
+- `.cargo/config.toml` only sets `build.jobs = 4`; no custom linker or `rustflags` is configured. Release packaging builds with `PCRE2_SYS_STATIC=1` so PCRE2 is linked statically.
 - Ensure `~/.local/bin` is on your `PATH`:
 
 ```sh
@@ -52,7 +52,7 @@ export PATH="$HOME/.local/bin:$PATH"
 pp --version
 ```
 
-On first regular TUI launch, `pp` creates any missing `settings.yml` and `models.yml` in `~/.pp/agent/` and opens the interactive appearance wizard (`/setup`). You can preview and save choices or press `Esc` to skip, then configure a model via `/login` or `models.yml`.
+Every startup creates any missing `settings.yml` and `models.yml` in `~/.pp/agent/`. When both `models.yml` and `models-sub.yml` were absent (a brand-new configuration), the new `settings.yml` records `tui.first_setting_pending`, and the next plain TUI launch opens the interactive appearance wizard (`/setup`); you can preview and save choices or press `Esc` to skip, then configure a model via `/login` or `models.yml`.
 
 ---
 
@@ -89,10 +89,10 @@ Only `--yolo` may precede or immediately follow a subcommand name (subcommands i
 - `-C`, `--cd <DIR>`: Change working directory before agent initialization. Note that `-o` and `--output-schema` file paths still resolve relative to the caller's original directory.
 - `--model <[provider/]model[:effort]>`: Fuzzy-select model and optional effort for this run only (does not modify `agent.db`).
 - `--effort <none|low|medium|high|xhigh|max>`: Override reasoning effort for this run without saving.
-- `--permission-mode <plan|manual|acceptEdits|auto|fullAccess>`: Set the permission preset for this run (`plan` is TUI-only).
-- `--yolo`: Equivalent to `--permission-mode fullAccess`.
+- `--permission-mode <plan|manual|acceptEdits|auto|fullAccess>`: Set the permission preset for this run (`plan` is TUI-only; conflicts with `--sandbox` and `--yolo`).
+- `--yolo`: Equivalent to `--permission-mode fullAccess` (conflicts with `--sandbox`).
 - `--sandbox <auto|workspace-write|read-only|off>`: Override `tools.sandbox.mode` for this run.
-- `--allowed-tools` (alias `--allowed_tools`): Comma-separated tool list allowed and pre-approved for this run. In `-p` mode, the default is `"Read, Grep, Glob"` with subagents disabled. Supports `Task` (to enable subagents), `mcp__*`, `*`, and AST-checked `Bash(prefix:*)` / `Bash(exact)` rules.
+- `--allowed-tools` (alias `--allowed_tools`): Comma-separated tool list allowed and pre-approved for this run. In `-p` mode, the default is `"Read, Grep, Glob"` with subagents disabled. Supports `Task` (to enable subagents), `mcp__*`, `*` (alias `all`), `none` (deny every tool; cannot be combined), and AST-checked `Bash(prefix:*)` / `Bash(exact)` rules. Both tool flags may be repeated.
 - `--disallowed-tools` (alias `--disallowed_tools`): Comma-separated tools or `Bash(...)` patterns to deny (takes precedence over `--allowed-tools`).
 - `--mode <text|json|stream-json>`: Output format under `-p`. `text` prints assistant prose to stdout and errors/status to stderr; `json` prints a single terminal `result` JSON object to stdout; `stream-json` streams real-time JSONL events (`init` through terminal `result`, including `status: "error"` on failure) to stdout while keeping logs and errors on stderr.
 - `--ephemeral` (alias `--no-session-persistence`): Run in memory without writing session journals or acquiring session locks (when paired with `-r`/`-c`, reads the session read-only).
@@ -102,6 +102,9 @@ Only `--yolo` may precede or immediately follow a subcommand name (subcommands i
 - `-o`, `--output-file <PATH>`: Atomically write final assistant text to `PATH` on success in `-p` mode.
 - `--no-hooks` / `--no-plugins`: Disable lifecycle hooks or installed plugins for this run.
 - `--system-prompt`, `--system-prompt-template`, `--append-system-prompt`: Override or extend the base system prompt (mutually exclusive with `-r`/`-c`).
+- Short flags also have long forms: `-p`/`--print` (alias `--prompt`), `-r`/`--resume`, `-c`/`--continue`, `-v`/`-V`/`--version`.
+
+`--mode json|stream-json`, `--timeout`, `--output-schema`, and `-o` require `-p` (usage error otherwise), `--max-turns` must be at least `1`, and `-o` is not written under `--mode json|stream-json` (the text is carried by the terminal `result` event instead).
 
 **Exit codes**: `0` success, `1` runtime/config error, `2` CLI usage error, `3` `--max-turns` exceeded, `124` `--timeout` exceeded, `130` `SIGINT`, `143` `SIGTERM`.
 
@@ -119,12 +122,12 @@ All user-level configuration and state live under `~/.pp/agent/` (project-local 
 - `permission.toml` — Codex-style persistent global tool/filesystem/Bash/sandbox approvals.
 - `mcp.json`, `lsp.json`, `hooks.yml` — MCP server, LSP server, and user lifecycle hook configurations.
 
-Settings updates acquire `settings.lock` before reading, verify file identity on write, and perform atomic replacement to avoid cross-process races.
+Settings updates acquire `settings.lock` before reading, re-read and compare the file text before committing, and perform atomic replacement to avoid cross-process races.
 
 ### Local Databases
 
 - `agent.db` and `history.db` enforce directory mode `0700` and file mode `0600` (including `-wal` and `-shm` sidecars) with WAL enabled.
-- Symlinks, non-regular files, world/group-accessible permissions, corrupted headers, or newer schema versions are rejected cleanly with `Agent database unavailable.` or `History database unavailable.` without overwriting or wiping data.
+- Symlinks, non-regular files, world/group-accessible file permissions, or corrupted headers are rejected cleanly with `Agent database unavailable.` or `History database unavailable.` without overwriting or wiping data; a too-open parent directory is tightened to `0700` instead. A newer schema version reports `Agent database schema version is not supported.` / `History database schema version is not supported.`, and a structurally incomplete `history.db` reports `History database is corrupt.`
 - On first upgrade from legacy versions, `pp` transactionally migrates `default_model`, `favorite_models`, `model_roles`, `think_level` (from `settings.yml`) and `auth.yml` into `agent.db`, then removes those keys and deletes `auth.yml`. Never run old and new `pp` binaries concurrently during migration.
 - **Never delete `history.db` to rebuild the session index**: while the session catalog and full-text index can be rebuilt from `~/.pp/agent/sessions/*.zst`, your 200-entry input recall history and session pins live exclusively in `history.db` and would be permanently lost.
 
@@ -138,7 +141,7 @@ Even without `models.yml`, you can launch `pp` in TUI mode and run `/login` (and
 | `github-copilot` | GitHub device code (`read:user`) | Per-model `response` or `completion` |
 | `kimi-code` | Kimi Code device code | `completion` (non-thinking) |
 | `glm` | Zhipu Coding Plan API key (masked input) | `completion` (non-thinking) |
-| `zai` | Z.AI Coding Plan API key (masked input) | `completion` |
+| `zai` | Z.AI Coding Plan API key (masked input) | `completion` (non-thinking) |
 | `command-code` | Command Code Studio API key (masked input) | Per-model `response` or `completion` |
 | `opencode-zen` | OpenCode Zen API key (masked input) | Per-model `response` or `completion` |
 | `opencode-go` | OpenCode Go API key (masked input) | `response` |
@@ -186,7 +189,7 @@ providers:
 ```
 
 - `base_url` is the API root: `pp` trims trailing `/` and appends `/responses` or `/chat/completions` without auto-inserting `/v1`. HTTP and HTTPS are allowed (rejects userinfo, query strings, and fragments).
-- Both `providers` and each provider's `models` are ordered maps; if no default model is saved in `agent.db`, `pp` uses the first model in the catalog.
+- Both `providers` and each provider's `models` are ordered maps. The startup default model is the enabled `DEFAULT` role, then the default model saved in `agent.db`, then the first model in the catalog.
 - **Security warning**: `models.yml` stores API keys in plaintext. Set `chmod 600 ~/.pp/agent/models.yml` and never commit it or expose it to tools.
 
 ### Provider Transport Settings
@@ -222,7 +225,7 @@ tui:
   icons: nerd                        # nerd | unicode | ascii
   tool_style: classic                # classic | classic2 | rail | slab | badge | hanging | ledger
   desktop_notifications: background  # background | always | off (restart to apply)
-  # editor: "code --wait"            # External editor for Ctrl+G in Plan; defaults to $VISUAL/$EDITOR/vi
+  # editor: "code --wait"            # External editor for Ctrl+G in Plan; defaults to $VISUAL/$EDITOR, then vi or nano
 
 cost:
   currency: USD                      # USD | EUR | JPY | KRW | CNY | BRL
@@ -233,6 +236,7 @@ skill_dirs:
   - ~/.pp/skills
 skill_sources: []                    # claude | codex
 disabled_skills: []
+disabled_hooks: []                   # IDs of user/project hooks disabled via /hooks
 
 auto_compact: true                   # Active only when current model configures context_window
 auto_compact_threshold_percent: 80   # 1..=99
@@ -261,11 +265,11 @@ eval:
 
 webSearch:
   enabled: true
-  provider: auto                     # auto | hn | searxng | public
+  provider: auto                     # auto | public | duckduckgo | startpage | hackernews | searxng
   keyless: true
-  timeoutSeconds: 10
-  # searxng:
-  #   baseUrl: http://127.0.0.1:8080
+  timeoutSeconds: 60                 # 1..=300 seconds
+  # searxng:                        # endpoint required; optional token, basicUsername+basicPassword, engines, categories, language, safesearch (0-2)
+  #   endpoint: http://127.0.0.1:8080
 
 rg:
   contextBefore: 1
@@ -279,6 +283,10 @@ lsp:
   diagnosticsDeduplicate: true
   requestTimeout: 10                 # 5..=300 seconds
 
+mcp:
+  proxy: auto                        # auto | always | never (fixed mcp_search + mcp_call proxy)
+  proxyThreshold: 12                 # Positive integer; auto switches to the proxy above this many MCP tools
+
 task:
   max_concurrency: 4                 # 0..=32 (0 disables task tool)
   max_recursion_depth: 2
@@ -286,6 +294,9 @@ task:
   request_budget: 200
   # token_budget: 50000
   # cost_budget_usd: 1.25
+  # disabled_agents: ["reviewer"]   # Custom role names to hide from task
+  # agent_models:                   # Custom role -> model reference overrides
+  #   reviewer: openai/gpt-5.4
 
 tools:
   artifactSpillThreshold: 51200
@@ -319,7 +330,7 @@ Open `/agents` (or `/setting roles`) in the TUI to configure the seven built-in 
 | `EXPLORER` | Fast read-only codebase exploration role (`role: "explorer"`, limited to `read`, `rg`, `glob`, `lsp`, `web_search`, and read-only MCP) |
 
 - Each role holds a primary model + effort and an optional fallback model + effort (which may be the same model with a different effort).
-- In `/agents`: `Space` toggles enabled state, `Enter` picks a model, `f` sets fallback, `t`/`e` adjusts effort, `x` clears a row, `Delete`/`Backspace` deletes the role.
+- In `/agents`: `Space` toggles enabled state, `Enter` picks a model, `f` sets fallback, `t`/`e` adjusts effort, `x` clears a row, `Delete` deletes the role, `Backspace` clears the main session's manual model override.
 - Changes apply immediately when idle, or at the next safe tool-batch/request boundary while running (within the current `pp` process).
 - **Bounded retries & fallback**: Model failures retry from the safe request boundary without repeating completed tools. Backoff doubles from `2s` to `512s`, bounded by `rate_limit_retry_budget_seconds` (default `1022s`). An integer `Retry-After` shortens (never extends) the delay. Non-final models in a role with a fallback are capped at 4 attempts (3 retries) before switching to the fallback (which gets an independent 10-attempt allowance and retry budget). A successful fallback stays active for the rest of the current task and reverts to primary on the next independent task.
 
@@ -344,7 +355,7 @@ Slash commands work in TUI and line mode (`-p` treats slash text as an ordinary 
 | `/setting [general\|roles\|themes\|skills\|hooks]` | Open unified Settings TUI (`/config`, `/settings` aliases) | TUI (partial Line) |
 | `/setup` | Open full-screen appearance wizard (icons, theme, tool cards) | TUI |
 | `/themes [icon] [theme] [tool_style]` | Select or apply icon style, color theme (20 choices), and tool card style (`/theme` alias) | TUI / Line |
-| `/agents`, `/tasks` | Open Roles settings tab, or open Agent Hub (`⌥/Alt + A`) | TUI / Line |
+| `/agents`, `/tasks` | Open Roles settings tab, or open Agent Hub (`⌥/Alt + A`); line mode prints a notice for `/agents` and the subagent snapshot JSON for `/tasks` | TUI / Line |
 | `/model [provider/model]`, `/models` | Open model picker or switch model while keeping history | TUI / Line |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | View or switch thinking effort (`/think` alias) | TUI / Line |
 | `/login`, `/logout` | Manage subscription credentials | TUI |
@@ -357,11 +368,11 @@ Slash commands work in TUI and line mode (`-p` treats slash text as an ordinary 
 | `/btw <question>` | Ask a side question using current context without modifying history | TUI / Line |
 | `/context` (`/ctx`) | Inspect 25×16 context grid and 10-category breakdown (`r` refreshes) | TUI |
 | `/copy [code]` | Copy latest assistant response or its fenced code blocks to clipboard | TUI |
-| `/dump <all\|result>` | Dump session transcript/request JSONL or latest conclusion Markdown to `/tmp` | TUI / Line |
+| `/dump <all\|result>` | Dump main transcript JSONL, LLM request JSON, and per-subagent JSONL (`all`) or latest conclusion Markdown (`result`) to `/tmp` | TUI / Line |
 | `/resume` | Open Resume session picker (`pp -r` from CLI) | TUI |
 | `/rename [name]` | Show or set custom display name for current session | TUI / Line |
 | `/tree` | Browse and rewind current effective history (does not roll back files) | TUI |
-| `/permissions [...]` | Inspect/set permission mode (`plan\|manual\|acceptEdits\|auto\|fullAccess`) or manage `permission.toml` (`rules\|allow\|prompt\|deny\|revoke`) | TUI / Line |
+| `/permissions [...]` | Inspect/set permission mode (`plan\|manual\|acceptEdits\|auto\|fullAccess`; line mode rejects `plan`) or manage `permission.toml` (`rules\|allow\|prompt\|deny\|revoke`) | TUI / Line |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | Inspect active sandbox or override mode for this session | TUI / Line |
 | `/mcp [list\|enable\|disable\|reconnect\|reload\|help]` | Manage MCP servers without restarting | TUI / Line |
 | `/hooks [list\|enable ID\|disable ID]` | Inspect and toggle user/project lifecycle hooks | TUI / Line |
@@ -370,7 +381,7 @@ Slash commands work in TUI and line mode (`-p` treats slash text as an ordinary 
 | `/stats [--host IP] [--port PORT] [--no-open]` | Start/open local stats dashboard in background | TUI / Line |
 | `/quit`, `/exit` | Cleanly stop managed background processes and exit | TUI / Line |
 
-In dev/test builds (`#[cfg(debug_assertions)]`), 17 self-test commands (`/test-task`, `/test-tools`, `/test-read`, `/test-write`, `/test-edit`, `/test-rg`, `/test-glob`, `/test-bash`, `/test-bash-task`, `/test-eval-py`, `/test-eval-js`, `/test-wait`, `/test-todo`, `/test-ask`, `/test-permission`, `/test-fail`, `/test-ui`, `/test-web-search`) run against an embedded loopback mock AI server in isolated temp workspaces. They are compiled out of release builds.
+In dev/test builds (`#[cfg(debug_assertions)]`), 18 self-test commands (`/test-task`, `/test-tools`, `/test-read`, `/test-write`, `/test-edit`, `/test-rg`, `/test-glob`, `/test-bash`, `/test-bash-task`, `/test-eval-py`, `/test-eval-js`, `/test-wait`, `/test-todo`, `/test-ask`, `/test-permission`, `/test-fail`, `/test-ui`, `/test-web-search`) are compiled in. Sixteen run against an embedded loopback mock AI server in isolated temp workspaces; `/test-permission` only previews the TUI permission prompt (TUI-only), and `/test-web-search [--provider PROVIDER] [QUERY]` runs a live `web_search` with the current settings, bypassing the model. They are compiled out of release builds.
 
 ### Local Shell Escape (`!command`)
 
@@ -414,8 +425,8 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 ### Main Screen, Status Bar & Menus
 
 - Normal conversation streams on the main screen and commits completed items incrementally to native terminal scrollback. Scrolling up enters a temporary alternate view (`PgUp`/`PgDn`, mouse wheel) with a `Jump to bottom ↓` prompt; `Esc` returns to live output.
-- The status bar below the input displays: estimated context usage (`~81.6%/500K` or `?`), active `provider/model`, thinking effort (`no think` when `none`), permission shield & mode, `Plan` indicator when in Plan mode, working directory, and Git branch/dirty/ahead-behind status (refreshed every 2s).
-- Above the input (right-aligned) are real-time telemetry metrics: throughput (`tok/s`, flame icon above `180 tok/s`), short task title, context %, last input/output tokens, cache read/write, session cost, and elapsed timer.
+- The status bar below the input displays: active `provider/model`, thinking effort (`off`, `low`, `med`, `hig`, `xhi`, `max`), permission shield & mode, `Plan` indicator when in Plan mode, working directory, and Git branch/dirty/ahead-behind status (refreshed every 2s).
+- Above the input (right-aligned) are real-time telemetry metrics: throughput (`tok/s`, flame icon above `180 tok/s`), short task title, context usage (`81.6%/500K`, or `<tokens>/?` when the model has no `context_window`), last input/output tokens, cache read/write, session cost, elapsed timer, running/completed subagent counts, and a `→ model · pending next request` hint while a model or effort switch is queued. Pending Steering/FollowUp items show as `Steering: N · Queued: M` (plus `Paused · ⌥ + R resume` when paused).
 - **Model Picker (`/model` or `⌥/Ctrl + P`)**: Upward overlay (max 15 rows) with live case-insensitive filtering, favorites (`Ctrl + F`) sorted first followed by usage count from `agent.db`, default toggle (`Ctrl + S`), and in-place effort selection when a model supports multiple levels.
 - **Steering & Queueing**: Submitting with `Enter` while busy adds a **Steering** message applied at the next safe tool-batch/turn boundary. `⌥/Alt + Enter` queues an independent **FollowUp** task. View or recall pending items with `⌥/Ctrl + Q`; resume a paused queue after cancellation/failure with `⌥/Ctrl + R`.
 
@@ -435,11 +446,12 @@ Configured via `tui.desktop_notifications` (`background` default, `always`, or `
 | `rg` | Match lines & context (6-line budget per card) | Full returned text (width-clipped) |
 | `glob` | First 8 lines + remaining count | All returned paths (width-clipped) |
 | `bash` / `bash_task` | Last `min(10, max(6, H - 20))` screen lines | Full retained output |
+| `eval` | Last 10 screen lines of output | Full retained output |
 | `task` | Dispatch status, count, and first 4 subagents | Full subagent details & URIs |
 | `edit` | Up to 16 screen lines (live preview or up to 8 hunks) | Full preview / committed diff |
 | `write` | Trailing 16 screen lines | Full written content |
 | MCP | First 4 text lines or 8-line JSON summary | First 12 text lines or 200-line JSON tree |
-| `lsp` | First 4 lines | Full output |
+| `lsp` | Content preview: first 4 lines; diagnostics card: 10 rows | Full output |
 
 ### Todo List
 
@@ -455,9 +467,10 @@ The `todo` model tool (`init`, `start`, `done`, `rm`, `drop`, `block`, `unblock`
   3. **Compact context and execute** — Compacts conversation first, then executes the approved plan.
   4. **Review Plan** — Dispatches an independent read-only review using the `REVIEW` role.
   5. **Save draft and leave Plan mode** — Saves draft status and exits to **EXEC**.
-- Use `Ctrl + G` to edit the plan in your external editor (`tui.editor` or `$VISUAL`/`$EDITOR`/`vi`).
+  `Tab` moves focus between TOC, body, actions, and the follow-up input; `1`–`5` pick an action directly; `←/→` switches between the **Plan** and **Review** tabs once a review report exists.
+- Use `Ctrl + G` to edit the plan in your external editor (`tui.editor`, then `$VISUAL`/`$EDITOR`, then `vi` or `nano`).
 - **Execution tracking & archiving**: During execution, `pp` locks the approved task list, syncs checkbox state (`[ ]` → `[x]`) back to the draft file, and automatically moves the plan from `drafts/` to `done/` when all tasks complete cleanly.
-- **`/plan-list`**: Full-screen manager for the current project's `drafts/` and `done/` plans (`All / Drafts / Done` tabs, `/` search, `Enter` preview/actions, `c` continue draft, `n` new plan, `r` rename, `d` delete, `y` copy path via OSC 52).
+- **`/plan-list`**: Full-screen manager for the current project's `drafts/` and `done/` plans (`All / Drafts / Done` tabs via `←/→` or `Tab`, `/` search, `F5` refresh, `Enter` preview/actions, `c` continue draft, `e` open with execute intent (drafts only; `done/` plans are read-only), `n` new plan, `r` rename, `d` delete, `y` copy path via OSC 52).
 
 ### Ask Panel
 
@@ -479,7 +492,7 @@ Default startup mode is **Manual** (`manual`). Override for a run with `--permis
 | `auto` (amber) | Same workspace sandbox (`network = false`), plus an independent tool-less `REVIEW` model that evaluates boundary crossings (`.git`/`.agents`, external paths, network, high-impact commands) and returns `pass` or `deny` (`deny`/error falls back to manual prompt; critical commands and hook `ask` always prompt manually). |
 | `fullAccess` (`full access`, red) | Unlocked **only** via `--yolo` or `--permission-mode fullAccess`. Disables `pp` sandboxing, path guards, and tool prompts (OS user permissions still apply; Hook `ask` still prompts). |
 
-- **Persistent rules (`~/.pp/agent/permission.toml`)**: Codex-style TOML storing `[default.filesystem]`, `[default.network]`, `[default.tools]`, `[[rules]]` (exact command match by default; `--prefix` for prefix match), and `[[sandbox]]`. Managed via approval cards (`Allow once`, `Allow for session`, `Always allow globally`) or `/permissions [rules|allow|prompt|deny|revoke]`. Script interpreters (`python*`, `node*`, `ruby`, `perl`, `bun`, `deno`, `uv`, etc.) and relative/path executables cannot be auto-remembered as persistent Bash rules; commands > 2048 chars truncate in prompts and disallow remembering; commands > 4096 chars force manual approval even in `auto` mode.
+- **Persistent rules (`~/.pp/agent/permission.toml`)**: Codex-style TOML storing `[default.filesystem]`, `[default.network]`, `[default.tools]`, `[[rules]]` (exact command match by default; `--prefix` for prefix match), and `[[sandbox]]`. Managed via approval cards (`Allow once`, `Allow for this session`, `Always allow globally`, `Deny`) or `/permissions [rules|allow|prompt|deny|revoke]`. Script interpreters (`python*`, `node*`, `ruby`, `perl`, `bun`, `deno`, `uv`, etc.) and relative/path executables cannot be auto-remembered as persistent Bash rules; commands > 2048 chars truncate in prompts and disallow remembering; commands > 4096 chars force manual approval even in `auto` mode.
 
 ### OS Sandboxing (`tools.sandbox`)
 
@@ -490,7 +503,7 @@ Configured in `settings.yml` under `tools.sandbox` or overridden with `--sandbox
 - `writable`, `protect`, `denyRead`, `allowRead`: Custom path lists.
 
 **Platform backends**:
-- **macOS Seatbelt (`/usr/bin/sandbox-exec`)**: Grants write access to cwd, `/tmp`/`/private/tmp`, `~/.pp/cache`, standard package caches, and `writable`; blocks writes to `.git`/worktree gitdir, `.agents`, `.pp`, `.mcp.json`, and `protect`; denies reads to credentials (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.pp/agent`, Keychains, etc., while allowing `~/.pp/agent/{python-env,skills,commands,hooks,cache}` and `allowRead`). With `network: false`, blocks outbound IP except `localhost:*` and standard Unix sockets (while blocking Docker sockets).
+- **macOS Seatbelt (`/usr/bin/sandbox-exec`)**: Under `workspace-write`, grants write access to cwd, `/tmp`/`/private/tmp`, `~/.pp/cache`, standard package caches, and `writable`; under `read-only`, cwd writes are denied and only `writable` sub-paths are re-allowed. Blocks writes to `.git`/worktree gitdir, `.agents`, `.pp`, `.mcp.json`, `.claude/.mcp.json`, and `protect` (`~/.pp/agent/permission.toml` and `permission.lock` stay write-protected unconditionally); denies reads to credentials (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.pp/agent`, Keychains, etc., while allowing `~/.pp/agent/{python-env,skills,commands,hooks,cache}` and `allowRead`). With `network: false`, blocks outbound IP except `localhost:*` and standard Unix sockets. Docker sockets are always blocked, regardless of `network`.
 - **Linux Bubblewrap (`bwrap >= 0.5` with `--perms`)**: Read-only `/` mount, dropped capabilities (`--cap-drop ALL`, `--die-with-parent`), `--tmpfs $HOME` under `readScope: workspace`, `/dev/null` overlays on denied files and Docker sockets, and `--unshare-net` when `network: false`. Note that on Linux `protect` and `denyRead` only cover paths already existing on disk.
 
 ---
@@ -499,17 +512,17 @@ Configured in `settings.yml` under `tools.sandbox` or overridden with `--sandbox
 
 | Tool | Modes | Key Parameters & Behavior |
 | --- | --- | --- |
-| `read` | All | Accepts `path`. Supports inline selectors (`src/main.rs:20-60`, `:20+40`, `:-30`, `:5-10,20-30`, `:raw`), static HTTP/HTTPS URLs (HTML extracted to text, session-cached up to 4 items / 8 MiB), images (PNG/JPEG/WebP/GIF sent as visual input), `skill://` URIs, and `artifact://` URIs. Pagination returns `next_path`. |
+| `read` | All | Accepts `path`. Supports inline selectors (`src/main.rs:20-60`, `:20+40`, `:-30`, `:5-10,20-30`, `:raw`), static HTTP/HTTPS URLs (HTML extracted to text, session-cached up to 4 items / 8 MiB), images (PNG/JPEG/WebP/GIF sent as visual input), `skill://` and `artifact://` URIs, and—when subagents are enabled—`agent://<id>[/<run_id>]`, `history://[<id>]`, and `proc://<run_id>`. Pagination returns `next_path`. |
 | `edit` | Execute | `replace` mode (default): `{path, oldText, newText, replaceAll?}` or `{path, edits: [...]}` with exact LF, normalized Unicode/whitespace, and uniform-indent fallback matching. `hashline` mode (`edit: hashline`): `{input: "[path#TAG]\nPUT N.=M:\n+..."}` with `PUT`/`CUT` verified against `[path#TAG]` snapshots from `read`/`rg`. Atomic temp-file write + rename; rejects symlinks. |
-| `write` | Execute / Plan (`~/.pp/plans/`) | `{path, content}`. Creates missing parent dirs and atomically writes UTF-8 files inside workspace or `/tmp` (or approved absolute paths). Rejects symlinks. |
+| `write` | Execute / Plan (`~/.pp/plans/`) | `{path, content}`. Creates missing parent dirs and atomically writes UTF-8 files inside workspace or `/tmp` (or approved absolute paths). Rejects symlinks. When subagents are enabled, also accepts `agent://<id>` (follow-up message) and `proc://<run_id>/kill` (cancel a running subagent). |
 | `rg` | Execute / Plan / Review | In-process regex/literal search (`pattern`, `path`, `case`, `-i`, `-F`, `-w`, `-t`, `-g`/`glob`, `context`/`-C`/`-A`/`-B`, `output_mode`: `content`\|`files_with_matches`\|`count`, `skip`, `head_limit`, `max_output_tokens`, `max_count`, `gitignore`). Defaults: `rg: {contextBefore: 1, contextAfter: 3}`. |
 | `glob` | Execute / Plan / Review | `{pattern, path?, hidden?, gitignore?, limit?}`. `path` accepts one literal directory. Sorted by mtime, capped at 200 paths / 50 KiB / 5s cooperative scan. |
-| `bash` & `bash_task` | Execute | Foreground `bash({command, timeout_seconds?})` defaults to `bash_timeout_seconds` (60s, max `bash_max_timeout_seconds` 600s). Background `bash({command, mode: "background"})` returns `task_id` (`bg-1`) managed via `bash_task({task_id, action: "status"\|"stop"})` and reaped when the user task ends. Sets per-command `TMPDIR` to `.pp-tmp-*` and `XDG_CACHE_HOME` to `~/.pp/cache`. |
+| `bash` & `bash_task` | Execute | Foreground `bash({command, timeout_seconds?})` defaults to `bash_timeout_seconds` (60s, max `bash_max_timeout_seconds` 600s). Background `bash({command, mode: "background"})` returns `task_id` (`bg-1`) managed via `bash_task({task_id, action: "status"\|"stop"})` and reaped when the user task ends. Sets per-command `TMPDIR` to `.pp-tmp-*` and `XDG_CACHE_HOME` to `~/.pp/cache`. Optional `sandbox_permissions: {writable, read, network}` requests extra write dirs, out-of-workspace read paths, or outbound network in one approval prompt. |
 | `wait` | Execute | `wait({task_ids?, run_ids?})`. Blocks until all frozen targets (background Bash tasks and subagents) settle, updating one live TUI card. Fixed 120-minute ceiling (reaps unfinished targets on timeout). |
 | `eval` | Execute | Persistent stateful kernels across turns for Python 3.9+ (`language: "py"`) and JavaScript (`language: "js"`, Bun preferred, Node.js >= 18 fallback). Supports top-level `await`, trailing expression echo, image capture (`matplotlib`/`PIL`, JS `{type:"image", mimeType, data}`), Python magics (`%load`, `%pip`, `%cd`, `%env`, `!cmd`, `%%bash`), `reset: true`, and an in-process duplex NDJSON bridge (`tool.<name>(...)`, `read`, `write`, `rg`, `glob`, `sh`, `env`) subject to full permission/`AGENTS.md`/hook gates. |
 | `web_search` | Execute / Plan / Review / Read-only subagents | Credential-free HTTP search (`query`, `recency?`, `limit?` 1–30, `provider?`). In `auto` mode: `site:news.ycombinator.com` → Hacker News (Algolia); configured `webSearch.searxng` → SearXNG; fallback `public` → Startpage + DuckDuckGo concurrently. Supports `site:`, `after:`, `before:`, `inurl:`, `intitle:`, `filetype:`, quotes, `-term`, `OR`. |
-| `lsp` | Read actions: All; `reload`: Execute | Semantic navigation, diagnostics, and virtual edit previews. See [Language Servers (LSP)](#language-servers-lsp). |
-| `todo` | Execute (full) / Plan-exec (restricted) | Manages the task checklist (`init`, `start`, `done`, `rm`, `drop`, `block`, `unblock`, `append`, `view`). |
+| `lsp` | Read actions: All; `reload`: Execute | Semantic navigation, diagnostics, and virtual edit previews. Read-only sessions also reject workspace-wide `diagnostics` (`file: "*"`). See [Language Servers (LSP)](#language-servers-lsp). |
+| `todo` | Execute (full) / approved-plan execution (restricted to the locked plan tasks) | Manages the task checklist (`init`, `start`, `done`, `rm`, `drop`, `block`, `unblock`, `append`, `view`). |
 | `ask` | Execute / Plan (TUI only) | Presents structured interactive choices to the user. |
 
 ### Bash Artifacts
@@ -518,6 +531,7 @@ Foreground and background `bash` commands merge stdout/stderr and return up to `
 
 - Inspect artifacts with built-in `read` (`artifact://3:raw:100-160`, `artifact://3:-30`) or built-in `rg` (`rg({path: "artifact://3", pattern: "FAILED"})`). Never pass `artifact://` URIs to system shell commands (`cat`, `grep`).
 - Running background tasks return a per-call snapshot (`snapshot_version`) on `read`/`rg`. Artifacts are shared across the root session and subagents and cleaned up when the session is deleted or reaped by `pp gc`.
+- Tools without built-in paging (`mcp__*`, `lsp`, `web_search`) use the same spill: outputs above `min(artifactSpillThreshold, 32 KiB)` are stored as `artifact://` resources and the model receives a bounded head/tail preview.
 
 ---
 
@@ -551,6 +565,11 @@ Foreground and background `bash` commands merge stdout/stderr and return up to `
 | `edit_mode` | `replace` or `hashline` |
 | `work_mode` | `execute`, `plan`, or `review` |
 | `tools` | Array of active tool names for this request |
+| `sandbox_active` | Whether an OS sandbox is in effect |
+| `sandbox_mode` | Effective sandbox mode: `off`, `workspace-write`, or `read-only` |
+| `sandbox_platform` | `macOS Seatbelt`, `Linux Bubblewrap`, or `OS` |
+| `sandbox_network` | Whether the sandbox policy allows outbound network |
+| `sandbox_network_isolated` | Whether the backend isolates the network namespace (Bubblewrap) |
 
 ---
 
@@ -576,7 +595,8 @@ Review $1. Focus: $@[2:].
 
 - **Placeholders**: `$1`, `$2`, ... (1-based positional arguments), `$@` / `$ARGUMENTS` (all arguments joined by single space), `$@[start]`, `$@[start:]`, `$@[start:length]`. If no placeholder exists and arguments are passed, arguments are appended after a blank line.
 - Arguments split on spaces/tabs with single/double quote grouping.
-- Commands cannot shadow built-in command names; loaded once on interactive startup (`pp /command args` also works directly from the CLI).
+- Enabled plugins can ship their own `commands/*.md`; plugin command bodies expand `${PP_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_ROOT}` to the plugin directory.
+- Resolution order is built-in commands > file commands > invocable skills; commands cannot shadow built-in command names. File commands load on interactive startup and reload whenever `/plugins` changes the installed plugins (`pp /command args` also works directly from the CLI).
 
 ---
 
@@ -593,7 +613,7 @@ Read relevant implementations before editing and run targeted checks.
 ```
 
 - **Model usage**: Only enabled skill names, descriptions, and `skill://<name>` URIs are listed in the system prompt. Models load full `SKILL.md` content or sibling files (`skill://rust/references/guide.md`, `skill://rust/.` directory listing) via `read`. Skill reads bypass ordinary `read_max_lines`/`read_max_bytes` limits.
-- **Direct invocation**: Unless `user-invocable: false` is set in frontmatter, enabled skills can also be invoked as `/skill-name [args]`.
+- **Direct invocation**: Unless `user-invocable: false` is set in frontmatter, enabled skills can also be invoked as `/skill-name [args]`; plugin skills are also reachable as `/<plugin>:<name>`. Skill text expands `${PP_SKILL_DIR}` / `${CLAUDE_SKILL_DIR}` (plus the plugin root variables) to the skill directory when read.
 - **Management (`/skills` or `/setting skills`)**: Toggle individual skills, enable/disable `claude`/`codex` sources, or rescan (`r`). Line mode supports `/skills enable <name>`, `/skills disable <name>`, and `/skills sources [enable|disable claude|codex]`.
 
 ---
@@ -604,7 +624,7 @@ Read relevant implementations before editing and run targeted checks.
 
 ### CLI & TUI Management
 
-- **CLI**: `pp plugins` (alias `pp plugin`) supports `list`, `install <target> [--yes]`, `uninstall <name>`, `enable <name>`, `disable <name>`, `update [name]`, `reload`, and `marketplace <add <source>|list [name]|update [name]|auto-update <name> <on|off>|remove <name>>`.
+- **CLI**: `pp plugins` (alias `pp plugin`) supports `list`, `install <target> [--yes]` (`--yes` is required when stdin is not a terminal), `uninstall <name>` (alias `remove`), `enable <name>`, `disable <name>`, `update [name]`, `reload`, and `marketplace <add <source>|list [name]|update [name]|auto-update <name> <on|off>|remove <name>>`.
 - **Interactive TUI**: `/plugins [discover|installed|marketplaces|errors|...]` opens the Plugins manager to browse marketplaces, inspect security summaries (hooks, MCP servers, components) before installing, toggle plugins live, and view load diagnostics.
 - **Startup flag**: Pass `--no-plugins` to skip loading all plugins for a single run.
 
@@ -629,7 +649,7 @@ Stop:
 ```
 
 - **Supported events**: `SessionStart` (matches `startup|resume|clear`), `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, and `Stop` (max 8 continuations per task). All 6 run for root Execute mode; writable subagents run the 3 tool events. Plan, Review, read-only subagents, `!cmd`, titles, and compaction do not run hooks.
-- **Protocol**: Hook receives JSON on stdin (`session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`, plus event fields). Exit `0` parses optional JSON decision on stdout (`continue`, `stopReason`, `decision`, `reason`, `hookSpecificOutput.{permissionDecision, updatedInput, additionalContext, updatedToolOutput}`); exit `2` blocks/rejects with stderr feedback; other failures follow `onFailure` (`block` or `continue`).
+- **Protocol**: Hook receives JSON on stdin (`session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`, plus event fields). Exit `0` parses optional JSON decision on stdout (`continue`, `stopReason`, `decision`, `reason`, `hookSpecificOutput.{permissionDecision, updatedInput, additionalContext, updatedToolOutput}`); exit `2` blocks/rejects with stderr feedback on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, and `Stop` (on `PostToolUse` / `PostToolUseFailure` it cannot undo side effects, so stderr is only prepended as model feedback); other failures follow `onFailure` (`block` or `continue`).
 - **Management**: Toggle user/project hooks via `/hooks` (or `/setting hooks`) or `/hooks enable|disable <ID>`; pass `--no-hooks` to disable hooks for one run.
 
 ---
@@ -665,6 +685,7 @@ Configure user-level MCP servers in `~/.pp/agent/mcp.json` (plus auto-discovery 
 
 - **Transports**: `stdio` (default), `http` (Streamable HTTP), and `sse` (legacy HTTP+SSE). `env_headers` resolves environment variables at startup/`/mcp reload` without writing secrets back to JSON.
 - **Permissions**: Tools listed in `read_only_tools` use Read-level approval and are exposed to Review / read-only subagents; all other MCP tools use Write-level approval and are restricted to Execute / Plan.
+- **Tool proxy**: When more than `mcp.proxyThreshold` (default `12`) MCP tools are available—or `mcp.proxy: always`—`pp` hides every `mcp__*` schema and exposes only the fixed `mcp_search` + `mcp_call` pair (`mcp.proxy: never` always exposes full schemas). `mcp_call` resolves the canonical `mcp__*` name and passes the same allowlist, mode, read-only, and approval gates.
 - **Limits & management**: Up to 32 servers, 256 tools, 1 MiB message size. Manage live with `/mcp [list|enable <name>|disable <name>|reconnect <name>|reload]`. Connections persist across `/new`, `/resume`, `/tree`, and Plan transitions within the `pp` process.
 
 ---
@@ -686,6 +707,7 @@ Configure LSP servers in `~/.pp/agent/lsp.json` and `<cwd>/.pp/lsp.json` (shallo
 }
 ```
 
+- **Built-in servers**: 53 language servers ship as defaults (Rust, TypeScript, Python, Go, Java, …), so `lsp.json` is optional and only overrides or disables entries (`built-in → user → project`). Server entries also accept `disabled`, `isLinter`, `initOptions`, `settings`, `warmupTimeoutMs`, and `workspaceReadyTimings`; the top level accepts `idleTimeoutMs`. Unknown fields inside a server entry are ignored.
 - **Actions**: `symbols` (file outline or workspace search with `file: "*"`), `definition`, `type_definition`, `implementation`, `references`, `hover`, `diagnostics` (file or bounded glob up to 20 files), `rename`, `rename_file`, `code_actions`, `format`, `status`, `capabilities`, `reload`.
 - **Virtual previews**: `rename`, `rename_file`, `code_actions`, and `format` return diffs/edits as suggestions without writing files; the AI reads files and applies edits using `edit`/`write`/`bash`.
 - **Diagnostics on save**: After `write` (and `edit` when `diagnosticsOnEdit: true`), `pp` waits up to 500ms for inline diagnostics and injects late reports (`LSP diagnostics (late)`) before the next normal request.
@@ -697,7 +719,7 @@ Configure LSP servers in `~/.pp/agent/lsp.json` and `<cwd>/.pp/lsp.json` (shallo
 - **Token estimation**: Empty sessions start at 0. Active sessions estimate context size as `ceil(utf8_json_bytes / 3) + 4096 * images` across system instructions, schemas, messages, and native reasoning items.
 - **Auto-prune & Auto-compact**: When `context_window` is configured on the model, `pp` checks context usage before normal requests. `auto_prune` (default 60%) trims older bulky tool outputs cleanly; `auto_compact` (default 80%) summarizes the older prefix while keeping recent exchanges intact (retaining at least the last full exchange and a suffix budget of `min(16384, context_window / 5)`).
 - **Manual compaction**: Run `/compact [focus]` in TUI or line mode to compact older turns with optional focus instructions.
-- **Side questions & dumps**: `/btw <question>` asks a read-only question using the current context without modifying history or logs; `/dump <all|result>` writes session JSONL or the latest conclusion Markdown to `/tmp`.
+- **Side questions & dumps**: `/btw <question>` asks a read-only question using the current context without modifying session history or the journal (the request is still logged and counted in `stats.db`); `/dump all` writes the main transcript JSONL, the LLM request JSON, and one JSONL per subagent to `/tmp`, while `/dump result` writes the latest conclusion Markdown.
 
 ---
 
@@ -729,7 +751,7 @@ Both protocols validate the entire tool call batch before executing any tool or 
 ### Responses Troubleshooting
 
 - Models that always require reasoning reject `reasoning.effort: "none"`. Exclude `none` in `thinking.efforts` and set `thinking.defaultLevel` in `models.yml`, or run `/effort low` in the active session.
-- Stream errors map `response.failed`, `response.incomplete`, and `error` codes (`invalid_request`, `max_output_tokens`, `content_filter`) to sanitized diagnostics without leaking raw payloads or secrets.
+- Stream errors map `response.failed` and `error` codes (`invalid_request`, `invalid_request_error`, `server_error`, `rate_limit_exceeded`, `invalid_prompt`, `context_length_exceeded`) and `response.incomplete` reasons (`max_output_tokens`, `content_filter`) to sanitized diagnostics without leaking raw payloads or secrets; unrecognized codes and reasons collapse to a generic message.
 
 ---
 
@@ -742,13 +764,13 @@ pp stats                          # Start server & open browser at http://127.0.
 pp stats --host 192.168.1.20 --port 4000 --no-open
 ```
 
-Or run `/stats` inside an interactive session. The web UI includes **Overview**, **Requests**, **Models**, **Providers**, **Costs**, **Errors**, **Traces**, **Tools**, **Hooks**, and **Projects** views, plus 4 switchable themes (`default`, `modern`, `folio`, `cyberpunk`) persisted to `settings.yml`. The server has no authentication—bind to LAN IPs only on trusted networks.
+Or run `/stats` inside an interactive session. The web UI includes **Overview**, **Models**, **Providers**, **Costs**, **Requests**, **Errors**, **Traces**, **Tools**, **Hooks**, **Projects**, and a placeholder **Frustration** view, plus 4 switchable styles (`default`, `modern`, `folio`, `cyberpunk`; independent of the light/dark theme) persisted to `settings.yml` as `stats.style`. The server has no authentication—bind to LAN IPs only on trusted networks.
 
 ---
 
 ## Diagnostic Logs
 
-- All modes except `pp gc` append JSON Lines to `~/.pp/logs/pp.yyyy-mm-dd.number.log` (10 MiB volume rotation, `0600`, flock-synchronized across processes).
+- All modes except `pp gc` and `pp init-config` append JSON Lines to `~/.pp/logs/pp.yyyy-mm-dd.number.log` (10 MiB volume rotation, `0600`, flock-synchronized across processes).
 - Automatically pruned after `log_retention_days` (default 7 days) on startup, day rollover, or setting update.
 - Credentials and bearer tokens are redacted; failed AI responses capture bounded sanitized chunks (up to 64 KiB) for protocol troubleshooting.
 - **Debug logs (`debug: true` in `settings.yml`)**: Also writes full initial assembled prompts to `~/.pp/logs/prompt-debug.<SESSION_ID>` and per-request harness state snapshots to `~/.pp/logs/debug.yyyy-mm-dd.xxxx`. Treat `prompt-debug.*` as sensitive data.
@@ -762,7 +784,7 @@ pp gc           # Remove data older than 90 days (default)
 pp gc 7         # Remove data older than 7 days (1..=36500)
 ```
 
-`pp gc` atomically deletes expired sessions (skipping locked active sessions) along with their subagent logs, `artifact://` files, `history.db` index entries (preserving your 200-entry input recall history!), expired `stats.db` rows (followed by `VACUUM`), old logs (`pp.*`, `debug.*`, `prompt-debug.*`), and idle session locks. Retained multi-frame `.zst` session and subagent journals are recompressed into single-frame Zstd streams while preserving their original mtime.
+`pp gc` atomically deletes expired sessions (skipping locked active sessions) along with their subagent logs, `artifact://` files, `history.db` index entries (preserving your 200-entry input recall history!), expired `stats.db` rows (followed by `VACUUM`), old logs (`pp.*`, `debug.*`, `prompt-debug.*`), and idle session locks. Retained multi-frame `.zst` session and subagent journals are recompressed into single-frame Zstd streams while preserving their original mtime. Residual data for session IDs whose journal no longer exists (linked stats snapshots, index rows, artifacts, locks) is swept as orphans; non-interactive runs print per-category totals plus `Orphans:` / `Recompressed:` counts.
 
 ---
 
@@ -785,9 +807,10 @@ TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace --
 TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace --profile e2e-cli      # L3 headless CLI binary E2E
 TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace --profile e2e-pty      # L4 real PTY / TUI E2E
 TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace                        # Full L1-L4 suite
+TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace --profile no_pty        # Everything except PTY cases
 ```
 
-On Linux, replace `$(getconf DARWIN_USER_TEMP_DIR)` with `/tmp`.
+`--profile no_pty` excludes `cli_agent::tui::` cases and `lsp::lsp_roundtrip_plan_readonly_denies_mutations_and_server_apply_edit` for environments that cannot allocate a pseudo-terminal. On Linux, replace `$(getconf DARWIN_USER_TEMP_DIR)` with `/tmp`.
 
 ---
 
