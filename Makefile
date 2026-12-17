@@ -32,4 +32,5 @@ release dev:
 install: install-release
 
 install-release install-dev:
+	@uv run --script scripts/tran2html.py -t
 	@sh packaging/package.sh install $(@:install-%=%) $(if $(filter Linux,$(host_os)),linux,$(package_platform)) $(host_arch)

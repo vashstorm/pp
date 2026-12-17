@@ -12,7 +12,7 @@ pp 可以把独立工作交给多个子 Agent，并在主会话继续工作。�
 - `/agents`（或 `/setting roles`）：打开统一设置面板的模型角色配置页。
 - `⌥ + A`（macOS）／`Alt + A`（Linux）：在主视图与 Agent Hub 之间切换，补全菜单展开时也可使用；保留主输入草稿，其他模态面板仍独占输入。未获得子 Agent 绑定时显示空态而不是报错。
 - Hub 使用青色圆角外框。宽屏左栏显示 Roster 与全局用量，右栏显示所选 Agent 的概要，底栏横跨两栏。窄屏用 Tab 在列表和概要间切换。
-- `/test-task`：dev/test 构建专用的固定自检（其他构建由 `#[cfg(debug_assertions)]` 编译排除，命令名不注册，按未注册命令静默忽略），使用独立的本地 mock 配置派发 FAST、SLOW、REVIEW 三个只读子 Agent 并等待结果；详见[常用命令](guide.md#常用命令与快捷键)。
+- `/test-task`：dev/test 构建专用的固定自检（其他构建由 `#[cfg(debug_assertions)]` 编译排除，命令名不注册，按未注册命令静默忽略），使用独立的本地 mock 配置派发 FAST、SLOW、REVIEW 三个只读子 Agent 并等待结果；详见[常用命令](guide.zh-CN.md#常用命令与快捷键)。
 
 Hub 分两页，`1`／`2` 切换：
 
@@ -50,7 +50,7 @@ task:
 
 通过 `/agents` 配置并启用内置角色，可设置主模型、effort 和备用模型。任务项示例为 `{"role":"fast","readonly":true,"task":"定位实现"}`。工具只列已启用的内置角色和已加载的自定义角色。整批任务会在启动前校验，省略 `role` 或使用未知、停用、保留的名称都会导致整批被拒绝。没有可用角色时，`task` 工具会隐藏。
 
-内置角色在派发时确定主备路由。之后通过 `/agents` 修改模型或 effort，会在绑定该角色的子 Agent 下一次请求前生效。自定义角色使用派发时选定的模型和 effort。详见[模型 Roles](guide.md#模型-roles)。
+内置角色在派发时确定主备路由。之后通过 `/agents` 修改模型或 effort，会在绑定该角色的子 Agent 下一次请求前生效。自定义角色使用派发时选定的模型和 effort。详见[模型 Roles](guide.zh-CN.md#模型-roles)。
 
 ## 自定义 Role
 
@@ -71,7 +71,7 @@ Review the assigned API contract. Report concrete compatibility issues and file 
 
 `tools` 省略时采用当前模式允许的通用子 Agent 工具集，显式 `[]` 禁用普通工具，非空列表按工具名精确匹配。`readonly` 默认是 `false`，设为 `true` 时只允许只读工具。仅包含只读工具的列表也会自动应用只读限制。可用 MCP 工具取决于父级开放范围、用户的只读授权和 Role 的工具集合。无论默认工具、自定义 `tools` 还是旧记录，child 的有效工具集都会剔除 `task`。`spawns` 字段保留解析与存储兼容，但即使设为 `["*"]` 也不能让 child 继续派发。子 Agent 能力仍受工作模式限制。`blocking: true` 在批次全部启动后等待该自定义任务，默认异步；普通异步任务可用 `wait` 等待结果。`output` 可定义结构化结果约束，任务项的 `output_schema` 优先。
 
-普通 child 不复制父对话，只接收系统 Role 对应的任务约束、任务、共享背景、适用的 `AGENTS.md`、可用 Skill 与相关批准计划；不注入 Main 的 Plan／批准执行委托规则。父 TODO 和计划状态仍由 Main 管理。 每个 child 独立加载工作目录的祖先规则及按需访问的目录规则；本地修改前使用自己的模型请求快照检查，不继承 Main 的放行状态。独立 worktree 按自身路径和实际文件解析，规则语义见[分层 AGENTS.md](guide.md#项目级-agentsmd)。自定义提示词、任务背景、项目规则和批准计划中的原文不会被字符串清洗，普通任务说明、结果约定及 `yield` 提示保持不变。
+普通 child 不复制父对话，只接收系统 Role 对应的任务约束、任务、共享背景、适用的 `AGENTS.md`、可用 Skill 与相关批准计划；不注入 Main 的 Plan／批准执行委托规则。父 TODO 和计划状态仍由 Main 管理。 每个 child 独立加载工作目录的祖先规则及按需访问的目录规则；本地修改前使用自己的模型请求快照检查，不继承 Main 的放行状态。独立 worktree 按自身路径和实际文件解析，规则语义见[分层 AGENTS.md](guide.zh-CN.md#项目级-agentsmd)。自定义提示词、任务背景、项目规则和批准计划中的原文不会被字符串清洗，普通任务说明、结果约定及 `yield` 提示保持不变。
 
 内置 Role 采用相同的 Markdown 格式，随二进制打包，修改后重新构建生效。模型绑定和启用状态通过 `/agents` 保存在 `agent.db`。
 

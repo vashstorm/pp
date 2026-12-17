@@ -2,6 +2,7 @@
 /.cargo/*
 !/.cargo/config.toml
 /.pp/
+/dist/
 /models.jsonc
 /models.yml
 /settings.yml
