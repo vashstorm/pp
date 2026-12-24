@@ -31,7 +31,7 @@ use std::{
     disable_version_flag = true,
     args_conflicts_with_subcommands = true,
     about = "Minimal coding agent using OpenAI-compatible Responses or Chat Completions",
-    after_help = "Examples:\n  pp 'fix the failing test'      start an interactive session with a prompt\n  pp -p 'summarize README.md'    run one read-only task non-interactively\n  git diff | pp -p 'review'      pipe stdin into a non-interactive prompt\n  pp -p --mode json 'check'      emit a single structured JSON result\n  pp -p --allowed-tools 'Read,Bash(cargo test:*)' 'run tests'\n  pp -r [SESSION_ID]             open resume picker or resume by ID\n  pp -c [SESSION_ID]             continue latest or specific session\n  pp /COMMAND                    run a slash command immediately after startup\n\nUse `/login` and `/logout` in the TUI for subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to clean old data."
+    after_help = "Examples:\n  pp 'fix the failing test'      start an interactive session with a prompt\n  pp -p 'summarize README.md'    run one read-only task non-interactively\n  git diff | pp -p 'review'      pipe stdin into a non-interactive prompt\n  pp -p --mode json 'check'      emit a single structured JSON result\n  pp -p --allowed-tools 'Read,Bash(cargo test:*)' 'run tests'\n  pp -r [SESSION_ID]             open resume picker or resume by ID\n  pp -c [SESSION_ID]             continue latest or specific session\n  pp doctor                      check configuration, auth, sandbox, and runtimes\n  pp /COMMAND                    run a slash command immediately after startup\n\nUse `/login` and `/logout` in the TUI for subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to clean old data."
 )]
 struct Args {
     #[command(subcommand)]
@@ -242,6 +242,12 @@ enum Command {
     },
     /// Create missing settings and model configuration files
     InitConfig,
+    /// Check configuration, authentication, sandbox, runtimes, and workspace integrations
+    Doctor {
+        /// Emit the diagnostic report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage installed plugins and marketplaces
     #[command(
         name = "plugins",
@@ -314,7 +320,7 @@ fn main() -> ExitCode {
     // Cleanup and config bootstrap do not need an extra diagnostic log.
     let logging = if matches!(
         args.subcommand,
-        Some(Command::Gc { .. } | Command::InitConfig)
+        Some(Command::Gc { .. } | Command::InitConfig | Command::Doctor { .. })
     ) {
         None
     } else {
@@ -589,6 +595,30 @@ fn run_gc(days: u32) -> Result<()> {
     Ok(())
 }
 
+fn run_doctor(json: bool) -> Result<()> {
+    let cwd = std::env::current_dir().context("capturing working directory")?;
+    let global_dir = config::global_dir().ok();
+    let report = pp_runtime::doctor::collect(pp_runtime::doctor::Input {
+        cwd: &cwd,
+        config_dir: global_dir.as_deref(),
+        runtime: None,
+    });
+    let mut stdout = io::stdout().lock();
+    if json {
+        writeln!(stdout, "{}", report.to_json_pretty()?)?;
+        if report.has_errors() {
+            // Keep stdout strictly valid JSON; surface the non-zero exit cleanly via stderr.
+            std::process::exit(1);
+        }
+    } else {
+        write!(stdout, "{}", report.format_text(!stdout.is_terminal()))?;
+        if report.has_errors() {
+            anyhow::bail!("doctor found one or more errors");
+        }
+    }
+    Ok(())
+}
+
 fn usage_error(message: impl Into<String>) -> anyhow::Error {
     cancellation::UsageError(message.into()).into()
 }
@@ -608,6 +638,7 @@ fn run(
         return match subcommand {
             Command::Gc { days } => run_gc(days),
             Command::InitConfig => config::initialize_defaults(&config::global_dir()?),
+            Command::Doctor { json } => run_doctor(json),
             Command::Stats {
                 host,
                 port,

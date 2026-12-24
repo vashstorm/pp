@@ -8,7 +8,10 @@ use ratatui::layout::Position;
 impl App {
     pub(super) fn handle_non_key_event(&mut self, event: Event, dirty: &mut bool) {
         match event {
-            Event::Paste(_) if self.tree_panel.is_some() => {
+            Event::Paste(text) if self.tree_panel.is_some() => {
+                if let Some(panel) = &mut self.tree_panel {
+                    panel.paste(&text);
+                }
                 *dirty = true;
             }
             Event::Mouse(mouse) if self.tree_panel.is_some() => {

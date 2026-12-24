@@ -294,11 +294,13 @@ impl App {
                 _ => {}
             }
         }
+        let should_resume_queue = FUNCTION_MODIFIER == KeyModifiers::CONTROL
+            && (self.queue_menu || self.can_resume_queue());
         if key.code == KeyCode::Char('r')
             && key.modifiers == KeyModifiers::CONTROL
             && key.kind == KeyEventKind::Press
             && self.completion_input_focused()
-            && !self.queue_paused
+            && !should_resume_queue
             && self.menu.is_none()
         {
             self.open_history_search();
@@ -495,6 +497,37 @@ impl App {
                         }
                         self.refresh_candidates(true);
                     }
+                    return Some(false);
+                }
+                KeyCode::Char('w') => {
+                    let edited = self.edit_input(key);
+                    if edited && self.input.lines().iter().all(String::is_empty) {
+                        self.shell_mode = false;
+                    }
+                    self.refresh_candidates(edited);
+                    return Some(false);
+                }
+                _ => {}
+            }
+        }
+        if key.modifiers == KeyModifiers::ALT {
+            match key.code {
+                KeyCode::Backspace => {
+                    let edited = self.edit_input(key);
+                    if edited && self.input.lines().iter().all(String::is_empty) {
+                        self.shell_mode = false;
+                    }
+                    self.refresh_candidates(edited);
+                    return Some(false);
+                }
+                KeyCode::Char('b') => {
+                    self.input.move_cursor(CursorMove::WordBack);
+                    self.refresh_candidates(false);
+                    return Some(false);
+                }
+                KeyCode::Char('f') => {
+                    self.input.move_cursor(CursorMove::WordForward);
+                    self.refresh_candidates(false);
                     return Some(false);
                 }
                 _ => {}

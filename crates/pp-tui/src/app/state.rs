@@ -163,6 +163,7 @@ impl App {
         self.model_panel = None;
         self.replace_settings_view(None);
         self.context_panel = None;
+        self.close_doctor();
         self.btw_panel = None;
         self.help_panel = None;
         self.file_paths.clear();
@@ -196,6 +197,7 @@ impl App {
         self.unavailable = Some(message.into());
         self.tree_panel = None;
         self.context_panel = None;
+        self.close_doctor();
         self.btw_panel = None;
         self.help_panel = None;
         self.replace_settings_view(None);
@@ -418,6 +420,7 @@ impl App {
             || self.subagent_panel.is_some()
             || self.auth_panel.is_some()
             || self.context_panel.is_some()
+            || self.doctor_panel.is_some()
             || self.plan_leave_confirmation.is_some()
             || self.session_panel.is_some()
             || self
@@ -448,6 +451,7 @@ impl App {
             || self.session_panel.is_some()
             || self.tree_panel.is_some()
             || self.context_panel.is_some()
+            || self.doctor_panel.is_some()
             || self.plan_leave_confirmation.is_some()
             || (self.plan_list_panel.is_some() && self.plan_panel.is_none())
     }
@@ -459,6 +463,7 @@ impl App {
             || self.session_panel.is_some()
             || self.tree_panel.is_some()
             || self.context_panel.is_some()
+            || self.doctor_panel.is_some()
             || self.btw_panel.is_some()
             || self.help_panel.is_some()
             || self.plan_list_panel.is_some()

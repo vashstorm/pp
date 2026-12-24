@@ -306,6 +306,12 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         parse("/help model", &files).unwrap(),
         Some(Command::HelpTopic("model"))
     );
+    assert_eq!(parse("/doctor", &files).unwrap(), Some(Command::Doctor));
+    assert!(parse("/doctor extra", &files).is_err());
+    assert!(
+        help_topic_missing_message("modle", &files, &[]).contains("Did you mean /model?"),
+        "expected typo suggestion for /help modle"
+    );
     assert_eq!(parse("/history", &files).unwrap(), Some(Command::History));
 }
 

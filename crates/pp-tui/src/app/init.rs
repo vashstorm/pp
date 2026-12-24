@@ -179,6 +179,9 @@ impl App {
             session_panel: None,
             tree_panel: None,
             context_panel: None,
+            doctor_panel: None,
+            doctor_reply: None,
+            doctor_lsp_registry: None,
             help_panel: None,
             context_snapshot: None,
             plan_list_panel: None,
@@ -253,7 +256,7 @@ impl App {
                 app.notify(
                     Level::Error,
                     format!(
-                        "{error}\nConfiguration unavailable; model tasks are disabled. Use /login to authorize a subscription, or fix the config files. /quit still exits cleanly."
+                        "{error}\nConfiguration unavailable; model tasks are disabled.\nNext steps:\n  • /login    Sign in to a subscription provider\n  • /doctor   Inspect configuration and environment health\n  • Edit ~/.pp/agent/models.yml (or run `pp init-config`) to add an API provider\n  • /quit     Exit cleanly"
                     ),
                 );
                 app.unavailable = Some(error);
@@ -356,6 +359,8 @@ impl App {
         // the worker; the Registry clone only shares clients and takes no stop ownership.
         let lsp_cleanup = agent.lsp_cleanup();
         let lsp_registry = agent.lsp_registry();
+        // Store the handle lazily so startup never triggers LSP config discovery.
+        self.doctor_lsp_registry = lsp_registry.clone();
         self.mcp_view = agent.mcp_view();
         self.hook_listing = Ok(agent.hook_listing());
         // Background connect failures are shown uniformly by the multi-line MCP tip on the

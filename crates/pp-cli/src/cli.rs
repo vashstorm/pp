@@ -63,7 +63,7 @@ pub fn run_line_mode(
         writeln!(stderr, "error: {error:#}")?;
         writeln!(
             stderr,
-            "Configuration unavailable; model tasks are disabled. Check ~/.pp/agent/ (or run `pp init-config` / interactive `/login`). /quit still exits cleanly."
+            "Configuration unavailable; model tasks are disabled. Run `pp doctor` or `/doctor` to inspect setup, or check ~/.pp/agent/ (`pp init-config` / interactive `/login`). /quit still exits cleanly."
         )?;
     }
     let input = match cli_input_lines() {
@@ -268,6 +268,44 @@ fn next_line(
 /// Local `/command` stage: `/tasks`, command normalization and every command that needs no
 /// model request. Handled commands return `Flow::Continue`/`Flow::Quit`; anything this stage
 /// does not own comes back in `Flow::Agent` for the agent stage.
+fn build_cli_doctor_context(
+    agent: Option<&agent::Agent>,
+    skills: &skills::SharedSkills,
+    plugins: &pp_config::plugins::SharedPlugins,
+) -> pp_runtime::doctor::RuntimeContext {
+    let mut ctx = pp_runtime::doctor::RuntimeContext::default();
+    if let Ok(guard) = skills.lock() {
+        ctx.skill_count = Some(guard.entries.len());
+        ctx.skill_diagnostics = guard.diagnostics.clone();
+    }
+    if let Ok(guard) = plugins.lock() {
+        let entries = guard.entries();
+        ctx.plugin_count = Some(entries.len());
+        ctx.plugin_enabled = Some(entries.iter().filter(|p| p.enabled).count());
+        ctx.plugin_diagnostics = guard.diagnostics().to_vec();
+    }
+    if let Some(active) = agent {
+        ctx.model_count = Some(active.model_choices().len());
+        ctx.current_model = Some(active.current_model().reference.clone());
+        ctx.effort = Some(active.think_level().as_str().to_owned());
+        ctx.sandbox_status = Some(active.sandbox_status());
+        ctx.permission_mode = Some(active.permission_mode());
+        ctx.mcp_view = Some(active.mcp_view());
+        ctx.lsp_summary = active.lsp_registry().map(|reg| reg.discovery_summary());
+        let listing = active.hook_listing();
+        let total: usize = listing.groups.iter().map(|g| g.entries.len()).sum();
+        let enabled: usize = listing
+            .groups
+            .iter()
+            .flat_map(|g| g.entries.iter())
+            .filter(|e| e.enabled)
+            .count();
+        ctx.hook_count = Some(total);
+        ctx.hook_enabled = Some(enabled);
+    }
+    ctx
+}
+
 // `stdout` only feeds the `#[cfg(debug_assertions)]` `/test-*` branches below.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(debug_assertions), allow(unused_variables))]
@@ -521,6 +559,16 @@ fn handle_local_command<'a>(
             }
             return Ok(Flow::Continue);
         }
+        Some(commands::Command::Doctor) => {
+            let runtime = build_cli_doctor_context(agent.as_ref().ok(), skills, plugins);
+            let report = pp_runtime::doctor::collect(pp_runtime::doctor::Input {
+                cwd,
+                config_dir: agent_dir,
+                runtime: Some(&runtime),
+            });
+            write!(stderr, "{}", report.format_text(false))?;
+            return Ok(Flow::Continue);
+        }
         Some(commands::Command::Help) => {
             writeln!(stderr, "{}", commands::help(file_commands))?;
             return Ok(Flow::Continue);
@@ -528,7 +576,17 @@ fn handle_local_command<'a>(
         Some(commands::Command::HelpTopic(topic)) => {
             match commands::help_for(topic, file_commands) {
                 Some(text) => writeln!(stderr, "{text}")?,
-                None => writeln!(stderr, "unknown command: {topic}; use /help")?,
+                None => {
+                    let invocable = skills
+                        .lock()
+                        .map(|guard| guard.invocable_skills())
+                        .unwrap_or_default();
+                    writeln!(
+                        stderr,
+                        "{}",
+                        commands::help_topic_missing_message(topic, file_commands, &invocable)
+                    )?;
+                }
             }
             return Ok(Flow::Continue);
         }
@@ -843,7 +901,8 @@ fn run_agent_command(
             }
         }
         Some(
-            commands::Command::Help
+            commands::Command::Doctor
+            | commands::Command::Help
             | commands::Command::HelpTopic(_)
             | commands::Command::History
             | commands::Command::Tips

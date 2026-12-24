@@ -359,8 +359,9 @@ tools:
 
 | 命令 | 用途 | 模式 |
 | --- | --- | --- |
-| `/help [topic]`、`/tips` | 查看完整帮助、指定命令帮助或分组命令与快捷键列表（TUI 内按 `Ctrl + F` 搜索） | TUI / 行模式 |
-| `/history [query]` | 搜索历史输入记录（队列未暂停时也可按 `Ctrl + R`） | 仅 TUI |
+| `/doctor` | 执行离线只读的环境与配置自检（同 `pp doctor [--json]`） | TUI / 行模式 |
+| `/help [command]`、`/tips` | 查看完整帮助（支持参数补全）、指定命令用法或分组命令与快捷键列表（TUI 内按 `Ctrl + F` 搜索） | TUI / 行模式 |
+| `/history` | 搜索历史输入记录，支持多行预览与相对时间（也可按 `Ctrl + R`；非 macOS 仅在存在可恢复的暂停队列时 `Ctrl + R` 恢复队列） | 仅 TUI |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | 打开统一设置面板（别名 `/config`、`/settings`） | TUI（部分行模式） |
 | `/setup` | 打开全屏外观向导（图标风格、配色主题、工具卡片） | 仅 TUI |
 | `/themes [icon] [theme] [tool_style]` | 选择或直接保存图标、20 套配色主题与 7 种卡片样式（别名 `/theme`） | TUI / 行模式 |
@@ -416,7 +417,8 @@ tools:
 | 展开／收起固定 TODO 区 | `⌥ + T` | `Ctrl + T` |
 | 翻页浏览展开的 TODO 区 | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | 查看／取回待处理输入 | `⌥ + Q` | `Ctrl + Q` |
-| 搜索输入历史（`history.db`） | `Ctrl + R` | `Ctrl + R` |
+| 删除前一个词／按词移动 | `Ctrl + W`、`⌥ + Backspace` / `⌥ + B`、`⌥ + F` | `Ctrl + W`、`Alt + Backspace` / `Alt + B`、`Alt + F` |
+| 搜索输入历史（`history.db`） | `Ctrl + R` | `Ctrl + R`（无待恢复暂停队列时） |
 | 在外部编辑器中编辑当前草稿 | `Ctrl + G` | `Ctrl + G` |
 | 取消／失败后显式恢复暂停队列 | `⌥ + R` | `Ctrl + R`（暂停时） |
 | 取消当前任务；空闲空输入双击打开 `/tree` | `Esc` | `Esc` |

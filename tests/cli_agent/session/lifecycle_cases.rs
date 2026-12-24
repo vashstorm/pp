@@ -279,12 +279,57 @@ fn session_lazy_creation_persist_and_unique_ids_for_both_apis() {
         configure(home.path(), fixture_settings(), "{ not valid yaml");
         let mut cli = start(home.path(), cwd.path(), &[]);
         cli.wait_for(Pipe::Err, "Configuration unavailable");
+        cli.input("/doctor\n");
+        cli.wait_for(Pipe::Err, "Configuration & Storage");
         cli.input("/quit\n");
         let output = cli.finish();
         assert!(output.status.success());
         assert!(!sessions_dir(home.path()).exists());
         no_more(&server);
     }
+}
+
+#[test]
+fn doctor_runs_without_models_emits_valid_json_and_exits_nonzero_on_errors() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+
+    // Empty HOME: warns about missing config/models but exits 0 and creates no files.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pp"))
+        .args(["doctor", "--json"])
+        .env("HOME", home.path())
+        .current_dir(cwd.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert!(report["sections"].is_array());
+    assert!(
+        !home.path().join(".pp").exists(),
+        "doctor must stay read-only"
+    );
+
+    // Broken settings.yml: exits non-zero, keeps stdout valid JSON, and redacts secret tokens.
+    configure(
+        home.path(),
+        "invalid: [secret-doctor-token",
+        "providers: {}\n",
+    );
+    let broken = std::process::Command::new(env!("CARGO_BIN_EXE_pp"))
+        .args(["doctor", "--json"])
+        .env("HOME", home.path())
+        .current_dir(cwd.path())
+        .output()
+        .unwrap();
+    assert!(!broken.status.success());
+    let stdout = String::from_utf8_lossy(&broken.stdout);
+    let _: Value = serde_json::from_str(&stdout).expect("broken doctor stdout must remain JSON");
+    assert!(!stdout.contains("secret-doctor-token"));
+    assert!(!String::from_utf8_lossy(&broken.stderr).contains("secret-doctor-token"));
 }
 
 #[test]

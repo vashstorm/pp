@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod doctor;
 pub mod history;
 mod hooks;
 pub mod model_control;

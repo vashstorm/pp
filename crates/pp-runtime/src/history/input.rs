@@ -23,6 +23,7 @@ pub struct InputEntry {
     pub id: i64,
     pub text: String,
     pub images: Vec<crate::user_input::Image>,
+    pub created_at_ms: i64,
 }
 
 impl Store {
@@ -58,7 +59,7 @@ impl Store {
         let mut statement = self
             .conn
             .prepare(
-                "SELECT id,text,images FROM input_history
+                "SELECT id,text,images,created_at_ms FROM input_history
                  WHERE ?1 IS NULL OR id<?1
                  ORDER BY id DESC LIMIT ?2",
             )
@@ -70,6 +71,7 @@ impl Store {
                     text: row.get(1)?,
                     images: serde_json::from_str(&row.get::<_, String>(2)?)
                         .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    created_at_ms: row.get(3)?,
                 })
             })
             .map_err(unavailable)?;
@@ -91,7 +93,9 @@ impl Store {
             .collect();
         let mut statement = self
             .conn
-            .prepare("SELECT id,text,images FROM input_history ORDER BY id DESC LIMIT ?1")
+            .prepare(
+                "SELECT id,text,images,created_at_ms FROM input_history ORDER BY id DESC LIMIT ?1",
+            )
             .map_err(unavailable)?;
         let rows = statement
             .query_map([INPUT_HISTORY_LIMIT as i64], |row| {
@@ -100,6 +104,7 @@ impl Store {
                     text: row.get(1)?,
                     images: serde_json::from_str(&row.get::<_, String>(2)?)
                         .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    created_at_ms: row.get(3)?,
                 })
             })
             .map_err(unavailable)?;

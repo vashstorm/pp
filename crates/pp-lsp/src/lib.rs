@@ -46,6 +46,20 @@ pub(crate) enum ClientState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LspServerSummary {
+    pub name: String,
+    pub command: String,
+    pub adapter: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LspDiscoverySummary {
+    pub enabled: bool,
+    pub lazy: bool,
+    pub servers: Vec<LspServerSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UntrustedProjectServer {
     pub name: String,
     pub executable: PathBuf,
@@ -303,6 +317,29 @@ impl Registry {
         self.config()
             .map(|config| config.servers.clone())
             .unwrap_or_default()
+    }
+
+    /// Returns a read-only summary of discovered LSP servers without starting any server process.
+    pub fn discovery_summary(&self) -> std::result::Result<LspDiscoverySummary, String> {
+        let config = self.cached_config()?;
+        let servers = config
+            .servers
+            .iter()
+            .map(|def| LspServerSummary {
+                name: def.name.clone(),
+                command: def
+                    .resolved_command
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| def.command.clone()),
+                adapter: crate::adapters::is_adapter(&def.name),
+            })
+            .collect();
+        Ok(LspDiscoverySummary {
+            enabled: self.inner.settings.enabled,
+            lazy: self.inner.settings.lazy,
+            servers,
+        })
     }
 
     /// Prewarm all discovered real language servers in the background.

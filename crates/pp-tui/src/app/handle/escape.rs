@@ -29,6 +29,10 @@ impl App {
             self.menu_dismissed = true;
             return false;
         }
+        if self.doctor_panel.is_some() {
+            self.close_doctor();
+            return false;
+        }
         if self.help_panel.take().is_some() {
             return false;
         }

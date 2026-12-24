@@ -62,7 +62,7 @@ fn command_menu_displays_argument_hints_and_expands_required_arg_commands_on_ent
         ("/deploy", Some("<env>")),
         ("/review", Some("<arg1>")),
         ("/polish", Some("<target>")),
-        ("/help", None),
+        ("/help", Some("[command]")),
         ("/new (clear)", None),
         ("/quit (exit)", None),
     ] {
@@ -402,4 +402,30 @@ fn inline_ghost_placeholder_and_border_usage_track_argument_slots() {
     let mid_screen = draw(&mut app, 100, 20);
     let mid_lines: Vec<&str> = mid_screen.lines().collect();
     assert_eq!(mid_lines[row_idx].trim_end(), "❯ /btw");
+}
+
+#[test]
+fn help_argument_completion_and_inline_hint_cover_commands_and_skills() {
+    let mut app = super::app();
+    app.clear_input();
+    app.insert_input("/help ".into());
+    app.refresh_candidates(true);
+    let hint = app.slash_argument_hint().expect("help argument hint");
+    assert_eq!(hint.placeholder, "[command]");
+    assert_eq!(hint.usage, "/help [command]");
+    assert!(
+        app.menu
+            .as_ref()
+            .is_some_and(|menu| menu.items().iter().any(|item| item.label == "doctor")),
+        "expected /help completion to include doctor"
+    );
+
+    app.insert_input("mod".into());
+    app.refresh_candidates(true);
+    assert!(
+        app.menu
+            .as_ref()
+            .is_some_and(|menu| menu.items().iter().any(|item| item.label == "model")),
+        "expected /help mod completion to include model"
+    );
 }

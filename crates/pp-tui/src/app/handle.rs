@@ -4,9 +4,7 @@ mod modals;
 mod overlay_io;
 mod plan_keys;
 
-use crate::{
-    App, Event, FUNCTION_MODIFIER, Instant, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind,
-};
+use crate::{App, Event, Instant, KeyCode, KeyEventKind, KeyModifiers, Level, PendingKind};
 use crossterm::event::{MouseButton, MouseEventKind};
 
 pub(super) fn is_ignored_modal_event(event: &Event) -> bool {
@@ -76,8 +74,8 @@ impl App {
         let raw_before = self.raw_input_text();
         let previous = self.resources.bindings.clone();
         let undo = matches!(&event, Event::Key(key) if key.code == KeyCode::Char('u') && key.modifiers == KeyModifiers::CONTROL);
-        let redo = FUNCTION_MODIFIER != KeyModifiers::CONTROL
-            && matches!(&event, Event::Key(key) if key.code == KeyCode::Char('r') && key.modifiers == KeyModifiers::CONTROL);
+        // Ctrl+R is reserved for input history search across all drafts.
+        let redo = false;
         if matches!(&event, Event::Key(key) if key.code == KeyCode::Esc)
             && self.resources.job.is_some()
         {
@@ -183,6 +181,9 @@ impl App {
             return quit;
         }
         if let Some(quit) = self.handle_history_search_event(&event, dirty) {
+            return quit;
+        }
+        if let Some(quit) = self.handle_doctor_event(&event, dirty) {
             return quit;
         }
         let input_focused = self.completion_input_focused();

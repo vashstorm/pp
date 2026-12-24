@@ -184,9 +184,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         display_label: None,
         aliases: &[],
         category: CommandCategory::Config,
-        arg_hint: None,
-        usage: "/help",
-        description: "Show available commands",
+        arg_hint: Some("[command]"),
+        usage: "/help [command]",
+        description: "Show available commands or usage for one command",
     },
     CommandSpec {
         name: "/tips",
@@ -196,6 +196,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         arg_hint: None,
         usage: "/tips",
         description: "Show startup tips without recording session history",
+    },
+    CommandSpec {
+        name: "/doctor",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Config,
+        arg_hint: None,
+        usage: "/doctor",
+        description: "Check configuration, auth, sandbox, runtimes, and extensions",
     },
     CommandSpec {
         name: "/stats",
@@ -635,6 +644,7 @@ pub struct WebSearchTestCommand {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command<'a> {
+    Doctor,
     Help,
     HelpTopic(&'a str),
     Tips,
@@ -720,6 +730,10 @@ pub fn parse_with_skills<'a>(
     let command = match name {
         #[cfg(debug_assertions)]
         "/test-permission" => Command::TestPermission,
+        "/doctor" => {
+            ensure!(argument.is_empty(), "usage: /doctor");
+            Command::Doctor
+        }
         "/help" => {
             if argument.is_empty() {
                 Command::Help
@@ -1237,6 +1251,23 @@ pub fn help_for(topic: &str, files: &FileCommands) -> Option<String> {
         return Some(format!("{} {hint} — {}", file.name, file.description));
     }
     None
+}
+
+/// Format a consistent missing-topic error with typo suggestions for `/help <command>`.
+pub fn help_topic_missing_message(
+    topic: &str,
+    files: &FileCommands,
+    skills: &[pp_config::skills::InvocableSkill],
+) -> String {
+    let normalized = if topic.starts_with('/') {
+        topic.to_owned()
+    } else {
+        format!("/{topic}")
+    };
+    match suggest_command(&normalized, files, skills) {
+        Some(hint) => format!("Unknown command '{topic}'. Did you mean {hint}? (Use /help)"),
+        None => format!("Unknown command '{topic}'. Use /help for available commands."),
+    }
 }
 
 /// Return true if `input` starts with a built-in slash command name (used to warn in `-p` mode).

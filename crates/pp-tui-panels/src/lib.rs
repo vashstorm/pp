@@ -4,6 +4,7 @@ pub mod btw;
 mod chrome;
 pub mod context_panel;
 pub mod dialog;
+pub mod doctor;
 pub mod files;
 mod filter;
 pub mod help;

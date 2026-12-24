@@ -181,6 +181,12 @@ impl Panel {
                 if self.searching {
                     return true;
                 }
+                if key.modifiers == KeyModifiers::CONTROL
+                    && key.code == KeyCode::Char('f')
+                    && key.kind == KeyEventKind::Press
+                {
+                    return true;
+                }
                 if key.modifiers.is_empty() {
                     matches!(
                         key.code,
@@ -197,6 +203,7 @@ impl Panel {
                     false
                 }
             }
+            Event::Paste(_) => self.searching,
             Event::Mouse(mouse) => matches!(
                 mouse.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -221,6 +228,10 @@ impl Panel {
                         KeyCode::End => self.viewport.scroll_to_end(),
                         _ => {}
                     }
+                }
+                Event::Paste(text) if self.searching => {
+                    crate::filter::push_sanitized_paste(&mut self.query, text);
+                    self.selected = 0;
                 }
                 Event::Mouse(mouse) => match mouse.kind {
                     MouseEventKind::ScrollUp => self.viewport.scroll_up(MOUSE_SCROLL_LINES),
@@ -250,6 +261,16 @@ impl Panel {
                         KeyCode::Enter => {
                             self.searching = false;
                         }
+                        KeyCode::Char('w') if control => {
+                            if crate::filter::pop_word(&mut self.query) {
+                                self.selected = 0;
+                            }
+                        }
+                        KeyCode::Backspace if key.modifiers.contains(KeyModifiers::ALT) => {
+                            if crate::filter::pop_word(&mut self.query) {
+                                self.selected = 0;
+                            }
+                        }
                         KeyCode::Backspace => {
                             crate::filter::pop_grapheme(&mut self.query);
                             self.selected = 0;
@@ -276,6 +297,12 @@ impl Panel {
                             return Action::None;
                         }
                         return Action::Close;
+                    }
+                    KeyCode::Char('f')
+                        if key.modifiers == KeyModifiers::CONTROL
+                            && key.kind == KeyEventKind::Press =>
+                    {
+                        self.searching = true;
                     }
                     KeyCode::Char('/') if key.kind == KeyEventKind::Press => {
                         self.searching = true;
@@ -315,6 +342,10 @@ impl Panel {
                     }
                     _ => {}
                 }
+            }
+            Event::Paste(text) if self.searching => {
+                crate::filter::push_sanitized_paste(&mut self.query, text);
+                self.selected = 0;
             }
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),

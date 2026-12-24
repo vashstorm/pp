@@ -227,6 +227,12 @@ impl App {
             return;
         }
         if !self.native_render
+            && let Some(panel) = &mut self.doctor_panel
+        {
+            panel.draw(frame, area);
+            return;
+        }
+        if !self.native_render
             && let Some(panel) = &mut self.context_panel
         {
             panel.draw(frame, area);
@@ -857,6 +863,43 @@ impl App {
                     format!(" {} ", hint.usage),
                     Style::default().fg(transcript_style::muted()),
                 ),
+                avail_left,
+            );
+            let width = u16::try_from(line.width())
+                .unwrap_or(u16::MAX)
+                .min(avail_left);
+            frame.render_widget(line, Rect::new(left, area.y, width, 1));
+        } else if matches!(self.state, crate::State::Unavailable)
+            && !self.show_welcome
+            && self.menu.is_none()
+            && avail_left >= 16
+        {
+            let line = key_hint::fit(
+                Line::styled(
+                    " Setup required · /login · /doctor ",
+                    Style::default().fg(statusline::shell_mode()),
+                ),
+                avail_left,
+            );
+            let width = u16::try_from(line.width())
+                .unwrap_or(u16::MAX)
+                .min(avail_left);
+            frame.render_widget(line, Rect::new(left, area.y, width, 1));
+        } else if matches!(self.state, crate::State::Ready)
+            && !self.show_welcome
+            && self.menu.is_none()
+            && self.plan_panel.is_none()
+            && self.input.lines().iter().all(String::is_empty)
+            && self.resources.images.is_empty()
+            && avail_left >= 24
+        {
+            let hint_text = if avail_left >= 48 {
+                " / commands · @ files · ! shell · Ctrl+R history "
+            } else {
+                " / commands · @ files · Ctrl+R "
+            };
+            let line = key_hint::fit(
+                Line::styled(hint_text, Style::default().fg(transcript_style::muted())),
                 avail_left,
             );
             let width = u16::try_from(line.width())

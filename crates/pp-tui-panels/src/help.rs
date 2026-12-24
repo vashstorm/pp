@@ -92,6 +92,20 @@ impl Panel {
                             self.searching = false;
                             return Action::Consumed;
                         }
+                        KeyCode::Char('w') if control => {
+                            if crate::filter::pop_word(&mut self.query) {
+                                self.viewport.offset = 0;
+                                return Action::Scrolled;
+                            }
+                            return Action::Consumed;
+                        }
+                        KeyCode::Backspace if key.modifiers.contains(KeyModifiers::ALT) => {
+                            if crate::filter::pop_word(&mut self.query) {
+                                self.viewport.offset = 0;
+                                return Action::Scrolled;
+                            }
+                            return Action::Consumed;
+                        }
                         KeyCode::Backspace => {
                             crate::filter::pop_grapheme(&mut self.query);
                             self.viewport.offset = 0;
@@ -143,6 +157,11 @@ impl Panel {
                 } else {
                     return Action::Ignored;
                 }
+            }
+            Event::Paste(text) if self.searching => {
+                crate::filter::push_sanitized_paste(&mut self.query, text);
+                self.viewport.offset = 0;
+                return Action::Scrolled;
             }
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::ScrollUp => self.viewport.scroll_up(MOUSE_SCROLL_LINES),
@@ -286,7 +305,10 @@ impl Panel {
             width
         };
         let hint = if self.searching {
-            let label = format!(" /{}  (Enter keep · Esc clear) ", self.query);
+            let label = format!(
+                " /{}  ({} lines · Enter keep · Esc clear) ",
+                self.query, self.viewport.total
+            );
             Line::styled(label, Style::default().fg(p.accent))
         } else if !self.query.is_empty() {
             pp_tui_render::key_hint::fit_best(
@@ -381,7 +403,7 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Enter", "steer"),
             (platform_text("⌥ + Enter", "Alt + Enter"), "queue"),
             (platform_text("⌥ + Q", "Ctrl + Q"), "pending messages"),
-            (platform_text("⌥ + R", "Ctrl + R"), "resume queue"),
+            (platform_text("⌥ + R", "Ctrl + R"), "resume paused queue"),
         ],
     ),
     (
@@ -422,6 +444,7 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl + U", "undo"),
             ("Ctrl + A / Ctrl + E", "line start/end"),
             ("Ctrl + K", "delete to end"),
+            ("Ctrl + W", "delete word"),
             ("↑ / ↓", "move/history/menu"),
             ("Wheel / PgUp/PgDn", "scroll"),
             ("Esc", "cancel/dismiss"),

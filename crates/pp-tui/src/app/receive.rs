@@ -72,6 +72,7 @@ impl App {
         changed |= self.receive_settings();
         changed |= self.receive_themes();
         changed |= self.receive_permissions();
+        changed |= self.receive_doctor();
         if let Some(reply) = &self.clipboard_copy_reply {
             match reply.try_recv() {
                 Ok(Ok(message)) => {

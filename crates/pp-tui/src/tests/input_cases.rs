@@ -234,6 +234,12 @@ fn scenario_runtime_input_pending_queue_menu_and_resume() {
     res.state = State::Ready;
     res.handle(opposite_function_key('r'), &mut dirty);
     assert!(res.queue_paused && requests.try_recv().is_err());
+    // On macOS opposite_function_key('r') is Ctrl+R, which opens history search without resuming.
+    #[cfg(target_os = "macos")]
+    {
+        assert!(res.history_search_panel.is_some());
+        res.history_search_panel = None;
+    }
     res.input.insert_str("草稿");
     let cursor = res.input.cursor();
     for state in [State::Running, State::Cancelling, State::Unavailable] {

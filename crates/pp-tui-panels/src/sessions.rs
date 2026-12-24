@@ -375,6 +375,16 @@ impl Panel {
             }
             KeyCode::Delete => self.confirm_delete(),
             KeyCode::Backspace if control => self.confirm_delete(),
+            KeyCode::Char('w') if control => {
+                if crate::filter::pop_word(&mut self.query) {
+                    self.dirty = true;
+                }
+            }
+            KeyCode::Backspace if key.modifiers.contains(KeyModifiers::ALT) => {
+                if crate::filter::pop_word(&mut self.query) {
+                    self.dirty = true;
+                }
+            }
             KeyCode::Backspace => {
                 crate::filter::pop_grapheme(&mut self.query);
                 self.dirty = true;

@@ -1,4 +1,5 @@
 mod auth;
+mod doctor;
 mod draw;
 mod handle;
 mod history;

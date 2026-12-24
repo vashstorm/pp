@@ -490,6 +490,7 @@ mod tests {
                 id,
                 text: format!("prompt-{id}"),
                 images: Vec::new(),
+                created_at_ms: 0,
             })
             .collect()
     }

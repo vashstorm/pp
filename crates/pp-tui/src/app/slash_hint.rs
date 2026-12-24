@@ -117,6 +117,14 @@ impl App {
                 },
                 usage: "/copy [response|code]".into(),
             }),
+            "/help" => Some(SlashArgumentHint {
+                placeholder: if words.is_empty() {
+                    "[command]".into()
+                } else {
+                    String::new()
+                },
+                usage: "/help [command]".into(),
+            }),
             "/effort" | "/think" => Some(SlashArgumentHint {
                 placeholder: if words.is_empty() {
                     "[none|low|medium|high|xhigh|max]".into()
@@ -202,6 +210,7 @@ impl App {
             "/skills" => self.skill_candidates(argument),
             "/stats" => self.stats_candidates(argument),
             "/plan" => self.plan_candidates(argument),
+            "/help" => self.help_candidates(argument),
             #[cfg(debug_assertions)]
             "/test-web-search" => self.web_search_candidates(argument),
             _ => SlashArgumentCandidates::empty(true),
@@ -956,6 +965,67 @@ impl App {
         }
     }
 
+    fn help_candidates(&self, argument: &str) -> SlashArgumentCandidates {
+        if argument.split_whitespace().count() > 1 {
+            return SlashArgumentCandidates::empty(false);
+        }
+        let query = argument
+            .trim()
+            .strip_prefix('/')
+            .unwrap_or_else(|| argument.trim())
+            .to_ascii_lowercase();
+        let mut items = Vec::new();
+        for (index, spec) in crate::COMMANDS.iter().enumerate() {
+            let name = spec.name.strip_prefix('/').unwrap_or(spec.name);
+            if query.is_empty()
+                || name.to_ascii_lowercase().starts_with(&query)
+                || spec.aliases.iter().any(|a| {
+                    a.strip_prefix('/')
+                        .unwrap_or(a)
+                        .to_ascii_lowercase()
+                        .starts_with(&query)
+                })
+            {
+                items.push(MenuItem {
+                    value: MenuAction::HelpCommand(index),
+                    label: name.to_owned(),
+                    description: spec.description.to_owned(),
+                    icon: None,
+                    current: false,
+                });
+            }
+        }
+        for (index, file) in self.file_commands.entries.iter().enumerate() {
+            let name = file.name.strip_prefix('/').unwrap_or(&file.name);
+            if query.is_empty() || name.to_ascii_lowercase().starts_with(&query) {
+                items.push(MenuItem {
+                    value: MenuAction::HelpFileCommand(index),
+                    label: name.to_owned(),
+                    description: file.description.clone(),
+                    icon: None,
+                    current: false,
+                });
+            }
+        }
+        for (index, skill) in self.invocable_skills.iter().enumerate() {
+            if query.is_empty() || skill.name.to_ascii_lowercase().starts_with(&query) {
+                items.push(MenuItem {
+                    value: MenuAction::HelpSkill(index),
+                    label: skill.name.clone(),
+                    description: skill.description.clone(),
+                    icon: None,
+                    current: false,
+                });
+            }
+        }
+        SlashArgumentCandidates {
+            items,
+            label_hints: Vec::new(),
+            preferred: 0,
+            allow_file_fallback: false,
+        }
+    }
+
     #[cfg(debug_assertions)]
     fn web_search_candidates(&self, argument: &str) -> SlashArgumentCandidates {
         let words: Vec<_> = argument.split_whitespace().collect();
@@ -1133,6 +1203,30 @@ impl App {
                 let (name, _) = commands::PLAN_SUBCOMMANDS[index];
                 self.replace_input_line(format!("/plan {name}"));
                 Some(confirm && self.submit(PendingKind::Steering))
+            }
+            MenuAction::HelpCommand(index) => {
+                let name = crate::COMMANDS[index]
+                    .name
+                    .strip_prefix('/')
+                    .unwrap_or(crate::COMMANDS[index].name);
+                self.replace_input_line(format!("/help {name}"));
+                Some(confirm && self.submit(PendingKind::Steering))
+            }
+            MenuAction::HelpFileCommand(index) => {
+                if let Some(file) = self.file_commands.entries.get(index) {
+                    let name = file.name.strip_prefix('/').unwrap_or(&file.name).to_owned();
+                    self.replace_input_line(format!("/help {name}"));
+                    return Some(confirm && self.submit(PendingKind::Steering));
+                }
+                Some(false)
+            }
+            MenuAction::HelpSkill(index) => {
+                if let Some(skill) = self.invocable_skills.get(index) {
+                    let name = skill.name.clone();
+                    self.replace_input_line(format!("/help {name}"));
+                    return Some(confirm && self.submit(PendingKind::Steering));
+                }
+                Some(false)
             }
             #[cfg(debug_assertions)]
             MenuAction::WebSearchOption => {

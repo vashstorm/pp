@@ -165,6 +165,20 @@ impl Panel {
                     self.searching = false;
                     return Action::None;
                 }
+                KeyCode::Char('w') if control => {
+                    if crate::filter::pop_word(&mut self.query) {
+                        self.refilter();
+                    }
+                    return Action::None;
+                }
+                KeyCode::Backspace
+                    if key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                {
+                    if crate::filter::pop_word(&mut self.query) {
+                        self.refilter();
+                    }
+                    return Action::None;
+                }
                 KeyCode::Backspace => {
                     crate::filter::pop_grapheme(&mut self.query);
                     self.refilter();
@@ -184,6 +198,13 @@ impl Panel {
                 }
                 _ => return Action::None,
             }
+        }
+        if key.code == KeyCode::Char('f')
+            && key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && key.kind == KeyEventKind::Press
+        {
+            self.searching = true;
+            return Action::None;
         }
         if !key.modifiers.is_empty() {
             return Action::None;
@@ -258,6 +279,13 @@ impl Panel {
             self.reveal = true;
         }
         Action::None
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.searching {
+            crate::filter::push_sanitized_paste(&mut self.query, text);
+            self.refilter();
+        }
     }
 
     pub fn wheel(&mut self, up: bool, lines: usize) {

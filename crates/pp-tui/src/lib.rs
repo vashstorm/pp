@@ -13,9 +13,9 @@ mod worker_bridge;
 
 pub(crate) use pp_cli::{cli, commands, plugin_cli, shortcuts, stats};
 pub(crate) use pp_tui_panels::{
-    auth, btw, context_panel, dialog, files, help, history_search, mcp, model, permissions, plan,
-    plan_leave, plan_list, plugins, roles, sessions, settings, skills, subagents, themes, todo,
-    tree, welcome,
+    auth, btw, context_panel, dialog, doctor, files, help, history_search, mcp, model, permissions,
+    plan, plan_leave, plan_list, plugins, roles, sessions, settings, skills, subagents, themes,
+    todo, tree, welcome,
 };
 pub(crate) use pp_tui_render::{
     external_editor, frame_clock,
@@ -718,6 +718,9 @@ enum MenuAction {
     ThemeIcon(pp_config::config::IconMode),
     ThemeColor(pp_config::config::Theme),
     ThemeTool(pp_config::config::ToolStyle),
+    HelpCommand(usize),
+    HelpFileCommand(usize),
+    HelpSkill(usize),
     File(usize),
     FileDirectory(usize),
     FileParent,
@@ -935,6 +938,9 @@ struct App {
     session_panel: Option<sessions::Panel>,
     tree_panel: Option<tree::Panel>,
     context_panel: Option<context_panel::Panel>,
+    doctor_panel: Option<doctor::Panel>,
+    doctor_reply: Option<Receiver<pp_runtime::doctor::Report>>,
+    doctor_lsp_registry: Option<pp_lsp::Registry>,
     help_panel: Option<help::Panel>,
     context_snapshot: Option<pp_runtime::agent::context_diagnosis::Snapshot>,
     subagent_panel: Option<subagents::Panel>,

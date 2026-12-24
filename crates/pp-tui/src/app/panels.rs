@@ -196,6 +196,7 @@ impl App {
         if self.skills_pending
             || self.skill_panel().is_some()
             || self.context_panel.is_some()
+            || self.doctor_panel.is_some()
             || self.model_panel.is_some()
         {
             return false;
@@ -240,6 +241,7 @@ impl App {
         self.btw_panel = None;
         self.close_plugin_panel();
         self.help_panel = None;
+        self.close_doctor();
         #[cfg(debug_assertions)]
         if matches!(command, Some(Command::TestPermission)) {
             self.open_permission_preview();
@@ -379,6 +381,7 @@ impl App {
                 // (including steering/followup) is rejected and the draft is kept as-is.
                 Some(
                     Command::Quit
+                    | Command::Doctor
                     | Command::Help
                     | Command::HelpTopic(_)
                     | Command::History
@@ -582,6 +585,12 @@ impl App {
                 }
                 return false;
             }
+            Some(Command::Doctor) => {
+                self.remember_input();
+                self.clear_input();
+                self.open_doctor();
+                return false;
+            }
             Some(command @ (Command::Help | Command::Tips)) => {
                 if matches!(command, Command::Tips) {
                     self.open_help_panel(help::Panel::tips());
@@ -597,7 +606,11 @@ impl App {
                     Some(text) => self.append("Help", &text),
                     None => self.show_toast(
                         Level::Warning,
-                        format!("Unknown command '{topic}'; use /help"),
+                        commands::help_topic_missing_message(
+                            topic,
+                            &self.file_commands,
+                            &self.invocable_skills,
+                        ),
                     ),
                 }
                 self.remember_input();
@@ -843,7 +856,8 @@ impl App {
                     }
                 }
                 Some(
-                    Command::Help
+                    Command::Doctor
+                    | Command::Help
                     | Command::HelpTopic(_)
                     | Command::History
                     | Command::Tips

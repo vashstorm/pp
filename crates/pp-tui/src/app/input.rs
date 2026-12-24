@@ -623,13 +623,14 @@ impl App {
         }
     }
 
+    pub(crate) fn can_resume_queue(&mut self) -> bool {
+        matches!(self.state, State::Ready)
+            && self.has_pending()
+            && (self.queue_paused || self.plan_awaiting_review())
+    }
+
     pub(crate) fn resume_queue(&mut self) {
-        if !matches!(self.state, State::Ready) || !self.has_pending() {
-            return;
-        }
-        // Plan/Ready suspends automatic dispatch; resuming the queue is an explicit continue, and
-        // the backend demotes Ready to Draft.
-        if !self.queue_paused && !self.plan_awaiting_review() {
+        if !self.can_resume_queue() {
             return;
         }
         self.close_pending_menu();
@@ -678,6 +679,7 @@ impl App {
             || self.session_panel.is_some()
             || self.tree_panel.is_some()
             || self.context_panel.is_some()
+            || self.doctor_panel.is_some()
             || self.help_panel.is_some()
             || self.plan_list_panel.is_some()
             || self.plan_panel.is_some()

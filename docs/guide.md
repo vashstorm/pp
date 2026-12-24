@@ -359,8 +359,9 @@ Slash commands work in TUI and line mode (`-p` rejects built-in slash commands w
 
 | Command | Purpose | Mode |
 | --- | --- | --- |
-| `/help [topic]`, `/tips` | Show full command help, topic help, or grouped commands & shortcuts (`Ctrl + F` searches in TUI) | TUI / Line |
-| `/history [query]` | Search past TUI input history (also `Ctrl + R` when the queue is not paused) | TUI |
+| `/doctor` | Run offline read-only environment and config diagnostics (also `pp doctor [--json]`) | TUI / Line |
+| `/help [command]`, `/tips` | Show full command help (with argument completion), topic usage, or grouped commands & shortcuts (`Ctrl + F` searches in TUI) | TUI / Line |
+| `/history` | Search past TUI input history with previews and relative timestamps (also `Ctrl + R`; on non-macOS `Ctrl + R` resumes only when a paused queue is actionable) | TUI |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | Open unified Settings TUI (`/config`, `/settings` aliases) | TUI (partial Line) |
 | `/setup` | Open full-screen appearance wizard (icons, theme, tool cards) | TUI |
 | `/themes [icon] [theme] [tool_style]` | Select or apply icon style, color theme (20 choices), and tool card style (`/theme` alias) | TUI / Line |
@@ -416,7 +417,8 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 | Expand / collapse fixed TODO area | `⌥ + T` | `Ctrl + T` |
 | Page expanded TODO list | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | View / recall pending steering & queued inputs | `⌥ + Q` | `Ctrl + Q` |
-| Search input history (`history.db`) | `Ctrl + R` | `Ctrl + R` |
+| Delete previous word / move by word | `Ctrl + W`, `⌥ + Backspace` / `⌥ + B`, `⌥ + F` | `Ctrl + W`, `Alt + Backspace` / `Alt + B`, `Alt + F` |
+| Search input history (`history.db`) | `Ctrl + R` | `Ctrl + R` (when no paused queue is active) |
 | Edit current draft in external editor | `Ctrl + G` | `Ctrl + G` |
 | Resume paused queue after cancel/failure | `⌥ + R` | `Ctrl + R` (when paused) |
 | Cancel task; double-Esc when idle & empty opens `/tree` | `Esc` | `Esc` |

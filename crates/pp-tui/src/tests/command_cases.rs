@@ -997,3 +997,80 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
         assert_eq!(gate.list_rules().unwrap(), "No saved permission rules.");
     }
 }
+
+#[test]
+fn ctrl_r_history_search_ctrl_w_word_delete_doctor_and_idle_border_hints() {
+    let mut app = super::app();
+    app.state = State::Ready;
+    app.show_welcome = false;
+    let idle_screen = draw(&mut app, 100, 30);
+    assert!(
+        idle_screen.contains("/ commands · @ files · ! shell · Ctrl+R history"),
+        "{idle_screen}"
+    );
+    // The input prompt row itself must stay empty.
+    assert!(
+        idle_screen.lines().any(|line| line.trim() == "❯"),
+        "{idle_screen}"
+    );
+
+    // Ctrl+W deletes the previous word and exits shell mode when cleared.
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE)),
+        &mut false,
+    );
+    assert!(app.shell_mode);
+    app.insert_input("echo hello".into());
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    assert_eq!(app.input.lines(), &["echo "]);
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    assert_eq!(app.input.lines(), &[""]);
+    assert!(!app.shell_mode);
+
+    // Even with an attached image, Ctrl+R opens history search instead of redo.
+    app.resources.images.push(pp_runtime::user_input::Image {
+        marker: "[image 1]".into(),
+        summary: "1x1".into(),
+        data_url: "data:image/png;base64,AA==".into(),
+        source_range: None,
+    });
+    app.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+        &mut false,
+    );
+    assert!(app.history_search_panel.is_some());
+    app.history_search_panel = None;
+
+    // `/doctor` works even when configuration is unavailable.
+    let mut unavail = App::new(Err(anyhow::anyhow!("missing models"))).unwrap();
+    let unavail_screen = draw(&mut unavail, 100, 30);
+    assert!(
+        unavail_screen.contains("Setup required · /login · /doctor"),
+        "{unavail_screen}"
+    );
+    unavail.insert_input("/doctor".into());
+    unavail.submit(PendingKind::Steering);
+    assert!(unavail.doctor_panel.is_some());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while unavail
+        .doctor_panel
+        .as_ref()
+        .is_some_and(|panel| panel.report().is_none())
+    {
+        assert!(Instant::now() < deadline, "doctor probe timed out");
+        unavail.receive();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let doctor_screen = draw(&mut unavail, 100, 30);
+    assert!(
+        doctor_screen.contains("Configuration & Storage"),
+        "{doctor_screen}"
+    );
+    assert!(doctor_screen.contains("missing models"), "{doctor_screen}");
+}

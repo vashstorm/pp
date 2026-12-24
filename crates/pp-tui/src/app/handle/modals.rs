@@ -50,6 +50,13 @@ impl App {
                     crate::history_search::Action::None
                 }
             }
+            Event::Paste(text) => {
+                if let Some(panel) = &mut self.history_search_panel {
+                    panel.paste(text)
+                } else {
+                    crate::history_search::Action::None
+                }
+            }
             Event::Mouse(mouse) => {
                 if let Some(panel) = &mut self.history_search_panel {
                     match mouse.kind {
@@ -80,6 +87,30 @@ impl App {
                 self.menu_dismissed = true;
                 self.refresh_candidates(false);
             }
+        }
+        *dirty = true;
+        Some(false)
+    }
+
+    /// `/doctor` diagnostic overlay.
+    pub(super) fn handle_doctor_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
+        self.doctor_panel.as_ref()?;
+        if is_ignored_modal_event(event) {
+            return Some(false);
+        }
+        if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
+        {
+            return Some(self.handle_ctrl_c(dirty));
+        }
+        let action = match &mut self.doctor_panel {
+            Some(panel) => panel.handle(event),
+            None => crate::doctor::Action::None,
+        };
+        match action {
+            crate::doctor::Action::None => {}
+            crate::doctor::Action::Close => self.close_doctor(),
+            crate::doctor::Action::Refresh => self.start_doctor_probe(),
+            crate::doctor::Action::Copy => self.copy_doctor_report(),
         }
         *dirty = true;
         Some(false)
