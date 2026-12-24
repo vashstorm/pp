@@ -10,8 +10,10 @@ Usage:
 
 English comes from docs/guide.md and Simplified Chinese from docs/guide.zh-CN.md.
 Both are embedded in a single page; English is shown by default and a switch in
-the top-right corner (or `?lang=zh`) selects Chinese. The file has no external
-assets and can be copied as-is into an nginx root directory.
+the top bar (or `?lang=zh`) selects Chinese. The stylesheet, script, and logo in
+scripts/tran2html.css, scripts/tran2html.js, and docs/assets/logo.svg are inlined,
+so the file has no external assets and can be copied as-is into an nginx root
+directory.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import base64
 import mimetypes
 import re
 import sys
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from urllib.parse import unquote
@@ -28,95 +31,76 @@ from urllib.parse import unquote
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parent
 DEFAULT_OUTPUT = ROOT / "dist" / "index.html"
-# (language code, html lang attribute, source file, nav label)
-LANGS = [
-    ("en", "en", ROOT / "docs" / "guide.md", "Contents"),
-    ("zh", "zh-CN", ROOT / "docs" / "guide.zh-CN.md", "目录"),
-]
+CSS_FILE = SCRIPTS / "tran2html.css"
+JS_FILE = SCRIPTS / "tran2html.js"
+LOGO_FILE = ROOT / "docs" / "assets" / "logo.svg"
+# Project home for guide links to ../README.md, which does not exist under the nginx root.
+REPO_URL = "https://github.com/vashstorm/pp"
+README_LINKS = ("../README.md", "../README.zh-CN.md")
+GUIDE_LINKS = ("guide.md", "guide.zh-CN.md", "docs/guide.md", "docs/guide.zh-CN.md")
 
-CSS = """
-:root { color-scheme: light dark; --bg:#fff; --fg:#1f2328; --muted:#59636e; --border:#d1d9e0;
-  --code-bg:#f6f8fa; --accent:#0969da; --side:#f6f8fa; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1; --border:#3d444d;
-    --code-bg:#161b22; --accent:#4493f8; --side:#010409; } }
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 1rem; }
-body { margin:0; background:var(--bg); color:var(--fg);
-  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",
-  "Microsoft YaHei",Helvetica,Arial,sans-serif; }
-html[data-lang="en"] .doc[data-doc="zh"], html[data-lang="zh"] .doc[data-doc="en"] { display:none; }
-.lang-switch { position:fixed; top:.75rem; right:1rem; z-index:10; display:flex;
-  border:1px solid var(--border); border-radius:6px; overflow:hidden; background:var(--bg);
-  font-size:14px; line-height:1; }
-.lang-switch a { padding:.45rem .8rem; color:var(--muted); text-decoration:none; }
-html[data-lang="en"] .lang-switch a[data-lang="en"],
-html[data-lang="zh"] .lang-switch a[data-lang="zh"] { background:var(--accent); color:#fff; }
-.layout { display:flex; min-height:100vh; }
-nav { width:280px; flex:none; position:sticky; top:0; height:100vh; overflow-y:auto;
-  padding:1.5rem 1rem; background:var(--side); border-right:1px solid var(--border);
-  font-size:14px; line-height:1.5; }
-nav .nav-title { margin:0 0 .75rem; font-weight:700; }
-nav ul { list-style:none; margin:0; padding:0; }
-nav ul ul { padding-left:1rem; }
-nav li { margin:.3rem 0; }
-nav a { color:var(--muted); text-decoration:none; }
-nav a:hover { color:var(--accent); }
-nav .h2 > a { color:var(--fg); font-weight:600; }
-main { flex:1; min-width:0; max-width:960px; margin:0 auto; padding:3rem 2.5rem 6rem; }
-h1,h2,h3,h4,h5,h6 { line-height:1.3; margin:2rem 0 1rem; }
-h1 { font-size:2rem; padding-bottom:.3em; border-bottom:1px solid var(--border); margin-top:0; }
-h2 { font-size:1.5rem; padding-bottom:.3em; border-bottom:1px solid var(--border); }
-h3 { font-size:1.25rem; }
-h4 { font-size:1.05rem; }
-a { color:var(--accent); }
-p,ul,ol,table,pre,blockquote,details { margin:0 0 1rem; }
-li { margin:.2rem 0; }
-summary { cursor:pointer; }
-code { font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  background:var(--code-bg); padding:.15em .35em; border-radius:4px; }
-pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto;
-  line-height:1.5; }
-pre code { background:none; padding:0; font-size:.85rem; }
-blockquote { padding:0 1rem; color:var(--muted); border-left:.25rem solid var(--border); }
-table { display:block; overflow-x:auto; border-collapse:collapse; max-width:100%; }
-th,td { border:1px solid var(--border); padding:.4rem .8rem; }
-tr:nth-child(even) td { background:var(--code-bg); }
-img { max-width:100%; }
-hr { border:0; border-top:1px solid var(--border); margin:2rem 0; }
-.unlinked { color:var(--muted); }
-@media (max-width: 900px) {
-  .layout { display:block; }
-  nav { position:static; width:auto; height:auto; max-height:40vh; border-right:0;
-    border-bottom:1px solid var(--border); }
-  main { padding:3rem 1rem 4rem; }
-}
-"""
 
-# Runs in <head> so the right language is visible before first paint.
-JS = """
-(function () {
-  var root = document.documentElement;
-  function setLang(lang, save) {
-    root.setAttribute("data-lang", lang);
-    root.lang = lang === "zh" ? "zh-CN" : "en";
-    if (save) { try { localStorage.setItem("pp-lang", lang); } catch (e) {} }
-  }
-  var stored = null;
-  try { stored = localStorage.getItem("pp-lang"); } catch (e) {}
-  var query = new URLSearchParams(location.search).get("lang");
-  setLang(query === "zh" || query === "en" ? query : stored === "zh" ? "zh" : "en", false);
-  document.addEventListener("click", function (event) {
-    var link = event.target.closest("[data-lang]");
-    if (!link || link === root) return;
-    event.preventDefault();
-    setLang(link.getAttribute("data-lang"), true);
-    window.scrollTo(0, 0);
-  });
-})();
-"""
+@dataclass(frozen=True)
+class Lang:
+    """One guide source plus the page chrome copy shown with it."""
+
+    code: str
+    html_lang: str
+    source: Path
+    ui: dict[str, str]
+
+
+# `contents` is both the navigation label and the heading of the in-page table of
+# contents, which the navigation rail replaces and the HTML therefore drops.
+LANGS = (
+    Lang(
+        "en",
+        "en",
+        ROOT / "docs" / "guide.md",
+        {
+            "contents": "Contents",
+            "title": "pp · User Guide",
+            "tagline": "paper plane · Your coding agent in the terminal",
+            "filter": "Filter sections",
+            "clear": "Clear filter",
+            "filter_empty": "No matching sections",
+            "copy": "Copy code",
+            "copied": "Copied",
+            "permalink": "Permalink to this section",
+            "top": "Back to top",
+            "menu": "Open contents",
+            "skip": "Skip to content",
+            "language": "Language",
+            "colophon": "Built from docs/guide.md and docs/guide.zh-CN.md by scripts/tran2html.py.",
+            "home": "Project home",
+        },
+    ),
+    Lang(
+        "zh",
+        "zh-CN",
+        ROOT / "docs" / "guide.zh-CN.md",
+        {
+            "contents": "目录",
+            "title": "pp · 使用指南",
+            "tagline": "纸飞机 · 终端里的编程助手",
+            "filter": "筛选章节",
+            "clear": "清除筛选",
+            "filter_empty": "没有匹配的章节",
+            "copy": "复制代码",
+            "copied": "已复制",
+            "permalink": "本节固定链接",
+            "top": "回到顶部",
+            "menu": "打开目录",
+            "skip": "跳到正文",
+            "language": "语言",
+            "colophon": "由 scripts/tran2html.py 根据 docs/guide.md 与 docs/guide.zh-CN.md 生成。",
+            "home": "项目首页",
+        },
+    ),
+)
 
 EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "data:")
 HTML_HREF = re.compile(r'href="([^"]*)"')
@@ -127,6 +111,17 @@ HTML_LANG_LINK = re.compile(
 HTML_DEAD_LINK = re.compile(
     r'<a href="(?!#|https?:|mailto:|data:)[^"]*">(.*?)</a>', re.DOTALL
 )
+
+# Stroke icons drawn on a 24px grid; the page references them with <use href="#i-name">.
+ICONS = """<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+</svg>"""
 
 
 def github_slug(text: str) -> str:
@@ -171,6 +166,10 @@ def data_uri(src: str, base: Path) -> str | None:
     return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
+def svg_data_uri(path: Path) -> str:
+    return f"data:image/svg+xml;base64,{base64.b64encode(path.read_bytes()).decode()}"
+
+
 def rewrite_html(html: str, prefix: str, base: Path) -> str:
     """Fix links and images inside raw HTML blocks of the guide."""
     html = HTML_LANG_LINK.sub(
@@ -195,11 +194,12 @@ def rewrite_html(html: str, prefix: str, base: Path) -> str:
 
 
 def rewrite_tokens(tokens: list[Token], prefix: str, base: Path) -> None:
-    """Prefix in-page anchors, inline local images, and neutralise dead relative links.
+    """Prefix in-page anchors, inline local images, and resolve links that leave the page.
 
-    Relative links (e.g. `../README.md`, `subagents.md`) do not exist under the
-    nginx root, so they are rendered as plain text instead of producing 404s.
-    Links between the two guide files become language switches.
+    Links between the two guide files become language switches and links to the
+    project README point at the repository. Other relative links (e.g.
+    `subagents.md`) do not exist under the nginx root, so they are rendered as
+    plain text instead of producing 404s.
     """
     for tok in tokens:
         if tok.type in ("html_block", "html_inline"):
@@ -220,14 +220,15 @@ def rewrite_tokens(tokens: list[Token], prefix: str, base: Path) -> None:
                     if not href.startswith(("mailto:", "data:")):
                         child.attrSet("target", "_blank")
                         child.attrSet("rel", "noopener noreferrer")
-                elif href.split("#", 1)[0] in (
-                    "guide.md",
-                    "guide.zh-CN.md",
-                    "docs/guide.md",
-                    "docs/guide.zh-CN.md",
-                ):
+                elif href.split("#", 1)[0] in GUIDE_LINKS:
                     lang = "zh" if "zh-CN" in href else "en"
                     child.attrs = {"href": "#", "data-lang": lang}
+                elif href in README_LINKS:
+                    child.attrs = {
+                        "href": REPO_URL,
+                        "target": "_blank",
+                        "rel": "noopener noreferrer",
+                    }
                 else:
                     dead = True
                     child.type, child.tag = "span_open", "span"
@@ -237,59 +238,132 @@ def rewrite_tokens(tokens: list[Token], prefix: str, base: Path) -> None:
                 dead = False
 
 
+def split_document(tokens: list[Token], skip: str) -> tuple[list[Token], list[Token]]:
+    """Split tokens into the preamble before the first h2 and the body.
+
+    The body drops the h2 section titled `skip`, whose table of contents the
+    navigation rail replaces.
+    """
+    starts = [
+        i
+        for i, tok in enumerate(tokens)
+        if tok.type == "heading_open" and tok.tag == "h2"
+    ]
+    if not starts:
+        return tokens, []
+    preamble = tokens[: starts[0]]
+    body: list[Token] = []
+    for start, end in zip(starts, starts[1:] + [len(tokens)]):
+        if inline_text(tokens[start + 1]) != skip:
+            body.extend(tokens[start:end])
+    return preamble, body
+
+
 def render_nav(headings: list[tuple[int, str, str]], label: str) -> str:
-    items = [h for h in headings if 2 <= h[0] <= 3]
-    out = [f'<p class="nav-title">{escape(label)}</p>', "<ul>"]
-    sub_open = False
-    for idx, (level, slug, title) in enumerate(items):
-        link = f'<a href="#{escape(slug)}">{escape(title)}</a>'
-        if level == 2:
-            if sub_open:
-                out.append("</ul>")
-                sub_open = False
-            if idx:
-                out.append("</li>")
-            out.append(f'<li class="h2">{link}')
+    """Render headings as nested lists: chapters, their sections, their subsections."""
+    out = [f'<nav class="toc" aria-label="{escape(label)}">', "<ol>"]
+    depth = 1
+    first = True
+    for level, slug, title in headings:
+        if not 2 <= level <= 4:
+            continue
+        target = min(level - 1, depth + 1)
+        if first:
+            first = False
+        elif target > depth:
+            out.append("<ol>")
+            depth += 1
         else:
-            if not sub_open:
-                out.append("<ul>")
-                sub_open = True
-            out.append(f"<li>{link}</li>")
-    if sub_open:
-        out.append("</ul>")
-    if items:
-        out.append("</li>")
-    out.append("</ul>")
+            out.append("</li>")
+            while depth > target:
+                out.append("</ol></li>")
+                depth -= 1
+        out.append(f'<li><a href="#{escape(slug)}">{escape(title)}</a>')
+    while depth > 0:
+        out.append("</li></ol>")
+        depth -= 1
+    out.append("</nav>")
     return "\n".join(out)
 
 
-def render_doc(code: str, source: Path, nav_label: str) -> str:
+def render_doc(lang: Lang, logo: str) -> str:
+    ui = lang.ui
     md = MarkdownIt("commonmark").enable("table")
-    tokens = md.parse(source.read_text(encoding="utf-8"))
-    headings = assign_heading_ids(tokens, code)
-    rewrite_tokens(tokens, code, source)
-    body = md.renderer.render(tokens, md.options, {})
-    return (
-        f'<div class="doc" data-doc="{code}">\n<div class="layout">\n'
-        f'<nav aria-label="{escape(nav_label)}">\n{render_nav(headings, nav_label)}\n</nav>\n'
-        f"<main>\n{body}</main>\n</div>\n</div>\n"
+    # Wide reference tables scroll inside their own box instead of stretching the page.
+    md.renderer.rules["table_open"] = lambda tokens, idx, options, env: (
+        '<div class="table-wrap"><table>'
     )
+    md.renderer.rules["table_close"] = lambda tokens, idx, options, env: (
+        "</table></div>"
+    )
+    tokens = md.parse(lang.source.read_text(encoding="utf-8"))
+    headings = assign_heading_ids(tokens, lang.code)
+    rewrite_tokens(tokens, lang.code, lang.source)
+    preamble, body = split_document(tokens, ui["contents"])
+    # The dropped table of contents must not leave a dead link in the rail.
+    body_ids = {tok.attrGet("id") for tok in body if tok.type == "heading_open"}
+    nav = [heading for heading in headings if heading[1] in body_ids]
+    hero = md.renderer.render(preamble, md.options, {})
+    content = md.renderer.render(body, md.options, {})
+    return f"""<div class="doc" data-doc="{lang.code}" lang="{lang.html_lang}" data-title="{escape(ui["title"])}" data-copy="{escape(ui["copy"])}" data-copied="{escape(ui["copied"])}" data-permalink="{escape(ui["permalink"])}" data-top="{escape(ui["top"])}">
+<a class="skip-link" href="#{lang.code}-content">{escape(ui["skip"])}</a>
+<aside class="rail" id="{lang.code}-rail">
+<a class="brand" href="#{lang.code}-top"><img class="brand-mark" src="{logo}" alt="" width="40" height="40"><span><span class="brand-name">pp</span><span class="brand-tag">{escape(ui["tagline"])}</span></span></a>
+<div class="filter">
+<svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+<input type="search" placeholder="{escape(ui["filter"])}" aria-label="{escape(ui["filter"])}" autocomplete="off" spellcheck="false">
+<button class="filter-clear" type="button" aria-label="{escape(ui["clear"])}" hidden><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+</div>
+{render_nav(nav, ui["contents"])}
+<p class="toc-empty" hidden>{escape(ui["filter_empty"])}</p>
+</aside>
+<div class="sheet">
+<header class="masthead">
+<button class="menu" type="button" aria-controls="{lang.code}-rail" aria-expanded="false" aria-label="{escape(ui["menu"])}"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+<p class="running" aria-hidden="true"><span class="running-chapter"></span><span class="running-section"></span></p>
+<div class="lang-switch" role="group" aria-label="{escape(ui["language"])}">
+<a href="#" data-lang="en" lang="en">English</a><a href="#" data-lang="zh" lang="zh-CN">中文</a>
+</div>
+<div class="flight" aria-hidden="true"><i></i><img src="{logo}" alt=""></div>
+</header>
+<main id="{lang.code}-content" tabindex="-1">
+<header class="hero" id="{lang.code}-top">
+<img class="hero-mark" src="{logo}" alt="" width="88" height="88">
+<div class="hero-text">
+{hero}
+</div>
+</header>
+{content}
+</main>
+<footer class="colophon"><p>{escape(ui["colophon"])} <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">{escape(ui["home"])}</a></p></footer>
+</div>
+</div>
+"""
 
 
 def convert() -> str:
-    docs = "".join(render_doc(code, src, label) for code, _, src, label in LANGS)
+    css = CSS_FILE.read_text(encoding="utf-8")
+    js = JS_FILE.read_text(encoding="utf-8")
+    logo = svg_data_uri(LOGO_FILE)
+    docs = "".join(render_doc(lang, logo) for lang in LANGS)
     return f"""<!DOCTYPE html>
 <html lang="en" data-lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pp Guide</title>
-<style>{CSS}</style>
-<script>{JS}</script>
+<title>pp · User Guide</title>
+<meta name="description" content="User guide for pp, a Pi-style terminal coding agent written in Rust.">
+<link rel="icon" href="{logo}">
+<style>
+{css}</style>
+<script>
+{js}</script>
 </head>
 <body>
-<div class="lang-switch"><a href="#" data-lang="en">English</a><a href="#" data-lang="zh">中文</a></div>
-{docs}</body>
+{ICONS}
+<div class="scrim"></div>
+{docs}<button class="to-top" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
+</body>
 </html>
 """
 
@@ -316,14 +390,14 @@ def main() -> int:
         parser.print_usage(sys.stderr)
         print("error: pass -t to run the transformation", file=sys.stderr)
         return 2
-    for _, _, source, _ in LANGS:
+    for source in [lang.source for lang in LANGS] + [CSS_FILE, JS_FILE, LOGO_FILE]:
         if not source.is_file():
             print(f"error: input not found: {source}", file=sys.stderr)
             return 1
     html = convert()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(html, encoding="utf-8")
-    print(f"tran2html: wrote {args.output} ({len(html)} bytes)")
+    print(f"tran2html: wrote {args.output} ({args.output.stat().st_size} bytes)")
     return 0
 
 

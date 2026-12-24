@@ -6,20 +6,26 @@
 
 ## 目录
 
-- **入门与配置**：[安装与构建](#安装与构建) · [启动参数与运行模式](#启动参数与运行模式) · [配置](#配置)
-- **交互体验**：[常用命令与快捷键](#常用命令与快捷键) · [终端交互](#终端交互) · [Todo 任务清单](#todo-任务清单) · [Plan 模式](#plan-模式) · [ask 面板](#ask-面板)
-- **工具与安全**：[工具执行、权限与沙盒](#工具执行权限与沙盒) · [内置工具详解](#内置工具详解) · [Bash 输出与 artifact 资源](#bash-输出与-artifact-资源)
-- **扩展能力**：[系统提示词](#系统提示词) · [项目级 AGENTS.md](#项目级-agentsmd) · [Markdown 提示词命令](#markdown-提示词命令) · [技能支持](#技能支持) · [插件体系](#插件体系) · [生命周期 Hooks](#生命周期-hooks) · [MCP 工具](#mcp-工具) · [LSP 语义导航与修改建议](#lsp-语义导航与修改建议)
-- **会话与运维**：[上下文用量与压缩](#上下文用量与压缩) · [会话树与 Esc](#会话树与-esc) · [会话持久化与恢复](#会话持久化与恢复) · [HTTP 协议](#http-协议) · [请求统计](#请求统计) · [运行诊断日志](#运行诊断日志) · [清理过期数据](#清理过期数据)
-- **开发参考**：[开发与验证](#开发与验证) · [子 Agent](#子-agent) · [参考](#参考)
+- **[快速开始](#快速开始)**：[安装与构建](#安装与构建) · [启动参数与运行模式](#启动参数与运行模式)
+- **[配置](#配置)**：[本地数据库](#本地数据库) · [订阅认证](#订阅认证) · [模型目录](#模型目录modelsyml) · [供应商传输](#供应商传输设置) · [应用设置](#应用设置settingsyml) · [模型 Roles](#模型-roles) · [校验与模型选择](#校验与模型选择)
+- **[交互体验](#交互体验)**：[常用命令与快捷键](#常用命令与快捷键) · [终端交互](#终端交互) · [Todo 任务清单](#todo-任务清单) · [Plan 模式](#plan-模式) · [ask 面板](#ask-面板)
+- **[工具与安全](#工具与安全)**：[工具执行、权限与沙盒](#工具执行权限与沙盒) · [内置工具详解](#内置工具详解) · [Bash 输出与 artifact 资源](#bash-输出与-artifact-资源) · [子 Agent](#子-agent)
+- **[扩展能力](#扩展能力)**：[系统提示词](#系统提示词) · [项目级 AGENTS.md](#项目级-agentsmd) · [Markdown 提示词命令](#markdown-提示词命令) · [技能支持](#技能支持) · [插件体系](#插件体系) · [生命周期 Hooks](#生命周期-hooks) · [MCP 工具](#mcp-工具) · [LSP 语义导航与修改建议](#lsp-语义导航与修改建议)
+- **[会话与上下文](#会话与上下文)**：[上下文用量与压缩](#上下文用量与压缩) · [会话树与 Esc](#会话树与-esc) · [会话持久化与恢复](#会话持久化与恢复)
+- **[运维与观测](#运维与观测)**：[HTTP 协议](#http-协议) · [请求统计](#请求统计) · [运行诊断日志](#运行诊断日志) · [清理过期数据](#清理过期数据)
+- **[开发参考](#开发参考)**：[开发与验证](#开发与验证) · [参考](#参考)
 
 ---
 
-## 安装与构建
+## 快速开始
+
+安装 `pp`，了解每种启动方式的启动与退出行为。
+
+### 安装与构建
 
 `pp` 支持 macOS（Apple Silicon / x86_64）和 Linux（x86_64 / ARM64），要求 PATH 中存在 `bash`。`rg` 和 `glob` 在进程内完成搜索，无需外部搜索程序。TUI 默认使用 Nerd Font 图标（无 Nerd Font 终端可通过 `/themes` 或 `/setup` 切换为 `unicode` 或 `ascii`）。macOS 使用 `⌥` 快捷键时，需在终端中将 Option 启用为 Alt/Meta。
 
-### 发行包安装
+#### 发行包安装
 
 | 平台 | 安装方式 |
 | --- | --- |
@@ -27,7 +33,7 @@
 | Fedora | `sudo dnf install ./PACKAGE.rpm` |
 | Ubuntu | `sudo apt install ./PACKAGE.deb` |
 
-### 源码构建安装
+#### 源码构建安装
 
 需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒；两个 `make install*` 目标还需 `uv`（会先由 `docs/guide.md` 与 `docs/guide.zh-CN.md` 重新生成 `dist/index.html`），`make install-dev` 另需 `jq`）。
 
@@ -54,9 +60,7 @@ pp --version
 
 每次启动都会在 `~/.pp/agent/` 自动补全缺失的 `settings.yml` 和 `models.yml`。仅当 `models.yml` 与 `models-sub.yml` 同时缺失（全新配置）时，新建的 `settings.yml` 会写入 `tui.first_setting_pending`，随后首次普通 TUI 启动会打开全屏外观向导（`/setup`）；可以逐项预览并保存，或按 `Esc` 跳过，再通过 `/login` 或 `models.yml` 配置模型。
 
----
-
-## 启动参数与运行模式
+### 启动参数与运行模式
 
 `pp` 根据启动参数及标准输入／输出是否连接终端自动分发模式：
 
@@ -73,7 +77,7 @@ pp --version
 | `pp /COMMAND [参数]` | 启动后立即执行斜杠命令（命令后的参数归该命令所有） | TUI 保持交互；行模式待 EOF 退出 |
 | `pp -- stats` | 使用 `--` 将子命令名作为普通提示词发送 | 提交 `"stats"` 提示词 |
 
-### 独立子命令
+#### 独立子命令
 
 首个位置参数匹配以下子命令时直接执行（无需模型配置）：
 
@@ -84,7 +88,7 @@ pp --version
 
 子命令前或紧随其后只允许出现 `--yolo`（子命令会忽略它）；其他 Agent 启动选项放在子命令前会报用法错误。
 
-### 启动选项与非交互自动化（`-p`）
+#### 启动选项与非交互自动化（`-p`）
 
 - `-C`、`--cd <DIR>`：在初始化 Agent 前切换工作目录。`-o` 与 `--output-schema` 的文件路径仍按调用方当前目录解析。
 - `--model <[provider/]model[:effort]>`：本次运行模糊指定模型及可选思考档位（不修改 `agent.db`）。
@@ -343,9 +347,13 @@ tools:
 
 ---
 
-## 常用命令与快捷键
+## 交互体验
 
-### 斜杠命令
+斜杠命令、快捷键，以及每次会话都会用到的终端界面。
+
+### 常用命令与快捷键
+
+#### 斜杠命令
 
 斜杠命令可在 TUI 与行模式中使用（`-p` 始终将斜杠文本作为普通提示词发送）：
 
@@ -383,11 +391,11 @@ tools:
 
 在 dev/test 构建（`#[cfg(debug_assertions)]`）中还编译进 18 个本地自检命令（`/test-task`、`/test-tools`、`/test-read`、`/test-write`、`/test-edit`、`/test-rg`、`/test-glob`、`/test-bash`、`/test-bash-task`、`/test-eval-py`、`/test-eval-js`、`/test-wait`、`/test-todo`、`/test-ask`、`/test-permission`、`/test-fail`、`/test-ui`、`/test-web-search`）。其中 16 个基于内嵌 loopback Mock AI 与隔离临时目录运行；`/test-permission` 仅预览 TUI 权限弹窗（仅 TUI），`/test-web-search [--provider PROVIDER] [QUERY]` 按当前配置执行真实 `web_search`、绕过模型。release 构建会自动排除。
 
-### 本地 Shell 模式（`!命令`）
+#### 本地 Shell 模式（`!命令`）
 
 在 Execute 模式且空闲时输入 `!命令`，可在项目目录下按当前沙盒策略执行本地非交互 bash 命令，输出不发送给模型也不写入会话日志。TUI 中输入首个 `!` 即进入 shell 模式（不显示在正文里）；编辑时按 `Esc` 或空框按 `Backspace` 退出；运行中按 `Esc` 取消并等待进程回收。
 
-### 快捷键一览
+#### 快捷键一览
 
 | 操作 | macOS | Linux |
 | --- | --- | --- |
@@ -412,17 +420,15 @@ tools:
 
 - **终端扩展按键配置**：`pp` 启动时同时请求 Kitty 键盘协议（`CSI > 1u`）与 xterm `modifyOtherKeys` mode 2（`CSI > 4;2m`），并将 tmux 的 `CSI 27;mod;code~` 翻译为 CSI-u。在 tmux 中需配置 `set -s extended-keys on`（外层终端如 Ghostty 缺少 `Eneks` terminfo 时另加 `set -as terminal-overrides 'xterm*:Eneks=\E[>1u'`）；iTerm2 需保持 *Apps can change how keys are reported* 开启。
 
-### `@` 文件引用与图片附件
+#### `@` 文件引用与图片附件
 
 - 输入 `@` 会在输入框上方弹出层级目录文件浏览器（`Enter`/`→` 进入目录或插入路径，`←` 返回上级，`Tab` 补全唯一匹配或公共前缀，`Esc` 关闭）。含空白的路径自动使用 JSON 引号（`@"docs/my file.md"`）；`@@name` 发送字面 `@name`。文本与目录在发送时读取。
 - 使用 `Ctrl + V`（或直接拖入／粘贴图片路径、`@图片路径`）附加 PNG/JPEG/WebP/GIF 图片（单张最大 20 MiB、3200 万像素，单边超 8000 px 等比缩放，GIF 取首帧）。
 - 图片显示为不可拆分的橙色 `#1`、`#2` 标记，上方带缩略图及悬停大图预览（支持 Kitty / iTerm2 / Sixel 协议，不支持时降级为 Unicode 半块字符）。输入历史（`↑`）跨项目与重启保留已粘贴的图片快照。
 
----
+### 终端交互
 
-## 终端交互
-
-### 主屏幕、状态栏与浮层菜单
+#### 主屏幕、状态栏与浮层菜单
 
 - 普通对话在主屏幕流式渲染，已完成条目随运行逐步提交到终端原生滚动历史。向上翻页（`PgUp`/`PgDn` 或滚轮）进入临时备用屏幕并显示 `Jump to bottom ↓` 按钮，按 `Esc` 返回实时输出。
 - 输入框底部状态栏显示：当前 `provider/model`、思考档位（`off`、`low`、`med`、`hig`、`xhi`、`max`）、权限盾牌与模式、Plan 模式标识、工作目录以及每两秒刷新的 Git 分支／变更统计。
@@ -430,13 +436,13 @@ tools:
 - **模型选择浮层（`/model` 或 `⌥/Ctrl + P`）**：紧贴输入框向上展开（最多 15 行），支持实时不区分大小写筛选、收藏优先（`Ctrl + F`）并按 `agent.db` 请求次数降序排列、保存默认（`Ctrl + S`），多档位模型原地切换 effort 选择。
 - **运行中补充与排队**：忙碌时 `Enter` 提交的 **Steering** 会在下一安全工具批次／请求边界生效；`⌥/Alt + Enter` 将消息排入独立 **FollowUp** 队列。通过 `⌥/Ctrl + Q` 查看或取回，取消／失败后通过 `⌥/Ctrl + R` 恢复队列。
 
-### 桌面通知
+#### 桌面通知
 
 通过 `tui.desktop_notifications` 配置（`background` 默认、`always`、`off`，重启生效），在任务完成／失败、计划待审阅、`ask` 等待输入和权限审批时发送提醒。
 - **macOS**：在「系统设置 → 通知」允许终端或「脚本编辑器」发送通知。
 - **Linux**：需桌面通知守护进程与 `notify-send`（Ubuntu 安装 `libnotify-bin`，Fedora 安装 `libnotify`）；tmux 需开启 `set -g focus-events on`。
 
-### 工具输出折叠（`Ctrl + O`）
+#### 工具输出折叠（`Ctrl + O`）
 
 `Ctrl + O` 全局切换已有及后续工具卡片的折叠／展开状态（`read` 始终隐藏正文、`ask` 不折叠）。模型始终接收完整的工具结果，折叠仅作用于终端展示。
 
@@ -453,11 +459,11 @@ tools:
 | MCP | 前 4 条文本行或 8 行 JSON 摘要 | 前 12 条文本行或 200 行 JSON 树 |
 | `lsp` | 正文预览前 4 行；诊断卡片 10 行 | 完整返回内容 |
 
-### Todo 任务清单
+#### Todo 任务清单
 
 `todo` 工具（`init`、`start`、`done`、`rm`、`drop`、`block`、`unblock`、`append`、`view`）在输入框上方固定显示树形任务进度（macOS 按 `⌥ + T`、Linux 按 `Ctrl + T` 向上展开至屏幕高度的 1/3，配合 `PgUp`/`PgDn` 翻页）。支持多个并行 `in_progress` 任务；Execute 结束时若仍有未完成项（且非阻塞或等待 `ask`），运行时会自动注入有上限（最多 3 次）的提醒。
 
-### Plan 模式
+#### Plan 模式
 
 默认处于 **EXEC** 模式。在 TUI 输入 `/plan`（或 `/plan <提示词>`）切换至 **PLAN** 模式：
 - **可用工具**：`read`、`rg`、`glob`、`web_search`、`ask`、`write`（仅限写入 `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`）、`plan_submit`、只读 `lsp`、子 Agent 与已连接 MCP 服务（`read_only_tools` 按 Read 审批，其余按 Write 审批）。禁止 `bash`、`edit`、`eval` 与 `todo`。
@@ -472,15 +478,19 @@ tools:
 - **执行同步与自动归档**：进入执行后锁定批准任务集合，自动将完成的 checkbox（`[ ]` → `[x]`）写回磁盘草稿；全部任务顺利勾选完成后，自动将该计划文件从 `drafts/` 原子归档至 `done/`。
 - **`/plan-list`**：全屏计划管理器，管理当前项目下的 `drafts/` 与 `done/`（`←/→` 或 `Tab` 切换 `All / Drafts / Done` 页签、`/` 搜索、`F5` 刷新、`Enter` 预览与操作、`c` 继续草稿、`e` 以执行意图打开（仅草稿；`done/` 计划只读）、`n` 新建、`r` 重命名、`d` 删除、`y` 通过 OSC 52 复制路径）。
 
-### ask 面板
+#### ask 面板
 
 模型可通过 `ask` 工具（仅 TUI）向用户发起结构化单选／多选提问，支持选项说明、Markdown 预览、推荐项标记及自动提供的 `Other (type your own)` 自由文本输入。`↑/↓` 移动焦点、`Space` 选中／勾选、`Enter` 确认或下一步、`Tab`/`←/→` 切换题目与 Review、`Esc` 取消当前任务。
 
 ---
 
-## 工具执行、权限与沙盒
+## 工具与安全
 
-### 权限模式
+权限预设、操作系统沙盒、内置工具集与子 Agent 派发。
+
+### 工具执行、权限与沙盒
+
+#### 权限模式
 
 启动默认使用 **Manual**（`manual`）。可通过 `--permission-mode <模式>` 或 `--yolo` 覆盖，或在进程中按 `Shift + Tab`、执行 `/permissions <模式>` 切换：
 
@@ -494,7 +504,7 @@ tools:
 
 - **持久规则（`~/.pp/agent/permission.toml`）**：采用 Codex 风格 TOML 存储 `[default.filesystem]`、`[default.network]`、`[default.tools]`、`[[rules]]`（Bash 默认精确匹配完整命令，加 `--prefix` 可保存前缀规则）与 `[[sandbox]]`。可在审批弹窗选择「仅本次」「本会话」「全局始终允许」「拒绝」，或通过 `/permissions [rules|allow|prompt|deny|revoke]` 管理。脚本解释器（`python*`、`node*`、`ruby`、`perl`、`bun`、`deno`、`uv` 等）与路径可执行文件禁止自动记住为持久规则；超 2048 字符的命令截断展示且禁止记住；超 4096 字符强制人工确认。
 
-### 操作系统沙盒（`tools.sandbox`）
+#### 操作系统沙盒（`tools.sandbox`）
 
 在 `settings.yml` 的 `tools.sandbox` 配置，或通过 `--sandbox` / `/sandbox` 临时覆盖：
 - `mode`：`auto`（macOS/Linux 支持时自动启用 `workspace-write`，否则降级并提示）、`workspace-write`（不可用时 fail-closed 拒绝）、`read-only`（fail-closed）或 `off`。
@@ -506,9 +516,7 @@ tools:
 - **macOS Seatbelt（`/usr/bin/sandbox-exec`）**：`workspace-write` 下开放工作区、`/tmp`/`/private/tmp`、`~/.pp/cache`、常见构建包缓存与 `writable` 写入；`read-only` 下拒绝写入工作区，仅重新放行 `writable` 中的子路径。保护 `.git`（含 worktree gitdir）、`.agents`、`.pp`、`.mcp.json`、`.claude/.mcp.json` 与 `protect` 防写入（`~/.pp/agent/permission.toml` 与 `permission.lock` 始终不可写）；拒读 SSH/AWS/GPG/Keychain/`~/.pp/agent` 等凭据（例外放行 `~/.pp/agent/{python-env,skills,commands,hooks,cache}` 与 `allowRead`）。`network: false` 阻断除 `localhost:*` 与常规 Unix socket 外的出站 IP；Docker socket 无论 `network` 取值始终封禁。
 - **Linux Bubblewrap（`bwrap >= 0.5`）**：只读挂载 `/`、降权（`--cap-drop ALL`、`--die-with-parent`），`readScope: workspace` 下收紧 `$HOME` 并按需 `--ro-bind-try`/`--bind-try`，拒读文件与 Docker socket 映射为 `/dev/null`，`network: false` 使用 `--unshare-net` 完全隔离网络命名空间。注意 Linux 下 `protect` 与 `denyRead` 仅对磁盘已存在路径生效。
 
----
-
-## 内置工具详解
+### 内置工具详解
 
 | 工具 | 可用模式 | 核心参数与行为 |
 | --- | --- | --- |
@@ -525,7 +533,7 @@ tools:
 | `todo` | Execute（完整）/ 已批准计划执行（仅限锁定的计划任务） | 管理结构化任务清单（`init`、`start`、`done`、`rm`、`drop`、`block`、`unblock`、`append`、`view`）。 |
 | `ask` | Execute / Plan（仅 TUI） | 向用户发起结构化交互选择。 |
 
-### Bash 输出与 artifact 资源
+#### Bash 输出与 artifact 资源
 
 前后台 `bash` 合并 stdout/stderr 并默认返回最多 `tools.artifactSpillThreshold`（50 KiB，头部 `artifactHeadBytes` 20 KiB + 滚动尾部）及单行 `tools.outputMaxColumns`（768 字节）裁剪预览。超限或行裁剪时，自动将规范化日志写入 `~/.pp/agent/sessions/<session-id>/<n>.bash.log`（容量上限 `tools.artifactMaxBytes`，默认 16 MiB），并在工具结果 `notice` 中提供 `artifact://<id>` 补读指引。
 
@@ -533,9 +541,19 @@ tools:
 - 后台任务运行中读取按每次调用冻结 `snapshot_version`；资源由根会话与子 Agent 共享，并随会话删除或 `pp gc` 一并清理。
 - 无内置分页的工具（`mcp__*`、`lsp`、`web_search`）复用同一溢出机制：输出超过 `min(artifactSpillThreshold, 32 KiB)` 时写入 `artifact://` 资源，模型只收到有界的头尾预览。
 
+### 子 Agent
+
+`pp` 支持批量异步派发、运行中追问、驻留恢复、结构化结果与可选 Git worktree 隔离。仅 Main 会话可派发子 Agent（所有 child 均隐藏 `task` 工具以防止递归）。在 `/agents` 配置模型角色，在 `settings.yml` 或 `/setting` 设置 `task.max_concurrency`（`0..=32`，默认 `4`），在 Agent Hub（`/tasks` 或 `⌥/Alt + A`）实时查看与控制。
+
+完整操作、自定义角色文件（`.pp/agents/*.md`、`~/.pp/agent/agents/*.md`）与统一等待／结果协议见[子 Agent 使用说明](subagents.md)。
+
 ---
 
-## 系统提示词
+## 扩展能力
+
+在 `pp` 之上叠加自定义提示词、项目指令、命令、技能、插件、Hooks 与外部工具服务。
+
+### 系统提示词
 
 `pp` 从启动目录 `cwd/.pp/` 与 `~/.pp/agent/` 加载基础提示词和追加提示词（不向上级目录查找，也不读取其他工具目录）：
 
@@ -571,18 +589,14 @@ tools:
 | `sandbox_network` | 沙盒策略是否允许出站网络 |
 | `sandbox_network_isolated` | 后端是否隔离网络命名空间（Bubblewrap） |
 
----
-
-## 项目级 AGENTS.md
+### 项目级 AGENTS.md
 
 - 首个请求前，自动加载从最近 Git 工作树根到 `cwd` 链路上所有 UTF-8 `AGENTS.md`（非 Git 项目以 `cwd` 为根）。
 - 本地 `read`、`edit`、`write` 访问其他目录时按需加载对应目录的 `AGENTS.md`（即使位于 `.gitignore` 中也生效）。
 - **本地修改前置门禁**：Execute 模式下，若目标路径适用的最新 `AGENTS.md` 尚未包含在生成本次工具调用的模型请求中，整批 `edit`/`write` 会被拦截；新规则注入下一轮请求后，由模型重新决策。
 - 在交互模式运行 `/init` 可让当前模型创建或更新项目的 `AGENTS.md`。
 
----
-
-## Markdown 提示词命令
+### Markdown 提示词命令
 
 将 UTF-8 `.md` 文件放在 `~/.pp/agent/commands/` 或 `<cwd>/.pp/commands/` 下即可注册 `/文件名 参数` 自定义命令：
 
@@ -598,9 +612,7 @@ Review $1. Focus: $@[2:].
 - 已启用插件可自带 `commands/*.md`；插件命令正文中的 `${PP_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_ROOT}` 会展开为插件目录。
 - 解析顺序为内置命令 > 文件命令 > 可调用技能；不能覆盖内置命令名。文件命令在交互启动时加载，并在 `/plugins` 变更已安装插件后重新加载（命令行 `pp /命令 参数` 同样支持）。
 
----
-
-## 技能支持
+### 技能支持
 
 `pp` 递归扫描 `skill_dirs`（默认 `~/.pp/agent/skills`、`~/.pp/skills`）、`<cwd>/.pp/skills/`，以及可选的 `skill_sources`（`claude`: `~/.claude/skills`；`codex`: `~/.agents/skills`、`~/.codex/skills`）中含 `SKILL.md` 的目录：
 
@@ -616,21 +628,17 @@ description: Rust 开发与审查指导
 - **直接调用**：除非 frontmatter 声明 `user-invocable: false`，已启用技能可直接作为 `/技能名 [参数]` 调用；插件技能还可用 `/<插件>:<名称>` 调用。读取技能文本时会将 `${PP_SKILL_DIR}` / `${CLAUDE_SKILL_DIR}`（以及插件根目录变量）展开为技能目录。
 - **管理入口（`/skills` 或 `/setting skills`）**：支持逐项启停、开启／关闭 `claude`/`codex` 来源、按 `r` 重扫；行模式支持 `/skills enable <名称>`、`/skills disable <名称>` 与 `/skills sources [enable|disable claude|codex]`。
 
----
-
-## 插件体系
+### 插件体系
 
 `pp` 在 `~/.pp/plugins/` 下支持第三方兼容插件（支持市场目录、Git 仓库或本地目录），可统一打包技能、斜杠命令、自定义子 Agent 角色、生命周期 Hooks 与 MCP 服务。
 
-### 命令行与 TUI 管理
+#### 命令行与 TUI 管理
 
 - **命令行**：`pp plugins`（别名 `pp plugin`）支持 `list`、`install <目标> [--yes]`（stdin 非终端时必须带 `--yes`）、`uninstall <名称>`（别名 `remove`）、`enable <名称>`、`disable <名称>`、`update [名称]`、`reload` 以及 `marketplace <add <源>|list [名称]|update [名称]|auto-update <名称> <on|off>|remove <名称>>`。
 - **交互面板**：`/plugins [discover|installed|marketplaces|errors|...]` 打开插件管理界面，安装前可查看安全摘要（包含的 Hook 命令、MCP 服务与组件清单），支持实时启停与加载诊断查看。
 - **启动开关**：传入 `--no-plugins` 可在本次运行禁用所有插件。
 
----
-
-## 生命周期 Hooks
+### 生命周期 Hooks
 
 在 `~/.pp/agent/hooks.yml`、`<cwd>/.pp/hooks.yml` 或已启用插件中配置外部命令 Hook（按用户 → 项目 → 插件顺序执行）：
 
@@ -652,9 +660,7 @@ Stop:
 - **通信协议**：通过 stdin 传入 JSON（`session_id`、`transcript_path`、`cwd`、`permission_mode`、`hook_event_name` 及事件字段）。退出码 `0` 按 stdout JSON 决定放行／拦截／修改输入或输出（`continue`、`stopReason`、`decision`、`reason`、`hookSpecificOutput.{permissionDecision, updatedInput, additionalContext, updatedToolOutput}`）；退出码 `2` 在 `SessionStart`、`UserPromptSubmit`、`PreToolUse` 与 `Stop` 上拒绝或阻断并反馈 stderr（`PostToolUse` / `PostToolUseFailure` 已无法撤销副作用，stderr 仅作为模型反馈前置）；其余失败遵循 `onFailure`（`block` 或 `continue`）。
 - **启停管理**：通过 `/hooks`（或 `/setting hooks`）及 `/hooks enable|disable <ID>` 管理用户／项目 Hook；启动参数 `--no-hooks` 禁用本次运行全部 Hooks。
 
----
-
-## MCP 工具
+### MCP 工具
 
 在 `~/.pp/agent/mcp.json` 配置 MCP 服务（同时自动从 `~/.claude.json`、`~/.claude/mcp.json`、`~/.claude/.mcp.json` 与 `~/.codex/config.toml` 只读发现 stdio 服务）：
 
@@ -688,9 +694,7 @@ Stop:
 - **工具代理**：可用 MCP 工具数超过 `mcp.proxyThreshold`（默认 `12`）或设置 `mcp.proxy: always` 时，`pp` 隐藏全部 `mcp__*` schema，只暴露固定的 `mcp_search` + `mcp_call`（`mcp.proxy: never` 始终暴露完整 schema）。`mcp_call` 先解析出规范 `mcp__*` 名称，再经过与直接调用相同的允许列表、模式、只读与审批门禁。
 - **上限与管理**：最多 32 个服务、256 个工具，单消息上限 1 MiB。使用 `/mcp [list|enable <name>|disable <name>|reconnect <name>|reload]` 实时管理；连接在 `/new`、`/resume`、`/tree` 与 Plan 切换间常驻复用。
 
----
-
-## LSP 语义导航与修改建议
+### LSP 语义导航与修改建议
 
 在 `~/.pp/agent/lsp.json` 与 `<cwd>/.pp/lsp.json` 配置语言服务器（与内置定义浅合并），在 `settings.yml` 的 `lsp:` 小节配置行为：
 
@@ -714,24 +718,24 @@ Stop:
 
 ---
 
-## 上下文用量与压缩
+## 会话与上下文
+
+`pp` 如何统计上下文用量、压缩历史、回溯对话分支并恢复已保存的会话。
+
+### 上下文用量与压缩
 
 - **用量估算**：空会话为 0；有历史后按 `ceil(utf8_json_bytes / 3) + 4096 * 图片数` 估算（含系统指令、工具 schema、消息与原生推理项）。
 - **自动裁剪与压缩**：模型配置了 `context_window` 时，在普通请求前自动检查：`auto_prune`（默认 60%）先裁剪较旧的大块工具输出；`auto_compact`（默认 80%）对旧前缀生成摘要，同时原生保留最近完整交互（至少保留最后一轮完整 exchange 与 `min(16384, context_window / 5)` 后缀预算）。
 - **手动压缩**：使用 `/compact [focus]`（TUI 与行模式均支持）按可选焦点说明手动摘要。
 - **旁路提问与导出**：`/btw <问题>` 基于当前上下文只读回答（不写入主会话历史与会话日志，但该请求仍会记入诊断日志与 `stats.db`）；`/dump all` 将主会话 JSONL、LLM 请求 JSON 与每个子 Agent 的 JSONL 导出到 `/tmp`，`/dump result` 导出最新结论 Markdown。
 
----
-
-## 会话树与 Esc
+### 会话树与 Esc
 
 - 任务运行中按一次 `Esc` 优雅取消（回收受管理子进程并保留已完成工具结果与当前输入草稿）。
 - 空闲且输入框为空时，500ms 内双击 `Esc`（或提交 `/tree`）在消息区原位浏览当前有效会话树（`↑/↓` 逐节点步进、`←/→` 跳用户轮次、`f` 切换过滤、`Enter` 回退、`Esc` 关闭）。
 - 回退仅切换会话逻辑叶子节点，不回滚磁盘文件；回退到用户提问前且编辑器为空时会自动回填原提问。
 
----
-
-## 会话持久化与恢复
+### 会话持久化与恢复
 
 - 会话自动以 Zstandard 流保存在 `~/.pp/agent/sessions/<ID>.zst`（`0600`），运行期按记录逐帧追加，经 `pp gc` 可合并为整体单帧。活跃会话持有 `~/.pp/run/sessions/<ID>.lock` 排他锁。
 - **恢复面板（`/resume` 或 `pp -r`）**：后台增量同步至 `history.db`，支持对标题、预览、ID、路径与所有历史分支 user prompt 的字面子串实时检索。`Ctrl + P` 置顶／取消置顶，`Tab`/`←/→` 切换当前目录与全部项目，`Delete` 删除非活跃会话。
@@ -740,7 +744,11 @@ Stop:
 
 ---
 
-## HTTP 协议
+## 运维与观测
+
+通信协议、请求统计、诊断日志与数据清理。
+
+### HTTP 协议
 
 `pp` 通过 `async-openai` 以流式消费两种兼容 OpenAI 的协议：
 - **`response`（默认）**：`POST /responses`，携带 `instructions`、`input`、`tools`、`stream: true`、`store: false` 与 `include: ["reasoning.encrypted_content"]`。
@@ -748,14 +756,12 @@ Stop:
 
 两种协议均在整批调用校验通过后才执行工具或提交助手历史。流中断、HTTP 错误与超时遵循 `request_timeout_seconds`（300s 建连／闲置）与 `rate_limit_retry_budget_seconds`（1022s 累计退避）。
 
-### Responses 故障排查
+#### Responses 故障排查
 
 - 若模型始终要求思考并拒绝 `reasoning.effort: "none"`，请在 `models.yml` 的 `thinking.efforts` 中排除 `none` 并配置 `thinking.defaultLevel`，或在当前会话运行 `/effort low`。
 - 流式错误会将 `response.failed` 与 `error` 的错误码（`invalid_request`、`invalid_request_error`、`server_error`、`rate_limit_exceeded`、`invalid_prompt`、`context_length_exceeded`）以及 `response.incomplete` 的原因（`max_output_tokens`、`content_filter`）映射为脱敏提示，不泄露原始载荷或密钥；未识别的错误码与原因统一折叠为通用提示。
 
----
-
-## 请求统计
+### 请求统计
 
 所有模型请求自动记录到 `~/.pp/stats/stats.db`（`0600`），仅采集 Token、缓存命中、TTFT、吞吐、费用、工具调用数、Hook 执行与首请求上下文快照（不存储助手回复正文或原始工具参数）。
 
@@ -766,18 +772,14 @@ pp stats --host 192.168.1.20 --port 4000 --no-open
 
 交互模式可通过 `/stats` 后台启动同一服务。看板包含 **Overview**、**Models**、**Providers**、**Costs**、**Requests**、**Errors**、**Traces**、**Tools**、**Hooks**、**Projects** 以及占位的 **Frustration** 页面，支持 `default`、`modern`、`folio`、`cyberpunk` 四套风格（与浅色／深色主题相互独立），并以 `stats.style` 自动保存至 `settings.yml`。统计服务无认证机制，局域网绑定请仅在可信网络中使用。
 
----
-
-## 运行诊断日志
+### 运行诊断日志
 
 - 除 `pp gc` 与 `pp init-config` 外，其余运行模式自动向 `~/.pp/logs/pp.yyyy-mm-dd.number.log` 追加 JSON Lines（单卷 10 MiB、`0600`、跨进程 flock 协调）。
 - 启动、跨自然日写入或修改 `log_retention_days`（默认 7 天）时自动按文件名日期清理过期日志。
 - 自动遮蔽密钥与 Bearer 令牌；模型请求失败时会截取有界脱敏分片（最多 64 KiB）以便排查协议兼容性。
 - **Debug 日志（`settings.yml` 设置 `debug: true`）**：额外记录首次请求完整组装 prompt（`~/.pp/logs/prompt-debug.<SESSION_ID>`）与每轮请求状态快照（`~/.pp/logs/debug.yyyy-mm-dd.xxxx`）。`prompt-debug.*` 含源码与提示词，请妥善保管。
 
----
-
-## 清理过期数据
+### 清理过期数据
 
 ```sh
 pp gc           # 清理超过 90 天（默认）的过期数据
@@ -788,7 +790,11 @@ pp gc 7         # 清理超过 7 天的过期数据（1..=36500）
 
 ---
 
-## 开发与验证
+## 开发参考
+
+workspace 结构、验证命令与相关项目。
+
+### 开发与验证
 
 仓库由根组装／集成包 `pp`、18 个职责单一的内部库（`pp-core`、`pp-config`、`pp-stats`、`pp-llm`、`pp-workspace`、`pp-sandbox`、`pp-mcp`、`pp-lsp`、`pp-bash`、`pp-eval`、`pp-permission`、`pp-tools`、`pp-runtime`、`pp-mock-ai`、`pp-cli`、`pp-tui-render`、`pp-tui-panels`、`pp-tui`）与仅测试用 `pp-test-support` 组成。跨库编译或测试须使用 `--locked --workspace`。
 
@@ -812,17 +818,7 @@ TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace --
 
 `--profile no_pty` 会排除 `cli_agent::tui::` 用例与 `lsp::lsp_roundtrip_plan_readonly_denies_mutations_and_server_apply_edit`，用于无法分配伪终端的环境。Linux 环境请将 `$(getconf DARWIN_USER_TEMP_DIR)` 替换为 `/tmp`。
 
----
-
-## 子 Agent
-
-`pp` 支持批量异步派发、运行中追问、驻留恢复、结构化结果与可选 Git worktree 隔离。仅 Main 会话可派发子 Agent（所有 child 均隐藏 `task` 工具以防止递归）。在 `/agents` 配置模型角色，在 `settings.yml` 或 `/setting` 设置 `task.max_concurrency`（`0..=32`，默认 `4`），在 Agent Hub（`/tasks` 或 `⌥/Alt + A`）实时查看与控制。
-
-完整操作、自定义角色文件（`.pp/agents/*.md`、`~/.pp/agent/agents/*.md`）与统一等待／结果协议见[子 Agent 使用说明](subagents.md)。
-
----
-
-## 参考
+### 参考
 
 - [Pi](https://github.com/badlogic/pi-mono) · [Pi 工具循环](https://github.com/badlogic/pi-mono/blob/main/packages/agent/README.md) · [async-openai](https://github.com/64bit/async-openai)
 - `pp` 仅实现上述兼容 OpenAI 的 Responses 与 Chat Completions 协议，不支持供应商专有扩展或直接互读上游会话文件。
