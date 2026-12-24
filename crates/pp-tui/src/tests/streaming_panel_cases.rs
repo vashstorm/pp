@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn ambiguous_command_accepts_the_visible_match_without_running_it() {
+    for (keys, expected) in [
+        (vec![KeyCode::Enter], "/login"),
+        (vec![KeyCode::Down, KeyCode::Char(' ')], "/logout"),
+        (vec![KeyCode::Tab, KeyCode::Enter], "/login"),
+        (vec![KeyCode::Tab, KeyCode::Tab, KeyCode::Enter], "/logout"),
+    ] {
+        let (mut app, requests) = file_commands_app(commands::FileCommands::default());
+        app.handle(Event::Paste("/l".into()), &mut false);
+        for code in keys {
+            app.handle(key(code), &mut false);
+        }
+        assert_eq!(app.input_text(), expected);
+        assert!(app.completion_input_focused() && requests.try_recv().is_err());
+    }
+}
+
+#[test]
+fn tab_cycles_commands_and_accepts_only_into_the_draft() {
+    for accept in [KeyCode::Char(' '), KeyCode::Enter] {
+        let (mut app, requests) = file_commands_app(review_files());
+        app.handle(Event::Paste("/re".into()), &mut false);
+        let cursor = app.input.cursor();
+        for index in [0, 1, 2, 0, 1, 2] {
+            app.handle(key(KeyCode::Tab), &mut false);
+            assert_eq!(active_menu(&app).selected_index(), Some(index));
+            assert_eq!(app.input_text(), "/re");
+            assert_eq!(app.input.cursor(), cursor);
+        }
+        app.handle(key(accept), &mut false);
+        assert_eq!(app.input_text(), "/review");
+        assert!(app.input_history.is_empty() && requests.try_recv().is_err());
+        app.handle(key(KeyCode::Enter), &mut false);
+        assert!(matches!(requests.try_recv(), Ok(WorkerCommand::Run { .. })));
+    }
+}
+
+#[test]
+fn tab_selection_resets_on_escape_and_does_not_execute_arguments() {
+    let (mut app, requests, _events) = plan_app();
+    app.state = State::Ready;
+    app.handle(Event::Paste("/dump ".into()), &mut false);
+    for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Esc, KeyCode::Tab] {
+        app.handle(key(code), &mut false);
+    }
+    assert_eq!(active_menu(&app).selected_index(), Some(0));
+    app.handle(key(KeyCode::Down), &mut false);
+    app.handle(key(KeyCode::Enter), &mut false);
+    assert_eq!(app.input_text(), "/dump result");
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
 fn command_menu_completion_and_diagnostics() {
     scenario_command_menu_unknown_init_skill_and_ranking();
     scenario_file_and_effort_command_completion_and_diagnostics();

@@ -80,6 +80,7 @@ impl App {
         let mut preferred = 0;
         let mut label_hints: Vec<Option<String>> = Vec::new();
         let mut is_argument_menu = false;
+        let mut ambiguous_command = false;
         let items = match argument {
             Some((cmd, arg)) => {
                 let candidates = self.slash_argument_candidates(cmd, arg);
@@ -188,6 +189,8 @@ impl App {
                 if prefix_count > 0 {
                     matches.truncate(prefix_count);
                 }
+                // A fully typed command or alias can still run even if it prefixes another.
+                ambiguous_command = matches.len() > 1 && matches[0].0 != 0;
                 let mut items = Vec::with_capacity(matches.len());
                 label_hints.reserve(matches.len());
                 for (_, item, hint) in matches {
@@ -218,6 +221,11 @@ impl App {
             })
         {
             let menu = SelectionMenu::new(items, preferred).with_input_anchor();
+            let menu = if ambiguous_command {
+                menu.with_completion_preview()
+            } else {
+                menu
+            };
             let menu = if has_label_hints {
                 menu.with_label_hints(label_hints)
             } else {
@@ -340,55 +348,6 @@ impl App {
                 SelectionMenu::new(items, usize::from(!self.file_directory.is_empty()))
                     .with_file_style(),
             );
-        }
-    }
-
-    pub(crate) fn complete_input(&mut self) {
-        let Some(menu) = &self.menu else {
-            return;
-        };
-        let mut candidates = menu
-            .items()
-            .iter()
-            .filter(|item| item.value != MenuAction::FileParent);
-        let Some(first) = candidates.next() else {
-            return;
-        };
-        let Some(second) = candidates.next() else {
-            self.apply_menu_action(first.value, false);
-            return;
-        };
-        let mut prefix = completion_text(first);
-        for item in std::iter::once(second).chain(candidates) {
-            let shared_bytes = prefix
-                .chars()
-                .zip(completion_text(item).chars())
-                .take_while(|(left, right)| left == right)
-                .map(|(character, _)| character.len_utf8())
-                .sum();
-            prefix = &prefix[..shared_bytes];
-        }
-        if let Some(query) = &self.file_query {
-            if files::query(&self.input).as_ref() == Some(query)
-                && prefix.len() > query.prefix.len()
-                && prefix.starts_with(&query.prefix)
-            {
-                files::insert_prefix(&mut self.input, query, prefix);
-                self.refresh_candidates(true);
-            }
-        } else {
-            let line = &self.input.lines()[0];
-            let typed = line.rsplit(char::is_whitespace).next().unwrap_or(line);
-            if prefix
-                .to_lowercase()
-                .strip_prefix(&typed.to_lowercase())
-                .is_some_and(|suffix| !suffix.is_empty())
-            {
-                let completed = format!("{}{prefix}", &line[..line.len() - typed.len()]);
-                self.input = editor();
-                self.input.insert_str(completed);
-                self.refresh_candidates(true);
-            }
         }
     }
 
@@ -860,23 +819,6 @@ impl App {
 
     pub(crate) fn start_clipboard_copy(&mut self, text: String, summary: String) {
         self.clipboard_copy_reply = Some(crate::resources::copy_text_async(text, summary));
-    }
-}
-
-fn completion_text(item: &MenuItem<MenuAction>) -> &str {
-    match item.value {
-        MenuAction::Command(index) => COMMANDS[index].name,
-        MenuAction::File(_) | MenuAction::FileDirectory(_) => &item.description,
-        MenuAction::Effort(level) => level.as_str(),
-        MenuAction::SandboxMode(mode) => mode.as_str(),
-        MenuAction::DumpMode(mode) => mode.as_str(),
-        MenuAction::CopyMode(mode) => mode.as_str(),
-        MenuAction::PermissionMode(mode) => mode.as_str(),
-        MenuAction::SettingTab(tab) => tab.slug(),
-        MenuAction::ThemeIcon(mode) => mode.as_str(),
-        MenuAction::ThemeColor(theme) => theme.as_str(),
-        MenuAction::ThemeTool(style) => style.as_str(),
-        _ => &item.label,
     }
 }
 

@@ -151,17 +151,20 @@ fn scenario_file_picker_navigation_and_completion_keys() {
         .unwrap();
     app.receive();
     app.handle(key(KeyCode::Down), &mut dirty);
+    let cursor = app.input.cursor();
     app.handle(key(KeyCode::Tab), &mut dirty);
-    assert_eq!(app.input.lines(), &["首行", "查看 @\"test 中文\""]);
-    assert_eq!(app.input.cursor(), (1, 12));
+    assert_eq!(app.input.lines(), &["首行", "查看 @\"test"]);
+    assert_eq!(app.input.cursor(), cursor);
+    assert_eq!(active_menu(&app).selected_index(), Some(0));
     assert_eq!(
         menu_values(&app),
         [MenuAction::File(0), MenuAction::File(1)]
     );
     app.handle(key(KeyCode::Tab), &mut dirty);
-    assert_eq!(app.input.lines(), &["首行", "查看 @\"test 中文\""]);
-    app.handle(key(KeyCode::Char('申')), &mut dirty);
-    app.handle(key(KeyCode::Tab), &mut dirty);
+    assert_eq!(active_menu(&app).selected_index(), Some(1));
+    app.handle(key(KeyCode::Right), &mut dirty);
+    assert_eq!(app.input.lines(), &["首行", "查看 @\"test"]);
+    app.handle(key(KeyCode::Char(' ')), &mut dirty);
     assert_eq!(app.input.lines(), &["首行", "查看 @\"test 中文申.md\" "]);
     assert!(app.menu.is_none() && commands.try_recv().is_err());
 }

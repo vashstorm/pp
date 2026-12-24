@@ -81,9 +81,12 @@ impl App {
                 let action = if key.code == KeyCode::Left {
                     (!self.file_directory.is_empty()).then_some(MenuAction::FileParent)
                 } else {
-                    self.menu.as_ref().and_then(|menu| {
-                        menu.selected_index().map(|index| menu.items()[index].value)
-                    })
+                    self.menu
+                        .as_ref()
+                        .filter(|menu| !menu.cycling_completion())
+                        .and_then(|menu| {
+                            menu.selected_index().map(|index| menu.items()[index].value)
+                        })
                 };
                 if let Some(action) = action {
                     self.apply_menu_action(action, false);
@@ -106,28 +109,7 @@ impl App {
             if self.files_pending && matches!(key.code, KeyCode::Enter | KeyCode::Tab) {
                 return Some(false);
             }
-            let action = self
-                .menu
-                .as_mut()
-                .map_or(MenuEvent::Ignored, |menu| menu.handle_key(key));
-            match action {
-                MenuEvent::Confirm(action) => {
-                    self.apply_menu_action(action, true);
-                    return Some(false);
-                }
-                MenuEvent::Complete(_) => {
-                    self.complete_input();
-                    return Some(false);
-                }
-                MenuEvent::Handled => return Some(false),
-                MenuEvent::Cancel => {
-                    self.file_query = None;
-                    self.menu = None;
-                    self.menu_dismissed = true;
-                    return Some(false);
-                }
-                MenuEvent::Ignored => {}
-            }
+            return self.handle_input_menu(key);
         }
         None
     }
@@ -471,23 +453,28 @@ impl App {
         None
     }
 
+    fn handle_input_menu(&mut self, key: KeyEvent) -> Option<bool> {
+        let menu = self.menu.as_mut()?;
+        let first = usize::from(matches!(
+            menu.items().first().map(|item| item.value),
+            Some(MenuAction::FileParent)
+        ));
+        match menu.handle_completion_key(key, first) {
+            MenuEvent::Ignored => return None,
+            MenuEvent::Handled => {}
+            MenuEvent::Cancel => self.dismiss_completion(),
+            MenuEvent::Confirm(action) => return Some(self.apply_menu_action(action, true)),
+            MenuEvent::Complete(action) => {
+                self.apply_menu_action(action, false);
+            }
+        }
+        Some(false)
+    }
+
     /// Completion menu keys, Esc, shell-mode toggles and the final editor key dispatch.
     pub(super) fn handle_key_editor(&mut self, key: KeyEvent) -> Option<bool> {
-        if let Some(menu) = &mut self.menu {
-            match menu.handle_key(key) {
-                MenuEvent::Ignored => {}
-                MenuEvent::Handled => return Some(false),
-                MenuEvent::Cancel => {
-                    self.menu = None;
-                    self.menu_dismissed = true;
-                    return Some(false);
-                }
-                MenuEvent::Confirm(action) => return Some(self.apply_menu_action(action, true)),
-                MenuEvent::Complete(_) => {
-                    self.complete_input();
-                    return Some(false);
-                }
-            }
+        if let Some(quit) = self.handle_input_menu(key) {
+            return Some(quit);
         }
         if key.code == KeyCode::Esc && key.modifiers.is_empty() {
             self.handle_escape_key(key);

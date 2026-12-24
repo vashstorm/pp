@@ -137,7 +137,7 @@ fn tui_file_picker_inserts_path_without_sending() {
     pty.text("file picker answer");
     pty.ready_model("fixture/primary");
 
-    // With several candidates Tab completes to the common prefix only; the file is completed after filtering to one candidate.
+    // Tab cycles over matching files, skipping the parent directory and leaving the draft intact.
     pty.input("\x01\x0btab @");
     pty.wait_for("a new @ reactivates the candidate list", |screen| {
         has_item(screen, "README.md") && !has_item(screen, "../")
@@ -145,11 +145,22 @@ fn tui_file_picker_inserts_path_without_sending() {
     pty.input("\x1b[C");
     pty.wait_for("open the directory", |screen| has_item(screen, "main.rs"));
     pty.input("m\t");
-    pty.draft("tab @src/ma");
-    pty.wait_for("two candidates remain after Tab", |screen| {
-        has_item(screen, "main.rs") && has_item(screen, "map.rs")
+    pty.wait_for("the first matching file is selected", |screen| {
+        screen.contents().contains("❯ map.rs") && has_item(screen, "main.rs")
     });
-    pty.input("in");
+    pty.draft("tab @src/m");
+    pty.input("\t");
+    pty.wait_for("Tab moves to the second file", |screen| {
+        screen.contents().contains("❯ main.rs")
+    });
+    pty.draft("tab @src/m");
+    pty.input(" ");
+    pty.draft("tab @src/main.rs");
+    no_more(&server);
+
+    pty.input("\x01\x0btab @");
+    pty.wait_for("the file picker reopens", |screen| has_item(screen, "src/"));
+    pty.input("\x1b[Cmain");
     pty.wait_for("Tab selects the filtered file", |screen| {
         has_item(screen, "main.rs") && !has_item(screen, "nested/")
     });

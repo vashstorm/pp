@@ -573,10 +573,15 @@ fn scenario_completion_commands_models_and_files_across_editable_states() {
     assert_eq!(menu_values(&prefix).len(), 2);
     prefix.handle(key(KeyCode::Down), &mut false);
     prefix.handle(key(KeyCode::Tab), &mut false);
-    assert_eq!(prefix.input.lines(), &["  /local-test-a"]);
+    assert_eq!(active_menu(&prefix).selected_index(), Some(0));
+    assert_eq!(prefix.input.lines(), &["  /local-test"]);
     assert_eq!(menu_values(&prefix).len(), 2);
     prefix.handle(key(KeyCode::Tab), &mut false);
-    assert_eq!(prefix.input.lines(), &["  /local-test-a"]);
+    assert_eq!(active_menu(&prefix).selected_index(), Some(1));
+    assert_eq!(prefix.input.lines(), &["  /local-test"]);
+    prefix.handle(Event::Paste("-a".into()), &mut false);
+    prefix.handle(key(KeyCode::Tab), &mut false);
+    assert_eq!(active_menu(&prefix).selected_index(), Some(0));
     prefix.handle(key(KeyCode::Char('b')), &mut false);
     prefix.handle(key(KeyCode::Tab), &mut false);
     assert_eq!(prefix.input.lines(), &["/local-test-abc"]);

@@ -400,6 +400,8 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 | Action | macOS | Linux |
 | --- | --- | --- |
 | Send / steer running task | `Enter` | `Enter` |
+| Complete a single match or cycle through multiple matches | `Tab` | `Tab` |
+| Insert the Tab selection into the draft | `Space` / `Enter` | `Space` / `Enter` |
 | Queue independent follow-up task | `⌥ + Enter` | `Alt + Enter` |
 | Insert newline | `Shift + Enter` / `Ctrl + J` | `Shift + Enter` / `Ctrl + J` |
 | Open model menu | `⌥ + P` | `Ctrl + P` |
@@ -420,9 +422,11 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 
 - **Terminal extended keys**: `pp` requests both the Kitty keyboard protocol (`CSI > 1u`) and xterm `modifyOtherKeys` mode 2 (`CSI > 4;2m`), and translates tmux's `CSI 27;mod;code~` sequence so `Shift + Enter` works cleanly. Inside tmux, add `set -s extended-keys on` (and `set -as terminal-overrides 'xterm*:Eneks=\E[>1u'` when needed for Ghostty). In iTerm2, keep *Apps can change how keys are reported* enabled.
 
+When a slash command, argument, or `@` path has multiple matches, the first `Tab` highlights the first match. Each subsequent `Tab` moves down one row and wraps to the top after the last match. Press `Space` or `Enter` to insert the selection without running a command or sending a message. For example, type `/l`, press `Tab` twice to select `/logout`, then press `Enter` to fill in the command. A second `Enter` runs it. For an ambiguous command name such as `/l`, you can also accept the initial highlight with `Space` or `Enter` before pressing `Tab`.
+
 #### `@` File References & Image Attachments
 
-- Typing `@` opens an interactive directory/file picker above the input box (`Enter`/`→` enters directory or inserts file path, `←` goes up, `Tab` completes unique match or common prefix, `Esc` dismisses). Paths with spaces are JSON-quoted (`@"docs/my file.md"`). Text files and directory listings are read on submit; `@@name` sends a literal `@name`.
+- Typing `@` opens an interactive directory/file picker above the input box (`Enter`/`→` enters a directory or inserts a file path, `←` goes up, `Tab` skips `../` when cycling and only `Space` or `Enter` accepts the Tab selection, `Esc` dismisses). Paths with spaces are JSON-quoted (`@"docs/my file.md"`). Text files and directory listings are read on submit; `@@name` sends a literal `@name`.
 - Press `Ctrl + V` (or drag/paste an image path, or `@image-path`) to attach PNG/JPEG/WebP/GIF images (up to 20 MiB, 32 MP, auto-scaled if a side exceeds 8000 px; first frame for GIF).
 - Images appear as atomic orange tokens (`#1`, `#2`, ...) with thumbnails above the input and hover previews (using Kitty / iTerm2 / Sixel graphics protocols, or Unicode half-blocks as fallback). Input recall (`↑`) restores pasted image snapshots across restarts.
 

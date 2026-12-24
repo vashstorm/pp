@@ -400,6 +400,8 @@ tools:
 | 操作 | macOS | Linux |
 | --- | --- | --- |
 | 发送；运行中补充当前任务（Steering） | `Enter` | `Enter` |
+| 只有一个候选时直接补全，多个候选时循环高亮 | `Tab` | `Tab` |
+| 将 Tab 高亮的候选填入输入框，保留草稿 | `空格` / `Enter` | `空格` / `Enter` |
 | 排队为独立后续任务（FollowUp） | `⌥ + Enter` | `Alt + Enter` |
 | 插入换行 | `Shift + Enter` / `Ctrl + J` | `Shift + Enter` / `Ctrl + J` |
 | 打开模型菜单 | `⌥ + P` | `Ctrl + P` |
@@ -420,9 +422,11 @@ tools:
 
 - **终端扩展按键配置**：`pp` 启动时同时请求 Kitty 键盘协议（`CSI > 1u`）与 xterm `modifyOtherKeys` mode 2（`CSI > 4;2m`），并将 tmux 的 `CSI 27;mod;code~` 翻译为 CSI-u。在 tmux 中需配置 `set -s extended-keys on`（外层终端如 Ghostty 缺少 `Eneks` terminfo 时另加 `set -as terminal-overrides 'xterm*:Eneks=\E[>1u'`）；iTerm2 需保持 *Apps can change how keys are reported* 开启。
 
+输入斜杠命令、命令参数或 `@` 路径时，如果有多个候选，第一次按 `Tab` 高亮第一项，继续按会逐项下移，到末项后回到第一项。按空格或 `Enter` 只补全当前选项，不执行命令或发送消息。例如，输入 `/l` 后按两次 `Tab` 选中 `/logout`，按 `Enter` 将它填入输入框，再按一次 `Enter` 才执行。输入 `/l` 这类有多个匹配的命令前缀时，也可以直接按空格或 `Enter` 补全默认高亮项。
+
 #### `@` 文件引用与图片附件
 
-- 输入 `@` 会在输入框上方弹出层级目录文件浏览器（`Enter`/`→` 进入目录或插入路径，`←` 返回上级，`Tab` 补全唯一匹配或公共前缀，`Esc` 关闭）。含空白的路径自动使用 JSON 引号（`@"docs/my file.md"`）；`@@name` 发送字面 `@name`。文本与目录在发送时读取。
+- 输入 `@` 会在输入框上方弹出层级目录文件浏览器（`Enter`/`→` 进入目录或插入路径，`←` 返回上级，`Tab` 循环选择时跳过 `../`，此时只用空格或 `Enter` 确认，`Esc` 关闭）。含空白的路径自动使用 JSON 引号（`@"docs/my file.md"`）；`@@name` 发送字面 `@name`。文本与目录在发送时读取。
 - 使用 `Ctrl + V`（或直接拖入／粘贴图片路径、`@图片路径`）附加 PNG/JPEG/WebP/GIF 图片（单张最大 20 MiB、3200 万像素，单边超 8000 px 等比缩放，GIF 取首帧）。
 - 图片显示为不可拆分的橙色 `#1`、`#2` 标记，上方带缩略图及悬停大图预览（支持 Kitty / iTerm2 / Sixel 协议，不支持时降级为 Unicode 半块字符）。输入历史（`↑`）跨项目与重启保留已粘贴的图片快照。
 

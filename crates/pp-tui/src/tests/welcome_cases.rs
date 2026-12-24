@@ -118,7 +118,7 @@ fn scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
             "/context",
             "/compact",
             "/tree",
-            "complete commands/paths",
+            "cycle or complete",
             "↑ / ↓",
             "Ctrl + O",
         ] {

@@ -84,9 +84,17 @@ pub struct MenuItem<T> {
     pub current: bool,
 }
 
+#[derive(PartialEq, Eq)]
+enum CompletionState {
+    Idle,
+    Preview,
+    Cycling,
+}
+
 pub struct SelectionMenu<T> {
     items: Vec<MenuItem<T>>,
     selection: TableState,
+    completion: CompletionState,
     page_size: usize,
     hint: Option<Line<'static>>,
     anchored_to_input: bool,
@@ -116,6 +124,7 @@ impl<T: Copy> SelectionMenu<T> {
         Self {
             items,
             selection: TableState::default().with_selected(initial),
+            completion: CompletionState::Idle,
             page_size: 1,
             hint: None,
             anchored_to_input: false,
@@ -221,6 +230,16 @@ impl<T: Copy> SelectionMenu<T> {
         self.anchored_to_input
     }
 
+    /// Accept the initial highlight as a completion even before the first Tab.
+    pub fn with_completion_preview(mut self) -> Self {
+        self.completion = CompletionState::Preview;
+        self
+    }
+
+    pub fn cycling_completion(&self) -> bool {
+        self.completion == CompletionState::Cycling
+    }
+
     pub fn set_hint(&mut self, hint: impl Into<Line<'static>>) {
         self.hint = Some(hint.into());
     }
@@ -245,6 +264,41 @@ impl<T: Copy> SelectionMenu<T> {
             .min(self.max_rows)
             .max(usize::from(self.empty_message.is_some()));
         (rows as u16 + u16::from(self.hint.is_some())).min(available)
+    }
+
+    /// Only input completions cycle. Rows before `first` are navigation actions.
+    pub fn handle_completion_key(&mut self, key: KeyEvent, first: usize) -> MenuEvent<T> {
+        if key.code == KeyCode::Tab {
+            if key.kind != KeyEventKind::Press || !key.modifiers.is_empty() {
+                return MenuEvent::Handled;
+            }
+            let Some(item) = self.items.get(first) else {
+                return MenuEvent::Handled;
+            };
+            if first + 1 == self.items.len() {
+                return MenuEvent::Complete(item.value);
+            }
+            let next = self
+                .selected_index()
+                .filter(|&i| self.cycling_completion() && i >= first && i + 1 < self.items.len())
+                .map_or(first, |i| i + 1);
+            self.selection.select(Some(next));
+            self.completion = CompletionState::Cycling;
+            return MenuEvent::Handled;
+        }
+        if self.completion != CompletionState::Idle
+            && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+        {
+            return if key.kind == KeyEventKind::Press
+                && key.modifiers.is_empty()
+                && let Some(index) = self.selected_index()
+            {
+                MenuEvent::Complete(self.items[index].value)
+            } else {
+                MenuEvent::Handled
+            };
+        }
+        self.handle_key(key)
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> MenuEvent<T> {
@@ -400,13 +454,16 @@ impl<T: Copy> SelectionMenu<T> {
             } else {
                 Modifier::empty()
             };
-            let label_style = Style::default()
+            let mut label_style = Style::default()
                 .fg(if active {
                     self.accent
                 } else {
                     self.style.label
                 })
                 .add_modifier(emphasis);
+            if active && self.cycling_completion() {
+                label_style = label_style.add_modifier(Modifier::UNDERLINED);
+            }
             let detail_style = Style::default()
                 .fg(if active {
                     self.accent
@@ -663,6 +720,31 @@ mod tests {
 
     fn press(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn tab_highlight_scrolls_and_wraps_without_accepting_held_keys() {
+        let mut menu = SelectionMenu::new(items(3), 1).with_input_anchor();
+        let mut terminal = Terminal::new(TestBackend::new(60, 1)).unwrap();
+        for index in [0, 1, 2, 0] {
+            menu.handle_completion_key(press(KeyCode::Tab), 0);
+            for code in [KeyCode::Tab, KeyCode::Enter, KeyCode::Char(' ')] {
+                let mut key = press(code);
+                key.kind = KeyEventKind::Repeat;
+                assert!(matches!(
+                    menu.handle_completion_key(key, 0),
+                    MenuEvent::Handled
+                ));
+            }
+            terminal
+                .draw(|frame| menu.draw(frame, frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let row: String = (0..60).map(|x| buffer[(x, 0)].symbol()).collect();
+            assert!(row.contains(&format!("item-{index}")));
+            let x = row.chars().position(|c| c == 'i').unwrap() as u16;
+            assert!(buffer[(x, 0)].modifier.contains(Modifier::UNDERLINED));
+        }
     }
 
     #[test]

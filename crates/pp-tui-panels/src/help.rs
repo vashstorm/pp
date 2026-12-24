@@ -327,7 +327,8 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
         "Editing",
         &[
             ("Shift + Enter / Ctrl + J", "newline"),
-            ("Tab", "complete"),
+            ("Tab", "cycle or complete"),
+            ("Space / Enter", "accept Tab selection"),
             ("@", "local resources"),
             ("Ctrl + V", "paste"),
             ("Ctrl + U", "undo"),

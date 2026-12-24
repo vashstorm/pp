@@ -17,6 +17,21 @@ fn tui_slash_file_command_menu_and_submission() {
     let mut pty = Pty::start(&server, dir.path());
     pty.ready();
 
+    pty.input("/re\t");
+    pty.wait_for("Tab highlights the first command", |screen| {
+        screen.contents().contains("❯ /resume")
+    });
+    pty.input("\t\t");
+    pty.wait_for("Tab highlights the template", |screen| {
+        screen.contents().contains("❯ /review")
+    });
+    pty.draft("/re");
+    pty.input("\r");
+    pty.draft("/review");
+    no_more(&server);
+    pty.input("\x01\x0b");
+    pty.draft("");
+
     // Case-insensitive fuzzy input lists the custom commands with their descriptions.
     pty.input("/RVW");
     pty.wait_for("file command candidate with description", |screen| {

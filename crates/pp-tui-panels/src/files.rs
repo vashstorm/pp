@@ -267,26 +267,12 @@ pub fn query(input: &ratatui_textarea::TextArea<'_>) -> Option<Query> {
 }
 
 pub fn insert(input: &mut ratatui_textarea::TextArea<'_>, query: &Query, path: &str) {
-    replace_reference(input, query, path, false);
-}
-
-pub fn insert_prefix(input: &mut ratatui_textarea::TextArea<'_>, query: &Query, path: &str) {
-    replace_reference(input, query, path, true);
-}
-
-fn replace_reference(
-    input: &mut ratatui_textarea::TextArea<'_>,
-    query: &Query,
-    path: &str,
-    partial: bool,
-) {
     use ratatui_textarea::CursorMove;
 
     let line = &input.lines()[query.row];
-    let quoted = (partial && line.chars().nth(query.start + 1) == Some('"'))
-        || path
-            .chars()
-            .any(|c| c.is_whitespace() || c == '"' || c == '\\');
+    let quoted = path
+        .chars()
+        .any(|c| c.is_whitespace() || c == '"' || c == '\\');
     let reference = if quoted {
         format!(
             "@{}",
@@ -302,7 +288,7 @@ fn replace_reference(
     }
     input.delete_str(query.end - query.start);
     input.insert_str(reference);
-    if partial || path.is_empty() || path.ends_with(std::path::MAIN_SEPARATOR) {
+    if path.is_empty() || path.ends_with(std::path::MAIN_SEPARATOR) {
         if quoted {
             input.move_cursor(CursorMove::Back);
         }
