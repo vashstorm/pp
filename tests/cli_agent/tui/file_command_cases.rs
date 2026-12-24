@@ -123,7 +123,7 @@ fn tui_slash_file_command_menu_and_submission() {
     no_more(&server);
     pty.input("\x7f\x7f\x7f\x7f");
     pty.draft("");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }

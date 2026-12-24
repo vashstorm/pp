@@ -213,7 +213,7 @@ fn scenario_activity_summary_throttling_settling_and_stop_dropping() {
         "**Summary after cancel**\n",
         started + Duration::from_secs(6),
     );
-    assert_eq!(cancelled.summary_label.as_deref(), Some("Checking status"));
+    assert_eq!(cancelled.summary_label, None);
 }
 
 #[test]
@@ -227,7 +227,10 @@ fn scenario_activity_waiting_duration_and_failure_timers() {
     let started = Instant::now() - Duration::from_secs(85);
     transcript.activity = Some(Activity::new(started));
     transcript.tick(started + Duration::from_secs(85));
-    assert_eq!(live_activity_label(&transcript), "Requesting model");
+    assert_eq!(
+        live_activity_label(&transcript),
+        "Requesting model · waiting for response (1m 25s)"
+    );
     assert_eq!(transcript.task_duration().as_deref(), Some("1m 25s"));
 
     for id in ["ask-1", "ask-2"] {

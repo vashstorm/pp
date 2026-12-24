@@ -83,12 +83,30 @@ impl Prompt {
                         }])
                     });
             }
-            KeyCode::Up if key.modifiers != KeyModifiers::CONTROL => self.move_focus(true),
-            KeyCode::Down if key.modifiers != KeyModifiers::CONTROL => self.move_focus(false),
+            KeyCode::Up | KeyCode::Char('k') if key.modifiers != KeyModifiers::CONTROL => {
+                self.move_focus(true)
+            }
+            KeyCode::Down | KeyCode::Char('j') if key.modifiers != KeyModifiers::CONTROL => {
+                self.move_focus(false)
+            }
+            KeyCode::Char(d @ '1'..='9')
+                if key.modifiers.is_empty() && key.kind == KeyEventKind::Press =>
+            {
+                let idx = (d as u8 - b'1') as usize;
+                let answer = question.options.get(idx).map(|option| AskAnswer {
+                    id: question.id.clone(),
+                    selected_options: vec![option.label.clone()],
+                    custom_input: None,
+                });
+                if let Some(answer) = answer {
+                    self.focused = idx;
+                    return Action::Submit(vec![answer]);
+                }
+            }
             KeyCode::Home => self.focused = 0,
             KeyCode::End => self.focused = last,
-            KeyCode::PageUp => self.scroll_details(true),
-            KeyCode::PageDown => self.scroll_details(false),
+            KeyCode::PageUp => self.scroll_details_by(true, self.page_step()),
+            KeyCode::PageDown => self.scroll_details_by(false, self.page_step()),
             _ => {}
         }
         Action::None
@@ -102,12 +120,22 @@ impl Prompt {
         }
     }
 
-    fn scroll_details(&mut self, up: bool) {
+    fn page_step(&self) -> usize {
+        usize::from(self.details_area.height)
+            .saturating_sub(1)
+            .max(1)
+    }
+
+    fn scroll_details_by(&mut self, up: bool, step: usize) {
         if up {
-            self.details_offset = self.details_offset.saturating_sub(1);
+            self.details_offset = self.details_offset.saturating_sub(step);
         } else {
-            self.details_offset = (self.details_offset + 1).min(self.details_limit);
+            self.details_offset = (self.details_offset + step).min(self.details_limit);
         }
+    }
+
+    fn scroll_details(&mut self, up: bool) {
+        self.scroll_details_by(up, 1);
     }
 
     pub fn wheel(&mut self, up: bool, column: u16, row: u16) -> bool {
@@ -206,9 +234,33 @@ impl Prompt {
             (inner, footer)
         };
 
+        let label_width = self
+            .options()
+            .iter()
+            .map(|option| Span::raw(display_text(&option.label)).width())
+            .max()
+            .unwrap_or(0);
+        // The description column shows or hides as a whole card: if any description does not fit, all are omitted, avoiding ragged or half-cut lines.
+        let description_width = self
+            .options()
+            .iter()
+            .filter_map(|option| option.description.as_deref())
+            .map(|text| Span::raw(display_text(text)).width())
+            .max()
+            .unwrap_or(0);
+        let label_width = (description_width > 0
+            && 2 + label_width + DESCRIPTION_GAP + description_width <= usize::from(inner.width))
+        .then_some(label_width);
+        let show_focused_desc = label_width.is_none()
+            && self
+                .options()
+                .get(self.focused)
+                .and_then(|o| o.description.as_deref())
+                .is_some();
         let detail_count = self.detail_lines(inner.width).len();
         let body = usize::from(inner.height - footer);
-        let detail_budget = body.saturating_sub(count.max(1));
+        let extra_desc = usize::from(show_focused_desc && body >= count.max(1) + 2);
+        let detail_budget = body.saturating_sub(count.max(1) + extra_desc);
         let gap = Self::gap(detail_count, detail_budget);
         let detail_rows = detail_count.min(detail_budget);
         self.details_area = Rect {
@@ -234,26 +286,20 @@ impl Prompt {
                 Rect::new(inner.x, inner.y + row as u16, inner.width, 1),
             );
         }
-
-        let visible = (body - detail_rows - gap).min(count);
+        if self.details_limit > 0 && detail_rows > 0 {
+            let start = details_offset + 1;
+            let end = (details_offset + detail_rows).min(detail_count);
+            let badge = format!(" [{start}-{end}/{detail_count}] ");
+            let bw = badge.len() as u16;
+            if inner.width > bw + 2 {
+                frame.render_widget(
+                    Line::styled(badge, Style::new().fg(palette.accent)),
+                    Rect::new(inner.right() - bw, inner.y + detail_rows as u16 - 1, bw, 1),
+                );
+            }
+        }
+        let visible = (body - detail_rows - gap - extra_desc).min(count);
         let first = (self.focused + 1).saturating_sub(visible);
-        let label_width = self
-            .options()
-            .iter()
-            .map(|option| Span::raw(display_text(&option.label)).width())
-            .max()
-            .unwrap_or(0);
-        // The description column shows or hides as a whole card: if any description does not fit, all are omitted, avoiding ragged or half-cut lines.
-        let description_width = self
-            .options()
-            .iter()
-            .filter_map(|option| option.description.as_deref())
-            .map(|text| Span::raw(display_text(text)).width())
-            .max()
-            .unwrap_or(0);
-        let label_width = (description_width > 0
-            && 2 + label_width + DESCRIPTION_GAP + description_width <= usize::from(inner.width))
-        .then_some(label_width);
         for (y, (index, option)) in (self.details_area.bottom() + gap as u16..)
             .zip(self.options().iter().enumerate().skip(first).take(visible))
         {
@@ -263,6 +309,21 @@ impl Prompt {
                 option,
                 index == self.focused,
                 label_width,
+            );
+        }
+        if extra_desc > 0
+            && let Some(desc) = self
+                .options()
+                .get(self.focused)
+                .and_then(|o| o.description.as_deref())
+        {
+            let desc_y = self.details_area.bottom() + gap as u16 + visible as u16;
+            frame.render_widget(
+                Line::styled(
+                    pp_tui_render::text::clip(&display_text(desc), usize::from(inner.width), true),
+                    Style::new().fg(palette.muted),
+                ),
+                Rect::new(inner.x, desc_y, inner.width, 1),
             );
         }
         if footer > 0 {

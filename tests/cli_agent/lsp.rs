@@ -816,7 +816,7 @@ fn lsp_roundtrip_plan_readonly_denies_mutations_and_server_apply_edit() {
     lsp_final(request, "completion", "plan readonly done");
     pty.text("plan readonly done");
     pty.ready();
-    pty.input("\u{3}");
+    pty.input("\u{3}\u{3}");
     pty.finish();
 
     let events = lsp_wait_log(&log, "readonly applyEdit response", |events| {

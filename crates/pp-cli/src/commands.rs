@@ -227,11 +227,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "/model",
         display_label: None,
-        aliases: &[],
+        aliases: &["/models"],
         category: CommandCategory::Model,
         arg_hint: Some("[provider/model]"),
         usage: "/model [provider/model]",
-        description: "Select a model at the next safe boundary; /models is an alias",
+        description: "Select a model at the next safe boundary (/models)",
     },
     CommandSpec {
         name: "/new",
@@ -317,11 +317,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "/effort",
         display_label: None,
-        aliases: &[],
+        aliases: &["/think"],
         category: CommandCategory::Model,
         arg_hint: Some("[level]"),
         usage: "/effort [none|low|medium|high|xhigh|max]",
-        description: "View or set the thinking effort level, keeping session history",
+        description: "View or set the thinking effort level, keeping session history (/think)",
     },
     CommandSpec {
         name: "/plan",
@@ -576,6 +576,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         description: "List lifecycle hooks and enable or disable native hooks",
     },
     CommandSpec {
+        name: "/history",
+        display_label: None,
+        aliases: &[],
+        category: CommandCategory::Session,
+        arg_hint: None,
+        usage: "/history",
+        description: "Search and recall previous prompts across projects (TUI)",
+    },
+    CommandSpec {
         name: "/quit",
         display_label: Some("/quit (exit)"),
         aliases: &["/exit"],
@@ -627,7 +636,9 @@ pub struct WebSearchTestCommand {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command<'a> {
     Help,
+    HelpTopic(&'a str),
     Tips,
+    History,
     Hooks(hooks::Action),
     Stats(&'a str),
     New,
@@ -709,7 +720,14 @@ pub fn parse_with_skills<'a>(
     let command = match name {
         #[cfg(debug_assertions)]
         "/test-permission" => Command::TestPermission,
-        "/help" => Command::Help,
+        "/help" => {
+            if argument.is_empty() {
+                Command::Help
+            } else {
+                return Ok(Some(Command::HelpTopic(argument)));
+            }
+        }
+        "/history" => Command::History,
         "/tips" => Command::Tips,
         "/hooks" => return Ok(Some(Command::Hooks(hooks::Action::parse(argument)?))),
         "/stats" => return Ok(Some(Command::Stats(argument))),
@@ -1086,11 +1104,15 @@ fn spec_order(name: &str) -> usize {
         "/new" => 0,
         "/resume" => 1,
         "/tree" => 2,
-        "/compact" => 3,
-        "/context" => 4,
-        "/dump" => 5,
-        "/init" => 6,
-        "/quit" => 7,
+        "/history" => 3,
+        "/compact" => 4,
+        "/context" => 5,
+        "/btw" => 6,
+        "/copy" => 7,
+        "/rename" => 8,
+        "/dump" => 9,
+        "/init" => 10,
+        "/quit" => 11,
         "/model" => 0,
         "/effort" => 1,
         "/agents" => 2,
@@ -1099,16 +1121,19 @@ fn spec_order(name: &str) -> usize {
         "/tasks" => 2,
         simplify::NAME => 3,
         "/permissions" => 4,
+        "/sandbox" => 5,
         "/setting" => 0,
-        "/themes" => 1,
-        "/skills" => 2,
-        "/plugins" => 3,
-        "/mcp" => 4,
-        "/stats" => 5,
-        "/login" => 6,
-        "/logout" => 7,
-        "/tips" => 8,
-        "/help" => 9,
+        "/setup" => 1,
+        "/themes" => 2,
+        "/skills" => 3,
+        "/plugins" => 4,
+        "/mcp" => 5,
+        "/hooks" => 6,
+        "/stats" => 7,
+        "/login" => 8,
+        "/logout" => 9,
+        "/tips" => 10,
+        "/help" => 11,
         _ => usize::MAX,
     }
 }
@@ -1158,7 +1183,10 @@ pub(crate) fn help(files: &FileCommands) -> String {
     lines.push(BASH_DISPLAY_TITLE.to_owned());
     lines.push(format!("  {BASH_DISPLAY_INTRO}"));
     for &(display, meaning) in BASH_DISPLAY_ROWS {
-        lines.push(format_help_row(display, meaning));
+        lines.push(format_help_row(
+            bash_display_label(display, pp_config::config::IconMode::Ascii),
+            meaning,
+        ));
     }
     if !files.entries.is_empty() {
         lines.push(String::new());
@@ -1177,6 +1205,137 @@ pub(crate) fn help(files: &FileCommands) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// Format detailed help for a single slash command (or alias / file command).
+pub fn help_for(topic: &str, files: &FileCommands) -> Option<String> {
+    let normalized = topic.trim();
+    let needle = if normalized.starts_with('/') {
+        normalized.to_ascii_lowercase()
+    } else {
+        format!("/{}", normalized.to_ascii_lowercase())
+    };
+    if let Some(spec) = COMMANDS.iter().find(|spec| {
+        spec.name.eq_ignore_ascii_case(&needle)
+            || spec
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(&needle))
+    }) {
+        let mut lines = vec![format!("{} — {}", spec.usage, spec.description)];
+        if !spec.aliases.is_empty() {
+            lines.push(format!("Aliases: {}", spec.aliases.join(", ")));
+        }
+        return Some(lines.join("\n"));
+    }
+    if let Some(file) = files
+        .entries
+        .iter()
+        .find(|file| file.name.eq_ignore_ascii_case(&needle))
+    {
+        let hint = file.argument_hint.as_deref().unwrap_or("[arguments]");
+        return Some(format!("{} {hint} — {}", file.name, file.description));
+    }
+    None
+}
+
+/// Return true if `input` starts with a built-in slash command name (used to warn in `-p` mode).
+pub fn is_builtin_command(input: &str) -> bool {
+    let trimmed = input.trim();
+    if !trimmed.starts_with('/') || trimmed.contains(['\n', '\r']) {
+        return false;
+    }
+    let name = trimmed
+        .split_once(char::is_whitespace)
+        .map_or(trimmed, |(name, _)| name);
+    COMMANDS
+        .iter()
+        .any(|spec| spec.name == name || spec.aliases.contains(&name))
+}
+
+/// Suggest the closest known slash command for a typo (case-insensitive Damerau-Levenshtein).
+pub fn suggest_command(
+    input: &str,
+    files: &FileCommands,
+    skills: &[pp_config::skills::InvocableSkill],
+) -> Option<String> {
+    let token = input
+        .trim()
+        .split_once(char::is_whitespace)
+        .map_or(input.trim(), |(name, _)| name);
+    let query = token.strip_prefix('/')?.to_ascii_lowercase();
+    if query.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, String)> = None;
+    let mut consider = |candidate: &str| {
+        let Some(name) = candidate.strip_prefix('/') else {
+            return;
+        };
+        let lower = name.to_ascii_lowercase();
+        let dist = damerau_levenshtein(&query, &lower);
+        let max_dist = match query.len() {
+            1..=2 => 1,
+            3..=5 => 2,
+            _ => 3,
+        };
+        let prefix_match = lower.starts_with(&query) || query.starts_with(&lower);
+        if dist <= max_dist || prefix_match {
+            let score = if prefix_match { dist.min(1) } else { dist };
+            if best
+                .as_ref()
+                .is_none_or(|(best_score, best_name)| (score, candidate) < (*best_score, best_name))
+            {
+                best = Some((score, candidate.to_owned()));
+            }
+        }
+    };
+    for spec in COMMANDS {
+        consider(spec.name);
+        for alias in spec.aliases {
+            consider(alias);
+        }
+    }
+    for file in &files.entries {
+        consider(&file.name);
+    }
+    for skill in skills {
+        let slash = format!("/{}", skill.name);
+        consider(&slash);
+    }
+    best.map(|(_, name)| name)
+}
+
+fn damerau_levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (m, n) = (a.len(), b.len());
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in dp.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in dp[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut val = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                val = val.min(dp[i - 2][j - 2] + 1);
+            }
+            dp[i][j] = val;
+        }
+    }
+    dp[m][n]
 }
 
 #[cfg(debug_assertions)]

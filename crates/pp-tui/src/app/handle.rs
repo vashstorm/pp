@@ -173,8 +173,16 @@ impl App {
         {
             self.escape_tap.reset();
         }
+        if matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press
+            && !(key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)))
+        {
+            self.quit_tap.reset();
+        }
         // Overlay chain: each stage consumes the event (`Some(quit)`) or passes it on.
         if let Some(quit) = self.handle_first_setting_event(&event, dirty) {
+            return quit;
+        }
+        if let Some(quit) = self.handle_history_search_event(&event, dirty) {
             return quit;
         }
         let input_focused = self.completion_input_focused();

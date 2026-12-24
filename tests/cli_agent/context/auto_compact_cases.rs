@@ -54,7 +54,14 @@ fn context_auto_compact_summarizes_old_prefix_inside_task_both_protocols() {
     // The internal summary never reaches stdout or the visible transcript.
     assert!(!stderr.contains(AUTO_SUMMARY), "{stderr}");
     // Each read ran exactly once; compaction never replayed the old batch.
-    assert_eq!(stderr.matches("tool read: running").count(), 2, "{stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|l| l.contains("tool read:") && !l.contains("tool read: ok"))
+            .count(),
+        2,
+        "{stderr}"
+    );
     let statuses = context_statuses(&stderr);
     assert_eq!(statuses.len(), 1, "{stderr}");
     assert!(statuses[0].contains(" / 32768 tokens ("), "{}", statuses[0]);

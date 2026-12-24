@@ -97,7 +97,7 @@ fn context_tui_token_metrics_live_then_authoritative_both_protocols() {
             assert_eq!(icon.contents() == "\u{f06d}", rate > 180.0);
         }
         let expected = if icon.contents() == "\u{f06d}" {
-            vt100::Color::Rgb(255, 0, 0)
+            vt100::Color::Rgb(224, 108, 117)
         } else {
             pink
         };
@@ -157,7 +157,7 @@ fn context_tui_token_metrics_live_then_authoritative_both_protocols() {
         pty.resize(30, 100);
         pty.input("/new\r");
         pty.wait_for("/new clears every new metric and hides the whole row", context_tui_metrics_hidden);
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
 }

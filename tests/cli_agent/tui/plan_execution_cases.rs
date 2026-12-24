@@ -194,7 +194,7 @@ fn plan_tui_approval_case(fresh: bool) {
             .unwrap()
             .contains("- [x] Create canary.txt")
     );
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     let mut resumed = Pty::start_with_args(
         project.path(),
@@ -208,7 +208,7 @@ fn plan_tui_approval_case(fresh: bool) {
         screen.contents().contains("1/2")
     });
     no_more(&fixture);
-    resumed.input("\x03");
+    resumed.input("\x03\x03");
     resumed.finish();
 }
 

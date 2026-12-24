@@ -102,7 +102,9 @@ impl App {
             .take()
             .expect("current input resource job");
         match result {
-            Ok(resources::Output::Empty) => {}
+            Ok(resources::Output::Empty) => {
+                self.show_toast(Level::Normal, "Clipboard is empty.");
+            }
             Ok(resources::Output::Prepared(input)) => {
                 let discussion = std::mem::take(&mut self.resources.plan_discussion);
                 let display = input.display.clone();

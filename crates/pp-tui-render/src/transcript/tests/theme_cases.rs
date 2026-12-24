@@ -297,7 +297,7 @@ fn scenario_thinking_turns_markdown_highlights_and_streaming_deltas() {
         assert_eq!(buffer[block].fg, palette::syntax_keyword());
         // The table renders real separators instead of the raw pipe characters.
         assert!(text.contains('│'));
-        assert!(text.contains("─┼─"));
+        assert!(text.contains("═╪═"));
         assert!(!text.contains("**"));
         assert!(!text.contains('`'));
         assert!(!text.contains("---"));

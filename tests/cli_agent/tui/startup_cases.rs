@@ -16,12 +16,12 @@ fn tui_notification_error_scrolls_into_native_history_and_preserves_draft() {
     .unwrap();
     let mut pty = Pty::start_with_existing_files(home.path());
     pty.ready();
-    pty.input("/help extra\r");
+    pty.input("/dump invalid\r");
     pty.wait_for(
         "the error enters the message area inside a complete red frame",
         |screen| {
             notification_bounds(screen, "Error", vt100::Color::Rgb(224, 108, 117)).is_some()
-                && screen.contents().contains("usage: /help")
+                && screen.contents().contains("usage: /dump")
         },
     );
     pty.input("\x01\x0b草稿🙂");
@@ -33,7 +33,7 @@ fn tui_notification_error_scrolls_into_native_history_and_preserves_draft() {
         Duration::from_secs(4),
         |screen| {
             since.elapsed() >= Duration::from_millis(1100)
-                && screen.contents().contains("usage: /help")
+                && screen.contents().contains("usage: /dump")
         },
     );
     assert_eq!(pty.parser.screen().cursor_position(), cursor);
@@ -45,12 +45,12 @@ fn tui_notification_error_scrolls_into_native_history_and_preserves_draft() {
         |screen| notification_bounds(screen, "Error", vt100::Color::Rgb(224, 108, 117)).is_some(),
     );
     pty.draft("草稿🙂");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.wait_for("the terminal is restored after exit", |screen| {
         !screen.bracketed_paste() && !screen.hide_cursor()
     });
     let (history, _) = pty.native_history();
-    assert_eq!(history.matches("usage: /help").count(), 1);
+    assert_eq!(history.matches("usage: /dump").count(), 1);
     assert!(!history.contains(" 1s "));
     pty.finish();
     no_more(&fixture);
@@ -157,7 +157,7 @@ fn tui_startup_centers_brand_and_keeps_footer_colors() {
     assert!(pty.parser.screen().contents().contains("Esc close"));
     assert!(!pty.parser.screen().contents().contains("▄▄▄██▀▀██"));
     pty.input(&"\x1b[6~".repeat(10));
-    pty.text("bash has no directory isolation");
+    pty.text("bash uses the configured sandbox");
     pty.input("\x1b");
     pty.text("▄▄▄██▀▀██");
     assert!(!pty.parser.screen().contents().contains("Session & History"));
@@ -382,7 +382,7 @@ fn tui_tips_reuses_help_panel_navigation_and_input() {
 
     pty.input("\x1b[200~draft from tips\x1b[201~");
     pty.draft("draft from tips");
-    pty.input("\x1b[<65;20;10M");
+    pty.input("\x1b[<65;20;10M\x1b[<65;20;10M");
     pty.wait_for("the wheel scrolls the tips body", |screen| {
         let text = screen.contents();
         text.contains("┌ Tips ") && !text.contains("/agents")

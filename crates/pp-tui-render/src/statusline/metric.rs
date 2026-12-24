@@ -30,7 +30,7 @@ fn speed_icon(rate: Option<f64>) -> (&'static str, Color) {
     let icons = theme::current_icons();
     let icon = match rate {
         Some(rate) if rate > SPEED_FLAME_RATE => {
-            return (speed_flame_icon(icons), Color::Rgb(255, 0, 0));
+            return (speed_flame_icon(icons), theme::palette().error_border);
         }
         Some(rate) if rate >= SPEED_FAST_RATE => speed_fast_icon(icons),
         Some(rate) if rate >= SPEED_MEDIUM_RATE => speed_medium_icon(icons),
@@ -51,15 +51,43 @@ fn field_with_icon((icon, icon_color): (&str, Color), text: String, color: Color
 }
 
 pub fn context_field(usage: &ContextUsage) -> Line<'static> {
-    let text = match usage.context_window {
-        Some(window) => format!(
-            "{:.1}%/{}",
-            usage.estimated_tokens as f64 * 100.0 / window as f64,
-            abbreviate_tokens(window)
-        ),
-        None => format!("{}/?", abbreviate_tokens(usage.estimated_tokens)),
+    let pct = usage
+        .context_window
+        .map(|window| usage.estimated_tokens as f64 * 100.0 / window as f64);
+    let text = match (usage.context_window, pct) {
+        (Some(window), Some(pct)) => format!("{pct:.1}%/{}", abbreviate_tokens(window)),
+        _ => format!("{}/?", abbreviate_tokens(usage.estimated_tokens)),
     };
-    field(context_icon(theme::current_icons()), text, context_color())
+    let icons = theme::current_icons();
+    let threshold = f64::from(usage.threshold_percent);
+    match pct {
+        Some(p) if p >= 95.0 => Line::from(vec![
+            Span::styled(
+                format!("{} ", context_icon(icons)),
+                Style::default().fg(theme::palette().removed),
+            ),
+            Span::styled(
+                text,
+                Style::default()
+                    .fg(theme::palette().removed)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Some(p) if p >= threshold.saturating_sub_f64(10.0) => {
+            field(context_icon(icons), text, plan_mode())
+        }
+        _ => field(context_icon(icons), text, context_color()),
+    }
+}
+
+trait ThresholdSub {
+    fn saturating_sub_f64(self, delta: f64) -> f64;
+}
+
+impl ThresholdSub for f64 {
+    fn saturating_sub_f64(self, delta: f64) -> f64 {
+        (self - delta).max(0.0)
+    }
 }
 
 pub(super) fn pair_field(
@@ -70,7 +98,7 @@ pub(super) fn pair_field(
 ) -> Line<'static> {
     let mut line = field(icon, left, colors.0);
     line.spans
-        .push(Span::styled("/", Style::default().fg(Color::DarkGray)));
+        .push(Span::styled("/", Style::default().fg(theme::palette().dim)));
     line.spans
         .push(Span::styled(right, Style::default().fg(colors.1)));
     line
@@ -109,7 +137,12 @@ fn cost_field(
     if usd == 0.0 && history.is_none() {
         return None;
     }
-    amount_field(usd, display)
+    let incomplete = task.incomplete || task.history.is_some_and(|history| history.incomplete);
+    let mut line = amount_field(usd, display)?;
+    if incomplete && let Some(last) = line.spans.last_mut() {
+        last.content = format!("~{}", last.content).into();
+    }
+    Some(line)
 }
 
 pub(super) fn join_fields(fields: &[Option<Line<'static>>]) -> Line<'static> {
@@ -129,7 +162,7 @@ pub(super) fn join_fields(fields: &[Option<Line<'static>>]) -> Line<'static> {
 }
 
 fn metric_separator() -> Span<'static> {
-    Span::styled(METRIC_SEPARATOR, Style::default().fg(Color::DarkGray))
+    Span::styled(METRIC_SEPARATOR, Style::default().fg(theme::palette().dim))
 }
 
 /// Separator between metrics; concatenation and the width budget share the same text.
@@ -186,7 +219,7 @@ fn subagent_fields(counts: SubagentCounts) -> [Option<Line<'static>>; 2] {
     };
     [
         badge(counts.running, subagents_color()),
-        badge(counts.completed, Color::DarkGray),
+        badge(counts.completed, theme::palette().dim),
     ]
 }
 
@@ -202,15 +235,19 @@ pub fn subagent_counts_line(counts: SubagentCounts, width: u16) -> Line<'static>
     join_fields(&fields)
 }
 
-fn activity_field(rate: Option<f64>, counts: SubagentCounts) -> Line<'static> {
-    // Subagent counts and speed share the existing group-wide width budget.
-    let mut spans = Vec::new();
-    for badge in subagent_fields(counts).into_iter().flatten() {
-        spans.extend(badge.spans);
-        spans.push(metric_separator());
+fn subagents_group(counts: SubagentCounts) -> Option<Line<'static>> {
+    let badges = subagent_fields(counts);
+    if badges[0].is_none() && badges[1].is_none() {
+        return None;
     }
-    spans.extend(speed_field(rate).spans);
-    Line::from(spans)
+    let mut spans = Vec::new();
+    for badge in badges.into_iter().flatten() {
+        if !spans.is_empty() {
+            spans.push(metric_separator());
+        }
+        spans.extend(badge.spans);
+    }
+    Some(Line::from(spans))
 }
 
 /// Whether to show usage metrics alongside the badges. The context baseline alone is hidden.
@@ -260,7 +297,8 @@ pub fn metric_fields(
         None => None,
     };
     let mut fields = [
-        Some(activity_field(speed.map(|(rate, _)| rate), subagents)),
+        subagents_group(subagents),
+        speed.map(|(rate, _)| speed_field(Some(rate))),
         task.and_then(|(t, _)| t.title.as_ref())
             .map(|title| title_field(title, MAX_TITLE_COLUMNS)),
         Some(metrics.context),
@@ -283,14 +321,15 @@ pub fn metric_fields(
     // Decide which fields to keep from the column budget first, then concatenate exactly once.
     let mut total = joined_width(&fields);
     if total > budget
-        && let Some(title) = fields[1].as_ref()
+        && let Some(title) = fields[2].as_ref()
     {
         let text = title.spans[1].content.as_ref();
         let available = Line::from(text).width().saturating_sub(total - budget);
-        fields[1] = (available >= 2).then(|| title_field(text, available));
+        fields[2] = (available >= 2).then(|| title_field(text, available));
         total = joined_width(&fields);
     }
-    for remove in [1, 4, 3, 0, 5, 6, 2] {
+    // Drop title, cache, io, speed, cost, elapsed, subagents, keeping Ctx last.
+    for remove in [2, 5, 4, 1, 6, 7, 0, 3] {
         if total <= budget {
             break;
         }
@@ -375,7 +414,7 @@ mod tests {
             for (text, color) in [
                 ("30.2 tok/s", speed_color()),
                 ("fix session history", plan_mode()),
-                ("81.6%/500K", context_color()),
+                ("81.6%/500K", plan_mode()),
                 ("12.3K", input_color()),
                 ("45.7K", output_color()),
                 ("8K", cache_read_color()),
@@ -506,7 +545,7 @@ mod tests {
             let line = speed_field(Some(180.1));
             assert_eq!(line_text(&line), format!("{flame} 180.1 tok/s"));
             assert_eq!(line.width(), width + " 180.1 tok/s".len());
-            assert_eq!(line.spans[0].style.fg, Some(Color::Rgb(255, 0, 0)));
+            assert_eq!(line.spans[0].style.fg, Some(theme::palette().error_border));
             assert_eq!(line.spans[1].style.fg, Some(speed_color()));
         }
         theme::set_active(active_theme, active_icons);
@@ -579,10 +618,20 @@ mod tests {
             let line = context_field(&usage);
             let ctx = context_icon(theme::current_icons());
             assert_eq!(line_text(&line), format!("{ctx} {expected}"));
+            let expected_color = match (window, tokens) {
+                (Some(w), t) if (t as f64 * 100.0 / w as f64) >= 95.0 => theme::palette().removed,
+                (Some(w), t)
+                    if (t as f64 * 100.0 / w as f64)
+                        >= f64::from(usage.threshold_percent) - 10.0 =>
+                {
+                    plan_mode()
+                }
+                _ => context_color(),
+            };
             assert!(
                 line.spans
                     .iter()
-                    .all(|span| span.style.fg == Some(context_color()))
+                    .all(|span| span.style.fg == Some(expected_color))
             );
         }
 
@@ -600,7 +649,7 @@ mod tests {
         task.cost = 0.000001;
         task.incomplete = true;
         let line = cost_field(&task, &Default::default()).unwrap();
-        assert_eq!(line_text(&line), format!("{cost} 0.000"));
+        assert_eq!(line_text(&line), format!("{cost} ~0.000"));
         assert_eq!(line.spans[1].style.fg, Some(cost_color()));
 
         let converted = pp_config::task_status::Snapshot {
@@ -732,11 +781,9 @@ mod tests {
             let line = render(width, &task);
             assert!(line.width() <= usize::from(width));
             let text = line_text(&line);
-            assert_eq!(text.contains(group), text.contains("tok/s"));
-            assert_eq!(
-                text.contains(&format!("{group} 12")),
-                text.contains("tok/s")
-            );
+            if text.contains("tok/s") {
+                assert!(text.contains(&format!("{group} 12")));
+            }
             let missing = removal_order
                 .iter()
                 .take_while(|icon| !text.contains(**icon))

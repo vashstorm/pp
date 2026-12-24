@@ -355,15 +355,16 @@ Slash commands, keyboard shortcuts, and the terminal surfaces used in every sess
 
 #### Slash Commands
 
-Slash commands work in TUI and line mode (`-p` treats slash text as an ordinary prompt):
+Slash commands work in TUI and line mode (`-p` rejects built-in slash commands with a usage error and treats non-built-in slash text as a prompt):
 
 | Command | Purpose | Mode |
 | --- | --- | --- |
-| `/help`, `/tips` | Show full command help or grouped commands & shortcuts | TUI / Line |
+| `/help [topic]`, `/tips` | Show full command help, topic help, or grouped commands & shortcuts (`Ctrl + F` searches in TUI) | TUI / Line |
+| `/history [query]` | Search past TUI input history (also `Ctrl + R` when the queue is not paused) | TUI |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | Open unified Settings TUI (`/config`, `/settings` aliases) | TUI (partial Line) |
 | `/setup` | Open full-screen appearance wizard (icons, theme, tool cards) | TUI |
 | `/themes [icon] [theme] [tool_style]` | Select or apply icon style, color theme (20 choices), and tool card style (`/theme` alias) | TUI / Line |
-| `/agents`, `/tasks` | Open Roles settings tab, or open Agent Hub (`⌥/Alt + A`); line mode prints a notice for `/agents` and the subagent snapshot JSON for `/tasks` | TUI / Line |
+| `/agents`, `/tasks` | Open Roles settings tab, or open Agent Hub (`⌥/Alt + A`); line mode prints a notice for `/agents` and a task summary table for `/tasks` | TUI / Line |
 | `/model [provider/model]`, `/models` | Open model picker or switch model while keeping history | TUI / Line |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | View or switch thinking effort (`/think` alias) | TUI / Line |
 | `/login`, `/logout` | Manage subscription credentials | TUI |
@@ -374,7 +375,7 @@ Slash commands work in TUI and line mode (`-p` treats slash text as an ordinary 
 | `/plan-list` | Manage saved plans (preview, continue, execute, rename, delete) | TUI |
 | `/compact [focus]` | Summarize older context with optional focus instructions | TUI / Line |
 | `/btw <question>` | Ask a side question using current context without modifying history | TUI / Line |
-| `/context` (`/ctx`) | Inspect 25×16 context grid and 10-category breakdown (`r` refreshes) | TUI |
+| `/context` (`/ctx`) | Inspect 25×16 context grid and 10-category breakdown (`r` refreshes); line mode prints a token summary | TUI / Line |
 | `/copy [code]` | Copy latest assistant response or its fenced code blocks to clipboard | TUI |
 | `/dump <all\|result>` | Dump main transcript JSONL, LLM request JSON, and per-subagent JSONL (`all`) or latest conclusion Markdown (`result`) to `/tmp` | TUI / Line |
 | `/resume` | Open Resume session picker (`pp -r` from CLI) | TUI |
@@ -382,7 +383,7 @@ Slash commands work in TUI and line mode (`-p` treats slash text as an ordinary 
 | `/tree` | Browse and rewind current effective history (does not roll back files) | TUI |
 | `/permissions [...]` | Inspect/set permission mode (`plan\|manual\|acceptEdits\|auto\|fullAccess`; line mode rejects `plan`) or manage `permission.toml` (`rules\|allow\|prompt\|deny\|revoke`) | TUI / Line |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | Inspect active sandbox or override mode for this session | TUI / Line |
-| `/mcp [list\|enable\|disable\|reconnect\|reload\|help]` | Manage MCP servers without restarting | TUI / Line |
+| `/mcp [list\|enable\|disable\|reconnect\|reload\|help]` | Open the interactive MCP manager in TUI or manage servers without restarting | TUI / Line |
 | `/hooks [list\|enable ID\|disable ID]` | Inspect and toggle user/project lifecycle hooks | TUI / Line |
 | `/skills [sources\|enable\|disable]` | Manage skill directories, Claude/Codex sources, and per-skill toggles | TUI / Line |
 | `/plugins [...]` | Manage plugins & marketplaces (`discover\|installed\|marketplaces\|errors\|install\|uninstall\|enable\|disable\|update\|reload\|marketplace`) | TUI / Line |
@@ -415,10 +416,13 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 | Expand / collapse fixed TODO area | `⌥ + T` | `Ctrl + T` |
 | Page expanded TODO list | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | View / recall pending steering & queued inputs | `⌥ + Q` | `Ctrl + Q` |
-| Resume paused queue after cancel/failure | `⌥ + R` | `Ctrl + R` |
+| Search input history (`history.db`) | `Ctrl + R` | `Ctrl + R` |
+| Edit current draft in external editor | `Ctrl + G` | `Ctrl + G` |
+| Resume paused queue after cancel/failure | `⌥ + R` | `Ctrl + R` (when paused) |
 | Cancel task; double-Esc when idle & empty opens `/tree` | `Esc` | `Esc` |
 | View help | `F1` | `F1` |
-| Exit `pp` | `Ctrl + C` | `Ctrl + C` |
+| Progressive exit (overlay → cancel → clear draft → confirm quit) | `Ctrl + C` (twice when idle) | `Ctrl + C` (twice when idle) |
+| Exit when idle and input is empty | `Ctrl + D` | `Ctrl + D` |
 
 - **Terminal extended keys**: `pp` requests both the Kitty keyboard protocol (`CSI > 1u`) and xterm `modifyOtherKeys` mode 2 (`CSI > 4;2m`), and translates tmux's `CSI 27;mod;code~` sequence so `Shift + Enter` works cleanly. Inside tmux, add `set -s extended-keys on` (and `set -as terminal-overrides 'xterm*:Eneks=\E[>1u'` when needed for Ghostty). In iTerm2, keep *Apps can change how keys are reported* enabled.
 
@@ -434,7 +438,7 @@ When a slash command, argument, or `@` path has multiple matches, the first `Tab
 
 #### Main Screen, Status Bar & Menus
 
-- Normal conversation streams on the main screen and commits completed items incrementally to native terminal scrollback. Scrolling up enters a temporary alternate view (`PgUp`/`PgDn`, mouse wheel) with a `Jump to bottom ↓` prompt; `Esc` returns to live output.
+- Normal conversation streams on the main screen and commits completed items incrementally to native terminal scrollback. Scrolling up enters a temporary alternate view (`PgUp`/`PgDn`, mouse wheel) with a `Jump to bottom` pill showing `Esc` and the count of new rows; `Esc` returns to live output.
 - The status bar below the input displays: active `provider/model`, thinking effort (`off`, `low`, `med`, `hig`, `xhi`, `max`), permission shield & mode, `Plan` indicator when in Plan mode, working directory, and Git branch/dirty/ahead-behind status (refreshed every 2s).
 - Above the input (right-aligned) are real-time telemetry metrics: throughput (`tok/s`, flame icon above `180 tok/s`), short task title, context usage (`81.6%/500K`, or `<tokens>/?` when the model has no `context_window`), last input/output tokens, cache read/write, session cost, elapsed timer, running/completed subagent counts, and a `→ model · pending next request` hint while a model or effort switch is queued. Pending Steering/FollowUp items show as `Steering: N · Queued: M` (plus `Paused · ⌥ + R resume` when paused).
 - **Model Picker (`/model` or `⌥/Ctrl + P`)**: Upward overlay (max 15 rows) with live case-insensitive filtering, favorites (`Ctrl + F`) sorted first followed by usage count from `agent.db`, default toggle (`Ctrl + S`), and in-place effort selection when a model supports multiple levels.

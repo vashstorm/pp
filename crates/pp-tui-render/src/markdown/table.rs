@@ -69,22 +69,58 @@ pub(super) fn layout_table(tb: &TableBlock, width: usize, out: &mut Vec<Line<'st
             excess = 0;
         }
     }
-    out.push(table_border(&widths, '┌', '┬', '┐'));
-    render_table_row(&tb.header, &widths, &tb.aligns, out);
-    for row in &tb.rows {
-        out.push(table_border(&widths, '├', '┼', '┤'));
-        render_table_row(row, &widths, &tb.aligns, out);
+    let ascii = crate::theme::current_icons() == pp_config::config::IconMode::Ascii;
+    if ascii {
+        out.push(table_border(&widths, '+', '+', '+'));
+    } else {
+        out.push(table_border(&widths, '┌', '┬', '┐'));
     }
-    out.push(table_border(&widths, '└', '┴', '┘'));
+    render_table_row(&tb.header, &widths, &tb.aligns, out);
+    if !tb.rows.is_empty() {
+        if ascii {
+            out.push(table_border(&widths, '+', '+', '+'));
+        } else {
+            out.push(table_border(&widths, '╞', '╪', '╡'));
+        }
+    }
+    for (idx, row) in tb.rows.iter().enumerate() {
+        if idx > 0 {
+            let line_before = out.len();
+            render_table_row(row, &widths, &tb.aligns, out);
+            if out.len() - line_before > 1 {
+                let sep = if ascii {
+                    table_border(&widths, '+', '+', '+')
+                } else {
+                    table_border(&widths, '├', '┼', '┤')
+                };
+                out.insert(line_before, sep);
+            }
+        } else {
+            render_table_row(row, &widths, &tb.aligns, out);
+        }
+    }
+    if ascii {
+        out.push(table_border(&widths, '+', '+', '+'));
+    } else {
+        out.push(table_border(&widths, '└', '┴', '┘'));
+    }
 }
 
 fn table_border(widths: &[usize], left: char, middle: char, right: char) -> Line<'static> {
+    let ascii = crate::theme::current_icons() == pp_config::config::IconMode::Ascii;
+    let fill = if ascii {
+        "-"
+    } else if left == '╞' {
+        "═"
+    } else {
+        "─"
+    };
     let mut border = String::from(left);
     for (i, width) in widths.iter().enumerate() {
         if i > 0 {
             border.push(middle);
         }
-        border.push_str(&"─".repeat(width + 2));
+        border.push_str(&fill.repeat(width + 2));
     }
     border.push(right);
     Line::from(Span::styled(border, Style::new().fg(md_border())))
@@ -96,17 +132,19 @@ fn render_table_row(
     aligns: &[Alignment],
     out: &mut Vec<Line<'static>>,
 ) {
+    let ascii = crate::theme::current_icons() == pp_config::config::IconMode::Ascii;
+    let vbar = if ascii { "|" } else { "│" };
     let n = widths.len();
     let wrapped: Vec<Vec<Vec<Span<'static>>>> = (0..n)
         .map(|i| {
             let empty: Cell = Vec::new();
             let cell = cells.get(i).unwrap_or(&empty);
-            wrap(WrapMode::Char, cell, widths[i], widths[i])
+            wrap(WrapMode::Word, cell, widths[i], widths[i])
         })
         .collect();
     let height = wrapped.iter().map(Vec::len).max().unwrap_or(0).max(1);
     for r in 0..height {
-        let mut spans = vec![Span::styled("│", Style::new().fg(md_border()))];
+        let mut spans = vec![Span::styled(vbar, Style::new().fg(md_border()))];
         for (i, w) in widths.iter().enumerate() {
             spans.push(Span::raw(" "));
             let mut line = wrapped[i].get(r).cloned().unwrap_or_default();
@@ -117,7 +155,7 @@ fn render_table_row(
             );
             spans.append(&mut line);
             spans.push(Span::raw(" "));
-            spans.push(Span::styled("│", Style::new().fg(md_border())));
+            spans.push(Span::styled(vbar, Style::new().fg(md_border())));
         }
         out.push(Line::from(spans));
     }

@@ -410,7 +410,11 @@ pub fn combine_prompt_and_stdin(prompt: Option<String>, stdin: Option<String>) -
     match (prompt, cleaned_stdin) {
         (Some(explicit), Some(stdin_text)) => Ok(format!("{explicit}\n\n{stdin_text}")),
         (Some(explicit), None) | (None, Some(explicit)) => Ok(explicit),
-        (None, None) => Err(UsageError("prompt is required in -p mode".into()).into()),
+        (None, None) => Err(UsageError(
+            "prompt is required in -p mode (pass a prompt argument like `pp -p 'task'` or pipe stdin)"
+                .into(),
+        )
+        .into()),
     }
 }
 

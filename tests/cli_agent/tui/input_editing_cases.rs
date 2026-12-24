@@ -56,7 +56,7 @@ fn tui_statistics_failure_is_logged_without_touching_input() {
 
     pty.input("Follow-up draft");
     pty.draft("Follow-up draft");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 
     let logs = super::super::logging::log_text(home.path());

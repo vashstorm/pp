@@ -41,7 +41,7 @@ fn agents_tui_resume_history_keeps_current_directory_rules_both_protocols() {
     project_instructions::finish_request(request, protocol, "agents-resume-done");
     pty.text("agents-resume-done");
     pty.ready();
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&fixture);
 }

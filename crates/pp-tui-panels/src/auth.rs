@@ -326,12 +326,18 @@ impl Panel {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 if key.code == KeyCode::Esc {
                     self.key.clear();
-                    return if self.busy {
+                    if self.busy {
                         self.closing = true;
-                        Action::Cancel
-                    } else {
-                        Action::Close
-                    };
+                        return Action::Cancel;
+                    }
+                    if matches!(self.page, Page::Options(_) | Page::Key(_)) {
+                        self.page = Page::List;
+                        self.selected = 0;
+                        self.offset = 0;
+                        self.url.clear();
+                        return Action::None;
+                    }
+                    return Action::Close;
                 }
                 if key.code == KeyCode::F(2)
                     && key.kind == KeyEventKind::Press
@@ -345,7 +351,7 @@ impl Panel {
                 if matches!(self.page, Page::Key(_)) {
                     match key.code {
                         KeyCode::Backspace => {
-                            self.key.pop();
+                            crate::filter::pop_grapheme(&mut self.key);
                         }
                         KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                             self.key.clear()
@@ -365,8 +371,10 @@ impl Panel {
                     }
                 } else {
                     match key.code {
-                        KeyCode::Up => self.move_by(-1),
-                        KeyCode::Down => self.move_by(1),
+                        KeyCode::Up | KeyCode::Char('k') => self.move_by(-1),
+                        KeyCode::Down | KeyCode::Char('j') => self.move_by(1),
+                        KeyCode::PageUp => self.move_by(-5),
+                        KeyCode::PageDown => self.move_by(5),
                         KeyCode::Home => self.selected = 0,
                         KeyCode::End => self.selected = self.count().saturating_sub(1),
                         KeyCode::Enter => return self.select(),
@@ -440,7 +448,7 @@ impl Panel {
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(cyan()))
-            .style(Style::default().bg(bg()).fg(Color::White))
+            .style(Style::default().bg(bg()).fg(crate::themes::palette().text))
             .title(Line::styled(
                 format!(" {title} "),
                 Style::default().fg(gold()),
@@ -481,7 +489,11 @@ impl Panel {
                     } else {
                         "Retry model discovery"
                     };
-                    let color = if chosen { gold() } else { Color::White };
+                    let color = if chosen {
+                        gold()
+                    } else {
+                        crate::themes::palette().text
+                    };
                     let mut spans = vec![
                         Span::styled(
                             if chosen { "❯ " } else { "  " },
@@ -538,7 +550,7 @@ impl Panel {
                     lines.extend([
                         Line::styled(
                             "Copy your API key from the dashboard",
-                            Style::default().fg(Color::Yellow),
+                            Style::default().fg(gold()),
                         ),
                         Line::default(),
                         Line::from(format!(

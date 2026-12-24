@@ -108,7 +108,7 @@ fn save_default_during_stream(protocol: &str, next_protocol: &str, with_tool: bo
     pty.completed_after(answer);
     let screen = pty.parser.screen().contents();
     assert!(!screen.contains("Model attempt"), "{screen}");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more_after_exit(&server);
     let id = saved_session_id(home.path());

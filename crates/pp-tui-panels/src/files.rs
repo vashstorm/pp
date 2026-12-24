@@ -127,12 +127,26 @@ enum MatchRank {
     Descendant,
 }
 
-fn match_rank(label: &str, prefix: &str) -> MatchRank {
+fn contains_match(haystack: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+    if case_sensitive {
+        haystack.find(needle)
+    } else {
+        haystack
+            .to_ascii_lowercase()
+            .find(&needle.to_ascii_lowercase())
+    }
+}
+
+fn match_rank(label: &str, prefix: &str, case_sensitive: bool) -> MatchRank {
     let name = label.trim_end_matches('/');
-    if prefix.is_empty() || name == prefix || (label.ends_with('/') && prefix.starts_with(label)) {
+    if prefix.is_empty()
+        || name == prefix
+        || (!case_sensitive && name.eq_ignore_ascii_case(prefix))
+        || (label.ends_with('/') && prefix.starts_with(label))
+    {
         return MatchRank::Exact;
     }
-    match name.find(prefix) {
+    match contains_match(name, prefix, case_sensitive) {
         Some(0) => MatchRank::Prefix(name.chars().count()),
         Some(offset) => MatchRank::Substring(name[..offset].chars().count()),
         None => MatchRank::Descendant,
@@ -141,13 +155,56 @@ fn match_rank(label: &str, prefix: &str) -> MatchRank {
 
 // Paths come from scan in lexical order. A directory is represented by the
 // first matching file below it; ignored files never create directory entries.
+// Smart-case: all-lowercase queries match case-insensitively.
 pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<Entry<'a>> {
+    let case_sensitive = prefix.chars().any(char::is_uppercase);
     let mut entries: Vec<Entry<'a>> = Vec::new();
+    let deep_file_search = !prefix.is_empty() && !prefix.ends_with(std::path::MAIN_SEPARATOR);
+    if deep_file_search {
+        for (index, path) in paths.iter().enumerate() {
+            let Some(relative) = path.strip_prefix(directory) else {
+                continue;
+            };
+            if relative.is_empty() || contains_match(relative, prefix, case_sensitive).is_none() {
+                continue;
+            }
+            entries.push(Entry {
+                index,
+                path,
+                directory: false,
+            });
+        }
+        entries.sort_unstable_by_key(|entry| {
+            let relative = &entry.path[directory.len()..];
+            let basename = relative
+                .rsplit(std::path::MAIN_SEPARATOR)
+                .next()
+                .unwrap_or(relative);
+            let rank = if basename == prefix
+                || (!case_sensitive && basename.eq_ignore_ascii_case(prefix))
+            {
+                (0u8, 0usize)
+            } else if let Some(offset) = contains_match(basename, prefix, case_sensitive) {
+                if offset == 0 {
+                    (1, basename.chars().count())
+                } else {
+                    (2, offset)
+                }
+            } else {
+                (3, relative.chars().count())
+            };
+            let exact_case_bonus =
+                usize::from(!(relative.contains(prefix) || basename.contains(prefix)));
+            (rank, exact_case_bonus, relative)
+        });
+        entries.truncate(50);
+        return entries;
+    }
     for (index, path) in paths.iter().enumerate() {
         let Some(relative) = path.strip_prefix(directory) else {
             continue;
         };
-        if relative.is_empty() || !relative.contains(prefix) {
+        if relative.is_empty() || contains_match(relative, prefix, case_sensitive).is_none() {
             continue;
         }
         let Some((path, directory)) = child(path, directory) else {
@@ -164,7 +221,11 @@ pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<En
     }
     entries.sort_unstable_by_key(|entry| {
         let label = &entry.path[directory.len()..];
-        (match_rank(label, prefix), !entry.directory, label)
+        (
+            match_rank(label, prefix, case_sensitive),
+            !entry.directory,
+            label,
+        )
     });
     entries
 }
@@ -374,23 +435,18 @@ mod tests {
                 .map(|entry| entry.path)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            visible("", "s"),
-            [
-                "src/",
-                "scripts/",
-                "setup.md",
-                "src-extra/",
-                "tests/",
-                "docs/",
-                "crates/",
-                ".config/"
-            ]
-        );
-        assert_eq!(visible("", "src"), ["src/", "src-extra/", "crates/"]);
-        assert_eq!(visible("", "src/ma"), ["src/", "crates/"]);
+        assert_eq!(visible("", "src/ma"), ["src/main.rs", "crates/src/main.rs"]);
         assert_eq!(visible("", "readme"), ["readme", "readme-old/"]);
-        assert_eq!(visible("src/", "s"), ["src/tests/", "src/main.rs"]);
+        assert!(
+            visible("", "s").contains(&"setup.md") && visible("", "s").contains(&"src/main.rs")
+        );
+        assert!(
+            visible("", "src").contains(&"src/") && visible("", "src").contains(&"src/main.rs")
+        );
+        assert!(
+            visible("src/", "s").contains(&"src/main.rs")
+                && visible("src/", "s").contains(&"src/tests/")
+        );
     }
 
     #[test]
@@ -429,8 +485,15 @@ mod tests {
             visible("src/tui/", ""),
             [("src/tui/files.rs", false), ("src/tui/menu.rs", false)]
         );
-        assert_eq!(visible("", "menu"), [("src/", true)]);
-        assert_eq!(visible("docs/", "notes"), [("docs/my folder/", true)]);
+        assert_eq!(visible("", "menu"), [("src/tui/menu.rs", false)]);
+        assert_eq!(
+            visible("docs/", "notes"),
+            [("docs/my folder/notes.md", false)]
+        );
+        // Smart-case: lowercase query matches uppercase filename.
+        assert_eq!(visible("", "readme"), [("README.md", false)]);
+        // Uppercase query stays case-sensitive.
+        assert!(visible("", "Readme").is_empty());
         assert!(visible("src/", "missing").is_empty() && visible("missing/", "").is_empty());
 
         use ratatui_textarea::{CursorMove, TextArea};

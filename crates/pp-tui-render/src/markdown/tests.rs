@@ -294,7 +294,7 @@ fn scenario_streaming_emphasis_lists_quotes_and_table_tail_formatting() {
             "┌─────┬──────┐",
             "│ aaa │ bbbb │",
             "│ a   │      │",
-            "├─────┼──────┤",
+            "╞═════╪══════╡",
             "│ ccc │ dddd │",
             "│ c   │      │",
             "└─────┴──────┘",
@@ -320,7 +320,7 @@ fn scenario_streaming_emphasis_lists_quotes_and_table_tail_formatting() {
         vec![
             "┌─────┬─────┐",
             "│  a  │   b │",
-            "├─────┼─────┤",
+            "╞═════╪═════╡",
             "│  x  │   y │",
             "└─────┴─────┘"
         ]
@@ -405,7 +405,8 @@ fn scenario_tables_frame_every_row_and_keep_unicode_and_inline_styles_when_wrapp
     let rows = texts(&lines);
     assert_eq!(rows.first().unwrap(), "┌──────┬──────┐");
     assert_eq!(rows.last().unwrap(), "└──────┴──────┘");
-    assert_eq!(rows.iter().filter(|line| line.starts_with('├')).count(), 2);
+    assert_eq!(rows.iter().filter(|line| line.starts_with('╞')).count(), 1);
+    assert_eq!(rows.iter().filter(|line| line.starts_with('├')).count(), 1);
     for line in rows.iter().filter(|line| line.starts_with('│')) {
         assert!(line.ends_with('│'));
         assert_eq!(line.matches('│').count(), 3);

@@ -84,7 +84,7 @@ fn diff_blocks_tool_result(body: &Value, protocol: &str, id: &str) -> Value {
 
 // Read the native scrollback and the main screen after the Ctrl-C exit, keeping colors for assertions.
 fn diff_blocks_exit_scrollback(pty: &mut Pty, last_answer: &str) -> (String, Vec<u8>) {
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.wait_for("input mode is restored after exit", |screen| !screen.bracketed_paste());
     let (contents, raw) = pty.native_history();
     assert!(contents.contains(last_answer), "{contents}");

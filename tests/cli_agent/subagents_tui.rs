@@ -276,8 +276,9 @@ fn agent_hub_detail_shows_retry_and_model_error() {
 
     let (retry, body) = pty.request_at(&fixture, api_path(protocol));
     assert!(hub_is_child(&body));
-    pty.wait_for("retry box disappears when the request resumes", |screen| {
-        !screen.contents().contains("Retrying")
+    pty.wait_for("retry notice transitions to retrying now", |screen| {
+        let text = screen.contents();
+        !text.contains("Retrying") || text.contains("retrying now…")
     });
     retry
         .respond(
@@ -319,7 +320,7 @@ fn agent_hub_detail_shows_retry_and_model_error() {
     assert!(!pty.contents().contains("Retrying"));
     hub_escape(&mut pty, "Roster ·");
     hub_close(&mut pty);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 
@@ -393,7 +394,7 @@ fn agent_hub_streams_and_anchors_activity() {
                 return false;
             };
             let gold = vt100::Color::Rgb(254, 188, 56);
-            let gray = vt100::Color::Idx(8);
+            let gray = vt100::Color::Rgb(95, 102, 115);
             [(0, gold), (2, gold), (6, gray), (8, gray)].into_iter().all(|(offset, color)| {
                 screen.cell(row, column + offset).is_some_and(|cell| cell.fgcolor() == color)
             })
@@ -474,10 +475,10 @@ fn agent_hub_streams_and_anchors_activity() {
             context_tui_locate(screen, "\u{f000e} 2").is_some_and(|(row, column)| {
                 screen
                     .cell(row, column)
-                    .is_some_and(|cell| cell.fgcolor() == vt100::Color::Idx(8))
+                    .is_some_and(|cell| cell.fgcolor() == vt100::Color::Rgb(95, 102, 115))
             })
         });
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
 }
 

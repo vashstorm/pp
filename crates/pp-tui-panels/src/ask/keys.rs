@@ -89,6 +89,7 @@ impl Panel {
                     None => None,
                 };
                 let Some((index, text)) = accepted else {
+                    self.error = Some("Type a response or press Esc to go back.".into());
                     return Action::None;
                 };
                 let multi = self.questions.questions[index].multi;

@@ -153,10 +153,22 @@ fn scenario_error_cards_render_details_resize_and_preserve_browse_anchor() {
         render(&mut transcript, 40, 10);
         transcript.scroll_up(15);
         let before = screen(&render(&mut transcript, 40, 10));
+        let strip_bar = |s: String| {
+            s.lines()
+                .map(|l| {
+                    l.trim_end_matches(['│', '┃', '|', '#'])
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
         transcript.append_error("first error");
         transcript.append_error("second error");
         transcript.append_error(" \n\t");
-        assert_eq!(screen(&render(&mut transcript, 40, 10)), before);
+        assert_eq!(
+            strip_bar(screen(&render(&mut transcript, 40, 10))),
+            strip_bar(before)
+        );
         assert!(!transcript.following());
         transcript.follow();
         let output = retire_native(&mut transcript, 40, 1, true);

@@ -14,8 +14,76 @@ impl App {
         self.lsp_cleanup = Some(cleanup);
     }
 
+    pub(crate) fn show_toast(&mut self, level: Level, message: impl Into<String>) {
+        let message = pp_core::text::display_text(&message.into()).into_owned();
+        if message.trim().is_empty() {
+            return;
+        }
+        self.toast = Some(crate::Toast {
+            level,
+            message,
+            expires_at: Instant::now() + std::time::Duration::from_millis(2800),
+        });
+    }
+
+    pub(crate) fn ux_tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        if self.toast.as_ref().is_some_and(|t| now >= t.expires_at) {
+            self.toast = None;
+            changed = true;
+        }
+        changed |= self.quit_tap.expire(now);
+        changed |= self.escape_tap.expire(now);
+        changed
+    }
+
+    pub(crate) fn run_external_draft_edit<W: std::io::Write>(
+        &mut self,
+        surface: &mut crate::surface::Surface<W>,
+    ) {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("pp-draft-{}.md", std::process::id()));
+        let initial = self.raw_input_text();
+        if let Err(error) = std::fs::write(&path, initial.as_bytes()) {
+            self.notify(
+                Level::Error,
+                format!("Cannot create draft temp file: {error}"),
+            );
+            return;
+        }
+        let outcome =
+            crate::external_editor::edit_file(surface, self.external_editor.as_deref(), &path);
+        match outcome {
+            Ok(crate::external_editor::EditOutcome::Completed) => {
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => {
+                        let trimmed = content.trim_end_matches(['\r', '\n']);
+                        if trimmed != initial.trim_end_matches(['\r', '\n']) {
+                            self.input = crate::editor();
+                            self.insert_input(trimmed.to_owned());
+                            self.refresh_candidates(true);
+                            self.show_toast(Level::Success, "Draft updated from external editor.");
+                        }
+                    }
+                    Err(error) => {
+                        self.notify(Level::Error, format!("Cannot read edited draft: {error}"));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.notify(Level::Error, format!("External editor failed: {error:#}"));
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
     pub(crate) fn notify(&mut self, level: Level, message: String) {
-        if level != Level::Error || message.trim().is_empty() {
+        if message.trim().is_empty() {
+            return;
+        }
+        if level != Level::Error {
+            self.show_toast(level, message);
             return;
         }
         self.show_welcome = false;

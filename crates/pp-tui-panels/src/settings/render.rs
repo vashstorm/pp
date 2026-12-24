@@ -433,8 +433,13 @@ impl Panel {
             };
             pp_tui_render::key_hint::line(hint)
         } else {
-            pp_tui_render::key_hint::line(
-                "`←/→` tabs · `Tab` focus · `↑↓` move · `-/+/Space` adjust · `Enter` edit · `r` reload · `Esc` close",
+            pp_tui_render::key_hint::fit_best(
+                &[
+                    "`←/→` tabs · `Tab` focus · `↑/↓` move · `-/+/Space` adjust · `Enter` edit · `r` reload · `Esc` close",
+                    "`←/→` tabs · `↑/↓` move · `Space` toggle · `Enter` edit · `Esc` close",
+                    "`←/→` tabs · `Enter` edit · `Esc` close",
+                ],
+                area.width,
             )
         };
         frame.render_widget(line, area);

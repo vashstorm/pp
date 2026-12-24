@@ -28,6 +28,7 @@ use std::{
 pub(super) enum WorkerCommand {
     Mcp {
         action: pp_mcp::Action,
+        keep_panel: bool,
         cancellation: CancellationToken,
     },
     Plugin {
@@ -180,6 +181,7 @@ pub(super) enum WorkerEvent {
         result: Result<()>,
         view: pp_mcp::View,
         show: bool,
+        keep_panel: bool,
     },
     PluginManaged {
         result: Result<String>,

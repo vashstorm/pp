@@ -13,8 +13,9 @@ mod worker_bridge;
 
 pub(crate) use pp_cli::{cli, commands, plugin_cli, shortcuts, stats};
 pub(crate) use pp_tui_panels::{
-    auth, btw, context_panel, dialog, files, help, mcp, model, permissions, plan, plan_leave,
-    plan_list, plugins, roles, sessions, settings, skills, subagents, themes, todo, tree, welcome,
+    auth, btw, context_panel, dialog, files, help, history_search, mcp, model, permissions, plan,
+    plan_leave, plan_list, plugins, roles, sessions, settings, skills, subagents, themes, todo,
+    tree, welcome,
 };
 pub(crate) use pp_tui_render::{
     external_editor, frame_clock,
@@ -238,6 +239,12 @@ pub fn run(
             dirty = true;
             ran_external_edit = true;
         }
+        if app.pending_draft_edit {
+            app.pending_draft_edit = false;
+            app.run_external_draft_edit(&mut surface);
+            dirty = true;
+            ran_external_edit = true;
+        }
         if processed_events > 0 || ran_external_edit {
             dirty |= app.receive();
         }
@@ -264,6 +271,7 @@ pub fn run(
         dirty |= app.token_speed.tick(Instant::now());
         dirty |= app.retry_notice.tick(Instant::now());
         dirty |= app.mcp_tip_tick();
+        dirty |= app.ux_tick(Instant::now());
         if quit {
             drop(desktop_notifier);
             app.flush_stream();
@@ -730,14 +738,30 @@ struct ModelPickerDraft {
 struct EscapeTap(Option<Instant>);
 
 impl EscapeTap {
+    const WINDOW: Duration = Duration::from_millis(900);
     fn reset(&mut self) {
         self.0 = None;
+    }
+    fn is_armed(&self, now: Instant) -> bool {
+        self.0
+            .is_some_and(|last| now.saturating_duration_since(last) <= Self::WINDOW)
+    }
+    fn expire(&mut self, now: Instant) -> bool {
+        if self
+            .0
+            .is_some_and(|last| now.saturating_duration_since(last) > Self::WINDOW)
+        {
+            self.0 = None;
+            true
+        } else {
+            false
+        }
     }
     fn press(&mut self, now: Instant) -> bool {
         if self
             .0
             .take()
-            .is_some_and(|last| now.saturating_duration_since(last) <= Duration::from_millis(500))
+            .is_some_and(|last| now.saturating_duration_since(last) <= Self::WINDOW)
         {
             true
         } else {
@@ -745,6 +769,40 @@ impl EscapeTap {
             false
         }
     }
+}
+
+#[derive(Default)]
+struct QuitTap(Option<Instant>);
+
+impl QuitTap {
+    const WINDOW: Duration = Duration::from_millis(1500);
+    fn reset(&mut self) {
+        self.0 = None;
+    }
+    fn arm(&mut self, now: Instant) {
+        self.0 = Some(now);
+    }
+    fn is_armed(&self, now: Instant) -> bool {
+        self.0
+            .is_some_and(|last| now.saturating_duration_since(last) <= Self::WINDOW)
+    }
+    fn expire(&mut self, now: Instant) -> bool {
+        if self
+            .0
+            .is_some_and(|last| now.saturating_duration_since(last) > Self::WINDOW)
+        {
+            self.0 = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+struct Toast {
+    level: Level,
+    message: String,
+    expires_at: Instant,
 }
 
 struct App {
@@ -901,6 +959,7 @@ struct App {
     plan_list_pending: Option<plan_list::PendingOp>,
     pending_clipboard_path: Option<PathBuf>,
     pending_external_edit: Option<PathBuf>,
+    pending_draft_edit: bool,
     plan_dir: Option<PathBuf>,
     plan_edit_error: Option<String>,
     // `n` unbinds first in Plan mode (LeavePlan), then re-enters Plan standby on
@@ -908,6 +967,10 @@ struct App {
     plan_reenter_standby: bool,
     plan_leave_confirmation: Option<plan_leave::Panel>,
     escape_tap: EscapeTap,
+    quit_tap: QuitTap,
+    toast: Option<Toast>,
+    history_search_panel: Option<history_search::Panel>,
+    history_search_request_id: u64,
     session_id: Option<String>,
     // Most recent ContextUpdated snapshot; rendering uses it directly and never
     // re-estimates per frame.

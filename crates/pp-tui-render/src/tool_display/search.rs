@@ -55,7 +55,7 @@ pub fn rg_header(view: &View<'_>, width: u16) -> Vec<Line<'static>> {
             };
         spans.push(Span::styled(
             format!(
-                " {matches} {}{partial} · {files} {} · in ",
+                " · {matches} {}{partial} · {files} {} · in ",
                 if matches == 1 { "match" } else { "matches" },
                 if files == 1 { "file" } else { "files" }
             ),
@@ -199,25 +199,31 @@ pub fn glob_header(view: &View<'_>, width: u16) -> Vec<Line<'static>> {
         ("", palette::rg_meta())
     };
     let [icon, title] = card::classic_title_spans("glob", "Glob: ", style);
-    wrap_block(
-        Line::from(vec![
-            icon,
-            title,
-            Span::styled(
-                match view.arguments["pattern"].as_str() {
-                    Some(pattern) => format!(
-                        "{pattern} · {}",
-                        view.arguments["path"].as_str().unwrap_or(".")
-                    ),
-                    None => view.arguments["path"].as_str().unwrap_or(".").to_owned(),
-                },
-                style,
-            ),
-            Span::styled(status, style.fg(color)),
-        ]),
-        width,
-        "  ",
-    )
+    let mut spans = vec![
+        icon,
+        title,
+        Span::styled(
+            match view.arguments["pattern"].as_str() {
+                Some(pattern) => format!(
+                    "{pattern} · {}",
+                    view.arguments["path"].as_str().unwrap_or(".")
+                ),
+                None => view.arguments["path"].as_str().unwrap_or(".").to_owned(),
+            },
+            style,
+        ),
+    ];
+    if !view.failed
+        && !view.running
+        && let Some(count) = view.result.and_then(|r| r["count"].as_u64())
+    {
+        spans.push(Span::styled(
+            format!(" · {count} {}", if count == 1 { "file" } else { "files" }),
+            style.fg(palette::rg_meta()),
+        ));
+    }
+    spans.push(Span::styled(status, style.fg(color)));
+    wrap_block(Line::from(spans), width, "  ")
 }
 
 fn search_row(line: &str, view: &View<'_>) -> Line<'static> {

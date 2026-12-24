@@ -78,7 +78,7 @@ fn ask_tui_esc_cancel_keeps_draft_skips_batch_write_and_pairs_history() {
         ask_final_reply(request, protocol, "after esc done");
         pty.text("after esc done");
         pty.ready();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
 }

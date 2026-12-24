@@ -23,7 +23,7 @@ fn tui_ctrl_c_keeps_partial_output_without_waiting_for_response() {
     let mut stream = request.start_sse().unwrap();
     streaming_delta(&mut stream, protocol, "partial-retained 中😀");
     pty.text("partial-retained");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.wait_for("the unfinished streaming output survives exit", |screen| {
         !screen.alternate_screen()
             && screen.contents().contains("partial-retained 中😀")

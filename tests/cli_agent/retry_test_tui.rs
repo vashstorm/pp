@@ -25,7 +25,7 @@ fn tui_run_test_fail_reports_retries_in_a_fixed_box_and_recovers() {
         !screen.contents().contains("Retrying")
     });
     pty.ready();
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     assert!(mock_tui_session_jsonl(home.path()).is_empty());
 }

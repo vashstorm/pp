@@ -137,11 +137,17 @@ impl GitInfo {
 
     pub(super) fn label(&self) -> String {
         let mut text = self.branch.clone();
+        let (ahead_glyph, behind_glyph) =
+            if crate::theme::current_icons() == pp_config::config::IconMode::Ascii {
+                ("+", "-")
+            } else {
+                ("↑", "↓")
+            };
         for (marker, count) in [
             ("*", self.changed),
             ("?", self.untracked),
-            ("↑", self.ahead),
-            ("↓", self.behind),
+            (ahead_glyph, self.ahead),
+            (behind_glyph, self.behind),
         ] {
             if count > 0 {
                 text.push_str(&format!(" {marker}{count}"));

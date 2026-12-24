@@ -237,7 +237,7 @@ fn transcript_blocks_markdown_thinking_streams_styles_and_replays() {
                     pty.wait_for("thinking stream shows the table, list and quote", |s| {
                         let text = s.contents();
                         text.contains("cell bold") && text.contains("• list item")
-                            && text.contains("quoted text") && text.contains("─┼─")
+                            && text.contains("quoted text") && text.contains("═╪═")
                     });
                     assert!(markdown_blocks_bold(pty.parser.screen(), "cell bold"));
                     assert_eq!(
@@ -245,7 +245,7 @@ fn transcript_blocks_markdown_thinking_streams_styles_and_replays() {
                         vt100::Color::Rgb(229, 229, 77)
                     );
                     assert_eq!(
-                        markdown_blocks_fg(pty.parser.screen(), "─┼─", 0),
+                        markdown_blocks_fg(pty.parser.screen(), "═╪═", 0),
                         vt100::Color::Rgb(248, 248, 243)
                     );
                 }

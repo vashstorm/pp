@@ -407,13 +407,14 @@ fn generic(text: &str, expanded: bool, width: u16, style: Style) -> Vec<Line<'st
         if !expanded || !truncated {
             let mut rows = wrap(tree, width, style);
             if !expanded {
-                if truncated
-                    && !rows.iter().any(|line| line.to_string().contains('…'))
-                    && let Some(last) = rows.last_mut()
-                {
-                    *last = block_line("…", style);
+                if truncated {
+                    if !rows.iter().any(|line| line.to_string().contains('…'))
+                        && let Some(last) = rows.last_mut()
+                    {
+                        *last = block_line("…", style);
+                    }
+                    rows.extend(wrap(["(Ctrl + O to expand)".into()], width, style));
                 }
-                rows.extend(wrap(["(Ctrl + O to expand)".into()], width, style));
             } else if truncated {
                 rows.extend(wrap(["…".into()], width, style));
             }
@@ -421,7 +422,7 @@ fn generic(text: &str, expanded: bool, width: u16, style: Style) -> Vec<Line<'st
         }
     }
     let limit = if expanded { usize::MAX } else { MCP_LINES };
-    let mut rows = head(
+    head(
         text,
         limit,
         false,
@@ -433,11 +434,7 @@ fn generic(text: &str, expanded: bool, width: u16, style: Style) -> Vec<Line<'st
         } else {
             MoreHint::Expand("lines")
         },
-    );
-    if !expanded && logical(text).len() <= limit && !text.is_empty() {
-        rows.extend(wrap(["(Ctrl + O to expand)".into()], width, style));
-    }
-    rows
+    )
 }
 
 // Same as upstream: the root object starts at depth 1, containers show their size, and the omission marker is kept when too deep or too long.

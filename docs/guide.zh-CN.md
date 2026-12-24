@@ -355,15 +355,16 @@ tools:
 
 #### 斜杠命令
 
-斜杠命令可在 TUI 与行模式中使用（`-p` 始终将斜杠文本作为普通提示词发送）：
+斜杠命令可在 TUI 与行模式中使用（`-p` 会拒绝内置斜杠命令并报用法错误，非内置斜杠文本仍作为普通提示词处理）：
 
 | 命令 | 用途 | 模式 |
 | --- | --- | --- |
-| `/help`、`/tips` | 查看完整帮助或分组命令与快捷键列表 | TUI / 行模式 |
+| `/help [topic]`、`/tips` | 查看完整帮助、指定命令帮助或分组命令与快捷键列表（TUI 内按 `Ctrl + F` 搜索） | TUI / 行模式 |
+| `/history [query]` | 搜索历史输入记录（队列未暂停时也可按 `Ctrl + R`） | 仅 TUI |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | 打开统一设置面板（别名 `/config`、`/settings`） | TUI（部分行模式） |
 | `/setup` | 打开全屏外观向导（图标风格、配色主题、工具卡片） | 仅 TUI |
 | `/themes [icon] [theme] [tool_style]` | 选择或直接保存图标、20 套配色主题与 7 种卡片样式（别名 `/theme`） | TUI / 行模式 |
-| `/agents`、`/tasks` | 打开 Roles 配置页，或打开 Agent Hub（`⌥/Alt + A`）；行模式下 `/agents` 仅打印提示，`/tasks` 输出子 Agent 快照 JSON | TUI / 行模式 |
+| `/agents`、`/tasks` | 打开 Roles 配置页，或打开 Agent Hub（`⌥/Alt + A`）；行模式下 `/agents` 仅打印提示，`/tasks` 输出任务摘要表格 | TUI / 行模式 |
 | `/model [provider/model]`、`/models` | 打开模型选择器或直接切换模型并保留历史 | TUI / 行模式 |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | 查看或切换思考档位（别名 `/think`） | TUI / 行模式 |
 | `/login`、`/logout` | 管理订阅服务商授权 | 仅 TUI |
@@ -374,7 +375,7 @@ tools:
 | `/plan-list` | 管理已保存计划（预览、继续、执行、重命名、删除） | 仅 TUI |
 | `/compact [focus]` | 压缩较早上下文（支持可选聚焦保留说明） | TUI / 行模式 |
 | `/btw <question>` | 基于当前上下文发起只读旁路提问，不写入主会话历史 | TUI / 行模式 |
-| `/context`（`/ctx`） | 打开 25×16 占比网格与 10 项上下文明细面板（`r` 刷新） | 仅 TUI |
+| `/context`（`/ctx`） | 打开 25×16 占比网格与 10 项上下文明细面板（`r` 刷新）；行模式输出 Token 摘要 | TUI / 行模式 |
 | `/copy [code]` | 复制最近一条助手回复或其中的代码块到剪贴板 | 仅 TUI |
 | `/dump <all\|result>` | 将主会话 JSONL、LLM 请求 JSON 与每个子 Agent 的 JSONL（`all`）或最终结论 Markdown（`result`）导出到 `/tmp` | TUI / 行模式 |
 | `/resume` | 打开会话恢复面板（CLI 可直接用 `pp -r`） | 仅 TUI |
@@ -382,7 +383,7 @@ tools:
 | `/tree` | 浏览当前有效历史并回退分支（不回滚磁盘文件） | 仅 TUI |
 | `/permissions [...]` | 查看／切换权限模式（`plan\|manual\|acceptEdits\|auto\|fullAccess`；行模式拒绝 `plan`）或管理 `permission.toml`（`rules\|allow\|prompt\|deny\|revoke`） | TUI / 行模式 |
 | `/sandbox [auto\|workspace-write\|read-only\|off]` | 查看沙盒生效状态或本次会话临时覆盖模式 | TUI / 行模式 |
-| `/mcp [list\|enable\|disable\|reconnect\|reload\|help]` | 无需重启动态管理 MCP 服务 | TUI / 行模式 |
+| `/mcp [list\|enable\|disable\|reconnect\|reload\|help]` | 在 TUI 打开交互式 MCP 管理面板或无需重启动态管理服务 | TUI / 行模式 |
 | `/hooks [list\|enable ID\|disable ID]` | 查看并逐条启停用户／项目级生命周期 Hooks | TUI / 行模式 |
 | `/skills [sources\|enable\|disable]` | 管理技能目录、Claude/Codex 来源与逐项启停 | TUI / 行模式 |
 | `/plugins [...]` | 管理插件与市场（`discover\|installed\|marketplaces\|errors\|install\|uninstall\|enable\|disable\|update\|reload\|marketplace`） | TUI / 行模式 |
@@ -415,10 +416,13 @@ tools:
 | 展开／收起固定 TODO 区 | `⌥ + T` | `Ctrl + T` |
 | 翻页浏览展开的 TODO 区 | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | 查看／取回待处理输入 | `⌥ + Q` | `Ctrl + Q` |
-| 取消／失败后显式恢复暂停队列 | `⌥ + R` | `Ctrl + R` |
+| 搜索输入历史（`history.db`） | `Ctrl + R` | `Ctrl + R` |
+| 在外部编辑器中编辑当前草稿 | `Ctrl + G` | `Ctrl + G` |
+| 取消／失败后显式恢复暂停队列 | `⌥ + R` | `Ctrl + R`（暂停时） |
 | 取消当前任务；空闲空输入双击打开 `/tree` | `Esc` | `Esc` |
 | 查看帮助 | `F1` | `F1` |
-| 退出 `pp` | `Ctrl + C` | `Ctrl + C` |
+| 渐进式退出（关浮层 → 取消任务 → 清空草稿 → 双击退出） | `Ctrl + C`（空闲时连按两次） | `Ctrl + C`（空闲时连按两次） |
+| 空闲且输入框为空时直接退出 | `Ctrl + D` | `Ctrl + D` |
 
 - **终端扩展按键配置**：`pp` 启动时同时请求 Kitty 键盘协议（`CSI > 1u`）与 xterm `modifyOtherKeys` mode 2（`CSI > 4;2m`），并将 tmux 的 `CSI 27;mod;code~` 翻译为 CSI-u。在 tmux 中需配置 `set -s extended-keys on`（外层终端如 Ghostty 缺少 `Eneks` terminfo 时另加 `set -as terminal-overrides 'xterm*:Eneks=\E[>1u'`）；iTerm2 需保持 *Apps can change how keys are reported* 开启。
 
@@ -434,7 +438,7 @@ tools:
 
 #### 主屏幕、状态栏与浮层菜单
 
-- 普通对话在主屏幕流式渲染，已完成条目随运行逐步提交到终端原生滚动历史。向上翻页（`PgUp`/`PgDn` 或滚轮）进入临时备用屏幕并显示 `Jump to bottom ↓` 按钮，按 `Esc` 返回实时输出。
+- 普通对话在主屏幕流式渲染，已完成条目随运行逐步提交到终端原生滚动历史。向上翻页（`PgUp`/`PgDn` 或滚轮）进入临时备用屏幕并显示带 `Esc` 提示与新行数计数的 `Jump to bottom` 浮标，按 `Esc` 返回实时输出。
 - 输入框底部状态栏显示：当前 `provider/model`、思考档位（`off`、`low`、`med`、`hig`、`xhi`、`max`）、权限盾牌与模式、Plan 模式标识、工作目录以及每两秒刷新的 Git 分支／变更统计。
 - 输入框上沿右侧显示实时遥测指标：输出速度（`tok/s`，超过 `180 tok/s` 亮起火焰图标）、任务短标题、上下文用量（`81.6%/500K`；模型未配置 `context_window` 时显示 `<tokens>/?`）、最近输入／累计输出 Token、缓存读写、会话费用、耗时计时器、运行中／已完成子 Agent 计数，以及模型或档位待切换时的 `→ model · pending next request` 提示。待处理的 Steering／FollowUp 显示为 `Steering: N · Queued: M`（暂停时追加 `Paused · ⌥ + R resume`）。
 - **模型选择浮层（`/model` 或 `⌥/Ctrl + P`）**：紧贴输入框向上展开（最多 15 行），支持实时不区分大小写筛选、收藏优先（`Ctrl + F`）并按 `agent.db` 请求次数降序排列、保存默认（`Ctrl + S`），多档位模型原地切换 effort 选择。

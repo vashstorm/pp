@@ -70,6 +70,6 @@ fn tui_effort_and_shortcut_apply_to_each_continuation_while_busy() {
     pty.draft("");
     pty.input("/effort max\r");
     pty.ready_effort("max");
-    pty.input("\u{3}");
+    pty.input("\u{3}\u{3}");
     pty.finish();
 }

@@ -23,7 +23,7 @@ fn mcp_tui_runs_tools_in_worker_and_keeps_input_draft_responsive() {
     pty.text("MCP recovered");
     pty.ready();
     pty.draft("keep this draft");
-    pty.input("\u{3}");
+    pty.input("\u{3}\u{3}");
     pty.finish();
     super::mcp::assert_stopped(dir.path());
 }

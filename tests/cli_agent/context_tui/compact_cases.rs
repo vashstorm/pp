@@ -105,7 +105,7 @@ fn context_tui_compact_success_keeps_dialogue_drops_usage_and_survives_narrow_re
                     .is_some_and(|line| line.contains("\u{e62a} "))
             });
         }
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
 }

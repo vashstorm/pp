@@ -962,8 +962,50 @@ mod tests;
 
 fn layout_block(block: &Block, width: usize, out: &mut Vec<Line<'static>>) {
     match block {
-        Block::Paragraph(lines, _) | Block::Heading(lines, _) => {
+        Block::Paragraph(lines, _) => {
             layout_paragraph(lines, width, out);
+        }
+        Block::Heading(lines, level) => {
+            let start = out.len();
+            layout_paragraph(lines, width, out);
+            match level {
+                1 => {
+                    for line in &mut out[start..] {
+                        for span in &mut line.spans {
+                            span.style = span
+                                .style
+                                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                        }
+                    }
+                }
+                2 => {
+                    for line in &mut out[start..] {
+                        for span in &mut line.spans {
+                            span.style = span.style.add_modifier(Modifier::BOLD);
+                        }
+                    }
+                }
+                3 => {
+                    for line in &mut out[start..] {
+                        for span in &mut line.spans {
+                            if span.style.fg == Some(md_heading()) {
+                                span.style = span.style.fg(md_strong());
+                            }
+                            span.style = span.style.add_modifier(Modifier::BOLD);
+                        }
+                    }
+                }
+                _ => {
+                    for line in &mut out[start..] {
+                        for span in &mut line.spans {
+                            if span.style.fg == Some(md_heading()) {
+                                span.style = span.style.fg(muted());
+                            }
+                            span.style = span.style.add_modifier(Modifier::BOLD);
+                        }
+                    }
+                }
+            }
         }
         Block::Code(cb) => layout_code(cb, width, out),
         Block::Rule(prefix) => {

@@ -83,6 +83,19 @@ impl TranscriptEntry {
 
     pub(super) fn update_bash_footer(&mut self, elapsed: Option<std::time::Duration>) -> bool {
         let mut parts = Vec::new();
+        if self.status == EntryStatus::Failed
+            && let Some(result) = &self.result
+        {
+            if result["timed_out"] == true {
+                parts.push("Timed out".into());
+            } else if result["cancelled"] == true {
+                parts.push("Cancelled".into());
+            } else if let Some(code) = result["exit_code"].as_i64()
+                && code != 0
+            {
+                parts.push(format!("Exit: {code}"));
+            }
+        }
         if let Some(elapsed) = elapsed {
             parts.push(self.format_elapsed(elapsed));
         }
@@ -346,15 +359,15 @@ impl TranscriptEntry {
         let mut rows = Vec::with_capacity(entries.len() + 1);
         rows.push(Line::from(header));
         if entries.len() > 1 {
+            let ascii = icons == pp_config::config::IconMode::Ascii;
             for (index, entry) in entries.iter().enumerate() {
-                let mut spans = vec![Span::styled(
-                    if index + 1 == entries.len() {
-                        "    └─ "
-                    } else {
-                        "    ├─ "
-                    },
-                    meta,
-                )];
+                let branch = match (ascii, index + 1 == entries.len()) {
+                    (true, true) => "    `- ",
+                    (true, false) => "    |- ",
+                    (false, true) => "    └─ ",
+                    (false, false) => "    ├─ ",
+                };
+                let mut spans = vec![Span::styled(branch, meta)];
                 spans.extend(entry.read_path_spans());
                 rows.push(Line::from(spans));
             }

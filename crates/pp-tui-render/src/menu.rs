@@ -67,8 +67,8 @@ struct MenuStyle {
 impl Default for MenuStyle {
     fn default() -> Self {
         Self {
-            label: Color::DarkGray,
-            detail: Color::DarkGray,
+            label: crate::transcript_style::muted(),
+            detail: crate::transcript_style::muted(),
             selected: Modifier::empty(),
             current_suffix: " (current)",
         }
@@ -87,6 +87,7 @@ pub struct MenuItem<T> {
 #[derive(PartialEq, Eq)]
 enum CompletionState {
     Idle,
+    UserMoved,
     Preview,
     Cycling,
 }
@@ -181,8 +182,8 @@ impl<T: Copy> SelectionMenu<T> {
     pub fn with_file_style(mut self) -> Self {
         self.accent = file_selected();
         self.style = MenuStyle {
-            label: Color::White,
-            detail: Color::White,
+            label: crate::transcript_style::text(),
+            detail: crate::transcript_style::muted(),
             selected: Modifier::BOLD,
             current_suffix: "",
         };
@@ -278,16 +279,25 @@ impl<T: Copy> SelectionMenu<T> {
             if first + 1 == self.items.len() {
                 return MenuEvent::Complete(item.value);
             }
-            let next = self
-                .selected_index()
-                .filter(|&i| self.cycling_completion() && i >= first && i + 1 < self.items.len())
-                .map_or(first, |i| i + 1);
+            let next = if self.cycling_completion() {
+                self.selected_index()
+                    .filter(|&i| i >= first && i + 1 < self.items.len())
+                    .map_or(first, |i| i + 1)
+            } else if self.completion == CompletionState::UserMoved
+                && let Some(selected) = self.selected_index().filter(|&i| i >= first)
+            {
+                selected
+            } else {
+                first
+            };
             self.selection.select(Some(next));
             self.completion = CompletionState::Cycling;
             return MenuEvent::Handled;
         }
-        if self.completion != CompletionState::Idle
-            && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+        if matches!(
+            self.completion,
+            CompletionState::Preview | CompletionState::Cycling
+        ) && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
         {
             return if key.kind == KeyEventKind::Press
                 && key.modifiers.is_empty()
@@ -298,7 +308,20 @@ impl<T: Copy> SelectionMenu<T> {
                 MenuEvent::Handled
             };
         }
-        self.handle_key(key)
+        let result = self.handle_key(key);
+        if matches!(
+            key.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+        ) && self.completion == CompletionState::Idle
+        {
+            self.completion = CompletionState::UserMoved;
+        }
+        result
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> MenuEvent<T> {
@@ -471,8 +494,13 @@ impl<T: Copy> SelectionMenu<T> {
                     self.style.detail
                 })
                 .add_modifier(emphasis);
+            let caret = if crate::theme::current_icons() == pp_config::config::IconMode::Ascii {
+                ">"
+            } else {
+                "❯"
+            };
             let mut label = vec![Span::styled(
-                format!("{} ", if active { "❯" } else { " " }),
+                format!("{} ", if active { caret } else { " " }),
                 detail_style,
             )];
             if let Some(icon) = item.icon {
@@ -800,7 +828,7 @@ mod tests {
         assert_eq!(buffer[(2, 1)].fg, selected());
         assert_eq!(buffer[(18, 1)].symbol(), "d");
         assert_eq!(buffer[(18, 1)].fg, selected());
-        assert_eq!(buffer[(18, 0)].fg, Color::DarkGray);
+        assert_eq!(buffer[(18, 0)].fg, crate::transcript_style::muted());
         let row: String = (0..100).map(|x| buffer[(x, 1)].symbol()).collect();
         assert!(row.replace(' ', "").contains("detail-1(current)"));
         assert_eq!(menu.height(30), 8);
@@ -836,7 +864,7 @@ mod tests {
             assert!((0..4).all(|x| buffer[(x, y)].symbol() == " "));
             assert!(!row(y).contains("detail-"));
         }
-        assert_eq!(buffer[(6, 0)].fg, Color::White);
+        assert_eq!(buffer[(6, 0)].fg, crate::transcript_style::text());
         assert_eq!(buffer[(4, 1)].symbol(), "❯");
         assert_eq!(buffer[(4, 1)].fg, file_selected());
         assert_eq!(buffer[(6, 1)].fg, file_selected());
@@ -849,7 +877,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(4, 0)].symbol(), "❯");
         assert_eq!(buffer[(6, 0)].fg, file_selected());
-        assert_eq!(buffer[(6, 1)].fg, Color::White);
+        assert_eq!(buffer[(6, 1)].fg, crate::transcript_style::text());
         for width in [1, 2, 4, 5, 20] {
             let mut narrow = Terminal::new(TestBackend::new(width, 1)).unwrap();
             narrow.draw(|frame| menu.draw(frame, frame.area())).unwrap();
@@ -961,7 +989,7 @@ mod tests {
             .draw(|frame| menu.draw(frame, frame.area()))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(hint_col, 0)].fg, Color::DarkGray);
+        assert_eq!(buffer[(hint_col, 0)].fg, crate::transcript_style::muted());
         assert!(buffer[(hint_col, 0)].modifier.contains(Modifier::DIM));
 
         for width in [1, 4, 8, 12, 20] {

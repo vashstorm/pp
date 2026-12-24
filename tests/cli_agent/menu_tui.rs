@@ -69,7 +69,7 @@ fn tui_streaming_completion_menus_remain_usable_both_protocols() {
         stream.finish();
         pty.completed();
         pty.draft("/qcmd @picker-file.rs");
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
 }

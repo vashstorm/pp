@@ -106,12 +106,39 @@ pub fn prelude(
 ) -> Result<()> {
     writeln!(
         stderr,
-        "write/edit only modify files inside the startup directory; bash has no directory isolation, so run in a trusted or temporary directory."
+        "write/edit only modify files inside the startup directory; bash uses the configured sandbox (--sandbox / tools.sandbox.mode)."
     )?;
     writeln!(
         stderr,
-        "bash uses an embedded shell; timeouts reclaim managed external processes and cooperatively stop the interpreter. Ctrl + C exits the whole program."
+        "Ctrl + C exits line mode; run `pp` in a terminal for the full TUI."
     )?;
+    prelude_diagnostics(skills, file_commands, resumed_id, stderr)
+}
+
+/// Compact non-interactive `-p` prelude: omit boilerplate disclaimers and only surface
+/// diagnostics or a resumed session ID.
+pub fn prelude_non_interactive(
+    skills: &skills::SharedSkills,
+    file_commands: &commands::FileCommands,
+    resumed_id: Option<&str>,
+    bash_unsandboxed: bool,
+    stderr: &mut impl Write,
+) -> Result<()> {
+    if bash_unsandboxed {
+        writeln!(
+            stderr,
+            "note: bash is enabled without sandbox isolation (--sandbox off)."
+        )?;
+    }
+    prelude_diagnostics(skills, file_commands, resumed_id, stderr)
+}
+
+fn prelude_diagnostics(
+    skills: &skills::SharedSkills,
+    file_commands: &commands::FileCommands,
+    resumed_id: Option<&str>,
+    stderr: &mut impl Write,
+) -> Result<()> {
     for diagnostic in &skills
         .lock()
         .map_err(|_| anyhow::anyhow!("skill registry unavailable"))?

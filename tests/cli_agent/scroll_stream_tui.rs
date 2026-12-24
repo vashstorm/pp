@@ -50,7 +50,7 @@ fn scroll_stream_case(thinking: bool) {
             let raw_start = pty.raw.len();
             pty.input("\x1b[<64;20;10M\x1b[<64;20;10M\x1b[<64;20;10M");
             pty.wait_for("history browsing shows the jump-to-bottom button", |screen| {
-                screen.alternate_screen() && screen.contents().contains("Jump to bottom (click)")
+                screen.alternate_screen() && screen.contents().contains("Jump to bottom (Esc")
             });
             pty.input("anchor");
             pty.draft("anchor");
@@ -96,7 +96,7 @@ fn scroll_stream_case(thinking: bool) {
                     .parser
                     .screen()
                     .rows(0, 100)
-                    .position(|line| line.contains("Jump to bottom (click)"))
+                    .position(|line| line.contains("Jump to bottom (Esc"))
                     .expect("visible jump-to-bottom button")
                     + 1;
                 // A click elsewhere and a right click on the button keep browsing active.
@@ -129,7 +129,7 @@ fn scroll_stream_case(thinking: bool) {
             pty.input("\x1b");
             pty.text("Cancelled");
             pty.draft(&draft);
-            pty.input("\x03");
+            pty.input("\x03\x03");
             pty.finish();
             drop(stream);
             no_more(&provider);

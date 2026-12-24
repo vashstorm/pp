@@ -47,7 +47,7 @@ fn tui_slash_resume_mcp_servers_reap_after_cross_session_exit() {
                 pending = Some(request);
             }
         }
-        pty.input("\u{3}");
+        pty.input("\u{3}\u{3}");
         pty.finish();
         // Resume keeps the current directory's MCP connections; every process is reaped after exit.
         super::mcp::assert_stopped(project.path());

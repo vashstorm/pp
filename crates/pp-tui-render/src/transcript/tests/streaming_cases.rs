@@ -234,7 +234,7 @@ fn scenario_streaming_tool_channels_results_and_reused_ids_are_calibrated() {
     let complete = screen(&render(&mut transcript, 70, 15));
     assert_eq!(complete.matches("out-first").count(), 1);
     assert_eq!(complete.matches("err-first").count(), 1);
-    assert!(complete.contains("Timeout: 60s") && !complete.contains("Exit:"));
+    assert!(complete.contains("Timeout: 60s") && complete.contains("Exit: 9"));
     assert_eq!(transcript.entries[0].status, EntryStatus::Failed);
     tool(&mut transcript, "call", "bash", json!({"command": "true"}));
     transcript.progress(AgentEvent::ToolFinished {

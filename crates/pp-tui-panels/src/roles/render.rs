@@ -146,18 +146,31 @@ impl Panel {
         } else if !self.message.is_empty() {
             Line::styled(&self.message, Style::default().fg(muted()))
         } else {
-            pp_tui_render::key_hint::line(match self.view {
-                View::Models => {
-                    "`↑/↓` rows · `Enter` pick · `Ctrl + F` favorite · type to search · `Esc` back"
-                }
-                View::Effort if inner.width >= 51 => {
-                    "`←/→` or `Tab` to switch effort · `Enter` pick · `Esc` back"
-                }
-                View::Effort => "`←/→` Move · `Enter` Save · `Esc` Back",
-                View::Roles => {
-                    "`↑/↓` rows · `Enter` pick · `f` fallback · `x` clear · `t` thinking · `Space` toggle · `Delete` remove · `Backspace` clear override · `Esc` back"
-                }
-            })
+            match self.view {
+                View::Models => pp_tui_render::key_hint::fit_best(
+                    &[
+                        "`↑/↓` rows · `Enter` pick · `Ctrl + F` favorite · type to search · `Esc` back",
+                        "`Enter` pick · `Ctrl+F` fav · `Esc` back",
+                        "`Enter` pick · `Esc` back",
+                    ],
+                    inner.width,
+                ),
+                View::Effort => pp_tui_render::key_hint::fit_best(
+                    &[
+                        "`←/→` or `Tab` to switch effort · `Enter` pick · `Esc` back",
+                        "`←/→` effort · `Enter` save · `Esc` back",
+                    ],
+                    inner.width,
+                ),
+                View::Roles => pp_tui_render::key_hint::fit_best(
+                    &[
+                        "`↑/↓` rows · `Enter` pick · `f` fallback · `x` clear · `t` thinking · `Space` toggle · `Delete` remove · `Backspace` clear override · `Esc` back",
+                        "`↑/↓` · `Enter` · `f` fallback · `x` clear · `t` think · `Space` · `Backspace` clear override · `Esc` back",
+                        "`Enter` pick · `Space` toggle · `Esc` back",
+                    ],
+                    inner.width,
+                ),
+            }
         };
         frame.render_widget(
             footer,

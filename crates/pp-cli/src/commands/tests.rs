@@ -275,7 +275,6 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         assert_eq!(parse(non_cmd, &files).unwrap(), None, "{non_cmd}");
     }
     for (command, usage) in [
-        ("/help", "/help"),
         ("/tips", "/tips"),
         ("/new", "/new"),
         ("/clear", "/new"),
@@ -303,6 +302,11 @@ fn slash_builtin_commands_parse_and_validate_usage() {
     ] {
         assert_eq!(parse(bad, &files).unwrap_err().to_string(), expected);
     }
+    assert_eq!(
+        parse("/help model", &files).unwrap(),
+        Some(Command::HelpTopic("model"))
+    );
+    assert_eq!(parse("/history", &files).unwrap(), Some(Command::History));
 }
 
 #[test]

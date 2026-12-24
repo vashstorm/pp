@@ -93,7 +93,7 @@ fn scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
     // 80x24: both columns still show their text fully on one line.
     let std = draw(&mut app, 80, 24);
     assert!(std.contains("plan, then approve edits"), "{std}");
-    assert!(std.contains("cancel the running task"), "{std}");
+    assert!(std.contains("cancel / dismiss"), "{std}");
 
     // 60x30: the compact brand leaves room for a single-column card and keeps every entry.
     let narrow = draw(&mut app, 60, 30);
@@ -115,12 +115,7 @@ fn scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
 
     for screen in [&wide, &std, &narrow, &compact_tall] {
         for entry in [
-            "/context",
-            "/compact",
-            "/tree",
-            "cycle or complete",
-            "↑ / ↓",
-            "Ctrl + O",
+            "/context", "/compact", "/tree", "Ctrl + J", "Ctrl + G", "Ctrl + O",
         ] {
             assert!(screen.contains(entry), "missing {entry}:\n{screen}");
         }

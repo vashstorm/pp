@@ -290,7 +290,7 @@ fn scenario_resource_plan_discussion_and_clipboard_guards() {
     let source = empty_clip.input_text();
     let selection = empty_clip.input.selection_range();
     let cursor = empty_clip.input.cursor();
-    let screen = draw(&mut empty_clip, 120, 30);
+    let _screen = draw(&mut empty_clip, 120, 30);
     let (sender, receiver) = mpsc::channel();
     empty_clip.resources.job = Some(resources::Job {
         reply: receiver,
@@ -308,7 +308,7 @@ fn scenario_resource_plan_discussion_and_clipboard_guards() {
     assert_eq!(empty_clip.input.cursor(), cursor);
     assert_eq!(empty_clip.resources.active_images(&source).len(), 1);
     assert!(empty_cmd.try_recv().is_err());
-    assert_eq!(draw(&mut empty_clip, 120, 30), screen);
+    assert!(draw(&mut empty_clip, 120, 30).contains("Clipboard is empty."));
 }
 
 fn scenario_resource_atomic_edits_history_and_model_picker() {

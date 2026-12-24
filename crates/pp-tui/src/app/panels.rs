@@ -219,8 +219,19 @@ impl App {
             None
         };
         if matches!(command, Some(Command::Unknown)) {
-            // Unknown commands are silently ignored: no error, no input cleared, no model
-            // request.
+            let suggestion =
+                commands::suggest_command(&prompt, &self.file_commands, &self.invocable_skills);
+            let msg = match suggestion {
+                Some(hint) => {
+                    let cmd = prompt.split_whitespace().next().unwrap_or(&prompt);
+                    format!("Unknown command '{cmd}'. Did you mean {hint}? (Use /help)")
+                }
+                None => {
+                    let cmd = prompt.split_whitespace().next().unwrap_or(&prompt);
+                    format!("Unknown command '{cmd}'. Use /help for available commands.")
+                }
+            };
+            self.show_toast(Level::Warning, msg);
             return false;
         }
         // Submitting restores the conversation area so command results and later output are
@@ -366,7 +377,13 @@ impl App {
             match command {
                 // Local reference panels do not go through the worker; every other submission
                 // (including steering/followup) is rejected and the draft is kept as-is.
-                Some(Command::Quit | Command::Help | Command::Tips) => {}
+                Some(
+                    Command::Quit
+                    | Command::Help
+                    | Command::HelpTopic(_)
+                    | Command::History
+                    | Command::Tips,
+                ) => {}
                 _ => {
                     self.notify(
                         Level::Error,
@@ -473,6 +490,7 @@ impl App {
                 if self.send_submission(
                     WorkerCommand::Mcp {
                         action: action.clone(),
+                        keep_panel: false,
                         cancellation: cancellation.clone(),
                     },
                     State::ManagingMcp,
@@ -572,6 +590,24 @@ impl App {
                 }
                 self.remember_input();
                 self.clear_input();
+                return false;
+            }
+            Some(Command::HelpTopic(topic)) => {
+                match commands::help_for(topic, &self.file_commands) {
+                    Some(text) => self.append("Help", &text),
+                    None => self.show_toast(
+                        Level::Warning,
+                        format!("Unknown command '{topic}'; use /help"),
+                    ),
+                }
+                self.remember_input();
+                self.clear_input();
+                return false;
+            }
+            Some(Command::History) => {
+                self.remember_input();
+                self.clear_input();
+                self.open_history_search();
                 return false;
             }
             Some(Command::Stats(arguments)) => {
@@ -698,7 +734,17 @@ impl App {
             | State::ChangingPlan
             | State::ReadingPlan
             | State::PreparingExecution
-            | State::ReviewingPlan => {}
+            | State::ReviewingPlan => {
+                let message = match self.state {
+                    State::Cancelling => "Waiting for cancellation to finish…",
+                    State::Compacting => "Compacting context; wait before submitting.",
+                    State::RunningShell => "Shell command is running; press Esc to cancel.",
+                    State::ManagingMcp => "Updating MCP servers; wait a moment.",
+                    State::ManagingPlugins => "Updating plugins; wait a moment.",
+                    _ => "Busy — wait for the current operation to finish.",
+                };
+                self.show_toast(Level::Normal, message);
+            }
             State::Unavailable => {
                 if let Some(error) = self.unavailable.take() {
                     self.notify(Level::Error, error.clone());
@@ -798,6 +844,8 @@ impl App {
                 }
                 Some(
                     Command::Help
+                    | Command::HelpTopic(_)
+                    | Command::History
                     | Command::Tips
                     | Command::Hooks(_)
                     | Command::Stats(_)
@@ -839,10 +887,17 @@ impl App {
         self.refresh_candidates(true);
         match commands::parse_with_skills(command, &self.file_commands, &self.invocable_skills) {
             Ok(Some(Command::Unknown)) => {
-                self.notify(
-                    Level::Error,
-                    format!("unknown command: {command}; use /help"),
-                );
+                let message = match commands::suggest_command(
+                    command,
+                    &self.file_commands,
+                    &self.invocable_skills,
+                ) {
+                    Some(hint) => {
+                        format!("unknown command: {command}; did you mean {hint}? (use /help)")
+                    }
+                    None => format!("unknown command: {command}; use /help"),
+                };
+                self.notify(Level::Error, message);
                 false
             }
             Err(error) => {
@@ -850,6 +905,29 @@ impl App {
                 false
             }
             _ => self.submit(PendingKind::Steering),
+        }
+    }
+
+    pub(crate) fn dispatch_mcp_panel_action(&mut self, action: pp_mcp::Action) {
+        if !matches!(self.state, State::Ready) || self.has_pending() {
+            self.notify(
+                Level::Warning,
+                "Finish or cancel the current task before managing MCP.".into(),
+            );
+            return;
+        }
+        let cancellation = pp_core::cancellation::CancellationToken::new();
+        if self.send_submission(
+            WorkerCommand::Mcp {
+                action,
+                keep_panel: true,
+                cancellation: cancellation.clone(),
+            },
+            State::ManagingMcp,
+        ) {
+            self.active_cancellation = Some(cancellation);
+            self.secondary_status = Some("Managing MCP servers…".into());
+            self.dismiss_mcp_tip();
         }
     }
 

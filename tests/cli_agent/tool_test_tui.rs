@@ -54,7 +54,7 @@ fn tui_mock_ask_answers_three_questions_and_keeps_normalized_results() {
             && text.contains("custom fixture answer")
     });
     pty.ready();
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     assert!(mock_tui_session_jsonl(home.path()).is_empty());
 }

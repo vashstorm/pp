@@ -161,8 +161,8 @@ fn tui_slash_model_picker_preserves_history() {
 
     pty.input("/model\r");
     pty.text("gateway/team/secondary");
-    // The menu must not intercept Ctrl-C or hinder terminal restoration.
-    pty.input("\x03");
+    // Progressive Ctrl+C: close menu, arm quit, exit.
+    pty.input("\x03\x03\x03");
     pty.finish();
     no_more(&a);
     no_more(&b);

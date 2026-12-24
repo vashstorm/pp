@@ -1,10 +1,12 @@
 use super::super::*;
 use pp_config::config::IconMode;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(in crate::transcript) struct ReadItem {
     pub path: String,
     pub meta: String,
+    pub status: EntryStatus,
+    pub clock: &'static str,
 }
 
 pub(super) fn status_info(
@@ -21,6 +23,22 @@ pub(super) fn status_info(
             palette::done_icon(icons)
         };
         return (icon, color, status);
+    }
+    if entry.tool.as_deref() == Some("read") && !entry.read_group.is_empty() {
+        if let Some(running) = entry
+            .read_group
+            .iter()
+            .find(|item| item.status == EntryStatus::Running)
+        {
+            return (running.clock, palette::accent(), "running");
+        }
+        if entry
+            .read_group
+            .iter()
+            .any(|item| item.status == EntryStatus::Failed)
+        {
+            return (palette::fail_icon(icons), palette::removed(), "failed");
+        }
     }
     match entry.status {
         EntryStatus::Running => (entry.read_clock, palette::accent(), "running"),

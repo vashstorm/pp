@@ -123,7 +123,7 @@ fn tui_runtime_role_changes_switch_children_at_their_own_committed_boundary() {
         pty.input("\x1b");
         pty.text("parent resumed safely");
         pty.completed();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
 }

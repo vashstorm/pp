@@ -275,7 +275,6 @@ fn summary(report: &DiagnosticReport) -> String {
 }
 
 fn report_header(report: &DiagnosticReport, width: u16) -> Vec<Line<'static>> {
-    let total = report.total();
     let color = if report.has_issues() {
         palette::error_border()
     } else if report.omitted > 0 {
@@ -288,19 +287,9 @@ fn report_header(report: &DiagnosticReport, width: u16) -> Vec<Line<'static>> {
     let mut spans = vec![Span::styled("LSP ", Style::default().fg(palette::accent()))];
     spans.extend(path_spans(&report.path, palette::read_summary_path()));
     spans.push(Span::styled(
-        format!(" · {} ", summary(report)),
+        format!(" · {}", summary(report)),
         Style::default().fg(color),
     ));
-    if total > 0 {
-        spans.push(Span::styled(
-            if total == 1 {
-                "1 diagnostic"
-            } else {
-                "diagnostics"
-            },
-            Style::default().fg(palette::muted()),
-        ));
-    }
     wrap_block(Line::from(spans), width, "  ")
 }
 
@@ -405,7 +394,24 @@ pub fn diagnostics_lines(
     let mut rows = Vec::new();
     for report in reports {
         rows.extend(report_header(report, width));
-        for server in &report.servers {
+        let mut servers: Vec<_> = report.servers.iter().collect();
+        if !expanded {
+            servers.sort_by_key(|server| match server.status {
+                ReportStatus::ReportedIssues => 0,
+                ReportStatus::Failed => 1,
+                ReportStatus::Unreported => 2,
+                ReportStatus::Unsupported => 3,
+                ReportStatus::ReportedClean => 4,
+            });
+        }
+        for server in servers {
+            if !expanded
+                && server.status == ReportStatus::ReportedClean
+                && server.diagnostics.is_empty()
+                && server.note.is_none()
+            {
+                continue;
+            }
             rows.extend(server_lines(server, width));
             for diagnostic in &server.diagnostics {
                 rows.extend(diagnostic_line(diagnostic, width));

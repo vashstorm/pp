@@ -15,7 +15,19 @@ impl App {
     pub(super) fn handle_key_global(&mut self, key: KeyEvent, dirty: &mut bool) -> Option<bool> {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && key.code == KeyCode::Char('c') {
-            return Some(key.kind == KeyEventKind::Press);
+            return Some(key.kind == KeyEventKind::Press && self.handle_ctrl_c(dirty));
+        }
+        if control
+            && key.code == KeyCode::Char('d')
+            && key.kind == KeyEventKind::Press
+            && matches!(self.state, State::Ready | State::Unavailable)
+            && self.input.lines().iter().all(String::is_empty)
+            && self.resources.images.is_empty()
+            && !self.shell_mode
+            && self.completion_input_focused()
+            && self.menu.is_none()
+        {
+            return Some(true);
         }
         // Alt+A toggles the Hub in the main view only; the empty state opens even
         // without a binding.
@@ -282,6 +294,25 @@ impl App {
                 _ => {}
             }
         }
+        if key.code == KeyCode::Char('r')
+            && key.modifiers == KeyModifiers::CONTROL
+            && key.kind == KeyEventKind::Press
+            && self.completion_input_focused()
+            && !self.queue_paused
+            && self.menu.is_none()
+        {
+            self.open_history_search();
+            return Some(false);
+        }
+        if key.code == KeyCode::Char('g')
+            && key.modifiers == KeyModifiers::CONTROL
+            && key.kind == KeyEventKind::Press
+            && self.completion_input_focused()
+            && self.plan_panel.is_none()
+        {
+            self.pending_draft_edit = true;
+            return Some(false);
+        }
         if key.modifiers == FUNCTION_MODIFIER && matches!(key.code, KeyCode::Char('q' | 'r')) {
             if key.kind == KeyEventKind::Press
                 && self.model_picker_draft.is_none()
@@ -303,6 +334,20 @@ impl App {
                 return Some(false);
             }
             if key.code == KeyCode::Enter && !key.modifiers.is_empty() {
+                return Some(false);
+            }
+            if matches!(key.code, KeyCode::Delete | KeyCode::Backspace)
+                && key.modifiers.is_empty()
+                && key.kind == KeyEventKind::Press
+                && let Some(id) = self.menu.as_ref().and_then(|menu| {
+                    menu.selected_index()
+                        .and_then(|idx| match menu.items()[idx].value {
+                            MenuAction::PendingInput(id) => Some(id),
+                            _ => None,
+                        })
+                })
+            {
+                self.discard_pending(id);
                 return Some(false);
             }
             if let Some(menu) = &mut self.menu {
@@ -384,6 +429,11 @@ impl App {
                 let next = thinking.next(current);
                 if next != current {
                     self.submit_think_level(next);
+                } else {
+                    self.show_toast(
+                        Level::Normal,
+                        "Current model supports only one thinking level.",
+                    );
                 }
             }
             return Some(false);
@@ -485,6 +535,13 @@ impl App {
             && !self.shell_mode
             && self.at_input_prefix()
         {
+            if self.workflow.mode == pp_core::plan::WorkMode::Plan {
+                self.show_toast(
+                    Level::Warning,
+                    "Shell commands are unavailable in Plan mode.",
+                );
+                return Some(false);
+            }
             self.shell_mode = true;
             self.refresh_candidates(false);
             return Some(false);

@@ -14,13 +14,22 @@ impl Transcript {
                     activity.summary_has_title = false;
                     activity.phase("Requesting model");
                 }
-                AgentEvent::ThinkingDelta { .. } => activity.phase("Thinking"),
-                AgentEvent::ReasoningSummaryDelta { text } => {
-                    activity.push_reasoning_summary(text, Instant::now());
+                AgentEvent::ThinkingDelta { .. } => {
+                    activity.note_delta(Instant::now());
                     activity.phase("Thinking");
                 }
-                AgentEvent::AssistantDelta { .. } => activity.phase("Responding"),
+                AgentEvent::ReasoningSummaryDelta { text } => {
+                    let now = Instant::now();
+                    activity.note_delta(now);
+                    activity.push_reasoning_summary(text, now);
+                    activity.phase("Thinking");
+                }
+                AgentEvent::AssistantDelta { .. } => {
+                    activity.note_delta(Instant::now());
+                    activity.phase("Responding");
+                }
                 AgentEvent::ToolArgumentsDelta { tool, .. } => {
+                    activity.note_delta(Instant::now());
                     activity.phase(&format!("Generating {}", palette::tool_label(tool)))
                 }
                 AgentEvent::AssistantFinished { .. } => activity.phase("Processing response"),
@@ -39,9 +48,9 @@ impl Transcript {
                 AgentEvent::TodoSnapshot { .. } | AgentEvent::TodoStateUpdated { .. } => {}
                 // Reminder notifications do not change the activity stage.
                 AgentEvent::TodoReminder { .. } => {}
-                // Runtime metrics only serve the status bar and do not change the conversation stage.
+                // Runtime metrics only serve the status bar; retries switch the activity label so users see backoff.
+                AgentEvent::RequestRetrying { .. } => activity.phase("Waiting to retry"),
                 AgentEvent::ModelRequestStarted
-                | AgentEvent::RequestRetrying { .. }
                 | AgentEvent::ModelOutputProgress { .. }
                 | AgentEvent::ModelRequestFinished { .. } => {}
                 // Runtime context management: a compaction start switches the stage; usage updates do not affect the activity display.

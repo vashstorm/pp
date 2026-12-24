@@ -77,7 +77,7 @@ fn tui_todo_new_and_mode_switches_keep_old_lists_cleared() {
             assert!(!pty.parser.screen().contents().contains("TODO ·"));
             assert!(!pty.parser.screen().contents().contains("Todo · view"));
         }
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
 }
@@ -259,7 +259,7 @@ fn plan_todo_approval_case(context: usize) {
         });
         pty.input("\x1b");
         no_more(&fixture);
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
 }
 
@@ -491,7 +491,7 @@ fn tui_todo_fixed_hud_streams_resizes_restores_and_clears_both_protocols() {
         assert_eq!(history.matches("pinned-stream-000").count(), 1);
         assert_eq!(history.matches("PINNED_TASK_05").count(), 1);
         let before_exit = pty.raw.len();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.wait_for("exit restores the terminal", |screen| !screen.bracketed_paste());
         assert!(!String::from_utf8_lossy(&pty.raw[before_exit..]).contains("pinned-stream-000"));
         pty.finish();
@@ -565,7 +565,7 @@ fn tui_todo_fixed_hud_streams_resizes_restores_and_clears_both_protocols() {
         });
         plan_final(request, protocol, "Fixed list cleared.");
         pty.completed();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
 }

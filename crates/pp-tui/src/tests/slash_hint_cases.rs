@@ -291,7 +291,7 @@ fn slash_argument_completions_cover_permissions_hooks_skills_plugins_stats_and_p
     assert!(app.file_query.is_some());
     app.file_paths = vec!["src/main.rs".into()];
     app.refresh_file_menu(true);
-    assert_eq!(menu_values(&app), vec![MenuAction::FileDirectory(0)]);
+    assert_eq!(menu_values(&app), vec![MenuAction::File(0)]);
 }
 
 #[test]

@@ -81,7 +81,7 @@ fn tool_folding_omp_read_default_summary_resume_and_native_scrollback() {
         resumed.input("\x0fa");
         resumed.draft("a");
         assert!(!resumed.parser.screen().contents().contains("body-one-"));
-        resumed.input("\x03");
+        resumed.input("\x03\x03");
         resumed.finish();
         no_more(&provider);
 }
@@ -376,7 +376,7 @@ fn ask_tui_two_questions_review_modify_and_exact_answers() {
                 && !text.contains("Other (type your own)")
         });
         pty.ready();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
 }

@@ -46,7 +46,7 @@ fn tui_config_error_and_busy_quit_restore_terminal() {
     let (pending, body) = pty.request(&server);
     assert_eq!(body["messages"][1]["content"], "wait-for-reply");
     // Hold the actual HTTP request open: Ctrl-C must not join its worker.
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     drop(pending);
     no_more(&server);

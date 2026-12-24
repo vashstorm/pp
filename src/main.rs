@@ -31,7 +31,7 @@ use std::{
     disable_version_flag = true,
     args_conflicts_with_subcommands = true,
     about = "Minimal coding agent using OpenAI-compatible Responses or Chat Completions",
-    after_help = "Modes:\n  pp 'task'             start an interactive session with this prompt\n  pp -p 'task'          run one task non-interactively and exit\n  pp -p -r ID 'task'    resume session ID and run a new non-interactive prompt\n  pp -p -c 'task'       continue the latest session non-interactively\n  pp -r [SESSION_ID]    open the resume picker, or resume a saved session by ID\n  pp -c [SESSION_ID]    continue a saved session\n  pp /COMMAND           run a slash command immediately after startup\n  pp                    interactive session (TUI on a terminal, line mode otherwise)\n\nUse `/login` and `/logout` in the TUI to manage subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to remove data older than the given days (default 90) and recompress kept session logs."
+    after_help = "Examples:\n  pp 'fix the failing test'      start an interactive session with a prompt\n  pp -p 'summarize README.md'    run one read-only task non-interactively\n  git diff | pp -p 'review'      pipe stdin into a non-interactive prompt\n  pp -p --mode json 'check'      emit a single structured JSON result\n  pp -p --allowed-tools 'Read,Bash(cargo test:*)' 'run tests'\n  pp -r [SESSION_ID]             open resume picker or resume by ID\n  pp -c [SESSION_ID]             continue latest or specific session\n  pp /COMMAND                    run a slash command immediately after startup\n\nUse `/login` and `/logout` in the TUI for subscription credentials, `pp stats --help` for statistics, or `pp gc [DAYS]` to clean old data."
 )]
 struct Args {
     #[command(subcommand)]
@@ -52,11 +52,11 @@ struct Args {
     version: (),
 
     /// Run one complete task non-interactively and exit; omit for an interactive session
-    #[arg(short = 'p', long = "print", alias = "prompt", num_args = 0..=1, value_name = "PROMPT")]
+    #[arg(short = 'p', long = "print", alias = "prompt", num_args = 0..=1, value_name = "PROMPT", help_heading = "Session & Input")]
     prompt: Option<Option<String>>,
 
     /// Output format for non-interactive -p runs (text, json, stream-json)
-    #[arg(long, value_enum, value_name = "MODE", default_value_t = OutputModeCli::Text)]
+    #[arg(long, value_enum, value_name = "MODE", default_value_t = OutputModeCli::Text, help_heading = "Non-Interactive (-p)")]
     mode: OutputModeCli,
 
     /// Comma-separated tools allowed in this run (non-interactive -p defaults to "Read, Grep, Glob"; supports Bash(cmd:*) and Task)
@@ -64,7 +64,8 @@ struct Args {
         long = "allowed-tools",
         alias = "allowed_tools",
         value_name = "TOOLS",
-        action = clap::ArgAction::Append
+        action = clap::ArgAction::Append,
+        help_heading = "Permissions & Sandbox"
     )]
     allowed_tools: Vec<String>,
 
@@ -73,52 +74,66 @@ struct Args {
         long = "disallowed-tools",
         alias = "disallowed_tools",
         value_name = "TOOLS",
-        action = clap::ArgAction::Append
+        action = clap::ArgAction::Append,
+        help_heading = "Permissions & Sandbox"
     )]
     disallowed_tools: Vec<String>,
 
     /// Run in memory without persisting session files or acquiring session locks
-    #[arg(long, alias = "no-session-persistence")]
+    #[arg(
+        long,
+        alias = "no-session-persistence",
+        help_heading = "Session & Input"
+    )]
     ephemeral: bool,
 
     /// Maximum number of model requests allowed per run
-    #[arg(long, value_name = "N")]
+    #[arg(long, value_name = "N", help_heading = "Non-Interactive (-p)")]
     max_turns: Option<usize>,
 
     /// Maximum wall-clock timeout for non-interactive -p runs (e.g. 30, 500ms, 30s, 5m)
-    #[arg(long, value_name = "DURATION")]
+    #[arg(long, value_name = "DURATION", help_heading = "Non-Interactive (-p)")]
     timeout: Option<String>,
 
     /// Require final non-interactive output to match a JSON Schema (inline JSON or file path)
-    #[arg(long, value_name = "JSON_OR_FILE")]
+    #[arg(
+        long,
+        value_name = "JSON_OR_FILE",
+        help_heading = "Non-Interactive (-p)"
+    )]
     output_schema: Option<String>,
 
     /// Write the final assistant text to PATH on success in non-interactive -p mode
-    #[arg(short = 'o', long = "output-file", value_name = "PATH")]
+    #[arg(
+        short = 'o',
+        long = "output-file",
+        value_name = "PATH",
+        help_heading = "Non-Interactive (-p)"
+    )]
     output_file: Option<PathBuf>,
 
     /// Override reasoning effort for this run without saving (none, low, medium, high, xhigh, max)
-    #[arg(long, value_name = "LEVEL")]
+    #[arg(long, value_name = "LEVEL", help_heading = "Model & Effort")]
     effort: Option<String>,
 
     /// Disable loading and executing lifecycle hooks for this run
-    #[arg(long)]
+    #[arg(long, help_heading = "System Prompt & Extensions")]
     no_hooks: bool,
 
     /// Disable loading and executing installed plugins for this run
-    #[arg(long)]
+    #[arg(long, help_heading = "System Prompt & Extensions")]
     no_plugins: bool,
 
     /// Replace the base system prompt with inline text or a file path
-    #[arg(long, value_name = "TEXT_OR_FILE", conflicts_with_all = ["system_prompt_template", "resume", "continue_session"])]
+    #[arg(long, value_name = "TEXT_OR_FILE", conflicts_with_all = ["system_prompt_template", "resume", "continue_session"], help_heading = "System Prompt & Extensions")]
     system_prompt: Option<String>,
 
     /// Read a Handlebars base system prompt template from a file
-    #[arg(long, value_name = "PATH", conflicts_with_all = ["resume", "continue_session"])]
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["resume", "continue_session"], help_heading = "System Prompt & Extensions")]
     system_prompt_template: Option<String>,
 
     /// Append to the system prompt from inline text or a file path
-    #[arg(long, value_name = "TEXT_OR_FILE", conflicts_with_all = ["resume", "continue_session"])]
+    #[arg(long, value_name = "TEXT_OR_FILE", conflicts_with_all = ["resume", "continue_session"], help_heading = "System Prompt & Extensions")]
     append_system_prompt: Option<String>,
 
     /// Open the resume session picker, or resume a saved session by exact ID
@@ -127,7 +142,8 @@ struct Args {
         long = "resume",
         value_name = "SESSION_ID",
         num_args = 0..=1,
-        conflicts_with = "continue_session"
+        conflicts_with = "continue_session",
+        help_heading = "Session & Input"
     )]
     resume: Option<Option<String>>,
 
@@ -137,24 +153,31 @@ struct Args {
         long = "continue",
         value_name = "SESSION_ID",
         num_args = 0..=1,
-        conflicts_with = "resume"
+        conflicts_with = "resume",
+        help_heading = "Session & Input"
     )]
     continue_session: Option<Option<String>>,
 
     /// Select a permission preset for this run (plan, manual, acceptEdits, auto, fullAccess)
-    #[arg(long, value_name = "MODE", conflicts_with_all = ["sandbox", "yolo"])]
+    #[arg(long, value_name = "MODE", conflicts_with_all = ["sandbox", "yolo"], help_heading = "Permissions & Sandbox")]
     permission_mode: Option<pp_config::config::PermissionMode>,
 
     /// Use Full Access in agent sessions, equivalent to --permission-mode fullAccess
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Permissions & Sandbox")]
     yolo: bool,
 
     /// Override tools.sandbox.mode from settings.yml for this run
-    #[arg(long, value_enum, value_name = "MODE", conflicts_with = "yolo")]
+    #[arg(
+        long,
+        value_enum,
+        value_name = "MODE",
+        conflicts_with = "yolo",
+        help_heading = "Permissions & Sandbox"
+    )]
     sandbox: Option<SandboxModeCli>,
 
     /// Select the model for this run as [provider/]model[:effort] without saving preferences
-    #[arg(long, value_name = "MODEL")]
+    #[arg(long, value_name = "MODEL", help_heading = "Model & Effort")]
     model: Option<String>,
 }
 
@@ -693,7 +716,7 @@ fn run(
             1 => Some(args.command.into_iter().next().expect("length checked")),
             _ => {
                 return Err(usage_error(
-                    "unexpected extra positional arguments in -p mode",
+                    "unexpected extra positional arguments in -p mode (quote multi-word prompts: pp -p 'your prompt')",
                 ));
             }
         };
@@ -1098,20 +1121,16 @@ fn run(
             drop(agent.take_replay());
         }
         let resumed_id = if resume_id.is_some() || continue_requested {
-            agent.as_ref().ok().and_then(|agent| agent.session_id())
+            agent
+                .as_ref()
+                .ok()
+                .and_then(|agent| agent.session_id())
+                .map(str::to_owned)
         } else {
             None
         };
         let is_resumed = resumed_id.is_some();
         let mut stderr = io::stderr();
-        if !output_mode.is_structured() {
-            cli::prelude(&skills, &file_commands, resumed_id, &mut stderr)?;
-            if let Ok(guard) = plugins.lock() {
-                for diagnostic in guard.diagnostics() {
-                    writeln!(stderr, "plugin: {diagnostic}")?;
-                }
-            }
-        }
         if let Some(prompt) = non_interactive_prompt {
             let invocable_skills = skills
                 .lock()
@@ -1123,10 +1142,33 @@ fn run(
                 &invocable_skills,
             )? {
                 Some(expanded) => expanded,
-                None => prompt,
+                None => {
+                    if commands::is_builtin_command(&prompt) {
+                        return Err(usage_error(format!(
+                            "built-in slash command '{}' is not supported in -p mode; run `pp '{}'` interactively",
+                            prompt.split_whitespace().next().unwrap_or(&prompt),
+                            prompt.trim()
+                        )));
+                    }
+                    prompt
+                }
             };
-            let mut stdout = io::stdout().lock();
             let mut agent = agent?;
+            if !output_mode.is_structured() {
+                cli::prelude_non_interactive(
+                    &skills,
+                    &file_commands,
+                    resumed_id.as_deref(),
+                    false,
+                    &mut stderr,
+                )?;
+                if let Ok(guard) = plugins.lock() {
+                    for diagnostic in guard.diagnostics() {
+                        writeln!(stderr, "plugin: {diagnostic}")?;
+                    }
+                }
+            }
+            let mut stdout = io::stdout().lock();
             let guard = cli::RunGuard::install(timeout_duration)?;
             let has_schema = output_schema.is_some();
             // -p starts no idle polling and waits for no late diagnostics; servers are reclaimed as soon
@@ -1159,6 +1201,14 @@ fn run(
             let result = task.and(output_write).and(hint);
             drop(guard);
             return cli::stop_cli_lsp(Some(&agent), result);
+        }
+        if !output_mode.is_structured() {
+            cli::prelude(&skills, &file_commands, resumed_id.as_deref(), &mut stderr)?;
+            if let Ok(guard) = plugins.lock() {
+                for diagnostic in guard.diagnostics() {
+                    writeln!(stderr, "plugin: {diagnostic}")?;
+                }
+            }
         }
         if continue_requested {
             let mut stdout = io::stdout().lock();

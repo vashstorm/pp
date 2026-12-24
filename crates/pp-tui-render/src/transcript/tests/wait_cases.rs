@@ -87,7 +87,7 @@ fn scenario_wait_card_updates_caps_expands_and_freezes_only_final_summary() {
     });
     let frozen = entry_text(&mut transcript.entries[0], 100);
     assert!(
-        frozen.contains("10/10 settled") && frozen.contains("0 running"),
+        frozen.contains("10/10 settled") && frozen.contains("done"),
         "{frozen}"
     );
     assert!(!frozen.contains("Result ") && !frozen.contains("finished-line"));
@@ -238,7 +238,7 @@ fn scenario_wait_card_native_history_never_freezes_partial_running_state() {
     );
     assert_eq!(history.matches("Wait ·").count(), 1, "{history}");
     assert!(
-        history.contains("0 running") && history.contains("3/3 settled"),
+        history.contains("3 done") && history.contains("3/3 settled"),
         "{history}"
     );
     assert!(!history.contains("· running ·"), "{history}");

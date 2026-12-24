@@ -57,7 +57,12 @@ impl TranscriptEntry {
         if !self.hidden && self.tool.as_deref() == Some("read") && self.display_title.is_none() {
             self.display_title = Some(Self::read_summary(std::slice::from_ref(self)));
             let (path, meta) = self.read_path_parts();
-            self.read_group = vec![card::ReadItem { path, meta }];
+            self.read_group = vec![card::ReadItem {
+                path,
+                meta,
+                status: self.status,
+                clock: self.read_clock,
+            }];
         }
         if self.markdown_dirty {
             self.body = EntryBody::Markdown(crate::markdown::parse_streaming(

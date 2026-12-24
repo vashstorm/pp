@@ -12,11 +12,11 @@ fn scenario_tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
         let now = Instant::now();
         let mut tap = EscapeTap::default();
         assert!(!tap.press(now));
-        assert!(tap.press(now + Duration::from_millis(500)));
+        assert!(tap.press(now + Duration::from_millis(900)));
         assert!(!tap.press(now + Duration::from_secs(1)));
-        assert!(!tap.press(now + Duration::from_millis(1501)));
+        assert!(!tap.press(now + Duration::from_millis(1901)));
         tap.reset();
-        assert!(!tap.press(now + Duration::from_millis(1502)));
+        assert!(!tap.press(now + Duration::from_millis(1902)));
     }
 
     for failed in [false, true] {
@@ -53,7 +53,8 @@ fn scenario_tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
         assert!(app.tree_panel.is_none());
         assert!(!app.needs_alternate());
         let after = draw_buffer(&mut app, 100, 30);
-        for y in 26..30 {
+        // The input-border toast ("No entries...") sits on row 26 while the prompt & status remain unchanged.
+        for y in 27..30 {
             for x in 0..100 {
                 assert_eq!(after[(x, y)], before[(x, y)]);
             }
@@ -229,6 +230,9 @@ fn resume_search_guards_stale_replies_and_error_preserves_draft() {
         app.handle(Event::Paste("must not enter editor".into()), &mut dirty);
         app.handle(function_key('p'), &mut dirty);
         app.handle(key(KeyCode::F(1)), &mut dirty);
+        // First Esc clears pasted query; second Esc closes /resume.
+        app.handle(key(KeyCode::Esc), &mut dirty);
+        assert!(app.needs_alternate());
         app.handle(key(KeyCode::Esc), &mut dirty);
         assert!(!app.needs_alternate());
         assert!(draw(&mut app, 100, 30).contains("original conversation"));

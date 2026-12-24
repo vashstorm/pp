@@ -28,6 +28,8 @@ pub struct Panel {
     content: Content,
     viewport: crate::viewport::ScrollViewport,
     wrapped: RenderCache<LayoutKey, Vec<Line<'static>>>,
+    searching: bool,
+    query: String,
 }
 
 enum Content {
@@ -65,22 +67,81 @@ impl Panel {
             content,
             viewport: crate::viewport::ScrollViewport::default(),
             wrapped: RenderCache::default(),
+            searching: false,
+            query: String::new(),
         }
     }
 
     pub fn handle(&mut self, event: &Event) -> Action {
         let before = self.viewport.offset;
         match event {
-            Event::Key(key)
-                if key.modifiers == KeyModifiers::NONE
-                    && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
-            {
-                match key.code {
-                    KeyCode::Esc => return Action::Close,
-                    KeyCode::F(1) if key.kind == KeyEventKind::Press => return Action::Close,
-                    KeyCode::PageUp => self.viewport.scroll_page_up(),
-                    KeyCode::PageDown => self.viewport.scroll_page_down(),
-                    _ => return Action::Ignored,
+            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                if self.searching {
+                    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+                    match key.code {
+                        KeyCode::Esc => {
+                            self.searching = false;
+                            if !self.query.is_empty() {
+                                self.query.clear();
+                                self.viewport.offset = 0;
+                                return Action::Scrolled;
+                            }
+                            return Action::Consumed;
+                        }
+                        KeyCode::Enter => {
+                            self.searching = false;
+                            return Action::Consumed;
+                        }
+                        KeyCode::Backspace => {
+                            crate::filter::pop_grapheme(&mut self.query);
+                            self.viewport.offset = 0;
+                            return Action::Scrolled;
+                        }
+                        KeyCode::Char('u') if control => {
+                            self.query.clear();
+                            self.viewport.offset = 0;
+                            return Action::Scrolled;
+                        }
+                        KeyCode::Char(c)
+                            if !control && !key.modifiers.contains(KeyModifiers::ALT) =>
+                        {
+                            self.query.push(c);
+                            self.viewport.offset = 0;
+                            return Action::Scrolled;
+                        }
+                        KeyCode::Up => self.viewport.scroll_up(1),
+                        KeyCode::Down => self.viewport.scroll_down(1),
+                        KeyCode::PageUp => self.viewport.scroll_page_up(),
+                        KeyCode::PageDown => self.viewport.scroll_page_down(),
+                        _ => return Action::Consumed,
+                    }
+                } else if key.modifiers == KeyModifiers::CONTROL
+                    && key.code == KeyCode::Char('f')
+                    && key.kind == KeyEventKind::Press
+                {
+                    self.searching = true;
+                    return Action::Consumed;
+                } else if key.modifiers == KeyModifiers::NONE {
+                    match key.code {
+                        KeyCode::Esc => {
+                            if !self.query.is_empty() {
+                                self.query.clear();
+                                self.viewport.offset = 0;
+                                return Action::Scrolled;
+                            }
+                            return Action::Close;
+                        }
+                        KeyCode::F(1) if key.kind == KeyEventKind::Press => return Action::Close,
+                        KeyCode::Up => self.viewport.scroll_up(1),
+                        KeyCode::Down => self.viewport.scroll_down(1),
+                        KeyCode::Home => self.viewport.offset = 0,
+                        KeyCode::End => self.viewport.scroll_to_end(),
+                        KeyCode::PageUp => self.viewport.scroll_page_up(),
+                        KeyCode::PageDown => self.viewport.scroll_page_down(),
+                        _ => return Action::Ignored,
+                    }
+                } else {
+                    return Action::Ignored;
                 }
             }
             Event::Mouse(mouse) => match mouse.kind {
@@ -166,7 +227,7 @@ impl Panel {
             (inner, None)
         };
 
-        let wrapped = self
+        let all_lines = self
             .wrapped
             .get_or_insert_with(LayoutKey::current(body.width), || {
                 body_lines(body.width, &self.content)
@@ -174,20 +235,32 @@ impl Panel {
                     .flat_map(|line| pp_tui_render::transcript::wrap_block(line, body.width, ""))
                     .collect()
             });
+        let filtered: Vec<&Line<'static>> = if self.query.is_empty() {
+            all_lines.iter().collect()
+        } else {
+            let needle = self.query.to_ascii_lowercase();
+            all_lines
+                .iter()
+                .filter(|line| line.to_string().to_ascii_lowercase().contains(&needle))
+                .collect()
+        };
         self.viewport
-            .set_bounds(wrapped.len(), usize::from(body.height));
+            .set_bounds(filtered.len(), usize::from(body.height));
 
-        frame.render_widget(
-            Paragraph::new(
-                wrapped
-                    .iter()
-                    .skip(self.viewport.offset)
-                    .take(self.viewport.visible)
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            ),
-            body,
-        );
+        let shown: Vec<Line<'static>> = if filtered.is_empty() && !self.query.is_empty() {
+            vec![Line::styled(
+                format!("No help lines match \"{}\"", self.query),
+                Style::default().fg(p.muted),
+            )]
+        } else {
+            filtered
+                .into_iter()
+                .skip(self.viewport.offset)
+                .take(self.viewport.visible)
+                .cloned()
+                .collect()
+        };
+        frame.render_widget(Paragraph::new(shown), body);
 
         if let Some(footer_area) = footer {
             self.draw_footer(frame, footer_area, p);
@@ -212,14 +285,27 @@ impl Panel {
         } else {
             width
         };
-        let hint = pp_tui_render::key_hint::fit_best(
-            &[
-                "`PgUp/PgDn` or wheel scroll · `Esc` close",
-                "`PgUp/PgDn` scroll · `Esc` close",
-                "`Esc` close",
-            ],
-            hint_budget as u16,
-        );
+        let hint = if self.searching {
+            let label = format!(" /{}  (Enter keep · Esc clear) ", self.query);
+            Line::styled(label, Style::default().fg(p.accent))
+        } else if !self.query.is_empty() {
+            pp_tui_render::key_hint::fit_best(
+                &[
+                    "`Ctrl+F` search · `↑/↓` scroll · `Esc` clear filter",
+                    "`Ctrl+F` search · `Esc` clear",
+                ],
+                hint_budget as u16,
+            )
+        } else {
+            pp_tui_render::key_hint::fit_best(
+                &[
+                    "`↑/↓` or `PgUp/PgDn` scroll · `Ctrl+F` search · `Esc` close",
+                    "`↑/↓` scroll · `Ctrl+F` search · `Esc` close",
+                    "`Esc` close",
+                ],
+                hint_budget as u16,
+            )
+        };
         frame.render_widget(hint, Rect::new(area.x, area.y, hint_budget as u16, 1));
         if show_position && let Some(pos) = position {
             let pos_u16 = pos_width as u16;
@@ -331,21 +417,23 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Space / Enter", "accept Tab selection"),
             ("@", "local resources"),
             ("Ctrl + V", "paste"),
+            ("Ctrl + G", "external editor"),
+            ("Ctrl + R", "search history"),
             ("Ctrl + U", "undo"),
             ("Ctrl + A / Ctrl + E", "line start/end"),
             ("Ctrl + K", "delete to end"),
             ("↑ / ↓", "move/history/menu"),
             ("Wheel / PgUp/PgDn", "scroll"),
             ("Esc", "cancel/dismiss"),
-            ("Ctrl + C", "quit"),
+            ("Ctrl + C / Ctrl + D", "cancel/clear/quit"),
         ],
     ),
 ];
 
 const SAFETY_NOTES: &[&str] = &[
-    "write/edit only modify files inside the startup directory; bash has no directory isolation, so run in a trusted or temporary directory.",
+    "write/edit only modify files inside the startup directory; bash uses the configured sandbox (--sandbox / tools.sandbox.mode).",
     "Foreground bash has an execution timeout; managed background tasks survive tool calls and stop at this user task's end or controlled exit.",
-    "Ctrl + C stops managed background groups, but cleanup of other foreground children is not guaranteed. No shell/file side-effect rollback; deliberately detached descendants are not covered.",
+    "Ctrl + C progressively closes overlays, cancels active runs, clears drafts, or quits on double press (idle & empty). No shell/file side-effect rollback.",
 ];
 
 fn push_section_header(
@@ -664,7 +752,7 @@ mod tests {
     fn footer_highlights_only_keys_at_full_and_compact_widths() {
         let panel = Panel::help(&FileCommands::default());
         let palette = crate::themes::palette();
-        for (width, description_column, symbol) in [(40, 10, "o"), (12, 4, "c"), (3, 2, "…")] {
+        for (width, description_column, symbol) in [(40, 12, " "), (12, 4, "c"), (3, 2, "…")] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 1)).unwrap();
             terminal
@@ -737,7 +825,7 @@ mod tests {
         let bottom = render(&mut panel, 100, 16);
         assert!(bottom.contains("Safety & Execution"), "{bottom}");
         assert!(
-            bottom.contains("bash has no directory isolation"),
+            bottom.contains("bash uses the configured sandbox"),
             "{bottom}"
         );
 

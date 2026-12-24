@@ -58,6 +58,35 @@ pub fn input_rows(editor: &TextArea<'_>, width: u16, max_rows: u16) -> u16 {
     max_rows
 }
 
+/// Logical line position for overflow cues when a draft exceeds the visible input rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputScrollMetrics {
+    pub cursor_line: usize,
+    pub total_lines: usize,
+    pub overflowing: bool,
+}
+
+pub fn input_scroll_metrics(
+    editor: &TextArea<'_>,
+    width: u16,
+    max_rows: u16,
+) -> InputScrollMetrics {
+    let total_lines = editor.lines().len().max(1);
+    let cursor_line = editor.cursor().0.saturating_add(1).min(total_lines);
+    let overflowing = if width == 0 || max_rows == 0 {
+        false
+    } else if total_lines > usize::from(max_rows) {
+        true
+    } else {
+        input_rows(editor, width, max_rows.saturating_add(1)) > max_rows
+    };
+    InputScrollMetrics {
+        cursor_line,
+        total_lines,
+        overflowing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

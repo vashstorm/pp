@@ -502,7 +502,7 @@ fn tui_cancel_journal_failure_reports_persisting_session_not_success() {
         cancel_assert_no_request(&fixture);
         // The cancel path still stopped the real bash process.
         cancel_wait_pid_dead(&project.path().join("overflow-bash.pid"));
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         let id = saved_session_id(home.path());
         let journal = session_text(

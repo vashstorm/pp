@@ -79,7 +79,7 @@ fn plan_list_deletes_missing_registered_plan() {
         cancel_normalize(screen).contains("Nosavedplans.")
     });
     no_more(&fixture);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 
@@ -203,7 +203,7 @@ fn plan_list_filters_previews_and_preserves_input() {
         !sessions.exists() || std::fs::read_dir(&sessions).unwrap().next().is_none(),
         "previewing a listed plan must not create a stub session file"
     );
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 
@@ -387,7 +387,7 @@ fn plan_list_execution_requires_new_local_approval() {
             "expected only the single approved execution session, found {sessions:?}"
         );
         no_more(&fixture);
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
 }
 

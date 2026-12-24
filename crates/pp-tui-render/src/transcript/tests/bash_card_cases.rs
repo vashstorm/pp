@@ -73,7 +73,7 @@ fn scenario_bash_background_snapshot_and_stream_colors() {
     let failed = render(&mut transcript, 80, 20);
     let text = screen(&failed);
     assert!(text.lines().next().unwrap().contains(" Bash ─"));
-    assert!(!text.contains("Exit:"));
+    assert!(text.contains("Exit: 1"), "{text}");
     assert_eq!(failed[(0, 0)].fg, palette::removed());
     let output_row = text
         .lines()
@@ -167,12 +167,15 @@ fn scenario_bash_footer_timing_and_failure_border() {
             .position(|line| line.contains("Wall:"))
             .unwrap() as u16;
         let footer = text.lines().nth(usize::from(row)).unwrap();
-        let (wall, timeout) = footer.split_once(" · ").expect("both timing fields");
-        assert!(wall.starts_with("╰─ Wall: "), "{footer}");
+        let (wall, rest) = footer.split_once(" · ").expect("timing fields");
         assert!(
-            timeout.starts_with("Timeout: 300s ─") && !timeout.contains(" · "),
+            wall.starts_with("╰─ Exit: ")
+                || wall.starts_with("╰─ Wall: ")
+                || wall.starts_with("╰─ Timed out")
+                || wall.starts_with("╰─ Cancelled"),
             "{footer}"
         );
+        assert!(rest.contains("Timeout: 300s"), "{footer}");
         assert_eq!(buffer[(0, row)].symbol(), "╰");
         assert_eq!(buffer[(99, row)].symbol(), "╯");
         for y in 0..=row {

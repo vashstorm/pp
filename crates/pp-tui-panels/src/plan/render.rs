@@ -36,14 +36,21 @@ fn fit_chars(text: &str, max_chars: usize) -> String {
 }
 
 impl Panel {
-    fn hint(&self, fallback: &'static str) -> Line<'static> {
+    fn hint(&self, fallback: &'static str, width: u16) -> Line<'static> {
         if let Some(error) = &self.error {
             Line::styled(
                 error.rsplit(": ").next().unwrap_or(error).to_owned(),
                 Style::default().fg(error_border()),
             )
         } else {
-            pp_tui_render::key_hint::line(fallback)
+            pp_tui_render::key_hint::fit_best(
+                &[
+                    fallback,
+                    "`←/→` tabs · `↑/↓` scroll · `Esc` close",
+                    "`Esc` close",
+                ],
+                width,
+            )
         }
     }
 
@@ -261,7 +268,7 @@ impl Panel {
             } else {
                 READONLY_HINT
             };
-            frame.render_widget(self.hint(fallback), footer);
+            frame.render_widget(self.hint(fallback, footer.width), footer);
         }
         if actions_height > 0 {
             self.draw_actions(frame, actions_area, usage);
@@ -387,7 +394,7 @@ impl Panel {
         }
         if show_hint {
             frame.render_widget(
-                self.hint(HINT),
+                self.hint(HINT, inner.width),
                 Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
             );
         }

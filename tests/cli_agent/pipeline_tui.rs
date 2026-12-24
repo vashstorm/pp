@@ -19,7 +19,7 @@ fn pipeline_tui_shows_final_output_and_no_stage_panel() {
     pty.input("\x1b[19~-kept");
     pty.draft("draft-kept");
     assert!(!pty.parser.screen().alternate_screen());
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&provider);
 }

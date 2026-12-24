@@ -31,6 +31,9 @@ fn scenario_input_history_multiline_and_rejection() {
     let cursor = app.input.cursor();
     app.handle(key(KeyCode::Up), &mut dirty);
     assert_eq!(app.input.lines(), &["second", "🙂末行"]);
+    // Move to the bottom line to verify edit-in-place before jumping back to older entries.
+    app.handle(key(KeyCode::Down), &mut dirty);
+    app.handle(key(KeyCode::End), &mut dirty);
     app.handle(key(KeyCode::Char('!')), &mut dirty);
     app.handle(key(KeyCode::Up), &mut dirty);
     assert_eq!(app.input.lines(), &["second", "🙂末行!"]);
@@ -41,12 +44,15 @@ fn scenario_input_history_multiline_and_rejection() {
     app.handle(key(KeyCode::Down), &mut dirty);
     assert_eq!(app.input.lines(), &["second", "🙂末行"]);
     app.handle(key(KeyCode::Down), &mut dirty);
+    app.handle(key(KeyCode::Down), &mut dirty);
     assert_eq!(app.input.lines(), &["草稿", "未发送🙂"]);
     assert_eq!(app.input.cursor(), cursor);
     assert!(matches!(requests.try_recv(), Err(TryRecvError::Empty)));
 
     app.state = State::Ready;
     app.handle(key(KeyCode::Up), &mut dirty);
+    app.handle(key(KeyCode::Down), &mut dirty);
+    app.handle(key(KeyCode::End), &mut dirty);
     app.handle(key(KeyCode::Char('!')), &mut dirty);
     app.handle(key(KeyCode::Enter), &mut dirty);
     assert!(
@@ -58,6 +64,7 @@ fn scenario_input_history_multiline_and_rejection() {
     );
     app.handle(key(KeyCode::Up), &mut dirty);
     assert_eq!(app.input.lines(), &["second", "🙂末行!"]);
+    app.handle(key(KeyCode::Down), &mut dirty);
     app.handle(key(KeyCode::Down), &mut dirty);
     assert_eq!(app.input.lines(), &[""]);
 

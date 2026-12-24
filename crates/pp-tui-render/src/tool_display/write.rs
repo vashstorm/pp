@@ -27,12 +27,18 @@ pub fn write_body(content: &str, width: u16, expanded: bool, style: Style) -> Ve
         rows = wrapped;
     }
     if rows.len() > WRITE_LINES {
+        let total = content.split('\n').count();
+        let hidden = total.saturating_sub(WRITE_LINES);
+        let hint = if hidden > 0 {
+            format!(
+                "… {hidden} more {} (Ctrl + O to expand)",
+                if hidden == 1 { "line" } else { "lines" }
+            )
+        } else {
+            "… more lines (Ctrl + O to expand)".into()
+        };
         rows[0] = Line::styled(
-            clip(
-                "… more lines (Ctrl + O to expand)",
-                usize::from(width),
-                true,
-            ),
+            clip(&hint, usize::from(width), true),
             style.fg(palette::muted()),
         );
     }

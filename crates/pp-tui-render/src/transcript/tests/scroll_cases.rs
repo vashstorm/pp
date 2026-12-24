@@ -217,7 +217,15 @@ fn scenario_streaming_scroll_live_tail_anchors_and_resize() {
     pause.wait();
     drop(pause);
     let after = wait_exact(&mut resized, 40);
-    assert_eq!(screen(&after).lines().next().unwrap().trim(), marker);
+    assert_eq!(
+        screen(&after)
+            .lines()
+            .next()
+            .unwrap()
+            .trim_end_matches(['│', '┃', '|', '#'])
+            .trim(),
+        marker.trim_end_matches(['│', '┃', '|', '#']).trim()
+    );
     assert_eq!(resized.offset, offset);
     assert!(!resized.following());
 }

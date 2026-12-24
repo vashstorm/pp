@@ -154,8 +154,7 @@ fn result_rows(view: &View<'_>, width: u16, ascii: bool) -> Vec<Line<'static>> {
     }
     let hidden = lines.count();
     let hint = match (hidden, view.expanded) {
-        (0, true) => return rows,
-        (0, false) => "(Ctrl + O to expand)".into(),
+        (0, _) => return rows,
         (n, true) => format!("… {n} more lines"),
         (n, false) => format!("… {n} more lines (Ctrl + O to expand)"),
     };

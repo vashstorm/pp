@@ -48,13 +48,21 @@ pub fn render_inner(
             " · snapshot"
         };
         let [icon, title] = classic_title_spans("wait", "Wait", Style::default().bold());
+        let mut stats = Vec::new();
+        for (count, label) in [
+            (running, "running"),
+            (done, "done"),
+            (failed, "failed"),
+            (cancelled, "cancelled"),
+        ] {
+            if count > 0 || stats.is_empty() && running + done + failed + cancelled == 0 {
+                stats.push(format!("{count} {label}"));
+            }
+        }
         body.push(Line::from(vec![
             icon,
             title,
-            Span::styled(
-                format!(" · {running} running · {done} done · {failed} failed · {cancelled} cancelled{suffix}"),
-                border.bold(),
-            ),
+            Span::styled(format!(" · {}{suffix}", stats.join(" · ")), border.bold()),
         ]));
     }
     if !jobs.is_empty() {
@@ -68,11 +76,17 @@ pub fn render_inner(
         } else {
             String::new()
         };
+        let (bar_fill, bar_empty) =
+            if crate::theme::current_icons() == pp_config::config::IconMode::Ascii {
+                ("#", ".")
+            } else {
+                ("█", "░")
+            };
         body.push(Line::styled(
             format!(
                 "[{}{}] {settled}/{} settled{keepalive_suffix}",
-                "█".repeat(filled),
-                "░".repeat(cells - filled),
+                bar_fill.repeat(filled),
+                bar_empty.repeat(cells - filled),
                 jobs.len()
             ),
             border,
@@ -107,9 +121,23 @@ pub fn render_inner(
                 palette::waiting_clock(u128::from(duration_ms)),
                 palette::accent(),
             ),
-            "queued" | "running" => ("○", palette::accent()),
+            "queued" | "running" => (
+                if icons == pp_config::config::IconMode::Ascii {
+                    "o"
+                } else {
+                    "○"
+                },
+                palette::accent(),
+            ),
             "failed" => (palette::fail_icon(icons), palette::removed()),
-            "cancelled" | "stopped" | "interrupted" => ("■", palette::muted()),
+            "cancelled" | "stopped" | "interrupted" => (
+                if icons == pp_config::config::IconMode::Ascii {
+                    "x"
+                } else {
+                    "■"
+                },
+                palette::muted(),
+            ),
             _ => (palette::done_icon(icons), palette::added()),
         };
         let seconds = duration_ms / 1000;

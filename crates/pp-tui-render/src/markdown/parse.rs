@@ -319,10 +319,8 @@ impl<'a> Builder<'a> {
 
     fn inline_style(&self) -> Style {
         let mut st = Style::new();
-        if self.heading {
+        if self.heading || self.table_head {
             st = st.fg(md_heading()).add_modifier(Modifier::BOLD);
-        } else if self.table_head {
-            st = st.fg(md_heading());
         }
         if self.strong > 0 {
             st = st.add_modifier(Modifier::BOLD);
@@ -337,7 +335,7 @@ impl<'a> Builder<'a> {
             st = st.add_modifier(Modifier::CROSSED_OUT);
         }
         if !self.links.is_empty() {
-            st = st.fg(link());
+            st = st.fg(link()).add_modifier(Modifier::UNDERLINED);
         }
         st
     }
@@ -351,12 +349,10 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Inline code uses green and keeps the surrounding modifiers and heading color.
+    /// Inline code keeps code accent color in body and subtle distinction in headings.
     fn code_style(&self) -> Style {
         let mut st = self.inline_style();
-        if let Some(fg) = self.emphasis_fg(md_code()) {
-            st = st.fg(fg);
-        }
+        st = st.fg(md_code());
         st
     }
 

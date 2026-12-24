@@ -82,10 +82,10 @@ const SESSION_TIPS: [(&str, &str); 7] = [
 const KEYBOARD_TIPS: [(&str, &str); 7] = [
     ("Enter", "send a message"),
     ("Shift + Enter", "insert a newline"),
-    ("Esc", "cancel the running task"),
+    ("Ctrl + J", "newline (alt)"),
+    ("Esc / Ctrl+C", "cancel / dismiss"),
     ("Shift + Tab", "cycle permissions"),
-    ("Tab", "cycle or complete"),
-    ("↑ / ↓", "recall input history"),
+    ("Ctrl + G", "external editor"),
     ("Ctrl + O", "toggle tool output"),
 ];
 const WORDMARK: [&str; 5] = [

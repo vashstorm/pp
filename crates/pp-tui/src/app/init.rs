@@ -185,11 +185,16 @@ impl App {
             plan_list_pending: None,
             pending_clipboard_path: None,
             pending_external_edit: None,
+            pending_draft_edit: false,
             plan_dir: None,
             plan_edit_error: None,
             plan_reenter_standby: false,
             plan_leave_confirmation: None,
             escape_tap: EscapeTap::default(),
+            quit_tap: crate::QuitTap::default(),
+            toast: None,
+            history_search_panel: None,
+            history_search_request_id: 0,
             session_id: None,
             usage: None,
             token_speed: statusline::TokenSpeed::default(),
@@ -255,7 +260,7 @@ impl App {
             }
         }
         if let Some(message) = history_error {
-            app.notify(Level::Error, message);
+            app.notify(Level::Warning, message);
         }
         Ok(app)
     }

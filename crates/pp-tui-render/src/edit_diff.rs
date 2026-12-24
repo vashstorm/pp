@@ -65,7 +65,7 @@ pub fn spans(
                 .chars()
                 .map(|c| if c == '\t' { "····" } else { "·" })
                 .collect::<String>(),
-            base,
+            base.fg(palette::edit_meta()),
         )];
         for (index, c) in text[indent..].char_indices() {
             let start = indent + index;
@@ -111,9 +111,10 @@ pub fn spans(
     // Lightweight lexical coloring only affects the context; it does not claim to parse the full language grammar.
     let mut result = Vec::new();
     let mut chars = text.char_indices().peekable();
+    let hash_comment = matches!(extension, "py" | "toml" | "yaml" | "yml" | "sh");
     while let Some((start, c)) = chars.next() {
         let mut end = start + c.len_utf8();
-        let color = if text[start..].starts_with("//") || c == '#' {
+        let color = if text[start..].starts_with("//") || (hash_comment && c == '#') {
             end = text.len();
             for _ in chars.by_ref() {}
             palette::edit_meta()

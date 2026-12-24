@@ -89,7 +89,12 @@ impl Transcript {
                 .iter()
                 .map(|entry| {
                     let (path, meta) = entry.read_path_parts();
-                    card::ReadItem { path, meta }
+                    card::ReadItem {
+                        path,
+                        meta,
+                        status: entry.status,
+                        clock: entry.read_clock,
+                    }
                 })
                 .collect();
             for (offset, entry) in self.entries[index..end].iter_mut().enumerate() {
@@ -100,7 +105,10 @@ impl Transcript {
                 } else {
                     read_group.clone()
                 };
-                if entry.hidden != hidden || entry.display_title != next_title {
+                if entry.hidden != hidden
+                    || entry.display_title != next_title
+                    || entry.read_group != next_group
+                {
                     entry.hidden = hidden;
                     entry.display_title = next_title;
                     entry.read_group = next_group;

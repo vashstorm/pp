@@ -13,8 +13,12 @@ impl App {
         dirty: &mut bool,
     ) -> Option<bool> {
         if let Some(wizard) = &mut self.first_setting {
-            if let Some(quit) = filter_fullscreen_modal_event(event) {
-                return Some(quit);
+            if is_ignored_modal_event(event) {
+                return Some(false);
+            }
+            if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
+            {
+                return Some(self.handle_ctrl_c(dirty));
             }
             let action = wizard.handle(event.clone());
             self.apply_first_setting_action(action);
@@ -22,6 +26,63 @@ impl App {
             return Some(false);
         }
         None
+    }
+
+    /// `/history` / `Ctrl + R` cross-project input history search overlay.
+    pub(super) fn handle_history_search_event(
+        &mut self,
+        event: &Event,
+        dirty: &mut bool,
+    ) -> Option<bool> {
+        self.history_search_panel.as_ref()?;
+        if is_ignored_modal_event(event) {
+            return Some(false);
+        }
+        if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
+        {
+            return Some(self.handle_ctrl_c(dirty));
+        }
+        let action = match event {
+            Event::Key(key) => {
+                if let Some(panel) = &mut self.history_search_panel {
+                    panel.key(*key)
+                } else {
+                    crate::history_search::Action::None
+                }
+            }
+            Event::Mouse(mouse) => {
+                if let Some(panel) = &mut self.history_search_panel {
+                    match mouse.kind {
+                        crossterm::event::MouseEventKind::ScrollUp => panel.wheel(true),
+                        crossterm::event::MouseEventKind::ScrollDown => panel.wheel(false),
+                        _ => {}
+                    }
+                }
+                crate::history_search::Action::None
+            }
+            _ => crate::history_search::Action::None,
+        };
+        match action {
+            crate::history_search::Action::None => {}
+            crate::history_search::Action::Close => {
+                self.history_search_panel = None;
+                self.menu_dismissed = true;
+            }
+            crate::history_search::Action::QueryChanged(query) => {
+                self.request_history_search(query);
+            }
+            crate::history_search::Action::Select { text, images } => {
+                self.history_search_panel = None;
+                self.clear_input();
+                self.shell_mode = false;
+                let restored = self.resources.restore_input(images, text);
+                self.insert_input(restored);
+                self.menu_dismissed = true;
+                self.refresh_candidates(false);
+            }
+        }
+        *dirty = true;
+        Some(false)
     }
 
     /// `/help` overlay while the completion input has focus; `Ignored` keys fall through.
@@ -67,7 +128,7 @@ impl App {
             }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
             {
-                return Some(true);
+                return Some(self.handle_ctrl_c(dirty));
             }
             match panel.handle(event) {
                 crate::plugins::Action::None => {}
@@ -146,7 +207,7 @@ impl App {
             }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
             {
-                return Some(true);
+                return Some(self.handle_ctrl_c(dirty));
             }
             match panel.handle(event) {
                 crate::btw::Action::None => {}
@@ -193,12 +254,29 @@ impl App {
             }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
             {
-                return Some(true);
+                return Some(self.handle_ctrl_c(dirty));
             }
-            if panel.handle(event) {
-                self.mcp_panel = None;
-                self.menu_dismissed = true;
-                self.refresh_candidates(false);
+            match panel.handle(event) {
+                crate::mcp::Action::None => {}
+                crate::mcp::Action::Close => {
+                    self.mcp_panel = None;
+                    self.menu_dismissed = true;
+                    self.refresh_candidates(false);
+                }
+                crate::mcp::Action::Toggle { name, enabled } => {
+                    let action = if enabled {
+                        pp_mcp::Action::Enable(name)
+                    } else {
+                        pp_mcp::Action::Disable(name)
+                    };
+                    self.dispatch_mcp_panel_action(action);
+                }
+                crate::mcp::Action::Reconnect { name } => {
+                    self.dispatch_mcp_panel_action(pp_mcp::Action::Reconnect(name));
+                }
+                crate::mcp::Action::Reload => {
+                    self.dispatch_mcp_panel_action(pp_mcp::Action::Reload);
+                }
             }
             *dirty = true;
             return Some(false);
@@ -236,10 +314,10 @@ impl App {
             }
             if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
             {
-                if let Some(token) = &self.auth_cancellation {
-                    token.cancel();
-                }
-                return Some(matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press));
+                return Some(
+                    matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press)
+                        && self.handle_ctrl_c(dirty),
+                );
             }
             let action = panel.handle(event.clone());
             self.apply_auth_action(action);

@@ -485,7 +485,7 @@ fn jump_to_bottom_adapts_to_viewport_overflow() {
 
     app.append("Assistant", &"More output\n".repeat(30));
     let narrow = draw(&mut app, 16, 10);
-    assert!(narrow.contains("Bottom ↓"));
+    assert!(narrow.contains("Bottom (Esc) ↓"));
 
     let tall = draw(&mut app, 80, 80);
     assert!(tall.contains("Short reply") && tall.contains("More output"));
@@ -671,6 +671,10 @@ fn scenario_streaming_receive_resize_batches_and_failure() {
     assert!(matches!(resize.state, State::Ready) && resize.input.lines() == ["draft-中"]);
     let screen = draw(&mut resize, 100, 30);
     assert!(screen.contains("live-first-last") && screen.contains("stream failed"));
+    assert!(!resize.handle(
+        Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        &mut dirty,
+    ));
     assert!(resize.handle(
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
         &mut dirty,

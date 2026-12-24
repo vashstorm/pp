@@ -244,7 +244,7 @@ impl Panel {
             }
             KeyCode::Backspace => {
                 if let Some(name) = &mut self.rename {
-                    name.pop();
+                    crate::filter::pop_grapheme(name);
                 }
             }
             KeyCode::Char('u') if control => {

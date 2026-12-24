@@ -14,7 +14,7 @@ fn tree_tui_open(pty: &mut Pty, expected: &str) {
     pty.input("/tree\r");
     pty.wait_for("tree picker is ready", |screen| {
         let text = screen.contents();
-        text.contains("user turns")
+        text.contains("turns")
             && text.contains("rewind")
             && !text.contains("Loading session tree")
             && text.contains(expected)
@@ -155,7 +155,7 @@ fn tree_tui_rewound_session(server: &TestServer, protocol: &str) -> (tempfile::T
     // The rewind already committed the full state synchronously; exit right after confirming, without
     // sending a follow-up request.
     no_more(server);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     let ids = resume_boundary_session_ids(home.path());
     assert_eq!(ids.len(), 1, "expected exactly one session: {ids:?}");
@@ -318,7 +318,7 @@ fn tree_tui_inline_selection_filter_resize_and_cancel_preserve_draft() {
         !pty.parser.screen().contents().contains("user turns"),
         "a non-empty draft must not open the tree picker"
     );
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }

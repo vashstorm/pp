@@ -280,12 +280,21 @@ impl Panel {
                 choice.reference.to_lowercase().contains(&folded)
                     || choice.model.to_lowercase().contains(&folded)
             })
-            .map(|(index, choice)| MenuItem {
-                value: MenuAction::Model(index),
-                label: choice.reference.clone(),
-                description: String::new(),
-                icon: None,
-                current: current == Some(choice.reference.as_str()),
+            .map(|(index, choice)| {
+                let mut meta = Vec::new();
+                if let Some(window) = choice.context_window {
+                    meta.push(pp_tui_render::statusline::abbreviate_tokens(window));
+                }
+                if choice.thinking.levels().any(|l| l != ThinkLevel::None) {
+                    meta.push("thinking".into());
+                }
+                MenuItem {
+                    value: MenuAction::Model(index),
+                    label: choice.reference.clone(),
+                    description: meta.join(" · "),
+                    icon: None,
+                    current: current == Some(choice.reference.as_str()),
+                }
             })
             .collect();
         // Stable sort: favorites first, then by descending actual request count (missing counts as 0), ties keep catalog order.

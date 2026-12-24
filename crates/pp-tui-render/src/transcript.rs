@@ -182,6 +182,8 @@ struct Activity {
     frame: u128,
     clock: &'static str,
     started: Option<Instant>,
+    phase_started: Instant,
+    last_delta_at: Instant,
     waiting_started: Option<Instant>,
     label: String,
     summary_label: Option<String>,
@@ -305,6 +307,15 @@ impl Transcript {
     /// Whether the last drawn alternate-screen viewport has more rows below it.
     pub fn has_rows_below(&self) -> bool {
         self.offset < self.total.saturating_sub(self.viewport_height)
+    }
+
+    pub fn scroll_metrics(&self) -> ScrollMetrics {
+        ScrollMetrics {
+            offset: self.offset,
+            total: self.total,
+            viewport_height: self.viewport_height,
+            following: self.follow_bottom,
+        }
     }
 
     pub fn follow(&mut self) {
@@ -454,10 +465,11 @@ impl Transcript {
     }
 
     fn live_activity_line(&self) -> Option<Line<'static>> {
+        let now = Instant::now();
         self.activity
             .as_ref()
             .filter(|activity| activity.running)
-            .map(Activity::live_line)
+            .map(|activity| activity.live_line(now))
     }
 
     pub fn draw_live_activity(&self, frame: &mut Frame, area: Rect) {
@@ -465,10 +477,9 @@ impl Transcript {
             && let Some(line) = self.live_activity_line()
         {
             let inset = area.width.saturating_sub(1).min(2);
-            frame.render_widget(
-                line,
-                Rect::new(area.x + inset, area.y, area.width - inset, 1),
-            );
+            let width = area.width - inset;
+            let fitted = crate::text::fit_line(line, usize::from(width), true);
+            frame.render_widget(fitted, Rect::new(area.x + inset, area.y, width, 1));
         }
     }
 
@@ -839,7 +850,17 @@ impl Transcript {
             self.resolve_browse_anchor();
             self.offset.min(bottom)
         };
-        self.render_visible(frame.buffer_mut(), area);
+        let show_scrollbar =
+            !self.follow_bottom && self.total > self.viewport_height && area.width >= 20;
+        let content_area = if show_scrollbar {
+            Rect::new(area.x, area.y, area.width - 1, area.height)
+        } else {
+            area
+        };
+        self.render_visible(frame.buffer_mut(), content_area);
+        if show_scrollbar {
+            draw_scrollbar(frame.buffer_mut(), area, self.offset, self.total);
+        }
     }
 
     /// Render the alternate-screen window starting at the first visible entry located by the geometry.
@@ -862,6 +883,54 @@ impl Transcript {
             skip,
             false,
         );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollMetrics {
+    pub offset: usize,
+    pub total: usize,
+    pub viewport_height: usize,
+    pub following: bool,
+}
+
+impl ScrollMetrics {
+    pub fn rows_below(self) -> usize {
+        self.total
+            .saturating_sub(self.viewport_height)
+            .saturating_sub(self.offset)
+    }
+}
+
+fn draw_scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
+    let height = usize::from(area.height);
+    if height == 0 || total <= height {
+        return;
+    }
+    let thumb_len = (height.saturating_mul(height) / total).clamp(1, height);
+    let max_offset = total - height;
+    let max_thumb_top = height - thumb_len;
+    let thumb_top = offset.saturating_mul(max_thumb_top) / max_offset;
+    let x = area.right() - 1;
+    let track_glyph = if crate::theme::current_icons() == pp_config::config::IconMode::Ascii {
+        "|"
+    } else {
+        "│"
+    };
+    let thumb_glyph = if crate::theme::current_icons() == pp_config::config::IconMode::Ascii {
+        "#"
+    } else {
+        "┃"
+    };
+    let track_style = Style::default().fg(palette::dim());
+    let thumb_style = Style::default().fg(palette::accent());
+    for row in 0..height {
+        let y = area.y + row as u16;
+        let in_thumb = row >= thumb_top && row < thumb_top + thumb_len;
+        if let Some(cell) = buffer.cell_mut((x, y)) {
+            cell.set_symbol(if in_thumb { thumb_glyph } else { track_glyph });
+            cell.set_style(if in_thumb { thumb_style } else { track_style });
+        }
     }
 }
 

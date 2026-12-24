@@ -314,7 +314,12 @@ pub(super) fn paint_chrome(
             Some(Source::Bottom) => ("╰", "╯", true, ""),
             _ => ("│", "│", false, ""),
         };
-        let style = Style::default().fg(theme.border).bg(theme.bg);
+        let border_color = if entry.status == EntryStatus::Failed {
+            palette::removed()
+        } else {
+            theme.border
+        };
+        let style = Style::default().fg(border_color).bg(theme.bg);
         if horizontal {
             Span::styled("─".repeat(usize::from(area.width)), style)
                 .render(Rect::new(area.x, row, area.width, 1), buffer);

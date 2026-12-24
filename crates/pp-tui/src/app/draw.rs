@@ -398,6 +398,8 @@ impl App {
             } else {
                 self.conversation.draw_native(frame, conversation);
             }
+        } else if let Some(panel) = &mut self.history_search_panel {
+            panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.help_panel {
             panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.btw_panel {
@@ -449,8 +451,18 @@ impl App {
         };
         let prompt_width = editor_area.width.saturating_sub(1).min(2);
         if prompt_width > 0 && editor_area.height > 0 {
+            let prompt_line = if self.shell_mode {
+                Line::styled(
+                    "!",
+                    Style::default()
+                        .fg(statusline::shell_mode())
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Line::from("❯")
+            };
             frame.render_widget(
-                Line::from("❯"),
+                prompt_line,
                 Rect::new(editor_area.x, editor_area.y, prompt_width, 1),
             );
         }
@@ -601,10 +613,16 @@ impl App {
             .fg(transcript_style::text())
             .bg(statusline::input_status_bg())
             .add_modifier(Modifier::BOLD);
-        let Some((line, width)) = [" Jump to bottom (click) ↓ ", " Bottom ↓ ", "↓"]
+        let below = self.active_transcript().scroll_metrics().rows_below();
+        let long_label = if below > 0 {
+            format!(" Jump to bottom (Esc · ↓ {below}) ")
+        } else {
+            " Jump to bottom (Esc / click) ↓ ".into()
+        };
+        let Some((line, width)) = [long_label.as_str(), " Bottom (Esc) ↓ ", "↓"]
             .into_iter()
             .map(|label| {
-                let line = Line::styled(label, style);
+                let line = Line::styled(label.to_owned(), style);
                 let width = line.width() as u16;
                 (line, width)
             })
@@ -717,51 +735,12 @@ impl App {
                     .min(area.width / 2),
             )
         });
-        let mut left = area.x;
-        if let Some(snapshot) = &self.queue_snapshot
-            && !snapshot.items.is_empty()
-        {
-            let paused = if self.queue_paused {
-                platform_text(" · Paused · ⌥ + R resume", " · Paused · Ctrl + R resume")
-            } else {
-                ""
-            };
-            let line = Line::styled(
-                format!(
-                    " Steering: {} · Queued: {}{paused} ",
-                    snapshot.steering(),
-                    snapshot.follow_up()
-                ),
-                Style::default().fg(Color::DarkGray),
-            );
-            let width = u16::try_from(line.width()).unwrap_or(u16::MAX).min(
-                (right - left)
-                    .saturating_sub(extra_width)
-                    .saturating_sub(context_width),
-            );
-            frame.render_widget(line, Rect::new(left, area.y, width, 1));
-            left += width;
-        } else if self.menu.is_none()
-            && let Some(hint) = slash_hint
-            && !hint.usage.is_empty()
-        {
-            let budget = (right - left)
-                .saturating_sub(extra_width)
-                .saturating_sub(context_width);
-            if budget >= 8 {
-                let line = key_hint::fit(
-                    Line::styled(
-                        format!(" {} ", hint.usage),
-                        Style::default().fg(Color::DarkGray),
-                    ),
-                    budget,
-                );
-                let width = u16::try_from(line.width()).unwrap_or(u16::MAX).min(budget);
-                frame.render_widget(line, Rect::new(left, area.y, width, 1));
-                left += width;
-            }
+        // Render right-aligned status & metric cluster first so transient toasts never hide live metrics.
+        if let Some(extra) = extra {
+            right -= extra_width;
+            frame.render_widget(extra, Rect::new(right, area.y, extra_width, 1));
         }
-        let metric_width = (right - left).saturating_sub(extra_width);
+        let metric_width = right - area.x;
         let metrics = if let Some(usage) = usage {
             statusline::metric_fields(
                 statusline::Metrics {
@@ -786,9 +765,104 @@ impl App {
                 Rect::new(right, area.y, width, 1),
             );
         }
-        if let Some(extra) = extra {
-            right -= extra_width;
-            frame.render_widget(extra, Rect::new(right, area.y, extra_width, 1));
+        let left = area.x;
+        let avail_left = right - left;
+        let now = crate::Instant::now();
+        let scroll_info = pp_tui_render::input::input_scroll_metrics(
+            &self.input,
+            area.width.saturating_sub(4),
+            6,
+        );
+        if let Some(toast) = self.toast.as_ref().filter(|t| now < t.expires_at) {
+            let fg = match toast.level {
+                crate::Level::Success => transcript_style::added(),
+                crate::Level::Warning => statusline::shell_mode(),
+                crate::Level::Error => transcript_style::error_border(),
+                crate::Level::Normal => transcript_style::accent(),
+            };
+            if avail_left >= 8 {
+                let line = Line::styled(format!(" {} ", toast.message), Style::default().fg(fg));
+                let fitted = key_hint::fit(line, avail_left);
+                let width = u16::try_from(fitted.width())
+                    .unwrap_or(u16::MAX)
+                    .min(avail_left);
+                frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
+            }
+        } else if self.escape_tap.is_armed(now) {
+            if avail_left >= 8 {
+                let line = Line::styled(
+                    " Press Esc again for session tree ",
+                    Style::default().fg(transcript_style::accent()),
+                );
+                let fitted = key_hint::fit(line, avail_left);
+                let width = u16::try_from(fitted.width())
+                    .unwrap_or(u16::MAX)
+                    .min(avail_left);
+                frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
+            }
+        } else if let Some(snapshot) = &self.queue_snapshot
+            && !snapshot.items.is_empty()
+        {
+            let paused = if self.queue_paused {
+                platform_text(" · Paused · ⌥ + R resume", " · Paused · Ctrl + R resume")
+            } else {
+                platform_text(" · ⌥ + Q view", " · Ctrl + Q view")
+            };
+            let line = Line::styled(
+                format!(
+                    " Steering: {} · Queued: {}{paused} ",
+                    snapshot.steering(),
+                    snapshot.follow_up()
+                ),
+                Style::default().fg(transcript_style::muted()),
+            );
+            let width = u16::try_from(line.width())
+                .unwrap_or(u16::MAX)
+                .min(avail_left);
+            frame.render_widget(line, Rect::new(left, area.y, width, 1));
+        } else if self.shell_mode {
+            if avail_left >= 8 {
+                let line = Line::styled(
+                    " Shell · Esc exit ",
+                    Style::default().fg(statusline::shell_mode()),
+                );
+                let fitted = key_hint::fit(line, avail_left);
+                let width = u16::try_from(fitted.width())
+                    .unwrap_or(u16::MAX)
+                    .min(avail_left);
+                frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
+            }
+        } else if scroll_info.overflowing {
+            if avail_left >= 8 {
+                let line = Line::styled(
+                    format!(
+                        " Ln {}/{} ",
+                        scroll_info.cursor_line, scroll_info.total_lines
+                    ),
+                    Style::default().fg(transcript_style::muted()),
+                );
+                let fitted = key_hint::fit(line, avail_left);
+                let width = u16::try_from(fitted.width())
+                    .unwrap_or(u16::MAX)
+                    .min(avail_left);
+                frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
+            }
+        } else if self.menu.is_none()
+            && let Some(hint) = slash_hint
+            && !hint.usage.is_empty()
+            && avail_left >= 8
+        {
+            let line = key_hint::fit(
+                Line::styled(
+                    format!(" {} ", hint.usage),
+                    Style::default().fg(transcript_style::muted()),
+                ),
+                avail_left,
+            );
+            let width = u16::try_from(line.width())
+                .unwrap_or(u16::MAX)
+                .min(avail_left);
+            frame.render_widget(line, Rect::new(left, area.y, width, 1));
         }
     }
 }

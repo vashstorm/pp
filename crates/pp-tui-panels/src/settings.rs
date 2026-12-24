@@ -559,7 +559,7 @@ impl Panel {
             }
             KeyCode::Backspace => {
                 if let Some(edit) = self.editing.as_mut() {
-                    edit.buffer.pop();
+                    crate::filter::pop_grapheme(&mut edit.buffer);
                 }
                 Action::None
             }

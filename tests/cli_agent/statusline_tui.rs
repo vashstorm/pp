@@ -86,7 +86,7 @@ fn statusline_out_accumulates_session_usage_across_requests_both_protocols() {
                 !text.contains('\u{f04e2}') && !text.contains('\u{e62a}')
             },
         );
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
     }
@@ -239,7 +239,7 @@ fn scenario_task_status_title_uses_fast_role(protocol: &str, title_protocol: &st
             '\u{f051b}',
         ])
     });
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&fixture);
 }

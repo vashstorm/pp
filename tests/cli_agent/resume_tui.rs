@@ -113,7 +113,7 @@ fn resume_history_wait_resumed(pty: &mut Pty, _id: &str, replayed: &[&str]) {
 
 // Read the native history the runtime already committed after exiting, plus the last retained main screen.
 fn resume_history_exit_scrollback(pty: &mut Pty, last_answer: &str) -> String {
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.wait_for("input mode is restored after exit", |screen| !screen.bracketed_paste());
     let (contents, _) = pty.native_history();
     assert!(contents.contains(last_answer), "{contents}");

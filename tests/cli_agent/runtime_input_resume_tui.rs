@@ -60,7 +60,7 @@ fn tui_runtime_input_resume_replays_applied_history_once_both_protocols() {
         runtime_input_counts(&mut pty, 0, 1, true);
         pty.input("resume-draft");
         pty.draft("resume-draft");
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
 
         // A changed sentinel detects even an accidental replay of the same write.
@@ -125,7 +125,7 @@ fn tui_runtime_input_resume_replays_applied_history_once_both_protocols() {
         resumed.text("resume-final-answer");
         resumed.ready();
         no_more(&fixture);
-        resumed.input("\x03");
+        resumed.input("\x03\x03");
         resumed.finish();
         assert_eq!(
             std::fs::read_to_string(home.path().join("resume-proof.txt")).unwrap(),

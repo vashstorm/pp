@@ -133,7 +133,7 @@ fn tui_skills_sources_preview_cancel_save_and_individual_disable() {
     final_reply(request, "selection-saved");
     pty.text("selection-saved");
     pty.ready();
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     let mut pty = Pty::start_with_existing_files(home.path());
     pty.ready();
@@ -152,7 +152,7 @@ fn tui_skills_sources_preview_cancel_save_and_individual_disable() {
         selected_tab(screen, "All Skills")
     });
     pty.text("Skills");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }

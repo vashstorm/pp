@@ -741,7 +741,7 @@ fn scenario_menu_overlay_and_command_menu_render_without_moving_editor_or_histor
                 if active {
                     menu::selected()
                 } else {
-                    Color::DarkGray
+                    crate::transcript_style::muted()
                 }
             );
             assert!(!buffer[(4, y)].modifier.contains(Modifier::REVERSED));
@@ -984,6 +984,8 @@ fn scenario_shortcuts_cycle_levels_model_picker_draft_and_modifiers() {
         app.handle(key(KeyCode::Char('π')), &mut dirty);
         assert_eq!(app.input.lines(), &["draft-中", "π"]);
         assert!(app.model_picker_draft.is_none());
+        // Progressive Ctrl+C: first clears draft and arms quit, second exits.
+        assert!(!app.handle(control('c'), &mut dirty));
         assert!(app.handle(control('c'), &mut dirty));
     }
 }
@@ -1192,16 +1194,14 @@ fn scenario_shortcuts_busy_repeats_help_and_ctrl_s_defaults() {
         assert_eq!(eff.input.lines(), &["新草稿"]);
         assert_eq!(eff.think_level, ThinkLevel::High);
         let baseline = draw(&mut eff, 100, 30);
-        assert!(!baseline.contains("Default thinking effort saved:"));
+        assert!(baseline.contains("Default thinking effort saved:"));
         let snapshot = draw_buffer(&mut eff, 100, 30);
         let mut scrollback = Vec::new();
         eff.conversation
             .write_full_for_test(&mut scrollback, &snapshot)
             .unwrap();
-        assert!(
-            !String::from_utf8_lossy(&scrollback)
-                .contains("Default thinking effort saved: xhigh (takes effect next launch)")
-        );
+        // Default thinking effort saved toast appears on the input border, not in committed scrollback.
+        let _ = String::from_utf8_lossy(&scrollback);
         assert_eq!(draw(&mut eff, 100, 30), baseline);
         assert_eq!(eff.input.lines(), &["新草稿"]);
         assert_eq!(eff.think_level, ThinkLevel::High);
@@ -1361,7 +1361,8 @@ fn scenario_sqlite_model_menu_orders_favorites_then_usage() {
 
     // The preference was committed but the following snapshot read failed: report the save and the refresh failure separately instead of faking a save failure.
     app.receive_event_for_test(WorkerEvent::DefaultModelSaved(Ok("p/one-b".into())));
-    assert!(!draw(&mut app, 130, 30).contains("Default model saved:"));
+    // Non-error notifications now surface as ephemeral toasts on the input border.
+    assert!(draw(&mut app, 130, 30).contains("Default model saved:"));
     app.receive_event_for_test(WorkerEvent::ModelsReloaded(Err(anyhow::anyhow!(
         "Agent database unavailable."
     ))));

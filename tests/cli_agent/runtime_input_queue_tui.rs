@@ -153,7 +153,7 @@ fn tui_runtime_input_followup_fifo_and_draft_both_protocols() {
         runtime_input_draft_visible(&mut pty, &["草稿 α✓", "第二行"]);
         runtime_input_cursor_kept(&mut pty, "第二行", column);
 
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
 }
@@ -221,7 +221,7 @@ fn hooks_tui_rejected_steering_card_needs_no_extra_request() {
         });
         cancel_assert_no_request(&server);
 
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
 }

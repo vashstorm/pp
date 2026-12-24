@@ -203,7 +203,10 @@ impl Panel {
             if separator_h > 0 {
                 self.draw_separator(frame, hint_area.y - 1);
             }
-            frame.render_widget(hint_line(hint), hint_area);
+            frame.render_widget(
+                pp_tui_render::key_hint::fit(hint_line(hint), hint_area.width),
+                hint_area,
+            );
         }
     }
 }

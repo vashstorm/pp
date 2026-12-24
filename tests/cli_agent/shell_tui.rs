@@ -125,7 +125,7 @@ fn bash_task_polls_reuse_one_card_and_keep_bounded_tail_both_protocols() {
             thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(history.lines().filter(|line| line.contains('╭') && line.contains("Bash")).count(), 1, "{history}");
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&provider);
 }

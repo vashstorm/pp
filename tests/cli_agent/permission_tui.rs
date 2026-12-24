@@ -65,12 +65,12 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
     pty.wait_for("narrow screen auto", |screen| {
         permission_label(screen, "auto", Rgb(254, 188, 56))
     });
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 
     let mut restarted = Pty::start_with_existing_files(home.path());
     restarted.wait_for("restart restores the default manual", default_footer);
-    restarted.input("\x03");
+    restarted.input("\x03\x03");
     restarted.finish();
 
     let mut yolo_pty = Pty::start_with_args(home.path(), home.path(), &["--yolo"]);
@@ -89,7 +89,7 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
             permission_label(screen, label, color)
         });
     }
-    yolo_pty.input("\x03");
+    yolo_pty.input("\x03\x03");
     yolo_pty.finish();
 
     let mut plan_pty = Pty::start_with_args(home.path(), home.path(), &["--permission-mode", "plan"]);
@@ -100,7 +100,7 @@ fn permission_tui_cycles_modes_with_shift_tab_and_keeps_draft() {
     plan_pty.wait_for("Shift+Tab leaves startup plan for manual", |screen| {
         permission_label(screen, "manual", Rgb(125, 207, 255))
     });
-    plan_pty.input("\x03");
+    plan_pty.input("\x03\x03");
     plan_pty.finish();
 }
 

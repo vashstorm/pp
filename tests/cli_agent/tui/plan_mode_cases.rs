@@ -110,6 +110,6 @@ fn plan_tui_prompt_enters_before_request_and_reuses_plan_mode() {
     });
     pty.ready();
     no_more(&fixture);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }

@@ -7,6 +7,7 @@ pub mod dialog;
 pub mod files;
 mod filter;
 pub mod help;
+pub mod history_search;
 pub mod mcp;
 pub mod model;
 pub mod permissions;

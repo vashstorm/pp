@@ -120,7 +120,7 @@ fn tui_runtime_responsiveness_continuous_thinking_unicode_paste_and_cursor() {
                 cancelled.elapsed().as_millis()
             );
             pty.draft(&expected);
-            pty.input("\x03");
+            pty.input("\x03\x03");
             pty.finish();
             drop(stream);
             no_more(&server);

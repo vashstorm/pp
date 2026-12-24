@@ -136,7 +136,14 @@ impl Panel {
                 HINT
             };
             frame.render_widget(
-                pp_tui_render::key_hint::line(hint),
+                pp_tui_render::key_hint::fit_best(
+                    &[
+                        hint,
+                        "`↑/↓` move · `Enter` open · `n` new · `r` rename · `d` delete · `Esc` close",
+                        "`Enter` open · `n` new · `d` delete · `Esc` close",
+                    ],
+                    area.width,
+                ),
                 Rect::new(area.x, bottom - 1, area.width, 1),
             );
         }
@@ -177,6 +184,23 @@ impl Panel {
     /// the content is the full relative path, a fixed hint and a button row defaulting to Cancel.
     fn draw_confirmation(&mut self, frame: &mut Frame, area: Rect) {
         if area.width < 28 || area.height < 9 {
+            if area.height > 0 && area.width > 0 {
+                let target = self
+                    .confirm
+                    .as_ref()
+                    .map(|c| c.path.as_str())
+                    .unwrap_or("plan");
+                let text = format!("Delete {target}? Enter confirm · Esc cancel");
+                let y = area.bottom() - 1;
+                frame.render_widget(Clear, Rect::new(area.x, y, area.width, 1));
+                frame.render_widget(
+                    Line::styled(
+                        pp_tui_render::text::clip(&text, usize::from(area.width), true),
+                        Style::default().fg(pp_tui_render::transcript_style::error_border()),
+                    ),
+                    Rect::new(area.x, y, area.width, 1),
+                );
+            }
             return;
         }
         let width = area.width.saturating_sub(4).min(72);

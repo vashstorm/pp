@@ -60,6 +60,7 @@ pub(super) fn run_agent_worker(
         let event = match command {
             WorkerCommand::Mcp {
                 action,
+                keep_panel,
                 cancellation,
             } => {
                 let result = agent.manage_mcp(&action, &cancellation).map(|_| ());
@@ -67,6 +68,7 @@ pub(super) fn run_agent_worker(
                     result,
                     view: agent.mcp_view(),
                     show: matches!(action, pp_mcp::Action::List),
+                    keep_panel,
                 }
             }
             WorkerCommand::Plugin {

@@ -72,7 +72,7 @@ fn context_panel_refreshes_during_main_run_and_preserves_cancellation() {
         |screen| input_is_ready(screen) && screen.contents().contains("✻ Cancelled"),
     );
     drop(pending_request);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }

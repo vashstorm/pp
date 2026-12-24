@@ -31,7 +31,7 @@ fn tui_mock_task_shows_subagent_activity_and_returns_three_lane_markers() {
         assert!(rendered.contains(summary), "{rendered}");
     }
     pty.ready();
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     assert!(mock_tui_session_jsonl(home.path()).is_empty());
 }

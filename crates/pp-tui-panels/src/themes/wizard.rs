@@ -10,6 +10,7 @@ use ratatui::{
 
 pub enum Action {
     None,
+    Close,
     Save(Option<Appearance>),
 }
 
@@ -68,7 +69,7 @@ impl Wizard {
         self.choices.error = None;
         match key {
             KeyCode::Esc if self.first_launch => self.save(None),
-            KeyCode::Esc => Action::None,
+            KeyCode::Esc => Action::Close,
             KeyCode::Left if self.review => {
                 self.review = false;
                 Action::None

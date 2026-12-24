@@ -27,5 +27,5 @@ fn auth_tui_logout_refreshes_models_and_blocks_current_authorization() {
     pty.input("authorization must block this request\r");
     pty.text("is not signed in");
     assert!(!String::from_utf8_lossy(&pty.raw).contains("private-key-marker"));
-    pty.input("\x03"); pty.finish();
+    pty.input("\x03\x03"); pty.finish();
 }

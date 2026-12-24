@@ -79,7 +79,7 @@ fn native_tui_resume_hides_cursor_until_history_rebuild_finishes_both_protocols(
             );
             pty.input("resume-cursor-draft");
             pty.draft("resume-cursor-draft");
-            pty.input("\x03");
+            pty.input("\x03\x03");
             pty.finish();
             no_more(&provider);
         }

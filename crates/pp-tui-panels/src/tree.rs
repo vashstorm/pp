@@ -15,13 +15,13 @@ use ratatui::{
 pub fn hint() -> &'static str {
     match crate::themes::current_icons() {
         pp_config::config::IconMode::Nerd => {
-            "`↑/↓` step  `←/→` user turns  `f` filter  `󰌑` rewind  `󱊷` cancel"
+            "`↑/↓` step · `←/→` turns · `/` search · `f` filter · `󰌑` rewind · `󱊷` cancel"
         }
         pp_config::config::IconMode::Unicode => {
-            "`↑/↓` step  `←/→` user turns  `f` filter  `↵` rewind  `Esc` cancel"
+            "`↑/↓` step · `←/→` turns · `/` search · `f` filter · `↵` rewind · `Esc` cancel"
         }
         pp_config::config::IconMode::Ascii => {
-            "`↑/↓` step  `←/→` user turns  `f` filter  `Enter` rewind  `Esc` cancel"
+            "`↑/↓` step · `←/→` turns · `/` search · `f` filter · `Enter` rewind · `Esc` cancel"
         }
     }
 }
@@ -37,6 +37,8 @@ pub struct Panel {
     visible: Vec<usize>,
     selected: Option<usize>,
     filter: usize,
+    searching: bool,
+    query: String,
     preview: Transcript,
     blocks: Vec<TreeBlock>,
     reveal: bool,
@@ -52,6 +54,8 @@ impl Panel {
             visible: Vec::new(),
             selected: None,
             filter: 0,
+            searching: false,
+            query: String::new(),
             preview: Transcript::new(),
             blocks: Vec::new(),
             reveal: true,
@@ -103,11 +107,20 @@ impl Panel {
     }
 
     fn shown(&self, index: usize) -> bool {
-        match self.filter {
-            1 => self.tree.nodes[index].kind != Kind::Tools,
-            2 => self.tree.nodes[index].kind == Kind::User,
+        let node = &self.tree.nodes[index];
+        let kind_ok = match self.filter {
+            1 => node.kind != Kind::Tools,
+            2 => node.kind == Kind::User,
             _ => true,
+        };
+        if !kind_ok {
+            return false;
         }
+        if self.query.is_empty() {
+            return true;
+        }
+        let needle = self.query.to_ascii_lowercase();
+        node.text.to_ascii_lowercase().contains(&needle)
     }
 
     fn refilter(&mut self) {
@@ -132,12 +145,55 @@ impl Panel {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Action {
-        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            || !key.modifiers.is_empty()
-        {
+        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return Action::None;
+        }
+        if self.searching {
+            let control = key
+                .modifiers
+                .contains(crossterm::event::KeyModifiers::CONTROL);
+            match key.code {
+                KeyCode::Esc => {
+                    self.searching = false;
+                    if !self.query.is_empty() {
+                        self.query.clear();
+                        self.refilter();
+                    }
+                    return Action::None;
+                }
+                KeyCode::Enter => {
+                    self.searching = false;
+                    return Action::None;
+                }
+                KeyCode::Backspace => {
+                    crate::filter::pop_grapheme(&mut self.query);
+                    self.refilter();
+                    return Action::None;
+                }
+                KeyCode::Char('u') if control => {
+                    self.query.clear();
+                    self.refilter();
+                    return Action::None;
+                }
+                KeyCode::Char(c)
+                    if !control && !key.modifiers.contains(crossterm::event::KeyModifiers::ALT) =>
+                {
+                    self.query.push(c);
+                    self.refilter();
+                    return Action::None;
+                }
+                _ => return Action::None,
+            }
+        }
+        if !key.modifiers.is_empty() {
             return Action::None;
         }
         if key.code == KeyCode::Esc {
+            if !self.query.is_empty() {
+                self.query.clear();
+                self.refilter();
+                return Action::None;
+            }
             return if self.pending {
                 Action::None
             } else {
@@ -151,6 +207,10 @@ impl Panel {
             .selected
             .and_then(|index| self.visible.iter().position(|&i| i == index));
         let next = match key.code {
+            KeyCode::Char('/') if key.kind == KeyEventKind::Press => {
+                self.searching = true;
+                return Action::None;
+            }
             KeyCode::Enter if key.kind == KeyEventKind::Press => {
                 if let Some(index) = self.selected {
                     if Some(index) == self.tree.leaf {
@@ -166,8 +226,10 @@ impl Panel {
                 self.refilter();
                 return Action::None;
             }
-            KeyCode::Up => position.map(|i| i.saturating_sub(1)),
-            KeyCode::Down => position.map(|i| (i + 1).min(self.visible.len().saturating_sub(1))),
+            KeyCode::Up | KeyCode::Char('k') => position.map(|i| i.saturating_sub(1)),
+            KeyCode::Down | KeyCode::Char('j') => {
+                position.map(|i| (i + 1).min(self.visible.len().saturating_sub(1)))
+            }
             KeyCode::Left => position.and_then(|i| {
                 (0..i)
                     .rev()
@@ -217,9 +279,16 @@ impl Panel {
             "Loading session tree…".into()
         } else if self.pending {
             "Rewinding conversation…".into()
+        } else if self.searching {
+            format!("/{}  ({} matches)", self.query, self.visible.len())
         } else {
+            let query_tag = if self.query.is_empty() {
+                String::new()
+            } else {
+                format!(" [/{}]", self.query)
+            };
             format!(
-                "[current] [{}] {}/{}",
+                "[current] [{}]{query_tag} {}/{}",
                 ["all", "no-tools", "user"][self.filter],
                 self.selected
                     .and_then(|selected| self.visible.iter().position(|&i| i == selected))
@@ -246,10 +315,23 @@ impl Panel {
         }
         let height = area.height.saturating_sub(1);
         let body = Rect::new(area.x, area.y, area.width, height);
-        if self.tree.nodes.is_empty() {
+        if self.loading {
+            frame.render_widget(
+                Line::styled("Loading session tree…", Style::default().fg(muted())),
+                body,
+            );
+        } else if self.tree.nodes.is_empty() {
             frame.render_widget(
                 Line::styled(
                     "No messages in current history.",
+                    Style::default().fg(muted()),
+                ),
+                body,
+            );
+        } else if self.visible.is_empty() {
+            frame.render_widget(
+                Line::styled(
+                    "Entries hidden by the current filter.",
                     Style::default().fg(muted()),
                 ),
                 body,

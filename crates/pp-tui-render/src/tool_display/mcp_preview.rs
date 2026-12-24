@@ -14,11 +14,9 @@ pub(super) fn preview(value: &Value, width: u16) -> Vec<String> {
         truncated: false,
     };
     preview.visit("", value, 0);
-    preview.lines.push(if preview.truncated {
-        "… (Ctrl + O to expand)".into()
-    } else {
-        "(Ctrl + O to expand)".into()
-    });
+    if preview.truncated {
+        preview.lines.push("… (Ctrl + O to expand)".into());
+    }
     preview.lines
 }
 

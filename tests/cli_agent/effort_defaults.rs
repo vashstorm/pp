@@ -4,7 +4,7 @@ fn model_wait_saved(pty: &mut Pty, home: &std::path::Path, reference: &str) {
         read_agent_preferences(home).default_model.as_deref() == Some(reference)
             && screen.contents().contains(&format!("{reference} "))
     });
-    assert!(!pty.parser.screen().contents().contains("Default model saved:"));
+    assert!(pty.parser.screen().contents().contains("Default model saved:"));
 }
 
 // After migration agent.db is the authority for preferences; a read-only connection checks the
@@ -175,7 +175,7 @@ fn sqlite_default_model_picker_keeps_draft_and_persists_across_restart() {
         super::think::assert_level(&body, protocol, "high");
         super::think::finish_request(request, protocol);
         pty.ready_model("gateway/team/secondary");
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
 
         let mut restarted = Pty::start_with_existing_files(home.path());
@@ -245,7 +245,7 @@ fn sqlite_default_model_picker_keeps_draft_and_persists_across_restart() {
             read_agent_preferences(home.path()).default_model.as_deref(),
             Some("fixture/primary")
         );
-        restarted.input("\x03");
+        restarted.input("\x03\x03\x03");
         restarted.finish();
         no_more(&server);
 }
@@ -443,7 +443,7 @@ fn model_thinking_tui_effort_menu_follows_model_policy_across_switches() {
     pty.input("\r");
     pty.ready_model("fixture/c");
     pty.ready_effort("medium");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }

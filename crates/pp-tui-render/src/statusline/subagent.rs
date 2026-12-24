@@ -153,8 +153,9 @@ pub fn subagent_status(model: &str, think: ThinkLevel, workdir: &str, width: u16
         workdir: workdir.to_owned(),
         git: None,
     };
-    // Same basis as primary's budget_total: subtract the leading blank and the paper-plane icon column.
-    let budget = usize::from(width).saturating_sub(1 + ICON_WIDTH);
+    // Same basis as primary's budget_total: subtract the leading blank and the app icon column.
+    let budget =
+        usize::from(width).saturating_sub(1 + Span::raw(app_icon(theme::current_icons())).width());
     status_line(model, think, None, None, &context, budget)
 }
 
@@ -270,8 +271,8 @@ mod tests {
         assert_eq!(full.width(), 52, "rendered width of the full status bar");
         assert!(line_text(&full).ends_with(&format!("{dir_ic} {workdir}")));
 
-        // 1) Shrink only the cwd: model and header remain, the directory keeps its tail and starts with ….
-        let narrowed = line_text(&subagent_status(model, think, workdir, 52));
+        // 1) Shrink below full width: model and header remain, the directory keeps its tail and starts with ….
+        let narrowed = line_text(&subagent_status(model, think, workdir, 49));
         assert!(narrowed.contains(app), "{narrowed}");
         assert!(narrowed.contains(model), "{narrowed}");
         let cwd = narrowed
@@ -285,7 +286,7 @@ mod tests {
         );
 
         // 2) Then shrink the model: the model field ends with … and the directory is still present.
-        let narrowed = subagent_status(model, think, workdir, 43);
+        let narrowed = subagent_status(model, think, workdir, 40);
         let text = line_text(&narrowed);
         let shortened = narrowed
             .spans
@@ -303,9 +304,9 @@ mod tests {
 
         // 3) Finally only the model prefix remains: header, effort and directory are all gone.
         let prefix = line_text(&subagent_status(model, think, workdir, 17));
-        assert_eq!(prefix, "fixture/prima…");
+        assert_eq!(prefix, "fixture/primary");
         let tiny = line_text(&subagent_status(model, think, workdir, 10));
-        assert_eq!(tiny, "fixtur…");
+        assert_eq!(tiny, "fixture…");
         for width in 0..=120 {
             let line = subagent_status(model, think, workdir, width);
             assert!(
@@ -353,7 +354,7 @@ mod tests {
         assert!(badge.style.add_modifier.contains(Modifier::BOLD));
         assert_eq!(fg_at(line.clone(), 240, "subagent"), subagents_color());
         assert_eq!(fg_at(line.clone(), 240, "61.5 tok/s"), speed_color());
-        assert_eq!(fg_at(line.clone(), 240, "81.6%/500K"), context_color());
+        assert_eq!(fg_at(line.clone(), 240, "81.6%/500K"), plan_mode());
         assert_eq!(fg_at(line.clone(), 240, "12.3K"), input_color());
         assert_eq!(fg_at(line.clone(), 240, "45.7K"), output_color());
         assert_eq!(fg_at(line.clone(), 240, "8K"), cache_read_color());

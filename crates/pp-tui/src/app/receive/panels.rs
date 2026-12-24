@@ -208,14 +208,22 @@ impl App {
                 }
                 changed = true;
             }
-            WorkerEvent::McpManaged { result, view, show } => {
+            WorkerEvent::McpManaged {
+                result,
+                view,
+                show,
+                keep_panel,
+            } => {
                 self.mcp_view = view;
                 self.active_cancellation = None;
                 self.secondary_status = None;
                 self.state = State::Ready;
                 match result {
                     Ok(()) => {
-                        if show {
+                        if keep_panel && let Some(panel) = &mut self.mcp_panel {
+                            panel.update_view(&self.mcp_view);
+                            self.show_toast(Level::Success, "MCP state updated.");
+                        } else if show {
                             self.mcp_panel = Some(crate::mcp::Panel::list(&self.mcp_view));
                             self.menu = None;
                         } else {

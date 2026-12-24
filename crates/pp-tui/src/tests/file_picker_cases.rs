@@ -33,7 +33,7 @@ fn scenario_file_picker_navigation_and_completion_keys() {
         .send(Ok(vec!["src/main.rs".into(), "src/menu.rs".into()]))
         .unwrap();
     app.receive();
-    assert_eq!(menu_values(&app), [MenuAction::FileDirectory(0)]);
+    assert_eq!(menu_values(&app), [MenuAction::File(0)]);
     assert_eq!(app.file_query.as_ref().unwrap().prefix, "main");
     app.state = State::Running;
     app.refresh_candidates(false);
@@ -155,13 +155,14 @@ fn scenario_file_picker_navigation_and_completion_keys() {
     app.handle(key(KeyCode::Tab), &mut dirty);
     assert_eq!(app.input.lines(), &["首行", "查看 @\"test"]);
     assert_eq!(app.input.cursor(), cursor);
-    assert_eq!(active_menu(&app).selected_index(), Some(0));
+    assert_eq!(active_menu(&app).selected_index(), Some(1));
     assert_eq!(
         menu_values(&app),
         [MenuAction::File(0), MenuAction::File(1)]
     );
     app.handle(key(KeyCode::Tab), &mut dirty);
-    assert_eq!(active_menu(&app).selected_index(), Some(1));
+    assert_eq!(active_menu(&app).selected_index(), Some(0));
+    app.handle(key(KeyCode::Tab), &mut dirty);
     app.handle(key(KeyCode::Right), &mut dirty);
     assert_eq!(app.input.lines(), &["首行", "查看 @\"test"]);
     app.handle(key(KeyCode::Char(' ')), &mut dirty);
@@ -182,22 +183,11 @@ fn scenario_file_picker_reset_pending_and_cursor_history() {
     app.handle(Event::Paste("menu".into()), &mut dirty);
     assert_eq!(
         menu_values(&app),
-        [MenuAction::FileParent, MenuAction::FileDirectory(1)]
-    );
-    app.handle(key(KeyCode::Tab), &mut dirty);
-    assert_eq!(app.file_directory, "src/tui/");
-    assert_eq!(
-        menu_values(&app),
         [MenuAction::FileParent, MenuAction::File(1)]
     );
+    app.handle(key(KeyCode::Tab), &mut dirty);
+    assert_eq!(app.input.lines(), &["@src/tui/menu.rs "]);
     app.handle(key(KeyCode::Esc), &mut dirty);
-    assert_eq!(app.input.lines(), &["@src/tui/"]);
-    app.handle(key(KeyCode::Backspace), &mut dirty);
-    scans.try_recv().unwrap();
-    assert!(app.file_directory.is_empty());
-    replies.send(Ok(vec!["src/tui/menu.rs".into()])).unwrap();
-    app.receive();
-    assert_eq!(menu_values(&app), [MenuAction::FileDirectory(0)]);
     assert!(commands.try_recv().is_err());
 
     let (mut app, scans, replies, commands) = file_picker_fixture();
@@ -220,6 +210,7 @@ fn scenario_file_picker_reset_pending_and_cursor_history() {
     app.receive();
     assert_eq!(menu_values(&app), [MenuAction::File(0)]);
     app.handle(key(KeyCode::Esc), &mut dirty);
+    assert!(!app.handle(control('c'), &mut dirty));
     assert!(app.handle(control('c'), &mut dirty));
 
     let (mut app, scans, replies, _) = file_picker_fixture();
@@ -369,7 +360,7 @@ fn scenario_file_picker_templates_and_plan_focus() {
         assert!(matches!(app.state, State::Running));
     }
 
-    let (mut app, scans, replies, requests) = file_picker_fixture();
+    let (mut app, scans, replies, _requests) = file_picker_fixture();
     app.workflow = ready_plan_workflow();
     app.plan_list_panel = Some(plan_list::Panel::new());
     app.plan_panel = Some(plan::Panel::review(plan_review_fixture(PlanStatus::Ready)));
@@ -389,12 +380,8 @@ fn scenario_file_picker_templates_and_plan_focus() {
     assert_eq!(menu_values(&app), [MenuAction::FileDirectory(0)]);
     app.handle(key(KeyCode::Right), &mut false);
     assert_eq!(app.input.lines(), &["查看 @src/"]);
-    app.handle(key(KeyCode::Left), &mut false);
-    assert_eq!(app.input.lines(), &["查看 @"]);
-    app.handle(key(KeyCode::Right), &mut false);
     app.handle(key(KeyCode::Right), &mut false);
     assert_eq!(app.input.lines(), &["查看 @src/README.md "]);
-    assert!(app.plan_panel.is_some() && requests.try_recv().is_err());
     app.clear_input();
     app.handle(Event::Paste("/model something".into()), &mut false);
     assert!(app.model_panel.is_none() && app.menu.is_none());

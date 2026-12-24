@@ -92,6 +92,8 @@ impl Activity {
             frame: 0,
             clock: palette::waiting_clock(0),
             started: Some(started),
+            phase_started: started,
+            last_delta_at: started,
             waiting_started: None,
             label: "Requesting model".into(),
             summary_label: None,
@@ -103,6 +105,29 @@ impl Activity {
             run_seconds: 0,
             running: true,
         }
+    }
+
+    fn is_urgent_phase(label: &str) -> bool {
+        matches!(
+            label,
+            "Cancelling"
+                | "Waiting for input"
+                | "Compacting context"
+                | "Switching model"
+                | "Model attempt failed"
+                | "Waiting to retry"
+        )
+    }
+
+    fn clears_summary(label: &str) -> bool {
+        matches!(
+            label,
+            "Cancelling" | "Compacting context" | "Switching model" | "Waiting to retry"
+        )
+    }
+
+    pub(super) fn note_delta(&mut self, now: Instant) {
+        self.last_delta_at = now;
     }
 
     pub(super) fn tick(&mut self, now: Instant) -> bool {
@@ -136,10 +161,29 @@ impl Activity {
         self.entry.layout = None;
     }
 
-    pub(super) fn live_line(&self) -> Line<'static> {
-        let label = self.summary_label.as_deref().unwrap_or(&self.label);
+    pub(super) fn live_line(&self, now: Instant) -> Line<'static> {
+        let urgent = Self::is_urgent_phase(&self.label);
+        let label = if urgent {
+            self.label.as_str()
+        } else {
+            self.summary_label.as_deref().unwrap_or(&self.label)
+        };
         if self.waiting_started.is_some() {
-            self.sweep_line(&format!("{label} · {}", self.duration_text()))
+            return self.sweep_line(&format!("{label} · {}", self.duration_text()));
+        }
+        let phase_secs = now.saturating_duration_since(self.phase_started).as_secs();
+        let idle_secs = now.saturating_duration_since(self.last_delta_at).as_secs();
+        let streaming_phase = matches!(
+            self.label.as_str(),
+            "Requesting model" | "Thinking" | "Responding"
+        );
+        if streaming_phase && idle_secs >= 15 {
+            self.sweep_line(&format!(
+                "{label} · waiting for response ({})",
+                Self::format_duration(idle_secs)
+            ))
+        } else if phase_secs >= 3 && self.label != "Cancelling" {
+            self.sweep_line(&format!("{label} · {}", Self::format_duration(phase_secs)))
         } else {
             self.sweep_line(label)
         }
@@ -302,7 +346,13 @@ impl Activity {
     pub(super) fn phase(&mut self, label: &str) {
         if self.running && self.label != "Cancelling" && self.label != label {
             self.label = label.into();
+            if Self::clears_summary(label) {
+                self.summary_label = None;
+                self.pending_summary = None;
+            }
             let now = Instant::now();
+            self.phase_started = now;
+            self.last_delta_at = now;
             // The ask stage measures its own wait time; other stages keep using the start of the whole turn.
             self.waiting_started =
                 (label == "Waiting for input" && self.started.is_some()).then_some(now);

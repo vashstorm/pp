@@ -58,7 +58,7 @@ fn plan_tui_external_file_error_case(fault: &str) {
         "oversized" => assert_eq!(std::fs::metadata(&path).unwrap().len(), 262_145),
         _ => unreachable!(),
     }
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 

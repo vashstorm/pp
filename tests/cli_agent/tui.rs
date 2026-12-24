@@ -386,13 +386,16 @@ impl Pty {
                 return false;
             }
             // The menu above also uses the arrow, so only the last prompt belongs to the main input box.
-            let Some(start) = lines.iter().rposition(|line| line.starts_with('❯')) else {
+            let Some(start) = lines
+                .iter()
+                .rposition(|line| line.starts_with('❯') || line.starts_with('!'))
+            else {
                 return false;
             };
             lines[start..]
                 .iter()
                 .take_while(|line| !line.starts_with('─'))
-                .any(|line| line.trim_start_matches('❯').trim() == expected)
+                .any(|line| line.trim_start_matches(['❯', '!']).trim() == expected)
         });
     }
 
@@ -950,16 +953,12 @@ fn create_tool_session(server: &TestServer, home: &Path, protocol: &str) -> Stri
     }
     pty.text("tui-remembered");
     pty.ready();
-    // The session identity no longer produces a regular reminder.
-    assert!(!pty.parser.screen().contents().contains("Session:"));
+    // Non-error session identity toast shows on the input border (not in scrollback).
+    assert!(pty.parser.screen().contents().contains("Session:"));
     pty.input("/quit\r");
     pty.wait_for(
         "the session hint does not enter terminal history after exit",
-        |screen| {
-            !screen.alternate_screen()
-                && screen.contents().contains("tui-remembered")
-                && !screen.contents().contains("Session:")
-        },
+        |screen| !screen.alternate_screen() && screen.contents().contains("tui-remembered"),
     );
     pty.finish();
     no_more(server);

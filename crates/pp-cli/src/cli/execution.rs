@@ -14,6 +14,42 @@ use pp_core::events;
 use pp_mock_ai as mock_ai;
 use pp_runtime::agent;
 
+fn tool_start_summary(name: &str, arguments: &serde_json::Value) -> String {
+    let pick = |key: &str| {
+        arguments
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let raw = match name {
+        "read" | "write" | "edit" => pick("path").or_else(|| pick("file_path")),
+        "rg" => pick("pattern"),
+        "glob" => pick("pattern").or_else(|| pick("path")),
+        "bash" => pick("command"),
+        "bash_task" => pick("action"),
+        "eval" => pick("title").or_else(|| pick("code")),
+        "web_search" => pick("query"),
+        "task" => pick("description"),
+        _ => pick("path")
+            .or_else(|| pick("query"))
+            .or_else(|| pick("command")),
+    };
+    let Some(text) = raw else {
+        return String::new();
+    };
+    let single = text.lines().next().unwrap_or(text).trim();
+    let sanitized = pp_core::text::display_text(single);
+    const MAX_CHARS: usize = 72;
+    if sanitized.chars().count() <= MAX_CHARS {
+        sanitized.into_owned()
+    } else {
+        let mut out: String = sanitized.chars().take(MAX_CHARS - 1).collect();
+        out.push('…');
+        out
+    }
+}
+
 /// Non-interactive task options (output mode, resume marker, schema buffer, output file
 /// and cancellation guard).
 #[derive(Default)]
@@ -233,13 +269,20 @@ fn run_cli_execution(
                 visible = false;
                 newline = true;
             }
-            AgentEvent::ToolStarted { id, name, .. } => {
-                cli_write(
-                    stderr,
-                    &format!("tool {name}: running\n"),
-                    &mut err_broken,
-                    &mut first_error,
-                );
+            AgentEvent::ToolStarted {
+                id,
+                name,
+                arguments,
+            } => {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&arguments).unwrap_or(serde_json::Value::Null);
+                let detail = tool_start_summary(&name, &parsed);
+                let line = if detail.is_empty() {
+                    format!("tool {name}: running\n")
+                } else {
+                    format!("tool {name}: {detail}\n")
+                };
+                cli_write(stderr, &line, &mut err_broken, &mut first_error);
                 streamed_output.clear();
                 current_tool = Some((id, name));
             }

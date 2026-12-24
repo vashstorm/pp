@@ -117,7 +117,7 @@ fn tui_cancel_mcp_stops_real_work_and_restarts_only_for_new_call() {
         assert_eq!(calls, ["old request", "new request"]);
         if protocol == "completion" { final_reply(request, "MCP recovered after cancellation"); } else { response_final(request, "MCP recovered after cancellation"); }
         pty.text("MCP recovered after cancellation");
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         super::mcp::assert_stopped(dir.path());
 }

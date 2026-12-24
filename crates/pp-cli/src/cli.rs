@@ -10,6 +10,7 @@ mod non_interactive;
 
 pub(crate) use banner::cli_lsp_report;
 pub use banner::prelude;
+pub use banner::prelude_non_interactive;
 pub use banner::stop_cli_lsp;
 pub use banner::write_resume_hint;
 use banner::{CLI_IDLE_TICK, CliInput, cli_input_lines};
@@ -62,7 +63,7 @@ pub fn run_line_mode(
         writeln!(stderr, "error: {error:#}")?;
         writeln!(
             stderr,
-            "Configuration unavailable; model tasks are disabled. Fix the config files and restart pp. /quit still exits cleanly."
+            "Configuration unavailable; model tasks are disabled. Check ~/.pp/agent/ (or run `pp init-config` / interactive `/login`). /quit still exits cleanly."
         )?;
     }
     let input = match cli_input_lines() {
@@ -115,10 +116,16 @@ pub fn run_line_mode(
         // command is the exception and must produce a non-zero exit code.
         if matches!(command, Some(commands::Command::Unknown)) {
             if synthetic {
-                return stop_cli_lsp(
-                    agent.as_ref().ok(),
-                    Err(anyhow::anyhow!("unknown command: {prompt}; use /help")),
-                );
+                let message =
+                    match commands::suggest_command(prompt, &file_commands, &invocable_skills) {
+                        Some(suggestion) => {
+                            format!(
+                                "unknown command: {prompt}; did you mean {suggestion}? (use /help)"
+                            )
+                        }
+                        None => format!("unknown command: {prompt}; use /help"),
+                    };
+                return stop_cli_lsp(agent.as_ref().ok(), Err(anyhow::anyhow!(message)));
             }
             continue;
         }
@@ -283,11 +290,33 @@ fn handle_local_command<'a>(
         if let Ok(agent) = agent.as_mut() {
             agent.ensure_subagents()?;
             if let Some(binding) = agent.subagents() {
-                writeln!(
-                    stderr,
-                    "{}",
-                    serde_json::to_string_pretty(&binding.snapshots())?
-                )?;
+                let snapshots = binding.snapshots();
+                let list = snapshots.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                if list.is_empty() {
+                    writeln!(stderr, "No subagent tasks running.")?;
+                } else {
+                    writeln!(stderr, "{:<14} {:<12} {:<12} TASK", "ID", "ROLE", "STATUS")?;
+                    for snap in list {
+                        let id = snap.get("id").and_then(|v| v.as_str()).unwrap_or("-");
+                        let role = snap.get("role").and_then(|v| v.as_str()).unwrap_or("-");
+                        let status = snap.get("status").and_then(|v| v.as_str()).unwrap_or("-");
+                        let task = snap
+                            .get("task")
+                            .or_else(|| snap.get("title"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let task = task.lines().next().unwrap_or(task);
+                        let task_short: String = task.chars().take(48).collect();
+                        writeln!(
+                            stderr,
+                            "{:<14} {:<12} {:<12} {}",
+                            pp_core::text::display_text(id),
+                            pp_core::text::display_text(role),
+                            pp_core::text::display_text(status),
+                            pp_core::text::display_text(&task_short),
+                        )?;
+                    }
+                }
             } else {
                 writeln!(
                     stderr,
@@ -496,6 +525,17 @@ fn handle_local_command<'a>(
             writeln!(stderr, "{}", commands::help(file_commands))?;
             return Ok(Flow::Continue);
         }
+        Some(commands::Command::HelpTopic(topic)) => {
+            match commands::help_for(topic, file_commands) {
+                Some(text) => writeln!(stderr, "{text}")?,
+                None => writeln!(stderr, "unknown command: {topic}; use /help")?,
+            }
+            return Ok(Flow::Continue);
+        }
+        Some(commands::Command::History) => {
+            writeln!(stderr, "/history requires the TUI; run pp in a terminal.")?;
+            return Ok(Flow::Continue);
+        }
         Some(commands::Command::Tips) => {
             writeln!(stderr, "{}", tips::text())?;
             return Ok(Flow::Continue);
@@ -568,7 +608,28 @@ fn handle_local_command<'a>(
             return Ok(Flow::Continue);
         }
         Some(commands::Command::Context) => {
-            writeln!(stderr, "/context requires the TUI; run pp in a terminal.")?;
+            if let Ok(active) = agent.as_mut() {
+                match active.diagnose_context() {
+                    Ok(report) => {
+                        writeln!(
+                            stderr,
+                            "Context: {} / {} tokens",
+                            report.active_tokens,
+                            report
+                                .context_window
+                                .map_or_else(|| "?".into(), |w| w.to_string())
+                        )?;
+                        for cat in &report.categories {
+                            if cat.tokens > 0 {
+                                writeln!(stderr, "  {:<28} {:>8} tokens", cat.name, cat.tokens)?;
+                            }
+                        }
+                    }
+                    Err(error) => writeln!(stderr, "error: {error:#}")?,
+                }
+            } else {
+                writeln!(stderr, "/context requires a configured session.")?;
+            }
             return Ok(Flow::Continue);
         }
         Some(commands::Command::Plan(_)) => {
@@ -783,6 +844,8 @@ fn run_agent_command(
         }
         Some(
             commands::Command::Help
+            | commands::Command::HelpTopic(_)
+            | commands::Command::History
             | commands::Command::Tips
             | commands::Command::Hooks(_)
             | commands::Command::Stats(_)

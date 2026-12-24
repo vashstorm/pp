@@ -54,7 +54,7 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
                 .collect();
             assert!(
                 rows[0].starts_with(&format!(
-                    "{} Grep: function applyEntry|function formatSummary 3 matches · 1 file · in",
+                    "{} Grep: function applyEntry|function formatSummary · 3 matches · 1 file · in",
                     palette::tool_icon("rg")
                 )),
                 "{text}"
@@ -108,13 +108,13 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
                 "count",
                 "# odd.txt:300\n*123|literal.txt:200\n\nTotal: 900\n",
                 json!({"outputMode":"count","matchCount":500,"totalMatchCount":900,"countComplete":true,"fileCount":2,"scopePath":".","fileMatches":[{"path":"# odd.txt","count":300},{"path":"*123|literal.txt","count":200}]}),
-                "count 900 matches · 2 files",
+                "count · 900 matches · 2 files",
             ),
             (
                 "count",
                 "Total (partial): 0\nCounts are partial\n",
                 json!({"outputMode":"count","matchCount":0,"totalMatchCount":0,"countComplete":false,"fileCount":0,"scopePath":".","fileMatches":[]}),
-                "count 0 matches (partial) · 0 files",
+                "count · 0 matches (partial) · 0 files",
             ),
         ] {
             let result = json!({"ok":true,"content":content,"details":details});

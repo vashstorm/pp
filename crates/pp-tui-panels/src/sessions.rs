@@ -308,11 +308,13 @@ impl Panel {
         if !self.actionable() {
             return;
         }
-        if let Some(session) = self.sessions.get(self.selected)
-            && Some(session.id.as_str()) != self.current_id.as_deref()
-        {
-            self.feedback = None;
-            self.phase = Phase::ConfirmDelete(self.selected);
+        if let Some(session) = self.sessions.get(self.selected) {
+            if Some(session.id.as_str()) == self.current_id.as_deref() {
+                self.feedback = Some("Cannot delete the active session.".into());
+            } else {
+                self.feedback = None;
+                self.phase = Phase::ConfirmDelete(self.selected);
+            }
         }
     }
 
@@ -337,7 +339,14 @@ impl Panel {
         }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Esc => return Action::Cancel,
+            KeyCode::Esc => {
+                if !self.query.is_empty() {
+                    self.query.clear();
+                    self.dirty = true;
+                    return Action::None;
+                }
+                return Action::Cancel;
+            }
             KeyCode::Char('p') if control && self.actionable() => {
                 if let Some(session) = self.sessions.get(self.selected) {
                     self.phase = Phase::Pinning {
@@ -365,7 +374,7 @@ impl Panel {
                 self.selected = self.sessions.len().saturating_sub(1);
             }
             KeyCode::Delete => self.confirm_delete(),
-            KeyCode::Backspace if control || self.query.is_empty() => self.confirm_delete(),
+            KeyCode::Backspace if control => self.confirm_delete(),
             KeyCode::Backspace => {
                 crate::filter::pop_grapheme(&mut self.query);
                 self.dirty = true;
@@ -453,7 +462,37 @@ impl Panel {
         };
         frame.render_widget(
             self.feedback.as_deref().map_or_else(
-                || pp_tui_render::key_hint::line(hint),
+                || {
+                    if matches!(
+                        self.phase,
+                        Phase::ConfirmDelete(_)
+                            | Phase::Deleting(_)
+                            | Phase::Restoring
+                            | Phase::Pinning { .. }
+                    ) || self.pending
+                        || self.error.is_some()
+                    {
+                        pp_tui_render::key_hint::fit_best(&[hint, "`Esc` cancel"], area.width)
+                    } else if self.all_projects {
+                        pp_tui_render::key_hint::fit_best(
+                            &[
+                                "`Ctrl+P` pin · `Del` delete · `↵` select · `←` folder · `Esc` cancel",
+                                "`Del` delete · `↵` select · `←` folder · `Esc` cancel",
+                                "`↵` select · `Esc` cancel",
+                            ],
+                            area.width,
+                        )
+                    } else {
+                        pp_tui_render::key_hint::fit_best(
+                            &[
+                                "`Ctrl+P` pin · `Del` delete · `↵` select · `→` all · `Esc` cancel",
+                                "`Del` delete · `↵` select · `→` all · `Esc` cancel",
+                                "`↵` select · `Esc` cancel",
+                            ],
+                            area.width,
+                        )
+                    }
+                },
                 |feedback| {
                     Line::styled(
                         feedback,
@@ -799,6 +838,9 @@ mod tests {
                     .contains("No matching sessions.")
             );
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::None));
+            // First Esc clears the active query; second Esc closes the panel.
+            assert!(matches!(panel.key(key(KeyCode::Esc)), Action::None));
+            assert!(panel.query.is_empty());
             assert!(matches!(panel.key(key(KeyCode::Esc)), Action::Cancel));
         }
 
@@ -945,7 +987,10 @@ mod tests {
             );
             panel.key(key(KeyCode::Esc));
             assert!(matches!(panel.phase, Phase::Ready));
+            // Plain Backspace on an empty query no longer triggers deletion.
             panel.key(key(KeyCode::Backspace));
+            assert!(matches!(panel.phase, Phase::Ready));
+            panel.key(key(KeyCode::Delete));
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::Delete(1)));
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::None));
             assert!(matches!(panel.key(key(KeyCode::Esc)), Action::None));
@@ -953,7 +998,7 @@ mod tests {
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::Resume(1)));
 
             // Successful delete removes the deleted row in place without flashing "Searching sessions…".
-            panel.key(key(KeyCode::Backspace));
+            panel.key(key(KeyCode::Delete));
             assert!(matches!(panel.key(key(KeyCode::Enter)), Action::Delete(1)));
             let deleting_screen = render(&mut panel, 100, 20).0;
             assert!(deleting_screen.contains("Deleting session…"));

@@ -551,8 +551,8 @@ impl App {
                 .unwrap_or(0);
             self.menu = Some(
                 SelectionMenu::new(items, preferred).with_hint(key_hint::line(platform_text(
-                    "`Enter` recall · `⌥ + R` resume queue · `Esc` close",
-                    "`Enter` recall · `Ctrl + R` resume queue · `Esc` close",
+                    "`Enter` recall · `Del` drop · `⌥ + R` resume · `Esc` close",
+                    "`Enter` recall · `Del` drop · `Ctrl + R` resume · `Esc` close",
                 ))),
             );
         }
@@ -568,6 +568,25 @@ impl App {
             self.refresh_pending_menu();
         } else {
             self.notify(Level::Normal, "No pending messages.".into());
+        }
+    }
+
+    pub(crate) fn discard_pending(&mut self, id: u64) {
+        match self.input_queue.recall(id) {
+            Ok(Some(_)) => {
+                if !self.has_pending() {
+                    self.close_pending_menu();
+                    self.queue_paused = false;
+                } else {
+                    self.refresh_pending_menu();
+                }
+                self.show_toast(Level::Normal, "Pending message dropped.");
+            }
+            Ok(None) => {
+                self.refresh_pending_menu();
+                self.notify(Level::Normal, "Message is already being applied.".into());
+            }
+            Err(error) => self.notify(Level::Error, error.to_string()),
         }
     }
 

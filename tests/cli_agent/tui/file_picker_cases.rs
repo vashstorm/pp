@@ -65,7 +65,7 @@ fn tui_file_picker_inserts_path_without_sending() {
             );
             vt100::Color::Rgb(255, 190, 55)
         } else {
-            vt100::Color::Idx(15)
+            vt100::Color::Rgb(250, 250, 250)
         };
         assert_eq!(
             screen.cell(row as u16, col as u16).unwrap().fgcolor(),
@@ -234,7 +234,7 @@ fn tui_file_picker_inserts_path_without_sending() {
     pty.wait_for("the menu is open before quitting", |screen| {
         has_item(screen, "README.md")
     });
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }
@@ -285,7 +285,7 @@ fn tui_image_path_paste_and_persistent_recall_send_real_images_both_protocols() 
         }
         pty.text("image-first-done");
         pty.completed();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         std::fs::remove_file(path).unwrap();
         let id = saved_session_id(home.path());
@@ -317,7 +317,7 @@ fn tui_image_path_paste_and_persistent_recall_send_real_images_both_protocols() 
         }
         pty.text("image-recall-done");
         pty.completed();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
     }

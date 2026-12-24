@@ -301,6 +301,7 @@ fn draw_list_rows(
     let free_glyph = if ascii { "." } else { "⛶" };
     let buffer_glyph = if ascii { "x" } else { "⛝" };
     let expanded_mark = if ascii { " v" } else { " ▾" };
+    let collapsed_mark = if ascii { " >" } else { " ▸" };
 
     let denom = report
         .context_window
@@ -329,6 +330,8 @@ fn draw_list_rows(
                 let pct_str = format_pct(cat.tokens, denom, cat.in_context);
                 let suffix = if expanded.get(cat_idx).copied().unwrap_or(false) {
                     expanded_mark
+                } else if !cat.items.is_empty() {
+                    collapsed_mark
                 } else {
                     ""
                 };

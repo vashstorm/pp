@@ -111,7 +111,7 @@ fn thinking_and_bash_cards_stream_with_default_style_and_expand_without_editing_
         response_final(request, "done");
     }
     pty.text("done");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&server);
 }
@@ -189,10 +189,16 @@ fn streaming_tui_both_protocols_live_colors_scroll_resize_and_bash() {
             "the transcript must already have visible rows after paging up: {before:?}"
         );
         let mut old_view = before[..activity - 1].to_vec();
-        let button = " Jump to bottom (click) ↓ ";
         let last_row = old_view.last_mut().unwrap();
-        assert!(last_row.contains(button));
-        *last_row = last_row.replace(button, &" ".repeat(button.chars().count()));
+        assert!(last_row.contains("Jump to bottom (Esc"), "{last_row}");
+        let start = last_row.find(" Jump to bottom (Esc").unwrap();
+        let end = last_row[start..]
+            .find(") ")
+            .map_or(last_row.len(), |i| start + i + 2);
+        last_row.replace_range(
+            start..end,
+            &" ".repeat(last_row[start..end].chars().count()),
+        );
         streaming_delta(&mut stream, protocol, "-last");
         full.push_str("-last");
         streaming_complete(&mut stream, protocol, &full);
@@ -205,15 +211,24 @@ fn streaming_tui_both_protocols_live_colors_scroll_resize_and_bash() {
             .lines()
             .map(str::to_owned)
             .collect();
+        let strip_bar = |rows: &[String]| {
+            rows.iter()
+                .map(|r| {
+                    r.trim_end_matches(['│', '┃', '|', '#'])
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            after[..old_view.len()],
-            old_view[..],
+            strip_bar(&after[..old_view.len()]),
+            strip_bar(&old_view),
             "the viewport must stay in place while paged up"
         );
         assert!(
             after[old_view.len()..]
                 .iter()
-                .any(|row| row.contains(button))
+                .any(|row| row.contains("Jump to bottom (Esc"))
         );
         assert!(
             !pty.parser.screen().contents().contains("line-59-last"),
@@ -277,7 +292,7 @@ fn streaming_tui_both_protocols_live_colors_scroll_resize_and_bash() {
         pty.ready();
         pty.input("interrupt running\r");
         let (_request, _) = receive_at(&server, path);
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&server);
     }

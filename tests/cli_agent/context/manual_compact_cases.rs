@@ -65,7 +65,14 @@ fn context_manual_compact_summarizes_old_prefix_and_keeps_native_suffix() {
         "{compaction_status}"
     );
     // The old tool batch ran once and was never replayed.
-    assert_eq!(stderr.matches("tool read: running").count(), 1, "{stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|l| l.contains("tool read:") && !l.contains("tool read: ok"))
+            .count(),
+        1,
+        "{stderr}"
+    );
     no_more(&server);
     let statistics = super::super::stats::database(dir.path());
     let summaries: i64 = statistics

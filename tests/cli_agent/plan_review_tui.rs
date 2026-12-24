@@ -62,7 +62,7 @@ fn plan_review_case(action: usize) {
             );
             if action == 4 {
                 let id = saved_session_id(home.path());
-                pty.input("\x03");
+                pty.input("\x03\x03");
                 pty.finish();
                 pty = Pty::start_with_args(project.path(), home.path(), &["-r", &id]);
                 pty.ready();
@@ -259,7 +259,7 @@ fn plan_review_case(action: usize) {
                     b"approved bytes"
                 );
             }
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         no_more(&fixture);
 }
@@ -324,7 +324,7 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
         no_more(&fixture);
         let id = saved_session_id(home.path());
         let before = std::fs::read(&path).unwrap();
-        pty.input("\x03");
+        pty.input("\x03\x03");
         pty.finish();
         let mut resumed = Pty::start_with_args(project.path(), home.path(), &["-r", &id]);
         resumed.ready();
@@ -336,7 +336,7 @@ fn plan_review_tui_binds_reports_to_revision_and_restores_without_replaying() {
         plan_wait_report(&mut resumed, "Review TWO");
         assert_eq!(std::fs::read(&path).unwrap(), before);
         no_more(&fixture);
-        resumed.input("\x03");
+        resumed.input("\x03\x03");
         resumed.finish();
 }
 

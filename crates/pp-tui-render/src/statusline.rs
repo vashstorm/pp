@@ -45,7 +45,9 @@ fn plan_mode() -> Color {
     theme::palette().plan_mode
 }
 // Minimum field space still needed beside the mode tag (icon plus at least one character).
-const MIN_AFTER_MODE: usize = FIELD_ICON_WIDTH + 1;
+fn min_after_mode(icons: IconMode) -> usize {
+    Span::raw(model_icon(icons)).width() + 2
+}
 fn model_color() -> Color {
     theme::palette().status_model
 }
@@ -218,10 +220,8 @@ pub fn permission_icon(icons: IconMode) -> &'static str {
         IconMode::Ascii => "!",
     }
 }
-const ICON_WIDTH: usize = 2;
-// Fixed overhead of separator and icon columns in the width budget.
+// Fixed overhead of separator columns in the width budget.
 const SEPARATOR_WIDTH: usize = 3;
-const FIELD_ICON_WIDTH: usize = ICON_WIDTH + 1;
 // Below this width for the directory field, hide git first and then shorten the model rather than squeezing the directory to nothing.
 const MIN_DIRECTORY: usize = 8;
 // Speed icon thresholds in tok/s.
@@ -306,7 +306,7 @@ pub fn status_line(
                 .add_modifier(Modifier::BOLD),
         )
     };
-    let separator = || Span::styled(" · ", Style::default().fg(Color::DarkGray));
+    let separator = || Span::styled(" · ", Style::default().fg(theme::palette().dim));
     let think = match think_level {
         ThinkLevel::None => "off",
         ThinkLevel::Low => "low",
@@ -319,10 +319,14 @@ pub fn status_line(
     // Font Awesome flame); ASCII mode uses ladder characters.
     let think_icon = palette::think_icon(think_level);
     let icon = |glyph, color| Span::styled(format!("{glyph} "), Style::default().fg(color));
+    let icon_slot = |glyph: &str| Span::raw(glyph).width() + 1;
     let think_width = Line::from(think).width();
-    let effort_width = SEPARATOR_WIDTH + FIELD_ICON_WIDTH + think_width;
-    let dir_fixed = SEPARATOR_WIDTH + FIELD_ICON_WIDTH;
-    let field_slot = |text: &str| SEPARATOR_WIDTH + FIELD_ICON_WIDTH + Line::from(text).width();
+    let effort_width = SEPARATOR_WIDTH + icon_slot(think_icon) + think_width;
+    let dir_fixed = SEPARATOR_WIDTH + icon_slot(directory_icon(icons));
+    let field_slot =
+        |glyph: &str, text: &str| SEPARATOR_WIDTH + icon_slot(glyph) + Line::from(text).width();
+    let model_glyph = model_icon(icons);
+    let git_glyph = git_icon(icons);
     let workdir_full = Line::from(context.workdir.as_str()).width();
     let git = context.git.as_ref().map(|git| git.label());
 
@@ -330,33 +334,32 @@ pub fn status_line(
     let mut model_text = model_display.clone();
     let mut git_text = git.clone();
     let mut workdir_text = context.workdir.clone();
+    let git_slot = git.as_deref().map_or(0, |text| field_slot(git_glyph, text));
     if width
-        < field_slot(&model_display)
+        < field_slot(model_glyph, &model_display)
             + effort_width
             + dir_fixed
             + workdir_full
-            + git.as_deref().map_or(0, field_slot)
+            + git_slot
     {
         // 1) Shorten the cwd (git is kept).
         let mut cwd_slot = width.saturating_sub(
-            field_slot(&model_display)
-                + effort_width
-                + dir_fixed
-                + git.as_deref().map_or(0, field_slot),
+            field_slot(model_glyph, &model_display) + effort_width + dir_fixed + git_slot,
         );
         if cwd_slot < MIN_DIRECTORY && git_text.is_some() {
             // 2) Hide git and give the space to the directory.
             git_text = None;
-            cwd_slot = width.saturating_sub(field_slot(&model_display) + effort_width + dir_fixed);
+            cwd_slot = width
+                .saturating_sub(field_slot(model_glyph, &model_display) + effort_width + dir_fixed);
         }
         if cwd_slot < MIN_DIRECTORY {
             // 3) Shorten the model.
             model_text = compact(
                 &model_display,
-                (width / 4).max(12).saturating_sub(FIELD_ICON_WIDTH),
+                (width / 4).max(12).saturating_sub(icon_slot(model_glyph)),
                 false,
             );
-            if width < field_slot(&model_text) + effort_width + dir_fixed {
+            if width < field_slot(model_glyph, &model_text) + effort_width + dir_fixed {
                 // 4) Still too wide: keep the model prefix, permission and mode.
                 let mut spans = vec![Span::styled(
                     compact(&model_display, width, false),
@@ -374,12 +377,16 @@ pub fn status_line(
                     if width > 0 || permission.is_some() {
                         spans.push(separator());
                     }
-                    spans.push(icon(plan_icon(icons), plan_mode()));
+                    let plan_glyph = plan_icon(icons);
+                    if plan_glyph != mode_text {
+                        spans.push(icon(plan_glyph, plan_mode()));
+                    }
                     spans.push(mode_span(mode_text));
                 }
                 return Line::from(spans);
             }
-            cwd_slot = width.saturating_sub(field_slot(&model_text) + effort_width + dir_fixed);
+            cwd_slot = width
+                .saturating_sub(field_slot(model_glyph, &model_text) + effort_width + dir_fixed);
         }
         workdir_text = compact(&context.workdir, cwd_slot, true);
     }
@@ -406,7 +413,10 @@ pub fn status_line(
     }
     if let Some(mode_text) = mode {
         spans.push(separator());
-        spans.push(icon(plan_icon(icons), plan_mode()));
+        let plan_glyph = plan_icon(icons);
+        if plan_glyph != mode_text {
+            spans.push(icon(plan_glyph, plan_mode()));
+        }
         spans.push(mode_span(mode_text));
     }
     spans.push(separator());
@@ -430,7 +440,7 @@ fn permission_field(mode: pp_config::config::PermissionMode) -> Span<'static> {
         PermissionMode::Plan => ("plan", theme.plan_mode),
         PermissionMode::Manual => ("manual", theme.status_input),
         PermissionMode::AcceptEdits => ("accept edits", theme.added),
-        PermissionMode::Auto => ("auto", theme.plan_mode),
+        PermissionMode::Auto => ("auto", theme.accent),
         PermissionMode::FullAccess => ("full access", theme.error_border),
     };
     let icon = permission_icon(theme::current_icons());
@@ -457,14 +467,24 @@ pub fn primary(
             .as_ref()
             .map_or(0, |span| SEPARATOR_WIDTH + span.width()),
     );
-    let mode_slot = |text: &str| SEPARATOR_WIDTH + FIELD_ICON_WIDTH + Line::from(text).width();
-    let budget_total = remaining.saturating_sub(1 + ICON_WIDTH);
+    let icons = theme::current_icons();
+    let plan_glyph = plan_icon(icons);
+    let mode_slot = |text: &str| {
+        let icon_cols = if plan_glyph == text {
+            0
+        } else {
+            Span::raw(plan_glyph).width() + 1
+        };
+        SEPARATOR_WIDTH + icon_cols + Line::from(text).width()
+    };
+    let budget_total = remaining.saturating_sub(1 + Span::raw(app_icon(icons)).width());
+    let min_after = min_after_mode(icons);
     let (mode_text, budget) =
         if mode == Mode::Execute || permissions == Some(pp_config::config::PermissionMode::Plan) {
             ("", budget_total)
-        } else if budget_total >= mode_slot("Plan") + MIN_AFTER_MODE {
+        } else if budget_total >= mode_slot("Plan") + min_after {
             ("Plan", budget_total - mode_slot("Plan"))
-        } else if budget_total >= mode_slot("P") + MIN_AFTER_MODE {
+        } else if budget_total >= mode_slot("P") + min_after {
             ("P", budget_total - mode_slot("P"))
         } else if budget_total >= mode_slot("P") {
             ("P", 0)
@@ -573,7 +593,7 @@ mod tests {
                 assert!(text.contains("! auto"), "{width}: {text}");
             }
             if width == 20 {
-                assert!(text.ends_with(" · P P"), "{text}");
+                assert!(text.ends_with(" · P"), "{text}");
             }
             if width == 100 {
                 assert!(text.contains("hig · ! auto ·"), "{text}");

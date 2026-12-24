@@ -444,7 +444,8 @@ fn scenario_notifications_task_startup_and_filtering() {
         .send(WorkerEvent::SessionStarted("fixture-session".into()))
         .unwrap();
     app.receive();
-    assert!(!draw(&mut app, 100, 30).contains("Session: fixture-session"));
+    // Non-error notifications now surface as ephemeral toasts on the input border.
+    assert!(draw(&mut app, 100, 30).contains("Session: fixture-session"));
     sender
         .send(WorkerEvent::completed(
             Instant::now(),
@@ -461,13 +462,14 @@ fn scenario_notifications_task_startup_and_filtering() {
         .write_full_for_test(&mut scrollback, &snapshot)
         .unwrap();
     let history = String::from_utf8_lossy(&scrollback);
-    assert!(history.contains("partial answer") && !history.contains("fixture-session"));
+    assert!(history.contains("partial answer"));
     assert_eq!(history.matches("request failed").count(), 1);
     let screen = draw(&mut app, 100, 30);
+    // Non-error SessionStarted toast shows on the input border while error stays in transcript.
     assert!(
         screen.contains("partial answer")
             && screen.contains("request failed")
-            && !screen.contains("Session:")
+            && screen.contains("Session: fixture-session")
     );
     assert_eq!(app.input.lines(), &["保留草稿🙂"]);
     assert_eq!(app.input.cursor(), cursor);
@@ -492,6 +494,8 @@ fn scenario_notifications_task_startup_and_filtering() {
     let mut filtered = super::app();
     let before = draw(&mut filtered, 100, 30);
     filtered.notify(Level::Normal, "routine success".into());
+    assert!(draw(&mut filtered, 100, 30).contains("routine success"));
+    filtered.toast = None;
     filtered.notify(Level::Error, " \n\t".into());
     let (events, receiver) = mpsc::channel();
     filtered.events = Some(receiver);
@@ -572,6 +576,10 @@ fn scenario_retry_notice() {
             .retry_notice
             .tick(Instant::now() + Duration::from_secs(61))
     );
+    // At 0s the notice transitions smoothly to "retrying now…" until cleared by the next event.
+    let screen = draw(&mut retry_app, 100, 30);
+    assert!(screen.contains("retrying now…"));
+    retry_app.retry_notice.clear();
     let screen = draw(&mut retry_app, 100, 30);
     assert!(!screen.contains("Retrying") && !screen.contains("connection reset by peer"));
 }

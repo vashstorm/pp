@@ -87,7 +87,7 @@ fn plan_tui_compact_then_execute_case(outcome: &str) {
         assert!(!project.path().join("canary.txt").exists());
     }
     no_more(&fixture);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 

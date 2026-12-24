@@ -102,7 +102,7 @@ fn lsp_tui_write_task(pty: &mut Pty, provider: &TestServer, path: &str, content:
 }
 
 fn lsp_tui_structured_rule(mut pty: Pty) {
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 

@@ -128,7 +128,7 @@ fn plan_tui_model_compaction_new_and_tree_never_restore_execute_authority() {
     pty.ready();
     assert!(!project.path().join("unauthorized").exists());
     assert_eq!(std::fs::read_to_string(path).unwrap(), PLAN_TUI_BODY);
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     no_more(&fixture);
 }
@@ -233,7 +233,7 @@ fn plan_mcp_resident_case() {
     // Execution still uses the same handshake and the same process; the unfinished follow-up request is cancelled afterwards.
     assert_eq!(plan_mcp_initialized(project.path()), 1);
     cancel_mcp_assert_pid_alive(&project.path().join("mcp-log.pid"));
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     drop(request);
     assert_eq!(plan_mcp_initialized(project.path()), 1);
@@ -260,7 +260,7 @@ fn plan_mcp_process_boundary_case(off: bool) {
     );
     assert_eq!(plan_mcp_initialized(project.path()), 1);
     let id = saved_session_id(home.path());
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     cancel_mcp_assert_pid_stopped(&project.path().join("mcp-log.pid"));
     let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo", "-r", &id]);
@@ -330,7 +330,7 @@ fn plan_mcp_process_boundary_case(off: bool) {
         std::fs::read(project.path().join("canary.txt")).unwrap(),
         b"MCP handoff executed"
     );
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
     drop(request);
     cancel_mcp_assert_pid_stopped(&project.path().join("mcp-log.pid"));
@@ -496,7 +496,7 @@ fn plan_completion_requires_success_and_approved_tasks() {
     });
     plan_wait_execute(&mut pty);
     pty.input("\x1b");
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }
 
@@ -621,6 +621,6 @@ fn plan_ctrl_g_opens_configured_external_editor_and_reloads_plan() {
     plan_final(request, protocol, "Executed externally edited plan.");
     pty.completed_after("Executed externally edited plan.");
     pty.ready();
-    pty.input("\x03");
+    pty.input("\x03\x03");
     pty.finish();
 }

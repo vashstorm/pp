@@ -72,16 +72,25 @@ pub(super) fn paint_chrome(
         }
         Some(Source::ReadItem(idx)) => {
             if let Some(item) = entry.read_group.get(idx) {
-                let (status_glyph, status_color, _) = anatomy::status_info(entry, icons);
+                let (status_glyph, status_color) = match item.status {
+                    EntryStatus::Running => (item.clock, palette::accent()),
+                    EntryStatus::Complete => (palette::done_icon(icons), palette::added()),
+                    EntryStatus::Failed => (palette::fail_icon(icons), palette::removed()),
+                };
                 let left = vec![
                     Span::raw(indent),
                     Span::styled(item.path.clone(), Style::default().fg(palette::accent())),
                 ];
                 let mut right = Vec::new();
                 if !item.meta.is_empty() {
+                    let meta_color = match item.status {
+                        EntryStatus::Running => palette::accent(),
+                        EntryStatus::Failed => palette::removed(),
+                        EntryStatus::Complete => palette::activity(),
+                    };
                     right.push(Span::styled(
                         format!("{}  ", item.meta),
-                        Style::default().fg(palette::activity()),
+                        Style::default().fg(meta_color),
                     ));
                 }
                 right.push(Span::styled(

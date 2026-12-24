@@ -80,6 +80,49 @@ impl Store {
         entries.reverse();
         Ok(entries)
     }
+
+    /// Searches recent input history across projects, newest first, deduplicating identical text.
+    /// Multi-word queries require every whitespace-separated term to appear (ASCII case-insensitive).
+    pub fn search_inputs(&self, query: &str, limit: usize) -> Result<Vec<InputEntry>> {
+        let limit = limit.min(INPUT_HISTORY_LIMIT);
+        let terms: Vec<String> = query
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let mut statement = self
+            .conn
+            .prepare("SELECT id,text,images FROM input_history ORDER BY id DESC LIMIT ?1")
+            .map_err(unavailable)?;
+        let rows = statement
+            .query_map([INPUT_HISTORY_LIMIT as i64], |row| {
+                Ok(InputEntry {
+                    id: row.get(0)?,
+                    text: row.get(1)?,
+                    images: serde_json::from_str(&row.get::<_, String>(2)?)
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                })
+            })
+            .map_err(unavailable)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut results = Vec::new();
+        for row in rows {
+            let entry = row.map_err(unavailable)?;
+            if !terms.is_empty() {
+                let lower = entry.text.to_ascii_lowercase();
+                if !terms.iter().all(|term| lower.contains(term.as_str())) {
+                    continue;
+                }
+            }
+            if !seen.insert(entry.text.clone()) {
+                continue;
+            }
+            results.push(entry);
+            if results.len() >= limit {
+                break;
+            }
+        }
+        Ok(results)
+    }
 }
 
 #[cfg(test)]

@@ -242,7 +242,16 @@ impl Panel {
                 self.control(Control::Cancel, None);
             }
             KeyCode::Char('x') if press && self.page == Page::Agents => {
-                self.control(Control::Kill, None);
+                if let Some(agent) = self.selected_agent() {
+                    let target = agent.id.clone();
+                    if self.pending_kill.as_deref() == Some(target.as_str()) {
+                        self.pending_kill = None;
+                        self.control(Control::Kill, None);
+                    } else {
+                        self.pending_kill = Some(target);
+                        self.notice = Some("Press x again to kill the selected subagent.".into());
+                    }
+                }
             }
             KeyCode::Char('r') if press && self.page == Page::Agents => {
                 if let Some(agent) = self.selected_agent() {

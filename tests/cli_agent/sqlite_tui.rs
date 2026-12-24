@@ -22,7 +22,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     first.input("!printf sqlite-shell\r");
     bang_shell_wait_footer(&mut first, "SQLite shell finished normally");
     bang_shell_wait_done(&mut first);
-    first.input("\x03");
+    first.input("\x03\x03");
     first.finish();
 
     let mut second = Pty::start_with_args(b.path(), home.path(), &[]);
@@ -41,9 +41,9 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
                 && rows.get(index + 1).is_some_and(|line| line.trim() == "second line retained")
         })
     });
-    second.input("\x1b[B\x1b[B\x1b[B");
+    second.input("\x1b[B\x1b[B\x1b[B\x1b[B");
     second.draft("sqlite draft retained");
-    second.input("\x03");
+    second.input("\x03\x03");
     second.finish();
 
     let path = config_path(home.path(), "history.db");
@@ -82,7 +82,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     paged.text("Session & History");
     paged.input("\x1b");
     paged.text("▄▄▄██▀▀██");
-    paged.input("\x03");
+    paged.input("\x03\x03");
     paged.finish();
 
     let mut shared = Pty::start_with_args(b.path(), home.path(), &[]);
@@ -91,7 +91,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     shared.draft("/help");
     shared.input("\x1b[A");
     shared.draft("sqlite-page-196");
-    shared.input("\x03");
+    shared.input("\x03\x03");
     shared.finish();
     let database = rusqlite::Connection::open(&path).unwrap();
     let (total, oldest): (i64, String) = database.query_row(
