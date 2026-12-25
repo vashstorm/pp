@@ -232,24 +232,21 @@ fn scenario_runtime_input_pending_queue_menu_and_resume() {
         .unwrap();
     res.queue_paused = true;
     res.state = State::Ready;
-    res.handle(opposite_function_key('r'), &mut dirty);
+    let resume = Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
+    res.handle(control('r'), &mut dirty);
     assert!(res.queue_paused && requests.try_recv().is_err());
-    // On macOS opposite_function_key('r') is Ctrl+R, which opens history search without resuming.
-    #[cfg(target_os = "macos")]
-    {
-        assert!(res.history_search_panel.is_some());
-        res.history_search_panel = None;
-    }
     res.input.insert_str("草稿");
     let cursor = res.input.cursor();
     for state in [State::Running, State::Cancelling, State::Unavailable] {
         res.state = state;
-        res.handle(function_key('r'), &mut dirty);
+        res.handle(resume.clone(), &mut dirty);
         assert!(res.queue_paused && requests.try_recv().is_err());
     }
     res.state = State::Ready;
     res.handle(function_key('q'), &mut dirty);
-    res.handle(function_key('r'), &mut dirty);
+    res.handle(control('r'), &mut dirty);
+    assert!(res.queue_menu && res.queue_paused && requests.try_recv().is_err());
+    res.handle(resume, &mut dirty);
     assert!(!res.queue_paused && !res.queue_menu);
     assert!(
         matches!(requests.try_recv().unwrap(), WorkerCommand::Run { prompt, .. } if prompt == "next task")

@@ -361,7 +361,6 @@ Slash commands work in TUI and line mode (`-p` rejects built-in slash commands w
 | --- | --- | --- |
 | `/doctor` | Run offline read-only environment and config diagnostics (also `pp doctor [--json]`) | TUI / Line |
 | `/help [command]`, `/tips` | Show full command help (with argument completion), topic usage, or grouped commands & shortcuts (`Ctrl + F` searches in TUI) | TUI / Line |
-| `/history` | Search past TUI input history with previews and relative timestamps (also `Ctrl + R`; on non-macOS `Ctrl + R` resumes only when a paused queue is actionable) | TUI |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | Open unified Settings TUI (`/config`, `/settings` aliases) | TUI (partial Line) |
 | `/setup` | Open full-screen appearance wizard (icons, theme, tool cards) | TUI |
 | `/themes [icon] [theme] [tool_style]` | Select or apply icon style, color theme (20 choices), and tool card style (`/theme` alias) | TUI / Line |
@@ -418,9 +417,9 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 | Page expanded TODO list | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | View / recall pending steering & queued inputs | `⌥ + Q` | `Ctrl + Q` |
 | Delete previous word / move by word | `Ctrl + W`, `⌥ + Backspace` / `⌥ + B`, `⌥ + F` | `Ctrl + W`, `Alt + Backspace` / `Alt + B`, `Alt + F` |
-| Search input history (`history.db`) | `Ctrl + R` | `Ctrl + R` (when no paused queue is active) |
+| Recall input history at the first or last line | `↑` / `↓` | `↑` / `↓` |
 | Edit current draft in external editor | `Ctrl + G` | `Ctrl + G` |
-| Resume paused queue after cancel/failure | `⌥ + R` | `Ctrl + R` (when paused) |
+| Resume paused queue after cancel/failure | `⌥ + R` | `Alt + R` |
 | Cancel task; double-Esc when idle & empty opens `/tree` | `Esc` | `Esc` |
 | View help | `F1` | `F1` |
 | Progressive exit (overlay → cancel → clear draft → confirm quit) | `Ctrl + C` (twice when idle) | `Ctrl + C` (twice when idle) |
@@ -444,7 +443,7 @@ When a slash command, argument, or `@` path has multiple matches, the first `Tab
 - The status bar below the input displays: active `provider/model`, thinking effort (`off`, `low`, `med`, `hig`, `xhi`, `max`), permission shield & mode, `Plan` indicator when in Plan mode, working directory, and Git branch/dirty/ahead-behind status (refreshed every 2s).
 - Above the input (right-aligned) are real-time telemetry metrics: throughput (`tok/s`, flame icon above `180 tok/s`), short task title, context usage (`81.6%/500K`, or `<tokens>/?` when the model has no `context_window`), last input/output tokens, cache read/write, session cost, elapsed timer, running/completed subagent counts, and a `→ model · pending next request` hint while a model or effort switch is queued. Pending Steering/FollowUp items show as `Steering: N · Queued: M` (plus `Paused · ⌥ + R resume` when paused).
 - **Model Picker (`/model` or `⌥/Ctrl + P`)**: Upward overlay (max 15 rows) with live case-insensitive filtering, favorites (`Ctrl + F`) sorted first followed by usage count from `agent.db`, default toggle (`Ctrl + S`), and in-place effort selection when a model supports multiple levels.
-- **Steering & Queueing**: Submitting with `Enter` while busy adds a **Steering** message applied at the next safe tool-batch/turn boundary. `⌥/Alt + Enter` queues an independent **FollowUp** task. View or recall pending items with `⌥/Ctrl + Q`; resume a paused queue after cancellation/failure with `⌥/Ctrl + R`.
+- **Steering & Queueing**: Submitting with `Enter` while busy adds a **Steering** message applied at the next safe tool-batch/turn boundary. `⌥/Alt + Enter` queues an independent **FollowUp** task. View or recall pending items with `⌥/Ctrl + Q`; resume a paused queue after cancellation/failure with `⌥/Alt + R`.
 
 #### Desktop Notifications
 

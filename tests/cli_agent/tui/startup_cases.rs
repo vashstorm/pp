@@ -535,6 +535,7 @@ fn tips_shortcuts() -> Vec<&'static str> {
         vec![
             "Alt + A",
             "Alt + Enter",
+            "Alt + R",
             "Ctrl + A",
             "Ctrl + C",
             "Ctrl + E",
@@ -545,7 +546,6 @@ fn tips_shortcuts() -> Vec<&'static str> {
             "Ctrl + P",
             "Ctrl + PgUp/PgDn",
             "Ctrl + Q",
-            "Ctrl + R",
             "Ctrl + S",
             "Ctrl + S",
             "Ctrl + T",

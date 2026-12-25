@@ -98,9 +98,6 @@ impl App {
                 before_id,
                 result,
             } => self.apply_history_page(request_id, before_id, result),
-            Reply::InputsSearched { request_id, result } => {
-                self.receive_history_search(request_id, result);
-            }
             Reply::SessionsSearched {
                 panel_generation,
                 request_id,
@@ -127,42 +124,6 @@ impl App {
 
     /// Session search sent to the history worker; when the worker is unavailable it only
     /// notifies and never blocks the UI.
-    pub(crate) fn open_history_search(&mut self) {
-        let mut panel = crate::history_search::Panel::new();
-        if let Some(query) = panel.take_query() {
-            self.request_history_search(query);
-        }
-        self.history_search_panel = Some(panel);
-        self.menu = None;
-    }
-
-    pub(crate) fn request_history_search(&mut self, query: String) {
-        self.history_search_request_id = self.history_search_request_id.wrapping_add(1);
-        let request_id = self.history_search_request_id;
-        if !self.send_history(Request::SearchInputs { request_id, query })
-            && let Some(panel) = &mut self.history_search_panel
-        {
-            panel.set_error(HISTORY_UNAVAILABLE.into());
-        }
-    }
-
-    fn receive_history_search(
-        &mut self,
-        request_id: u64,
-        result: Result<Vec<pp_runtime::history::InputEntry>>,
-    ) {
-        if request_id != self.history_search_request_id {
-            return;
-        }
-        let Some(panel) = &mut self.history_search_panel else {
-            return;
-        };
-        match result {
-            Ok(entries) => panel.set_results(entries),
-            Err(error) => panel.set_error(format!("{error:#}")),
-        }
-    }
-
     pub(crate) fn history_search(
         &mut self,
         panel_generation: u64,
@@ -490,7 +451,6 @@ mod tests {
                 id,
                 text: format!("prompt-{id}"),
                 images: Vec::new(),
-                created_at_ms: 0,
             })
             .collect()
     }

@@ -35,6 +35,11 @@ pub(super) fn filter_fullscreen_modal_event(event: &Event) -> Option<bool> {
 
 impl App {
     pub(crate) fn handle(&mut self, event: Event, dirty: &mut bool) -> bool {
+        // Keep the editor's default redo binding out of all drafts and panels.
+        if matches!(&event, Event::Key(key) if key.code == KeyCode::Char('r') && key.modifiers == KeyModifiers::CONTROL)
+        {
+            return false;
+        }
         if self.desktop_notifications.update_focus(&event) {
             return false;
         }
@@ -74,8 +79,6 @@ impl App {
         let raw_before = self.raw_input_text();
         let previous = self.resources.bindings.clone();
         let undo = matches!(&event, Event::Key(key) if key.code == KeyCode::Char('u') && key.modifiers == KeyModifiers::CONTROL);
-        // Ctrl+R is reserved for input history search across all drafts.
-        let redo = false;
         if matches!(&event, Event::Key(key) if key.code == KeyCode::Esc)
             && self.resources.job.is_some()
         {
@@ -100,10 +103,8 @@ impl App {
         if self.resource_input_available() {
             let cursor = crate::attachment_edit::offset(&self.input, self.input.cursor());
             crate::attachment_edit::normalize(&mut self.input, &self.resources.bindings, cursor);
-            if (undo || redo)
-                && matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release)
-            {
-                self.resources.undo_input(&mut self.input, redo);
+            if undo && matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release) {
+                self.resources.undo_input(&mut self.input);
                 self.resources.cancel();
                 self.refresh_candidates(true);
                 *dirty = true;
@@ -178,9 +179,6 @@ impl App {
         }
         // Overlay chain: each stage consumes the event (`Some(quit)`) or passes it on.
         if let Some(quit) = self.handle_first_setting_event(&event, dirty) {
-            return quit;
-        }
-        if let Some(quit) = self.handle_history_search_event(&event, dirty) {
             return quit;
         }
         if let Some(quit) = self.handle_doctor_event(&event, dirty) {

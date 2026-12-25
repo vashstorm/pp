@@ -999,13 +999,13 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
 }
 
 #[test]
-fn ctrl_r_history_search_ctrl_w_word_delete_doctor_and_idle_border_hints() {
+fn ctrl_w_word_delete_doctor_and_idle_border_hints() {
     let mut app = super::app();
     app.state = State::Ready;
     app.show_welcome = false;
     let idle_screen = draw(&mut app, 100, 30);
     assert!(
-        idle_screen.contains("/ commands · @ files · ! shell · Ctrl+R history"),
+        idle_screen.contains("/ commands · @ files · ! shell"),
         "{idle_screen}"
     );
     // The input prompt row itself must stay empty.
@@ -1033,19 +1033,13 @@ fn ctrl_r_history_search_ctrl_w_word_delete_doctor_and_idle_border_hints() {
     assert_eq!(app.input.lines(), &[""]);
     assert!(!app.shell_mode);
 
-    // Even with an attached image, Ctrl+R opens history search instead of redo.
-    app.resources.images.push(pp_runtime::user_input::Image {
-        marker: "[image 1]".into(),
-        summary: "1x1".into(),
-        data_url: "data:image/png;base64,AA==".into(),
-        source_range: None,
-    });
-    app.handle(
-        Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
-        &mut false,
-    );
-    assert!(app.history_search_panel.is_some());
-    app.history_search_panel = None;
+    app.handle(Event::Paste("draft".into()), &mut false);
+    app.handle(control('u'), &mut false);
+    assert_eq!(app.input_text(), "");
+    app.handle(control('r'), &mut false);
+    assert_eq!(app.input_text(), "");
+    app.handle(key(KeyCode::Char('r')), &mut false);
+    assert_eq!(app.input_text(), "r");
 
     // `/doctor` works even when configuration is unavailable.
     let mut unavail = App::new(Err(anyhow::anyhow!("missing models"))).unwrap();

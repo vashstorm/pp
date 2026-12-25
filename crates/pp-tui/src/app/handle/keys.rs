@@ -294,18 +294,6 @@ impl App {
                 _ => {}
             }
         }
-        let should_resume_queue = FUNCTION_MODIFIER == KeyModifiers::CONTROL
-            && (self.queue_menu || self.can_resume_queue());
-        if key.code == KeyCode::Char('r')
-            && key.modifiers == KeyModifiers::CONTROL
-            && key.kind == KeyEventKind::Press
-            && self.completion_input_focused()
-            && !should_resume_queue
-            && self.menu.is_none()
-        {
-            self.open_history_search();
-            return Some(false);
-        }
         if key.code == KeyCode::Char('g')
             && key.modifiers == KeyModifiers::CONTROL
             && key.kind == KeyEventKind::Press
@@ -315,12 +303,13 @@ impl App {
             self.pending_draft_edit = true;
             return Some(false);
         }
-        if key.modifiers == FUNCTION_MODIFIER && matches!(key.code, KeyCode::Char('q' | 'r')) {
+        let resume = key.code == KeyCode::Char('r') && key.modifiers == KeyModifiers::ALT;
+        if resume || (key.code == KeyCode::Char('q') && key.modifiers == FUNCTION_MODIFIER) {
             if key.kind == KeyEventKind::Press
                 && self.model_picker_draft.is_none()
                 && !self.skills_pending
             {
-                if key.code == KeyCode::Char('r') {
+                if resume {
                     self.resume_queue();
                 } else if matches!(
                     self.state,

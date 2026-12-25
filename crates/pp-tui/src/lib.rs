@@ -13,9 +13,9 @@ mod worker_bridge;
 
 pub(crate) use pp_cli::{cli, commands, plugin_cli, shortcuts, stats};
 pub(crate) use pp_tui_panels::{
-    auth, btw, context_panel, dialog, doctor, files, help, history_search, mcp, model, permissions,
-    plan, plan_leave, plan_list, plugins, roles, sessions, settings, skills, subagents, themes,
-    todo, tree, welcome,
+    auth, btw, context_panel, dialog, doctor, files, help, mcp, model, permissions, plan,
+    plan_leave, plan_list, plugins, roles, sessions, settings, skills, subagents, themes, todo,
+    tree, welcome,
 };
 pub(crate) use pp_tui_render::{
     external_editor, frame_clock,
@@ -975,8 +975,6 @@ struct App {
     escape_tap: EscapeTap,
     quit_tap: QuitTap,
     toast: Option<Toast>,
-    history_search_panel: Option<history_search::Panel>,
-    history_search_request_id: u64,
     session_id: Option<String>,
     // Most recent ContextUpdated snapshot; rendering uses it directly and never
     // re-estimates per frame.

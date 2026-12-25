@@ -87,7 +87,8 @@ fn tui_real_task_keeps_draft_and_preserves_multiline() {
     assert_eq!(body["model"], "fixture-model");
     assert_eq!(body["messages"][1]["content"], "line one\nline two");
 
-    pty.input("next draft!");
+    // The terminal's DC2 byte must leave the draft focused and unchanged.
+    pty.input("next \x12draft!");
     pty.draft("next draft!");
     pty.input("\x7f");
     pty.draft("next draft");

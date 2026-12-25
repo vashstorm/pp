@@ -23,10 +23,6 @@ pub(super) enum Request {
         request_id: u64,
         before_id: Option<i64>,
     },
-    SearchInputs {
-        request_id: u64,
-        query: String,
-    },
     SyncAndSearch {
         panel_generation: u64,
         request_id: u64,
@@ -55,10 +51,6 @@ pub(super) enum Reply {
     InputsLoaded {
         request_id: u64,
         before_id: Option<i64>,
-        result: Result<Vec<InputEntry>>,
-    },
-    InputsSearched {
-        request_id: u64,
         result: Result<Vec<InputEntry>>,
     },
     SessionsSearched {
@@ -176,10 +168,6 @@ fn reply_to(
             request_id,
             before_id,
             result: store.load_inputs(before_id, INPUT_PAGE_SIZE),
-        },
-        Request::SearchInputs { request_id, query } => Reply::InputsSearched {
-            request_id,
-            result: store.search_inputs(&query, INPUT_PAGE_SIZE),
         },
         Request::SyncAndSearch {
             panel_generation,

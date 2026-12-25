@@ -196,8 +196,6 @@ impl App {
             escape_tap: EscapeTap::default(),
             quit_tap: crate::QuitTap::default(),
             toast: None,
-            history_search_panel: None,
-            history_search_request_id: 0,
             session_id: None,
             usage: None,
             token_speed: statusline::TokenSpeed::default(),

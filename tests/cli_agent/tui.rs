@@ -316,7 +316,7 @@ impl Pty {
         writer.flush().unwrap();
     }
 
-    /// P/S/Q/R/T send Option or Ctrl depending on the platform; O always uses Ctrl.
+    /// P/S/Q/T send Option or Ctrl depending on the platform; O always uses Ctrl.
     pub(super) fn function_key(&mut self, character: char) {
         let bytes: &str = if cfg!(target_os = "macos") {
             match character {
@@ -324,7 +324,6 @@ impl Pty {
                 's' => "\x1bs",
                 'o' => "\x0f",
                 'q' => "\x1bq",
-                'r' => "\x1br",
                 't' => "\x1bt",
                 _ => panic!("unsupported function key character: {character}"),
             }
@@ -334,7 +333,6 @@ impl Pty {
                 's' => "\x13",
                 'o' => "\x0f",
                 'q' => "\x11",
-                'r' => "\x12",
                 't' => "\x14",
                 _ => panic!("unsupported function key character: {character}"),
             }

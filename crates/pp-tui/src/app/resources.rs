@@ -126,7 +126,7 @@ impl App {
             }
             Ok(resources::Output::Images(images)) => {
                 if job.replace_paste {
-                    self.resources.undo_input(&mut self.input, false);
+                    self.resources.undo_input(&mut self.input);
                 }
                 self.insert_images(images);
             }

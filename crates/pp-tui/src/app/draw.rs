@@ -404,8 +404,6 @@ impl App {
             } else {
                 self.conversation.draw_native(frame, conversation);
             }
-        } else if let Some(panel) = &mut self.history_search_panel {
-            panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.help_panel {
             panel.draw(frame, panel_area);
         } else if let Some(panel) = &mut self.btw_panel {
@@ -810,7 +808,7 @@ impl App {
             && !snapshot.items.is_empty()
         {
             let paused = if self.queue_paused {
-                platform_text(" · Paused · ⌥ + R resume", " · Paused · Ctrl + R resume")
+                platform_text(" · Paused · ⌥ + R resume", " · Paused · Alt + R resume")
             } else {
                 platform_text(" · ⌥ + Q view", " · Ctrl + Q view")
             };
@@ -893,10 +891,10 @@ impl App {
             && self.resources.images.is_empty()
             && avail_left >= 24
         {
-            let hint_text = if avail_left >= 48 {
-                " / commands · @ files · ! shell · Ctrl+R history "
+            let hint_text = if avail_left >= 32 {
+                " / commands · @ files · ! shell "
             } else {
-                " / commands · @ files · Ctrl+R "
+                " / commands · @ files "
             };
             let line = key_hint::fit(
                 Line::styled(hint_text, Style::default().fg(transcript_style::muted())),

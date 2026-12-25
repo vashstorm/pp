@@ -25,10 +25,6 @@ impl App {
             self.show_toast(Level::Warning, "Setup closed · Press Ctrl+C again to exit");
             return false;
         }
-        if self.history_search_panel.take().is_some() {
-            self.menu_dismissed = true;
-            return false;
-        }
         if self.doctor_panel.is_some() {
             self.close_doctor();
             return false;

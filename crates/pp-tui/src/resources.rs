@@ -48,9 +48,7 @@ pub(super) struct Job {
 #[derive(Clone)]
 struct BindingEdit {
     before: String,
-    after: String,
     previous: Bindings,
-    next: Bindings,
 }
 
 #[derive(Default, Clone)]
@@ -58,7 +56,6 @@ pub(super) struct Draft {
     images: Vec<Image>,
     bindings: Bindings,
     undo: Vec<BindingEdit>,
-    redo: Vec<BindingEdit>,
 }
 
 #[derive(Default)]
@@ -73,7 +70,6 @@ pub(super) struct State {
     pub plan_discussion: bool,
     pub bindings: Bindings,
     undo: Vec<BindingEdit>,
-    redo: Vec<BindingEdit>,
     pub epoch: u64,
 }
 
@@ -83,7 +79,6 @@ impl State {
             images: self.images.clone(),
             bindings: self.bindings.clone(),
             undo: self.undo.clone(),
-            redo: self.redo.clone(),
         }
     }
 
@@ -92,7 +87,6 @@ impl State {
         self.images = draft.images;
         self.bindings = draft.bindings;
         self.undo = draft.undo;
-        self.redo = draft.redo;
     }
 
     pub fn set_images(&mut self, images: Vec<Image>) {
@@ -107,7 +101,6 @@ impl State {
         self.bindings.clear();
         self.images = images;
         self.undo.clear();
-        self.redo.clear();
     }
 
     /// Restores position bindings only for trusted attachments coming from persistent
@@ -155,42 +148,22 @@ impl State {
 
     /// A single user edit may call several textarea primitives, so undo must return to the
     /// same transaction boundary.
-    pub fn undo_input(
-        &mut self,
-        input: &mut ratatui_textarea::TextArea<'static>,
-        redo: bool,
-    ) -> bool {
-        let stack = if redo { &mut self.redo } else { &mut self.undo };
-        let Some(edit) = stack.pop() else {
-            return if redo { input.redo() } else { input.undo() };
+    pub fn undo_input(&mut self, input: &mut ratatui_textarea::TextArea<'static>) {
+        let Some(edit) = self.undo.pop() else {
+            input.undo();
+            return;
         };
-        let target = if redo { &edit.after } else { &edit.before };
         for _ in 0..1000 {
-            let changed = if redo { input.redo() } else { input.undo() };
-            if input.lines().join("\n") == *target {
-                break;
-            }
-            if !changed {
+            if !input.undo() || input.lines().join("\n") == edit.before {
                 break;
             }
         }
-        if input.lines().join("\n") != *target {
-            // Restore the whole transaction even when the native history capacity runs out;
-            // a half attachment must never be left behind.
+        if input.lines().join("\n") != edit.before {
+            // Restore the whole transaction even when the native history capacity runs out.
             *input = super::editor();
-            input.insert_str(target);
+            input.insert_str(edit.before);
         }
-        self.bindings = if redo {
-            edit.next.clone()
-        } else {
-            edit.previous.clone()
-        };
-        if redo {
-            self.undo.push(edit);
-        } else {
-            self.redo.push(edit);
-        }
-        true
+        self.bindings = edit.previous;
     }
 
     pub fn edited(
@@ -242,16 +215,10 @@ impl State {
         if before == after && previous == self.bindings {
             return;
         }
-        self.undo.push(BindingEdit {
-            before,
-            after,
-            previous,
-            next: self.bindings.clone(),
-        });
+        self.undo.push(BindingEdit { before, previous });
         if self.undo.len() > 100 {
             self.undo.remove(0);
         }
-        self.redo.clear();
     }
 
     pub fn cancel(&mut self) {

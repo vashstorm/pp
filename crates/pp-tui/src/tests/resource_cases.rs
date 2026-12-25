@@ -360,15 +360,9 @@ fn scenario_resource_atomic_edits_history_and_model_picker() {
     app.handle(control('u'), &mut false);
     assert_eq!(app.input_text(), format!("中文 {marker} tail"));
     assert_eq!(app.resources.active_images(&app.input_text()).len(), 1);
-    #[cfg(target_os = "macos")]
-    {
-        // Ctrl+R is reserved for history search and must not hijack image-draft redo.
-        app.handle(control('r'), &mut false);
-        assert!(app.history_search_panel.is_some());
-        assert_eq!(app.input_text(), format!("中文 {marker} tail"));
-        assert_eq!(app.resources.active_images(&app.input_text()).len(), 1);
-        app.history_search_panel = None;
-    }
+    app.handle(control('r'), &mut false);
+    assert_eq!(app.input_text(), format!("中文 {marker} tail"));
+    assert_eq!(app.resources.active_images(&app.input_text()).len(), 1);
     app.input.move_cursor(CursorMove::Jump(0, end as u16));
     app.handle(control('w'), &mut false);
     assert_eq!(app.input_text(), "中文  tail");

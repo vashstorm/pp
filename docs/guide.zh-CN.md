@@ -361,7 +361,6 @@ tools:
 | --- | --- | --- |
 | `/doctor` | 执行离线只读的环境与配置自检（同 `pp doctor [--json]`） | TUI / 行模式 |
 | `/help [command]`、`/tips` | 查看完整帮助（支持参数补全）、指定命令用法或分组命令与快捷键列表（TUI 内按 `Ctrl + F` 搜索） | TUI / 行模式 |
-| `/history` | 搜索历史输入记录，支持多行预览与相对时间（也可按 `Ctrl + R`；非 macOS 仅在存在可恢复的暂停队列时 `Ctrl + R` 恢复队列） | 仅 TUI |
 | `/setting [general\|roles\|themes\|skills\|hooks]` | 打开统一设置面板（别名 `/config`、`/settings`） | TUI（部分行模式） |
 | `/setup` | 打开全屏外观向导（图标风格、配色主题、工具卡片） | 仅 TUI |
 | `/themes [icon] [theme] [tool_style]` | 选择或直接保存图标、20 套配色主题与 7 种卡片样式（别名 `/theme`） | TUI / 行模式 |
@@ -418,9 +417,9 @@ tools:
 | 翻页浏览展开的 TODO 区 | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | 查看／取回待处理输入 | `⌥ + Q` | `Ctrl + Q` |
 | 删除前一个词／按词移动 | `Ctrl + W`、`⌥ + Backspace` / `⌥ + B`、`⌥ + F` | `Ctrl + W`、`Alt + Backspace` / `Alt + B`、`Alt + F` |
-| 搜索输入历史（`history.db`） | `Ctrl + R` | `Ctrl + R`（无待恢复暂停队列时） |
+| 浏览输入历史（光标在首行或末行时） | `↑` / `↓` | `↑` / `↓` |
 | 在外部编辑器中编辑当前草稿 | `Ctrl + G` | `Ctrl + G` |
-| 取消／失败后显式恢复暂停队列 | `⌥ + R` | `Ctrl + R`（暂停时） |
+| 取消／失败后显式恢复暂停队列 | `⌥ + R` | `Alt + R` |
 | 取消当前任务；空闲空输入双击打开 `/tree` | `Esc` | `Esc` |
 | 查看帮助 | `F1` | `F1` |
 | 渐进式退出（关浮层 → 取消任务 → 清空草稿 → 双击退出） | `Ctrl + C`（空闲时连按两次） | `Ctrl + C`（空闲时连按两次） |
@@ -444,7 +443,7 @@ tools:
 - 输入框底部状态栏显示：当前 `provider/model`、思考档位（`off`、`low`、`med`、`hig`、`xhi`、`max`）、权限盾牌与模式、Plan 模式标识、工作目录以及每两秒刷新的 Git 分支／变更统计。
 - 输入框上沿右侧显示实时遥测指标：输出速度（`tok/s`，超过 `180 tok/s` 亮起火焰图标）、任务短标题、上下文用量（`81.6%/500K`；模型未配置 `context_window` 时显示 `<tokens>/?`）、最近输入／累计输出 Token、缓存读写、会话费用、耗时计时器、运行中／已完成子 Agent 计数，以及模型或档位待切换时的 `→ model · pending next request` 提示。待处理的 Steering／FollowUp 显示为 `Steering: N · Queued: M`（暂停时追加 `Paused · ⌥ + R resume`）。
 - **模型选择浮层（`/model` 或 `⌥/Ctrl + P`）**：紧贴输入框向上展开（最多 15 行），支持实时不区分大小写筛选、收藏优先（`Ctrl + F`）并按 `agent.db` 请求次数降序排列、保存默认（`Ctrl + S`），多档位模型原地切换 effort 选择。
-- **运行中补充与排队**：忙碌时 `Enter` 提交的 **Steering** 会在下一安全工具批次／请求边界生效；`⌥/Alt + Enter` 将消息排入独立 **FollowUp** 队列。通过 `⌥/Ctrl + Q` 查看或取回，取消／失败后通过 `⌥/Ctrl + R` 恢复队列。
+- **运行中补充与排队**：忙碌时 `Enter` 提交的 **Steering** 会在下一安全工具批次／请求边界生效；`⌥/Alt + Enter` 将消息排入独立 **FollowUp** 队列。通过 `⌥/Ctrl + Q` 查看或取回，取消／失败后通过 `⌥/Alt + R` 恢复队列。
 
 #### 桌面通知
 

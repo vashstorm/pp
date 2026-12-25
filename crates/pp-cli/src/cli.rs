@@ -590,10 +590,6 @@ fn handle_local_command<'a>(
             }
             return Ok(Flow::Continue);
         }
-        Some(commands::Command::History) => {
-            writeln!(stderr, "/history requires the TUI; run pp in a terminal.")?;
-            return Ok(Flow::Continue);
-        }
         Some(commands::Command::Tips) => {
             writeln!(stderr, "{}", tips::text())?;
             return Ok(Flow::Continue);
@@ -904,7 +900,6 @@ fn run_agent_command(
             commands::Command::Doctor
             | commands::Command::Help
             | commands::Command::HelpTopic(_)
-            | commands::Command::History
             | commands::Command::Tips
             | commands::Command::Hooks(_)
             | commands::Command::Stats(_)

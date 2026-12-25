@@ -384,7 +384,6 @@ impl App {
                     | Command::Doctor
                     | Command::Help
                     | Command::HelpTopic(_)
-                    | Command::History
                     | Command::Tips,
                 ) => {}
                 _ => {
@@ -615,12 +614,6 @@ impl App {
                 }
                 self.remember_input();
                 self.clear_input();
-                return false;
-            }
-            Some(Command::History) => {
-                self.remember_input();
-                self.clear_input();
-                self.open_history_search();
                 return false;
             }
             Some(Command::Stats(arguments)) => {
@@ -859,7 +852,6 @@ impl App {
                     Command::Doctor
                     | Command::Help
                     | Command::HelpTopic(_)
-                    | Command::History
                     | Command::Tips
                     | Command::Hooks(_)
                     | Command::Stats(_)

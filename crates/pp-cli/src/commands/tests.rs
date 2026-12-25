@@ -207,6 +207,7 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         ),
         ("/", Command::Unknown),
         ("/bogus", Command::Unknown),
+        ("/history", Command::Unknown),
         ("/Help", Command::Unknown),
         ("/modelx", Command::Unknown),
         ("/task-test", Command::Unknown),
@@ -312,7 +313,6 @@ fn slash_builtin_commands_parse_and_validate_usage() {
         help_topic_missing_message("modle", &files, &[]).contains("Did you mean /model?"),
         "expected typo suggestion for /help modle"
     );
-    assert_eq!(parse("/history", &files).unwrap(), Some(Command::History));
 }
 
 #[test]

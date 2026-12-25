@@ -552,7 +552,7 @@ impl App {
             self.menu = Some(
                 SelectionMenu::new(items, preferred).with_hint(key_hint::line(platform_text(
                     "`Enter` recall · `Del` drop · `⌥ + R` resume · `Esc` close",
-                    "`Enter` recall · `Del` drop · `Ctrl + R` resume · `Esc` close",
+                    "`Enter` recall · `Del` drop · `Alt + R` resume · `Esc` close",
                 ))),
             );
         }
@@ -623,7 +623,7 @@ impl App {
         }
     }
 
-    pub(crate) fn can_resume_queue(&mut self) -> bool {
+    fn can_resume_queue(&mut self) -> bool {
         matches!(self.state, State::Ready)
             && self.has_pending()
             && (self.queue_paused || self.plan_awaiting_review())

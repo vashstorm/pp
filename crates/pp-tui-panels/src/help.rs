@@ -403,7 +403,7 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Enter", "steer"),
             (platform_text("⌥ + Enter", "Alt + Enter"), "queue"),
             (platform_text("⌥ + Q", "Ctrl + Q"), "pending messages"),
-            (platform_text("⌥ + R", "Ctrl + R"), "resume paused queue"),
+            (platform_text("⌥ + R", "Alt + R"), "resume paused queue"),
         ],
     ),
     (
@@ -440,7 +440,6 @@ const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("@", "local resources"),
             ("Ctrl + V", "paste"),
             ("Ctrl + G", "external editor"),
-            ("Ctrl + R", "search history"),
             ("Ctrl + U", "undo"),
             ("Ctrl + A / Ctrl + E", "line start/end"),
             ("Ctrl + K", "delete to end"),

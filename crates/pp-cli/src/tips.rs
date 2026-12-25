@@ -19,7 +19,7 @@ const fn tip(label: &'static str, description: &'static str) -> Tip {
     Tip { label, description }
 }
 
-// Platform-specific modifier chords: Option on macOS, Ctrl elsewhere (see `shortcuts`).
+// Platform-specific modifier chords: Option on macOS, Alt or Ctrl elsewhere (see `shortcuts`).
 const fn platform_tip(macos: &'static str, other: &'static str, description: &'static str) -> Tip {
     Tip {
         label: crate::shortcuts::platform_text(macos, other),
@@ -42,7 +42,6 @@ pub const SECTIONS: &[Section] = &[
             tip("/effort", "set thinking level"),
             tip("/setup", "appearance wizard"),
             tip("/help", "list commands/usage"),
-            tip("/history", "search input history"),
             tip("/hooks", "manage hooks"),
             tip("/init", "create AGENTS.md"),
             tip("/login", "log in subscription"),
@@ -128,7 +127,6 @@ pub const SECTIONS: &[Section] = &[
             tip("Ctrl + U", "undo input edit"),
             tip("Ctrl + V", "paste clipboard"),
             tip("Ctrl + G", "edit draft in editor"),
-            tip("Ctrl + R", "search input history"),
             tip("@path", "reference files"),
             tip("Ctrl + D", "exit if idle & empty"),
             tip("Ctrl + C", "cancel/clear/quit"),
@@ -137,7 +135,7 @@ pub const SECTIONS: &[Section] = &[
             platform_tip("⌥ + S", "Ctrl + S", "save effort default"),
             tip("Ctrl + F", "favorite this model"),
             platform_tip("⌥ + Q", "Ctrl + Q", "list pending input"),
-            platform_tip("⌥ + R", "Ctrl + R", "resume paused queue"),
+            platform_tip("⌥ + R", "Alt + R", "resume paused queue"),
             platform_tip("⌥ + T", "Ctrl + T", "toggle TODO panel"),
             platform_tip("⌥ + PgUp/PgDn", "Ctrl + PgUp/PgDn", "page the TODO panel"),
             tip("PgUp/PgDn", "scroll transcript"),
