@@ -52,6 +52,7 @@ deepseek-v4-flash-vision-exp: { input: 0.3, cacheRead: 0.006, output: 1.2 }
 deepseek-v4-pro: { input: 1.32, cacheRead: 0.044, output: 3.96 }
 
 # Kimi: https://platform.kimi.ai/
+kimi-k3.2-flash: { input: 0.3, cacheRead: 0.006, cacheWrite: 0.006, output: 1.2 }
 kimi-k3.1-pro: { input: 2, cacheRead: 0.2, cacheWrite: 2, output: 10 }
 kimi-k3.1-pro-highspeed: { input: 4, cacheRead: 0.2, cacheWrite: 4, output: 20 }
 kimi-k3: { input: 3, cacheRead: 0.3, cacheWrite: 3, output: 15 }
