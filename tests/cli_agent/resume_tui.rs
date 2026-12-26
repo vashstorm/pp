@@ -106,7 +106,7 @@ fn resume_history_wait_resumed(pty: &mut Pty, _id: &str, replayed: &[&str]) {
                 && !text.contains("Resumed session:")
                 && !text.contains("Resume session (")
                 && replayed.iter().all(|expected| text.contains(expected))
-                && !text.contains("█▀▀█")
+                && !text.contains("Paper Plane")
         },
     );
 }

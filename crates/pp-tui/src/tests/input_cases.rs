@@ -137,7 +137,7 @@ fn scenario_input_history_multiline_and_rejection() {
     rej.receive();
     assert!(rej.show_welcome && matches!(rej.state, State::Ready) && rej.input.lines() == [""]);
     let screen = draw(&mut rej, 100, 30);
-    assert!(screen.contains("▄▄▄██▀▀██"));
+    assert!(screen.contains("Paper Plane"));
     assert!(
         !screen.contains("Session reset.")
             && !screen.contains("stale session feedback")
@@ -508,14 +508,11 @@ fn scenario_input_wrapping_height_and_native_cursor() {
             .unwrap();
         assert!(terminal.backend().cursor_visible());
         assert_eq!(terminal.backend().cursor_position(), expected.into());
-        assert!(
-            terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .all(|cell| !cell.modifier.contains(Modifier::REVERSED))
-        );
+        let input = a.main_layout(Rect::new(0, 0, width, height), 0).input;
+        let buffer = terminal.backend().buffer();
+        assert!((input.y..input.bottom()).all(|y| {
+            (input.x..input.right()).all(|x| !buffer[(x, y)].modifier.contains(Modifier::REVERSED))
+        }));
     }
 
     let mut resize = app();

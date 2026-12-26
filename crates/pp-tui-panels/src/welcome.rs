@@ -99,15 +99,27 @@ const TAGLINE: &str = "Paper Plane";
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 /// Number of top padding rows on the welcome page: applies only when rows remain beyond the content.
 const TOP_PADDING: u16 = 2;
-const LOGO: [(&str, &str); 7] = [
-    ("             ▄▄", "▄█"),
-    ("       ▄▄▄██▀▀", "██"),
-    (" ▄▄▄██████▀ ", "▄███"),
-    ("▀▀█████▀  ", "▄████"),
-    ("    ▀█  ", "▄█████▀"),
-    ("     █▀ ", "▀█████"),
-    ("           ", "▀█▀"),
-];
+
+fn logo_lines() -> [Line<'static>; 7] {
+    let upper = Style::default().fg(first());
+    let lower = Style::default().fg(second());
+    // Reverse lower eighths to fill from the top using the terminal's own background.
+    let edge = lower.add_modifier(Modifier::REVERSED);
+    let lower_row = |fill: &'static str| {
+        Line::from(vec![Span::styled(fill, lower), Span::styled("▁▃▅▇", edge)])
+    };
+
+    // Match the two wings in docs/assets/logo.svg, leaving a tapered gap at the fold.
+    [
+        Line::styled("▜▆▅▃▂▁", upper),
+        Line::styled(" ▜████▇▆▅▃▂▁", upper),
+        Line::styled("  ▜█████████▇▆▅▃▂▁", upper),
+        lower_row("   ▂▂▃▃▄▄▅▅▆▆▇"),
+        lower_row("   ███████"),
+        lower_row("  ▐███"),
+        lower_row("  "),
+    ]
+}
 
 fn session_icon(icons: IconMode) -> &'static str {
     match icons {
@@ -292,14 +304,12 @@ fn compact_hint_lines(width: u16) -> Vec<Line<'static>> {
 }
 
 fn brand_lines(compact: bool) -> Vec<Line<'static>> {
-    let first_color = first();
-    let second_color = second();
     let wordmark = wordmark_color();
     let app_glyph = statusline::app_icon(themes::current_icons());
     let mut brand_lines = if compact {
         vec![
             Line::from(vec![
-                Span::styled(app_glyph, Style::default().fg(first_color)),
+                Span::styled(app_glyph, Style::default().fg(first())),
                 Span::raw("  "),
                 Span::styled("PP", Style::default().fg(wordmark)),
             ]),
@@ -311,26 +321,22 @@ fn brand_lines(compact: bool) -> Vec<Line<'static>> {
             .map(|s| s.chars().count())
             .max()
             .unwrap_or(0);
-        LOGO.into_iter()
-            .enumerate()
-            .map(|(row, (left, right))| {
-                let (label, style) = if row == LOGO.len() - 1 {
-                    (VERSION, Style::default().fg(muted()))
-                } else if row == LOGO.len() - 2 {
-                    (TAGLINE, Style::default().fg(body_text()))
-                } else {
-                    (
-                        WORDMARK.get(row).copied().unwrap_or(""),
-                        Style::default().fg(wordmark).add_modifier(Modifier::BOLD),
-                    )
-                };
-                Line::from(vec![
-                    Span::styled(left, Style::default().fg(first_color)),
-                    Span::styled(right, Style::default().fg(second_color)),
-                    Span::raw(" ".repeat(20 - left.chars().count() - right.chars().count())),
+        let bold = Style::default().fg(wordmark).add_modifier(Modifier::BOLD);
+        let labels = WORDMARK.into_iter().map(|text| (text, bold)).chain([
+            (TAGLINE, Style::default().fg(body_text())),
+            (VERSION, Style::default().fg(muted())),
+        ]);
+        logo_lines()
+            .into_iter()
+            .zip(labels)
+            .map(|(mut line, (label, style))| {
+                let gap = 20_usize.saturating_sub(line.width());
+                line.spans.extend([
+                    Span::raw(" ".repeat(gap)),
                     Span::styled(label, style),
                     Span::raw(" ".repeat(right_col_width.saturating_sub(label.chars().count()))),
-                ])
+                ]);
+                line
             })
             .collect::<Vec<_>>()
     };

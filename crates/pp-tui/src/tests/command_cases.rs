@@ -515,7 +515,7 @@ fn scenario_notifications_task_startup_and_filtering() {
     assert!(matches!(unavail.state, State::Unavailable));
     let screen = draw(&mut unavail, 100, 30);
     assert!(
-        !screen.contains("▄▄▄██▀▀██")
+        !screen.contains("Paper Plane")
             && screen.contains("configuration unavailable")
             && screen.contains("channel closed")
     );

@@ -57,13 +57,9 @@ fn scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
     // Wide 100x30: the brand block is top-aligned with 2 rows of padding, and two columns show all 14 entries.
     let wide = draw(&mut app, 100, 30);
     let wide_lines: Vec<&str> = wide.lines().collect();
-    let logo_y = wide_lines
-        .iter()
-        .position(|line| line.contains("▄▄▄██▀▀██"))
-        .expect("wide logo");
     let brand_top_y = wide_lines
         .iter()
-        .position(|line| line.contains('▄'))
+        .position(|line| !line.trim().is_empty())
         .expect("wide brand top");
     assert_eq!(
         brand_top_y, 2,
@@ -75,7 +71,7 @@ fn scenario_welcome_responsive_breakpoints_keep_top_gap_and_preserve_draft() {
         .position(|line| line.contains("Session & workflow"))
         .expect("card header");
     assert!(
-        !wide_lines[logo_y..card_top_y]
+        !wide_lines[brand_top_y..card_top_y]
             .iter()
             .any(|line| line.contains("fixture-cwd")),
         "the working directory must not repeat below the logo:\n{wide}"
@@ -177,6 +173,21 @@ fn scenario_welcome_uses_theme_palette_card_surface_and_ascii_icons() {
         .position(|row| row.contains(concat!("v", env!("CARGO_PKG_VERSION"))))
         .expect("version row");
     let version_x = cell_col(version_row, concat!("v", env!("CARGO_PKG_VERSION")));
+    // The plane spans the entire brand height, including the row beside the version.
+    let wing_start = |y: usize| {
+        let x = rows[y]
+            .chars()
+            .take(usize::from(version_x))
+            .position(|c| c != ' ')
+            .expect("visible wing to the left of the wordmark");
+        &buffer[(x as u16, y as u16)]
+    };
+    let brand_top = rows.iter().position(|row| !row.trim().is_empty()).unwrap();
+    assert_eq!(version_row - brand_top, 6);
+    assert_eq!(wing_start(brand_top).fg, light_palette.welcome_first);
+    let bottom = wing_start(version_row);
+    assert_eq!(bottom.fg, light_palette.welcome_second);
+    assert!(bottom.modifier.contains(Modifier::REVERSED));
     assert_eq!(
         buffer[(version_x, version_row as u16)].fg,
         light_palette.welcome_muted

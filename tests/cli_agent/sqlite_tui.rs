@@ -81,7 +81,7 @@ fn sqlite_input_history_survives_restart_with_original_text_and_pages() {
     paged.input("\x01\x0b/help\r");
     paged.text("Session & History");
     paged.input("\x1b");
-    paged.text("▄▄▄██▀▀██");
+    paged.text("Paper Plane");
     paged.input("\x03\x03");
     paged.finish();
 

@@ -45,7 +45,7 @@ fn tui_todo_new_and_mode_switches_keep_old_lists_cleared() {
             if action == "new" {
                 pty.input("/new\r");
                 pty.wait_for("new session has been reset", |screen| {
-                    screen.contents().contains("▄▄▄██▀▀██") && input_is_ready(screen)
+                    screen.contents().contains("Paper Plane") && input_is_ready(screen)
                 });
             } else {
                 for _ in 0..3 {

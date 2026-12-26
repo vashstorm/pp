@@ -138,7 +138,7 @@ fn tui_startup_centers_brand_and_keeps_footer_colors() {
         text.contains("startup draft") && text.lines().any(|line| line.starts_with('❯'))
     });
     pty.resize(30, 100);
-    pty.text("▄▄▄██▀▀██");
+    pty.text("Paper Plane");
     pty.draft("startup draft");
     pty.input("\r");
     let (request, body) = pty.request(&server);
@@ -147,19 +147,19 @@ fn tui_startup_centers_brand_and_keeps_footer_colors() {
     pty.text("startup answer");
     pty.completed();
     assert!(input_bar_above_draft(&pty.parser.screen().contents()));
-    assert!(!pty.parser.screen().contents().contains("▄▄▄██▀▀██"));
+    assert!(!pty.parser.screen().contents().contains("Paper Plane"));
     pty.input("/new\r");
-    pty.text("▄▄▄██▀▀██");
+    pty.text("Paper Plane");
     assert!(!pty.parser.screen().contents().contains("\u{e62a} "));
     assert!(!pty.parser.screen().contents().contains("Session reset."));
     pty.input("/help\r");
     pty.text("Session & History");
     assert!(pty.parser.screen().contents().contains("Esc close"));
-    assert!(!pty.parser.screen().contents().contains("▄▄▄██▀▀██"));
+    assert!(!pty.parser.screen().contents().contains("Paper Plane"));
     pty.input(&"\x1b[6~".repeat(10));
     pty.text("bash uses the configured sandbox");
     pty.input("\x1b");
-    pty.text("▄▄▄██▀▀██");
+    pty.text("Paper Plane");
     assert!(!pty.parser.screen().contents().contains("Session & History"));
     pty.input("/quit\r");
     pty.finish();
@@ -192,7 +192,7 @@ fn tui_help_keeps_the_main_input_visible_and_editable() {
             && text.contains("just keep going with help")
     });
     pty.input("\x1b");
-    pty.text("▄▄▄██▀▀██");
+    pty.text("Paper Plane");
     pty.draft("just keep going with help");
 
     pty.input("\x1bOP");

@@ -15,7 +15,7 @@ fn tui_config_error_and_busy_quit_restore_terminal() {
         |screen| {
             notification_bounds(screen, "Error", vt100::Color::Rgb(224, 108, 117)).is_some()
                 && screen.contents().contains("models.yml")
-                && !screen.contents().contains("▄▄▄██▀▀██")
+                && !screen.contents().contains("Paper Plane")
         },
     );
     let task = "create must-not-exist";
