@@ -733,18 +733,20 @@ fn scenario_menu_overlay_and_command_menu_render_without_moving_editor_or_histor
         for (index, spec) in COMMANDS.iter().take(8).enumerate() {
             let y = menu_top + index as u16;
             let active = index == 1;
-            assert_eq!(buffer[(0, y)].symbol(), if active { "❯" } else { " " });
-            assert_eq!(buffer[(2, y)].symbol(), "/");
-            assert_eq!(buffer[(3, y)].symbol(), &spec.name[1..2]);
+            assert_eq!(buffer[(0, y)].symbol(), " ");
+            assert_eq!(buffer[(1, y)].symbol(), " ");
+            assert_eq!(buffer[(2, y)].symbol(), if active { "❯" } else { " " });
+            assert_eq!(buffer[(4, y)].symbol(), "/");
+            assert_eq!(buffer[(5, y)].symbol(), &spec.name[1..2]);
             assert_eq!(
-                buffer[(3, y)].fg,
+                buffer[(5, y)].fg,
                 if active {
                     menu::selected()
                 } else {
                     crate::transcript_style::muted()
                 }
             );
-            assert!(!buffer[(4, y)].modifier.contains(Modifier::REVERSED));
+            assert!(!buffer[(6, y)].modifier.contains(Modifier::REVERSED));
         }
         assert_eq!(app.input.lines(), &["/"]);
         app.handle(key(KeyCode::End), &mut dirty);

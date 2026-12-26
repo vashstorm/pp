@@ -180,7 +180,7 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
                 .lines()
                 .nth(input_row - 2)
                 .unwrap()
-                .starts_with("❯ /dump")
+                .starts_with("  ❯ /dump")
         );
         comp.handle(key(KeyCode::Tab), &mut dirty);
         comp.handle(key(KeyCode::Char(' ')), &mut dirty);
@@ -191,7 +191,7 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
             rows[input_row].trim_end().starts_with("❯ /dump"),
             "{arguments}"
         );
-        assert!(rows[input_row - 2].starts_with("❯ result"), "{arguments}");
+        assert!(rows[input_row - 2].starts_with("  ❯ result"), "{arguments}");
         assert!(rows[..input_row - 2].iter().any(|row| row.contains("TODO")));
         if height == 30 {
             assert!(rows[input_row - 3].trim_start().starts_with("all "));
@@ -211,7 +211,13 @@ fn scenario_tui_todo_menus_ask_and_tiny_layout() {
                     .trim_start()
                     .starts_with("all ")
             );
-            assert!(resized.lines().nth(ri - 2).unwrap().starts_with("❯ result"));
+            assert!(
+                resized
+                    .lines()
+                    .nth(ri - 2)
+                    .unwrap()
+                    .starts_with("  ❯ result")
+            );
             draw(&mut comp, width, height);
         }
         let area = Rect::new(0, 0, width, height);

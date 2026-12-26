@@ -224,6 +224,8 @@ impl<T: Copy> SelectionMenu<T> {
 
     pub fn with_input_anchor(mut self) -> Self {
         self.anchored_to_input = true;
+        // Align the selection marker with the first character after the input prompt.
+        self.left_padding = 2;
         self
     }
 
