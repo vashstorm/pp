@@ -455,18 +455,8 @@ impl App {
         };
         let prompt_width = editor_area.width.saturating_sub(1).min(2);
         if prompt_width > 0 && editor_area.height > 0 {
-            let prompt_line = if self.shell_mode {
-                Line::styled(
-                    "!",
-                    Style::default()
-                        .fg(statusline::shell_mode())
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Line::from("❯")
-            };
             frame.render_widget(
-                prompt_line,
+                Line::from("❯"),
                 Rect::new(editor_area.x, editor_area.y, prompt_width, 1),
             );
         }

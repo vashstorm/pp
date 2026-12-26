@@ -8,6 +8,8 @@ use std::borrow::Cow;
 use crate::{theme, transcript::card::tone::mix_rgb};
 
 pub const MCP_LABEL: &str = "mcp";
+/// Appearance-only tool key for user-typed `!command` cards; the executed tool is still `bash`.
+pub const USER_SHELL_TOOL: &str = "user_shell";
 
 pub(crate) fn is_mcp_tool(name: &str) -> bool {
     name == "mcp_call" || name.starts_with("mcp__")
@@ -237,6 +239,8 @@ pub fn classic_tool_theme(name: &str) -> ClassicToolTheme {
         "write" => (Rgb(178, 210, 115), Rgb(255, 145, 216)),
         "bash" => (Rgb(249, 157, 93), Rgb(73, 221, 179)),
         "bash_task" => (Rgb(246, 142, 126), Rgb(145, 172, 255)),
+        // Shares the input box shell-mode color so manual commands read as user input, not AI work.
+        USER_SHELL_TOOL => (p.shell_mode, p.shell_mode),
         "eval" => (Rgb(160, 168, 252), Rgb(255, 211, 69)),
         "rg" => (Rgb(105, 220, 166), Rgb(211, 154, 255)),
         "find" => (Rgb(222, 185, 226), Rgb(119, 220, 89)),
@@ -293,6 +297,7 @@ pub fn tool_accent(name: &str) -> Color {
         "edit" => p.edit_title,
         "write" => p.write_title,
         "bash" | "bash_task" => p.shell_title,
+        USER_SHELL_TOOL => p.shell_mode,
         "eval" => p.eval_title,
         "ask" => p.ask_title,
         "task" => p.status_subagents,
@@ -312,6 +317,7 @@ pub fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "write" => "\u{f0193}",
             "bash" => "\u{f01c1}",
             "bash_task" => "\u{f08d6}",
+            USER_SHELL_TOOL => "\u{f0004}",
             "eval" => "\u{f0169}",
             "rg" => "\u{f002}",
             "web_search" => "\u{f059f}",
@@ -333,6 +339,7 @@ pub fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "write" => "⊞",
             "bash" => "▸",
             "bash_task" => "↠",
+            USER_SHELL_TOOL => "!",
             "eval" => "λ",
             "rg" => "⌕",
             "web_search" => "⊕",
@@ -354,6 +361,7 @@ pub fn tool_icon_for(name: &str, icons: IconMode) -> &'static str {
             "write" => "W",
             "bash" => "$",
             "bash_task" => "&",
+            USER_SHELL_TOOL => "!",
             "eval" => "E",
             "rg" => "/",
             "web_search" => "S",
@@ -416,6 +424,7 @@ pub fn tool_label(name: &str) -> Cow<'_, str> {
     match name {
         "rg" => "Grep".into(),
         "bash_task" => "Bash task".into(),
+        USER_SHELL_TOOL => "User shell".into(),
         "web_search" => "Web Search".into(),
         "plan_search" => "Plan search".into(),
         "plan_find" => "Plan find".into(),

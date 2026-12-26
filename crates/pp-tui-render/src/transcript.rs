@@ -156,6 +156,8 @@ struct TranscriptEntry {
     stdout: String,
     stderr: String,
     tool: Option<String>,
+    /// User-typed `!command` run: same `bash` tool, but rendered with the user shell appearance.
+    manual_shell: bool,
     cwd: Option<Arc<std::path::Path>>,
     layout: Option<Arc<EntryLayout>>,
     expanded: bool,

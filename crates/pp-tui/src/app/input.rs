@@ -778,7 +778,11 @@ impl App {
 
     pub(crate) fn send_shell(&mut self, command: String) {
         let cancellation = CancellationToken::new();
-        let call_id = format!("local-shell-{}", self.next_shell_id);
+        let call_id = format!(
+            "{}{}",
+            pp_core::events::MANUAL_SHELL_CALL_PREFIX,
+            self.next_shell_id
+        );
         if self.send_submission(
             WorkerCommand::Shell {
                 command,

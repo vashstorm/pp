@@ -66,17 +66,47 @@ fn scenario_bang_shell_input_history_exits_and_cleanup_failure() {
     let mut dirty = false;
     app.handle(key(KeyCode::Char('!')), &mut dirty);
     assert!(app.shell_mode && app.input.lines() == [""]);
+    let buffer = draw_buffer(&mut app, 100, 30);
     assert!(
-        draw_buffer(&mut app, 100, 30)
+        buffer
             .content
             .iter()
             .any(|cell| cell.symbol() == "─" && cell.fg == statusline::shell_mode())
+    );
+    let rows = (0..30)
+        .map(|y| {
+            (0..100)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let border_row = rows
+        .iter()
+        .position(|line| line.contains("Shell · Esc exit"))
+        .expect("shell mode border label should be rendered");
+    assert!(
+        rows[border_row + 1].starts_with("❯ ") && !rows[border_row + 1].starts_with("! "),
+        "shell mode should omit the leading `!` prompt glyph: {:?}",
+        rows[border_row + 1]
     );
     app.submit(PendingKind::Steering);
     assert!(requests.try_recv().is_err());
     app.handle(key(KeyCode::Char('!')), &mut dirty);
     app.handle(Event::Paste(" false".into()), &mut dirty);
     assert_eq!(app.input.lines(), &["! false"]);
+    let rows_with_bang = draw(&mut app, 100, 30)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let border_row = rows_with_bang
+        .iter()
+        .position(|line| line.contains("Shell · Esc exit"))
+        .expect("shell mode border label should be rendered");
+    assert!(
+        rows_with_bang[border_row + 1].starts_with("❯ ! false"),
+        "command body `!` stays visible without duplicating the mode-switch `!`: {:?}",
+        rows_with_bang[border_row + 1]
+    );
     app.handle(key(KeyCode::Enter), &mut dirty);
     let WorkerCommand::Shell { command, .. } = requests.try_recv().unwrap() else {
         panic!("should submit a local shell command");

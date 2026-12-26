@@ -294,6 +294,7 @@ impl Transcript {
                 name,
                 arguments,
             } => {
+                let manual_shell = name == "bash" && pp_core::events::is_manual_shell_call(&id);
                 let ask_args = (name == "ask")
                     .then(|| pp_core::interaction::AskArgs::parse(&arguments).ok())
                     .flatten();
@@ -425,6 +426,7 @@ impl Transcript {
                     format!("{} {title}", palette::tool_icon(&name))
                 };
                 let mut entry = TranscriptEntry::new(kind, title, String::new(), Some(name));
+                entry.manual_shell = manual_shell;
                 entry.cwd = self.cwd.clone();
                 entry.arguments = arguments.unwrap_or(Value::Null);
                 if entry.tool.as_deref() == Some("bash") && entry.arguments["mode"] != "background"

@@ -65,7 +65,7 @@ pub(in crate::transcript) fn task_header(
 }
 
 pub(super) fn tool_label(entry: &TranscriptEntry) -> String {
-    match entry.tool.as_deref() {
+    match entry.appearance_tool() {
         Some("eval") => tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref())
             .label()
             .to_owned(),
@@ -79,7 +79,7 @@ pub(super) fn tool_label(entry: &TranscriptEntry) -> String {
 }
 
 pub(super) fn tool_accent_color(entry: &TranscriptEntry) -> Color {
-    match entry.tool.as_deref() {
+    match entry.appearance_tool() {
         Some("eval") => {
             tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref()).accent()
         }
@@ -90,7 +90,7 @@ pub(super) fn tool_accent_color(entry: &TranscriptEntry) -> Color {
 }
 
 pub(super) fn tool_glyph(entry: &TranscriptEntry, icons: IconMode) -> String {
-    match entry.tool.as_deref() {
+    match entry.appearance_tool() {
         Some("eval") => tool_display::EvalLang::from_entry(&entry.arguments, entry.result.as_ref())
             .icon(icons)
             .to_owned(),

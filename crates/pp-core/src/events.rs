@@ -99,6 +99,15 @@ impl TodoState {
     }
 }
 
+/// Call ID prefix of user-typed `!command` runs: they reuse the `bash` tool but are not model
+/// tool calls, so UIs can render them distinctly from AI-invoked shell commands.
+pub const MANUAL_SHELL_CALL_PREFIX: &str = "local-shell-";
+
+/// Whether a tool call ID belongs to a user-typed `!command` run rather than the model.
+pub fn is_manual_shell_call(id: &str) -> bool {
+    id.starts_with(MANUAL_SHELL_CALL_PREFIX)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentEvent {

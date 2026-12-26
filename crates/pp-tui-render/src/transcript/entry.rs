@@ -19,6 +19,7 @@ impl TranscriptEntry {
             stdout: String::new(),
             stderr: String::new(),
             tool,
+            manual_shell: false,
             cwd: None,
             layout: None,
             expanded: false,

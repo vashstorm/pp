@@ -109,9 +109,10 @@ pub(crate) fn run_cli_shell(
     let mut first_error = None;
     let mut newline = true;
     let mut streamed_output = String::new();
+    let call_id = format!("{}cli", events::MANUAL_SHELL_CALL_PREFIX);
     let result = agent.run_shell(
         command,
-        "local-shell-cli",
+        &call_id,
         &cancellation::CancellationToken::new(),
         &mut |event| match event {
             AgentEvent::ToolStarted { .. } => {

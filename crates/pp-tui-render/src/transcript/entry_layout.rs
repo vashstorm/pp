@@ -594,7 +594,14 @@ impl TranscriptEntry {
         let style = card::surface_style(bash_surface, palette::tool_command());
         let classic2 = card::current_style() == pp_config::config::ToolStyle::Classic2;
         let continuation = if classic2 && width > 2 { "  " } else { "" };
-        let prompt = if classic2 { continuation } else { "$ " };
+        // Manual commands echo the `!` the user typed instead of the AI shell `$` prompt.
+        let prompt = if classic2 {
+            continuation
+        } else if self.manual_shell {
+            "! "
+        } else {
+            "$ "
+        };
         let mut command = tool_display::command(&self.title, self.expanded, self.display);
         if self.tool.as_deref() != Some("bash")
             && !self.expanded

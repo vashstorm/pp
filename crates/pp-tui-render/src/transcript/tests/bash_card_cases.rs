@@ -436,3 +436,56 @@ fn scenario_bash_card_and_thinking_match_reference_and_keep_full_output() {
     }
     crate::theme::set_active(prev.0, prev.1);
 }
+
+/// User-typed `!command` runs reuse the `bash` tool but must stay visually distinct from AI calls.
+#[test]
+fn manual_shell_card_is_distinct_from_ai_bash_card() {
+    use crate::theme;
+    use pp_config::config::{IconMode, Theme, ToolStyle};
+
+    let card = |id: &str| {
+        let mut transcript = Transcript::new();
+        tool(&mut transcript, id, "bash", json!({"command":"echo hi"}));
+        transcript.progress(AgentEvent::ToolFinished {
+            id: id.into(),
+            result: json!({"ok":true,"exit_code":0,"stdout":"hi\n","stderr":""}),
+        });
+        let buffer = render(&mut transcript, 80, 12);
+        (screen(&buffer), buffer)
+    };
+    let manual_id = format!("{}1", pp_core::events::MANUAL_SHELL_CALL_PREFIX);
+    for style in [ToolStyle::Classic, ToolStyle::Rail, ToolStyle::Badge] {
+        theme::set_active_appearance(Theme::Default, IconMode::Unicode, style);
+        let (ai, ai_buffer) = card("call_1");
+        let (manual, manual_buffer) = card(&manual_id);
+        assert!(
+            ai.contains("Bash") && !ai.contains("User shell"),
+            "{style:?}\n{ai}"
+        );
+        assert!(
+            manual.contains("User shell") && !manual.contains("Bash"),
+            "{style:?}\n{manual}"
+        );
+        let accent_cells = |buffer: &Buffer| {
+            buffer
+                .content()
+                .iter()
+                .map(|cell| cell.fg)
+                .collect::<std::collections::HashSet<_>>()
+        };
+        assert_ne!(
+            accent_cells(&ai_buffer),
+            accent_cells(&manual_buffer),
+            "{style:?}: manual card must not reuse the AI bash colors"
+        );
+        if style == ToolStyle::Classic {
+            assert!(ai.contains("$ echo hi"), "{ai}");
+            assert!(
+                manual.contains("! echo hi") && !manual.contains("$ echo"),
+                "{manual}"
+            );
+            assert_ne!(ai_buffer[(0, 0)].fg, manual_buffer[(0, 0)].fg);
+        }
+    }
+    theme::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
+}

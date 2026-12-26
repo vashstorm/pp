@@ -54,7 +54,7 @@ pub(super) fn padding(entry: &TranscriptEntry, style: ToolStyle, width: u16) -> 
 }
 
 pub(in crate::transcript) fn entry_tool_name(entry: &TranscriptEntry) -> &str {
-    if let Some(tool) = entry.tool.as_deref() {
+    if let Some(tool) = entry.appearance_tool() {
         tool
     } else if entry.kind == EntryKind::Lsp {
         "lsp"
@@ -260,10 +260,10 @@ pub(super) fn paint_chrome(
                     style.fg(title),
                 )
             } else {
-                let title = if tool_name == "bash_task" {
-                    "Bash task"
-                } else {
-                    "Bash"
+                let title = match tool_name {
+                    "bash_task" => "Bash task",
+                    palette::USER_SHELL_TOOL => "User shell",
+                    _ => "Bash",
                 };
                 let icon = match (tool_name, icons) {
                     ("bash", IconMode::Nerd) => "\u{ebca}",

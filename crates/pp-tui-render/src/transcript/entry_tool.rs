@@ -29,8 +29,17 @@ pub(super) fn display_path<'a>(cwd: Option<&std::path::Path>, path: &'a str) -> 
 }
 
 impl TranscriptEntry {
+    /// Tool key used for colors, icons and labels; differs from `tool` only for manual shell cards.
+    pub(super) fn appearance_tool(&self) -> Option<&str> {
+        if self.manual_shell {
+            Some(palette::USER_SHELL_TOOL)
+        } else {
+            self.tool.as_deref()
+        }
+    }
+
     pub(super) fn tool_accent(&self) -> Color {
-        palette::tool_accent(self.tool.as_deref().unwrap_or_default())
+        palette::tool_accent(self.appearance_tool().unwrap_or_default())
     }
 
     pub(super) fn is_collapsible_tool(&self) -> bool {
