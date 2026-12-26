@@ -7,7 +7,7 @@ use pp_config::{
 use pp_runtime::agent::{HookEntry, HookEventGroup, HookListing, NativeHook};
 
 #[test]
-fn command_menu_displays_argument_hints_and_expands_required_arg_commands_on_enter() {
+fn command_menu_hides_optional_hints_and_expands_required_arg_commands_on_enter() {
     let (mut app, requests, _events) = plan_app();
     app.state = State::Ready;
     app.file_commands.entries.push(commands::FileCommand {
@@ -36,7 +36,7 @@ fn command_menu_displays_argument_hints_and_expands_required_arg_commands_on_ent
         plugin_root: None,
     });
 
-    // Main `/` menu attaches parameter hints only to commands that accept arguments.
+    // The main menu keeps required arguments and aliases visible.
     app.input.insert_str("/");
     app.refresh_candidates(true);
     let menu = active_menu(&app);
@@ -50,19 +50,22 @@ fn command_menu_displays_argument_hints_and_expands_required_arg_commands_on_ent
     };
     for (label, expected) in [
         ("/btw", Some("<question>")),
-        ("/compact", Some("[focus]")),
+        ("/compact", None),
         ("/dump", Some("<all|result>")),
-        ("/rename", Some("[name]")),
-        ("/simplify", Some("[focus]")),
-        ("/permissions", Some("[mode|rule]")),
-        ("/hooks", Some("[list|enable|disable]")),
-        ("/skills", Some("[enable|disable|sources]")),
-        ("/stats", Some("[options]")),
-        ("/plan", Some("[view|prompt]")),
+        ("/rename", None),
+        ("/simplify", None),
+        ("/mcp", None),
+        ("/setting (config)", None),
+        ("/permissions", None),
+        ("/sandbox", None),
+        ("/hooks", None),
+        ("/skills", None),
+        ("/stats", None),
+        ("/plan", None),
         ("/deploy", Some("<env>")),
         ("/review", Some("<arg1>")),
         ("/polish", Some("<target>")),
-        ("/help", Some("[command]")),
+        ("/help", None),
         ("/new (clear)", None),
         ("/quit (exit)", None),
     ] {
@@ -80,7 +83,7 @@ fn command_menu_displays_argument_hints_and_expands_required_arg_commands_on_ent
     assert!(requests.try_recv().is_err());
     assert!(app.btw_panel.is_none());
     let btw_screen = draw(&mut app, 100, 20);
-    assert!(btw_screen.contains("❯ /btw <question>"), "{btw_screen}");
+    assert!(btw_screen.contains("❯ /btw  <question>"), "{btw_screen}");
 
     app.clear_input();
     app.insert_input("/dum".into());
@@ -365,7 +368,7 @@ fn inline_ghost_placeholder_and_border_usage_track_argument_slots() {
         assert_eq!(hint.usage, expected_usage, "{draft:?}");
     }
 
-    // Inline ghost text renders in muted style at the caret without shifting the cursor position.
+    // Inline ghost text renders in muted style after the caret without shifting the cursor position.
     app.clear_input();
     app.insert_input("/btw ".into());
     app.refresh_candidates(true);
@@ -378,9 +381,10 @@ fn inline_ghost_placeholder_and_border_usage_track_argument_slots() {
     let caret = terminal.backend().cursor_position();
     assert_eq!(caret, (7, input_row).into());
     let row_text: String = (0..100).map(|x| buffer[(x, input_row)].symbol()).collect();
-    assert!(row_text.contains("❯ /btw <question>"), "{row_text}");
-    assert_eq!(buffer[(7, input_row)].symbol(), "<");
-    assert_eq!(buffer[(7, input_row)].fg, transcript_style::muted());
+    assert!(row_text.contains("❯ /btw  <question>"), "{row_text}");
+    assert_eq!(buffer[(7, input_row)].symbol(), " ");
+    assert_eq!(buffer[(8, input_row)].symbol(), "<");
+    assert_eq!(buffer[(8, input_row)].fg, transcript_style::muted());
 
     // Once the user starts typing, the ghost placeholder clears while the top border keeps usage.
     app.insert_input("why".into());

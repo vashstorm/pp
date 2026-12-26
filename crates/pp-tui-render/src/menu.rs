@@ -108,6 +108,7 @@ pub struct SelectionMenu<T> {
     scrollbar: bool,
     single_column: bool,
     left_padding: u16,
+    column_spacing: u16,
     cached_label_width: Option<u16>,
 }
 
@@ -138,6 +139,7 @@ impl<T: Copy> SelectionMenu<T> {
             scrollbar: false,
             single_column: false,
             left_padding: 0,
+            column_spacing: 8,
             cached_label_width: None,
         }
     }
@@ -166,6 +168,14 @@ impl<T: Copy> SelectionMenu<T> {
             };
             self.selection.select(Some(next));
         }
+    }
+
+    pub fn with_argument_style(mut self, suggest_only: bool) -> Self {
+        self.column_spacing = 3;
+        if suggest_only {
+            self.selection.select(None);
+        }
+        self
     }
 
     pub fn with_model_style(mut self) -> Self {
@@ -334,6 +344,15 @@ impl<T: Copy> SelectionMenu<T> {
             return MenuEvent::Cancel;
         }
         let Some(selected) = self.selected_index() else {
+            if !self.items.is_empty() {
+                let index = match key.code {
+                    KeyCode::Down | KeyCode::Home | KeyCode::PageDown => 0,
+                    KeyCode::Up | KeyCode::End | KeyCode::PageUp => self.items.len() - 1,
+                    _ => return MenuEvent::Ignored,
+                };
+                self.selection.select(Some(index));
+                return MenuEvent::Handled;
+            }
             return if self.empty_message.is_some()
                 && matches!(key.code, KeyCode::Enter | KeyCode::Tab)
             {
@@ -479,16 +498,13 @@ impl<T: Copy> SelectionMenu<T> {
             } else {
                 Modifier::empty()
             };
-            let mut label_style = Style::default()
+            let label_style = Style::default()
                 .fg(if active {
                     self.accent
                 } else {
                     self.style.label
                 })
                 .add_modifier(emphasis);
-            if active && self.cycling_completion() {
-                label_style = label_style.add_modifier(Modifier::UNDERLINED);
-            }
             let detail_style = Style::default()
                 .fg(if active {
                     self.accent
@@ -563,8 +579,10 @@ impl<T: Copy> SelectionMenu<T> {
         } else {
             vec![Constraint::Length(label_width), Constraint::Min(0)]
         };
-        let table =
-            Table::new(rows, widths).column_spacing(8.min(area.width.saturating_sub(label_width)));
+        let table = Table::new(rows, widths).column_spacing(
+            self.column_spacing
+                .min(area.width.saturating_sub(label_width)),
+        );
         let mut visible_state = TableState::default().with_offset(0);
         visible_state.select(selected.and_then(|idx| idx.checked_sub(offset)));
         frame.render_stateful_widget(table, rows_area, &mut visible_state);
@@ -773,7 +791,8 @@ mod tests {
             let row: String = (0..60).map(|x| buffer[(x, 0)].symbol()).collect();
             assert!(row.contains(&format!("item-{index}")));
             let x = row.chars().position(|c| c == 'i').unwrap() as u16;
-            assert!(buffer[(x, 0)].modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(buffer[(x, 0)].fg, selected());
+            assert!(!buffer[(x, 0)].modifier.contains(Modifier::UNDERLINED));
         }
     }
 

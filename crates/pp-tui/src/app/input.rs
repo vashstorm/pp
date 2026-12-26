@@ -79,7 +79,6 @@ impl App {
         }
         let mut preferred = 0;
         let mut label_hints: Vec<Option<String>> = Vec::new();
-        let mut is_argument_menu = false;
         let mut ambiguous_command = false;
         let items = match argument {
             Some((cmd, arg)) => {
@@ -94,8 +93,6 @@ impl App {
                     return;
                 }
                 preferred = candidates.preferred;
-                label_hints = candidates.label_hints;
-                is_argument_menu = true;
                 candidates.items
             }
             None if input.trim().starts_with('/') => {
@@ -195,7 +192,7 @@ impl App {
                 label_hints.reserve(matches.len());
                 for (_, item, hint) in matches {
                     items.push(item);
-                    label_hints.push(hint);
+                    label_hints.push(hint.filter(|hint| !hint.starts_with('[')));
                 }
                 items
             }
@@ -221,7 +218,10 @@ impl App {
             })
         {
             let menu = SelectionMenu::new(items, preferred).with_input_anchor();
-            let menu = if ambiguous_command {
+            let menu = if let Some((cmd, arg)) = argument {
+                // Bare /mcp opens the server panel until the user selects an action.
+                menu.with_argument_style(cmd == "/mcp" && arg.trim().is_empty())
+            } else if ambiguous_command {
                 menu.with_completion_preview()
             } else {
                 menu
@@ -262,11 +262,6 @@ impl App {
                 Some(MenuAction::Effort(_))
             ) {
                 menu.with_hint(key_hint::line(EFFORT_HINT))
-            } else if is_argument_menu
-                && let Some(hint) = self.slash_argument_hint()
-                && !hint.usage.is_empty()
-            {
-                menu.with_hint(format!("Usage: {}", hint.usage))
             } else {
                 menu
             };

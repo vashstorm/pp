@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn mcp_suggestions_align_descriptions_and_keep_the_cursor_clear() {
+    let mut app = app();
+    app.state = State::Ready;
+    app.handle(Event::Paste("/mcp ".into()), &mut false);
+    let buffer = draw_buffer(&mut app, 55, 20);
+    let row = |y| (0..55).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+    for (y, name) in [(13, "reconnect"), (14, "enable"), (15, "disable")] {
+        let line = row(y);
+        assert_eq!(line[..16].trim_end(), format!("    {name}"));
+        assert!(!line[16..].starts_with(' '));
+        assert_eq!(buffer[(4, y)].fg, transcript_style::muted());
+        assert_eq!(buffer[(16, y)].fg, transcript_style::muted());
+    }
+    assert!(!row(12).contains("Usage:"));
+    assert_eq!(
+        row(17).trim_end(),
+        "❯ /mcp  [reconnect|enable|disable <server>]"
+    );
+    assert_eq!(buffer[(2, 17)].fg, menu::selected());
+    assert_eq!(buffer[(8, 17)].fg, transcript_style::muted());
+    assert_eq!(app.input_text(), "/mcp ");
+
+    app.handle(key(KeyCode::Down), &mut false);
+    assert!(draw(&mut app, 55, 20).contains("❯ reconnect"));
+    app.handle(key(KeyCode::Tab), &mut false);
+    app.handle(key(KeyCode::Enter), &mut false);
+    assert_eq!(app.input_text(), "/mcp reconnect ");
+    assert!(draw(&mut app, 55, 20).contains("❯ /mcp reconnect  <server>"));
+
+    for (prefix, name) in [("l", "list"), ("rel", "reload"), ("h", "help")] {
+        app.clear_input();
+        app.handle(Event::Paste(format!("/mcp {prefix}")), &mut false);
+        assert_eq!(active_menu(&app).items()[0].label, name);
+    }
+}
+
+#[test]
 fn mcp_list_preserves_draft_and_viewport_and_subcommands_complete() {
     let mut app = app();
     app.state = State::Ready;

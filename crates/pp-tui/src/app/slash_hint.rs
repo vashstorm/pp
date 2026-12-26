@@ -13,7 +13,6 @@ pub(crate) struct SlashArgumentHint {
 
 pub(crate) struct SlashArgumentCandidates {
     pub(crate) items: Vec<MenuItem<MenuAction>>,
-    pub(crate) label_hints: Vec<Option<String>>,
     pub(crate) preferred: usize,
     /// When true and `items` is empty, fall back to `@` file completion.
     pub(crate) allow_file_fallback: bool,
@@ -23,7 +22,6 @@ impl SlashArgumentCandidates {
     fn empty(allow_file_fallback: bool) -> Self {
         Self {
             items: Vec::new(),
-            label_hints: Vec::new(),
             preferred: 0,
             allow_file_fallback,
         }
@@ -32,7 +30,6 @@ impl SlashArgumentCandidates {
     fn from_items(items: Vec<MenuItem<MenuAction>>, preferred: usize) -> Self {
         Self {
             items,
-            label_hints: Vec::new(),
             preferred,
             allow_file_fallback: false,
         }
@@ -304,7 +301,6 @@ impl App {
         }
         let prefix = argument.trim();
         let mut items = Vec::new();
-        let mut label_hints = Vec::new();
         for (index, (name, description, _)) in commands::PLUGIN_SUBCOMMANDS.iter().enumerate() {
             if name.starts_with(prefix) {
                 items.push(MenuItem {
@@ -314,15 +310,9 @@ impl App {
                     icon: None,
                     current: false,
                 });
-                label_hints.push(commands::plugin_subcommand_arg_hint(name).map(str::to_owned));
             }
         }
-        SlashArgumentCandidates {
-            items,
-            label_hints,
-            preferred: 0,
-            allow_file_fallback: false,
-        }
+        SlashArgumentCandidates::from_items(items, 0)
     }
 
     fn plugin_marketplace_candidates(
@@ -333,8 +323,7 @@ impl App {
         if rest.is_empty() || (rest.len() == 1 && !trailing_space) {
             let prefix = rest.first().copied().unwrap_or("");
             let mut items = Vec::new();
-            let mut label_hints = Vec::new();
-            for (index, (name, description, hint)) in
+            for (index, (name, description, _)) in
                 commands::PLUGIN_MARKETPLACE_SUBCOMMANDS.iter().enumerate()
             {
                 if name.starts_with(prefix) {
@@ -345,15 +334,9 @@ impl App {
                         icon: None,
                         current: false,
                     });
-                    label_hints.push(hint.map(str::to_owned));
                 }
             }
-            return SlashArgumentCandidates {
-                items,
-                label_hints,
-                preferred: 0,
-                allow_file_fallback: false,
-            };
+            return SlashArgumentCandidates::from_items(items, 0);
         }
         let sub = rest[0];
         if (rest.len() == 1 && trailing_space) || (rest.len() == 2 && !trailing_space) {
@@ -446,25 +429,27 @@ impl App {
         }
         let prefix = argument.trim();
         let mut items = Vec::new();
-        let mut label_hints = Vec::new();
-        for (index, (name, description, arg)) in pp_mcp::SUBCOMMANDS.iter().enumerate() {
-            if name.starts_with(prefix) {
-                items.push(MenuItem {
-                    value: MenuAction::McpSubcommand(index),
-                    label: (*name).into(),
-                    description: (*description).into(),
-                    icon: None,
-                    current: false,
-                });
-                label_hints.push((*arg).then(|| "<name>".to_owned()));
+        for (index, &(name, description, _)) in pp_mcp::SUBCOMMANDS.iter().enumerate() {
+            if !name.starts_with(prefix) {
+                continue;
             }
+            let description = match name {
+                "reconnect" => "Reconnect a server",
+                "enable" => "Turn a server on",
+                "disable" => "Turn a server off",
+                _ if prefix.is_empty() => continue,
+                _ => description,
+            };
+            items.push(MenuItem {
+                value: MenuAction::McpSubcommand(index),
+                label: name.into(),
+                description: description.into(),
+                icon: None,
+                current: false,
+            });
         }
-        SlashArgumentCandidates {
-            items,
-            label_hints,
-            preferred: 0,
-            allow_file_fallback: false,
-        }
+        items.sort_by_key(|item| item.label != "reconnect");
+        SlashArgumentCandidates::from_items(items, 0)
     }
 
     fn effort_candidates(&self, argument: &str) -> SlashArgumentCandidates {
@@ -521,7 +506,6 @@ impl App {
                             icon: None,
                             current: false,
                         }],
-                        label_hints: vec![Some("<cmd...>".into())],
                         preferred: 0,
                         allow_file_fallback: false,
                     };
@@ -533,7 +517,6 @@ impl App {
         let query = argument.trim().to_ascii_lowercase();
         let full_access_unlocked = self.permission.full_access_unlocked();
         let mut items = Vec::new();
-        let mut label_hints = Vec::new();
         for mode in PermissionMode::ALL {
             if (mode != PermissionMode::FullAccess || full_access_unlocked)
                 && (mode.as_str().to_ascii_lowercase().starts_with(&query)
@@ -546,12 +529,9 @@ impl App {
                     icon: None,
                     current: self.permission_mode == Some(mode),
                 });
-                label_hints.push(None);
             }
         }
-        for (index, (name, description, hint)) in
-            commands::PERMISSION_SUBCOMMANDS.iter().enumerate()
-        {
+        for (index, (name, description, _)) in commands::PERMISSION_SUBCOMMANDS.iter().enumerate() {
             if name.starts_with(&query) {
                 items.push(MenuItem {
                     value: MenuAction::PermissionSubcommand(index),
@@ -560,15 +540,9 @@ impl App {
                     icon: None,
                     current: false,
                 });
-                label_hints.push(hint.map(str::to_owned));
             }
         }
-        SlashArgumentCandidates {
-            items,
-            label_hints,
-            preferred: 0,
-            allow_file_fallback: false,
-        }
+        SlashArgumentCandidates::from_items(items, 0)
     }
 
     fn sandbox_candidates(&self, argument: &str) -> SlashArgumentCandidates {
@@ -730,9 +704,7 @@ impl App {
         if words.is_empty() || (words.len() == 1 && !trailing_space) {
             let prefix = words.first().copied().unwrap_or("");
             let mut items = Vec::new();
-            let mut label_hints = Vec::new();
-            for (index, (name, description, hint)) in commands::HOOK_SUBCOMMANDS.iter().enumerate()
-            {
+            for (index, (name, description, _)) in commands::HOOK_SUBCOMMANDS.iter().enumerate() {
                 if name.starts_with(prefix) {
                     items.push(MenuItem {
                         value: MenuAction::HookSubcommand(index),
@@ -741,15 +713,9 @@ impl App {
                         icon: None,
                         current: false,
                     });
-                    label_hints.push(hint.map(str::to_owned));
                 }
             }
-            return SlashArgumentCandidates {
-                items,
-                label_hints,
-                preferred: 0,
-                allow_file_fallback: false,
-            };
+            return SlashArgumentCandidates::from_items(items, 0);
         }
         let action = words[0];
         if !matches!(action, "enable" | "disable")
@@ -802,9 +768,7 @@ impl App {
         if words.is_empty() || (words.len() == 1 && !trailing_space) {
             let prefix = words.first().copied().unwrap_or("");
             let mut items = Vec::new();
-            let mut label_hints = Vec::new();
-            for (index, (name, description, hint)) in commands::SKILL_SUBCOMMANDS.iter().enumerate()
-            {
+            for (index, (name, description, _)) in commands::SKILL_SUBCOMMANDS.iter().enumerate() {
                 if name.starts_with(prefix) {
                     items.push(MenuItem {
                         value: MenuAction::SkillSubcommand(index),
@@ -813,23 +777,16 @@ impl App {
                         icon: None,
                         current: false,
                     });
-                    label_hints.push(hint.map(str::to_owned));
                 }
             }
-            return SlashArgumentCandidates {
-                items,
-                label_hints,
-                preferred: 0,
-                allow_file_fallback: false,
-            };
+            return SlashArgumentCandidates::from_items(items, 0);
         }
         let sub = words[0];
         if sub == "sources" {
             if (words.len() == 1 && trailing_space) || (words.len() == 2 && !trailing_space) {
                 let prefix = words.get(1).copied().unwrap_or("");
                 let mut items = Vec::new();
-                let mut label_hints = Vec::new();
-                for (index, (name, description, hint)) in
+                for (index, (name, description, _)) in
                     commands::SKILL_SOURCE_ACTIONS.iter().enumerate()
                 {
                     if name.starts_with(prefix) {
@@ -840,15 +797,9 @@ impl App {
                             icon: None,
                             current: false,
                         });
-                        label_hints.push(hint.map(str::to_owned));
                     }
                 }
-                return SlashArgumentCandidates {
-                    items,
-                    label_hints,
-                    preferred: 0,
-                    allow_file_fallback: false,
-                };
+                return SlashArgumentCandidates::from_items(items, 0);
             }
             if matches!(words[1], "enable" | "disable")
                 && ((words.len() == 2 && trailing_space) || (words.len() == 3 && !trailing_space))
@@ -912,8 +863,7 @@ impl App {
             .any(|word| *word == "--port" || word.starts_with("--port="));
         let has_no_open = prior.contains(&"--no-open");
         let mut items = Vec::new();
-        let mut label_hints = Vec::new();
-        for (index, (flag, description, hint)) in commands::STATS_OPTIONS.iter().enumerate() {
+        for (index, (flag, description, _)) in commands::STATS_OPTIONS.iter().enumerate() {
             let used = match *flag {
                 "--host" => has_host,
                 "--port" => has_port,
@@ -928,15 +878,9 @@ impl App {
                     icon: None,
                     current: false,
                 });
-                label_hints.push(hint.map(str::to_owned));
             }
         }
-        SlashArgumentCandidates {
-            items,
-            label_hints,
-            preferred: 0,
-            allow_file_fallback: false,
-        }
+        SlashArgumentCandidates::from_items(items, 0)
     }
 
     fn plan_candidates(&self, argument: &str) -> SlashArgumentCandidates {
@@ -960,7 +904,6 @@ impl App {
             .collect();
         SlashArgumentCandidates {
             items,
-            label_hints: Vec::new(),
             preferred: 0,
             allow_file_fallback: true,
         }
@@ -1019,12 +962,7 @@ impl App {
                 });
             }
         }
-        SlashArgumentCandidates {
-            items,
-            label_hints: Vec::new(),
-            preferred: 0,
-            allow_file_fallback: false,
-        }
+        SlashArgumentCandidates::from_items(items, 0)
     }
 
     #[cfg(debug_assertions)]
@@ -1065,7 +1003,6 @@ impl App {
                     icon: None,
                     current: false,
                 }],
-                label_hints: vec![Some("<PROVIDER>".into())],
                 preferred: 0,
                 allow_file_fallback: true,
             };
@@ -1314,32 +1251,16 @@ fn themes_argument_hint(words: &[&str], trailing_space: bool) -> SlashArgumentHi
 fn mcp_argument_hint(words: &[&str], trailing_space: bool) -> SlashArgumentHint {
     match (words, trailing_space) {
         ([], _) => SlashArgumentHint {
-            placeholder: "[list|enable|disable|reconnect|reload|help]".into(),
+            placeholder: "[reconnect|enable|disable <server>]".into(),
             usage: "/mcp [list|enable <name>|disable <name>|reconnect <name>|reload|help]".into(),
         },
-        (["enable"], true) => SlashArgumentHint {
-            placeholder: "<name>".into(),
-            usage: "/mcp enable <name>".into(),
-        },
-        (["enable", ..], _) => SlashArgumentHint {
-            placeholder: String::new(),
-            usage: "/mcp enable <name>".into(),
-        },
-        (["disable"], true) => SlashArgumentHint {
-            placeholder: "<name>".into(),
-            usage: "/mcp disable <name>".into(),
-        },
-        (["disable", ..], _) => SlashArgumentHint {
-            placeholder: String::new(),
-            usage: "/mcp disable <name>".into(),
-        },
-        (["reconnect"], true) => SlashArgumentHint {
-            placeholder: "<name>".into(),
-            usage: "/mcp reconnect <name>".into(),
-        },
-        (["reconnect", ..], _) => SlashArgumentHint {
-            placeholder: String::new(),
-            usage: "/mcp reconnect <name>".into(),
+        ([action @ ("enable" | "disable" | "reconnect"), rest @ ..], _) => SlashArgumentHint {
+            placeholder: if rest.is_empty() && trailing_space {
+                "<server>".into()
+            } else {
+                String::new()
+            },
+            usage: format!("/mcp {action} <server>"),
         },
         _ => SlashArgumentHint {
             placeholder: String::new(),

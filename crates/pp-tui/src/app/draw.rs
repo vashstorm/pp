@@ -509,6 +509,19 @@ impl App {
             // caret share the insertion position.
             let cursor = self.input.screen_cursor();
             let (top, left) = self.input.scroll_offset();
+            if slash_hint.is_some()
+                && !self.input.is_selecting()
+                && (top, left) == (0, 0)
+                && let Some((command, _)) = self.input.lines()[0].split_once(char::is_whitespace)
+            {
+                let width = Span::raw(command)
+                    .width()
+                    .min(usize::from(editor_area.width));
+                for col in 0..width as u16 {
+                    frame.buffer_mut()[(editor_area.x + col, editor_area.y)]
+                        .set_fg(menu::selected());
+                }
+            }
             if let (Some(row), Some(column)) = (
                 cursor.row.checked_sub(usize::from(top)),
                 cursor.col.checked_sub(usize::from(left)),
@@ -547,7 +560,8 @@ impl App {
                     && let Some(hint) = &slash_hint
                     && !hint.placeholder.is_empty()
                 {
-                    let avail = editor_area.width.saturating_sub(column as u16);
+                    let hint_column = column as u16 + 1;
+                    let avail = editor_area.width.saturating_sub(hint_column);
                     if avail > 0 {
                         let ghost = key_hint::fit(
                             Line::styled(
@@ -559,7 +573,7 @@ impl App {
                         frame.render_widget(
                             ghost,
                             Rect::new(
-                                editor_area.x + column as u16,
+                                editor_area.x + hint_column,
                                 editor_area.y + row as u16,
                                 avail,
                                 1,
