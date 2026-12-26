@@ -149,6 +149,16 @@ fn input_is_ready(screen: &vt100::Screen) -> bool {
         .any(|line| line.starts_with('❯'))
 }
 
+fn draft_text<'a>(screen: &vt100::Screen, row: usize, line: &'a str) -> &'a str {
+    // A typed copy of the hint is plain text, unlike the highlighted placeholder keys.
+    if (line.starts_with("❯   / commands") || line.starts_with("❯   F1 help"))
+        && screen.cell(row as u16, 4).is_some_and(|cell| cell.bold())
+    {
+        return "";
+    }
+    line.trim_start_matches(['❯', '!']).trim()
+}
+
 fn screen_size(screen: &vt100::Screen) -> (u16, u16) {
     let (rows, columns) = screen.size();
     (rows.get(), columns.get())
@@ -393,7 +403,8 @@ impl Pty {
             lines[start..]
                 .iter()
                 .take_while(|line| !line.starts_with('─'))
-                .any(|line| line.trim_start_matches(['❯', '!']).trim() == expected)
+                .enumerate()
+                .any(|(offset, line)| draft_text(screen, start + offset, line) == expected)
         });
     }
 
@@ -616,16 +627,14 @@ impl Pty {
     /// Current text of the main input box: the content of the last prompt row.
     pub(super) fn prompt(&mut self) -> String {
         self.drain();
-        let (_, columns) = self.parser.screen().size();
-        self.parser
-            .screen()
-            .rows(0, columns.get())
-            .filter(|line| line.starts_with('❯'))
+        let screen = self.parser.screen();
+        screen
+            .rows(0, screen.size().1.get())
+            .enumerate()
+            .filter(|(_, line)| line.starts_with('❯'))
             .last()
+            .map(|(row, line)| draft_text(screen, row, &line).to_owned())
             .unwrap_or_default()
-            .trim_start_matches('❯')
-            .trim()
-            .to_string()
     }
 
     fn wait_for_raw(&mut self, expected: &[u8]) {

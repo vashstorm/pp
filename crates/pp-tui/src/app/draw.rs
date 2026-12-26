@@ -420,7 +420,7 @@ impl App {
         self.input_transcript().draw_live_activity(frame, activity);
         self.retry_notice.draw(frame, retry);
         let slash_hint = self.slash_argument_hint();
-        let editor_area = if bordered {
+        let (editor_area, show_idle_hint) = if bordered {
             let block = Block::default()
                 .borders(Borders::TOP | Borders::BOTTOM)
                 .border_style(
@@ -444,14 +444,14 @@ impl App {
                 );
             let inner = block.inner(input);
             frame.render_widget(block, input);
-            self.draw_input_status_with_hint(
+            let show_idle_hint = self.draw_input_status_with_hint(
                 frame,
                 Rect::new(input.x, input.y, input.width, 1),
                 slash_hint.as_ref(),
             );
-            inner
+            (inner, show_idle_hint)
         } else {
-            input
+            (input, false)
         };
         let prompt_width = editor_area.width.saturating_sub(1).min(2);
         if prompt_width > 0 && editor_area.height > 0 {
@@ -540,7 +540,17 @@ impl App {
                 && row < usize::from(editor_area.height)
                 && column < usize::from(editor_area.width)
             {
-                if !self.input.is_selecting()
+                if show_idle_hint && editor_area.width >= 9 {
+                    // Leave the cursor cell and a gap clear of the placeholder.
+                    let width = editor_area.width - 2;
+                    let hint = if width >= 10 {
+                        key_hint::fit_segments("`/` commands · `@` files · `!` shell", width)
+                    } else {
+                        key_hint::line("`F1` help")
+                    };
+                    frame
+                        .render_widget(hint, Rect::new(editor_area.x + 2, editor_area.y, width, 1));
+                } else if !self.input.is_selecting()
                     && self.input.lines().len() == 1
                     && self.input.cursor()
                         == ratatui_textarea::DataCursor(0, self.input.lines()[0].chars().count())
@@ -679,12 +689,13 @@ impl App {
         self.draw_input_status_with_hint(frame, area, hint.as_ref());
     }
 
-    pub(crate) fn draw_input_status_with_hint(
+    /// Returns whether the editor can show its idle placeholder after higher-priority notices.
+    fn draw_input_status_with_hint(
         &self,
         frame: &mut Frame,
         area: Rect,
         slash_hint: Option<&super::slash_hint::SlashArgumentHint>,
-    ) {
+    ) -> bool {
         let usage_style = Style::default().bg(statusline::input_status_bg());
         let mut right = area.right();
         let speed = self.token_speed.value();
@@ -883,27 +894,14 @@ impl App {
                 .unwrap_or(u16::MAX)
                 .min(avail_left);
             frame.render_widget(line, Rect::new(left, area.y, width, 1));
-        } else if matches!(self.state, crate::State::Ready)
-            && !self.show_welcome
-            && self.menu.is_none()
-            && self.plan_panel.is_none()
-            && self.input.lines().iter().all(String::is_empty)
-            && self.resources.images.is_empty()
-            && avail_left >= 24
-        {
-            let hint_text = if avail_left >= 32 {
-                " / commands · @ files · ! shell "
-            } else {
-                " / commands · @ files "
-            };
-            let line = key_hint::fit(
-                Line::styled(hint_text, Style::default().fg(transcript_style::muted())),
-                avail_left,
-            );
-            let width = u16::try_from(line.width())
-                .unwrap_or(u16::MAX)
-                .min(avail_left);
-            frame.render_widget(line, Rect::new(left, area.y, width, 1));
+        } else {
+            return matches!(self.state, crate::State::Ready)
+                && !self.show_welcome
+                && self.menu.is_none()
+                && self.plan_panel.is_none()
+                && self.input.lines() == [""]
+                && self.resources.images.is_empty();
         }
+        false
     }
 }

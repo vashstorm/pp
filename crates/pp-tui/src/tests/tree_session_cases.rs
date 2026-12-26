@@ -53,8 +53,16 @@ fn scenario_tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
         assert!(app.tree_panel.is_none());
         assert!(!app.needs_alternate());
         let after = draw_buffer(&mut app, 100, 30);
-        // The input-border toast ("No entries...") sits on row 26 while the prompt & status remain unchanged.
-        for y in 27..30 {
+        // An error dismisses the welcome page. An empty result keeps it and shows a toast.
+        let prompt: String = (0..100).map(|x| after[(x, 27)].symbol()).collect();
+        let expected = if failed {
+            "❯   / commands · @ files · ! shell"
+        } else {
+            "❯"
+        };
+        assert_eq!(prompt.trim_end(), expected);
+        assert_eq!(app.input_text(), "");
+        for y in 28..30 {
             for x in 0..100 {
                 assert_eq!(after[(x, y)], before[(x, y)]);
             }

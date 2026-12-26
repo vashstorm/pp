@@ -999,20 +999,19 @@ fn scenario_unavailable_model_binds_permissions_and_modal_overlay_accepts_real_k
 }
 
 #[test]
-fn ctrl_w_word_delete_doctor_and_idle_border_hints() {
+fn ctrl_w_word_delete_doctor_and_idle_placeholder() {
     let mut app = super::app();
     app.state = State::Ready;
     app.show_welcome = false;
     let idle_screen = draw(&mut app, 100, 30);
     assert!(
-        idle_screen.contains("/ commands · @ files · ! shell"),
+        idle_screen
+            .lines()
+            .any(|line| line.starts_with("❯   / commands · @ files · ! shell")),
         "{idle_screen}"
     );
-    // The input prompt row itself must stay empty.
-    assert!(
-        idle_screen.lines().any(|line| line.trim() == "❯"),
-        "{idle_screen}"
-    );
+    assert_eq!(idle_screen.matches("/ commands").count(), 1);
+    assert_eq!(app.input_text(), "");
 
     // Ctrl+W deletes the previous word and exits shell mode when cleared.
     app.handle(
@@ -1020,6 +1019,7 @@ fn ctrl_w_word_delete_doctor_and_idle_border_hints() {
         &mut false,
     );
     assert!(app.shell_mode);
+    assert!(!draw(&mut app, 100, 30).contains("/ commands"));
     app.insert_input("echo hello".into());
     app.handle(
         Event::Key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL)),
@@ -1032,8 +1032,10 @@ fn ctrl_w_word_delete_doctor_and_idle_border_hints() {
     );
     assert_eq!(app.input.lines(), &[""]);
     assert!(!app.shell_mode);
+    assert!(draw(&mut app, 100, 30).contains("❯   / commands"));
 
     app.handle(Event::Paste("draft".into()), &mut false);
+    assert!(!draw(&mut app, 100, 30).contains("/ commands"));
     app.handle(control('u'), &mut false);
     assert_eq!(app.input_text(), "");
     app.handle(control('r'), &mut false);

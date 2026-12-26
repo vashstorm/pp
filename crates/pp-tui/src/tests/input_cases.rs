@@ -257,6 +257,30 @@ fn scenario_runtime_input_pending_queue_menu_and_resume() {
 }
 
 #[test]
+fn idle_placeholder_fits_whole_hints_and_yields_to_notices() {
+    let mut app = app();
+    app.state = State::Ready;
+    app.show_welcome = false;
+    for (width, expected) in [
+        (34, "❯   / commands · @ files · ! shell"),
+        (26, "❯   / commands · @ files"),
+        (18, "❯   / commands"),
+        (11, "❯   F1 help"),
+        (10, "❯"),
+    ] {
+        let screen = draw(&mut app, width, 12);
+        let prompt = screen.lines().find(|line| line.starts_with('❯')).unwrap();
+        assert_eq!(prompt.trim_end(), expected, "{screen}");
+    }
+    app.show_toast(Level::Success, "Saved");
+    let screen = draw(&mut app, 80, 12);
+    assert!(
+        screen.contains("Saved") && !screen.contains("/ commands"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn input_scheduler_wrapping_and_control_keys() {
     scenario_runtime_input_scheduler_steering_and_command_guards();
     scenario_input_wrapping_height_and_native_cursor();

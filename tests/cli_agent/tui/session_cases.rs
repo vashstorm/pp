@@ -30,16 +30,28 @@ fn tui_session_resume_replays_history_without_request() {
     assert!(!text.contains("Wall:"));
     // The input box is empty and history browsing is not active.
     pty.ready();
-    let prompt_line = pty
-        .parser
-        .screen()
-        .contents()
-        .lines()
-        .find(|line| line.starts_with('❯'))
-        .unwrap()
-        .trim()
-        .to_owned();
-    assert_eq!(prompt_line, "❯");
+    pty.wait_for(
+        "restored input cursor before the idle placeholder",
+        |screen| {
+            let (row, col) = screen.cursor_position();
+            !screen.hide_cursor()
+                && col == 2
+                && screen
+                    .rows(0, screen.size().1.get())
+                    .nth(usize::from(row))
+                    .is_some_and(|line| line.starts_with("❯   / commands"))
+        },
+    );
+    let screen = pty.parser.screen();
+    let (row, _) = screen.cursor_position();
+    let prompt_line = screen
+        .rows(0, screen.size().1.get())
+        .nth(usize::from(row))
+        .unwrap();
+    assert_eq!(prompt_line.trim_end(), "❯   / commands · @ files · ! shell");
+    for column in [4, 17, 27] {
+        assert!(screen.cell(row, column).unwrap().bold());
+    }
     // The restore sends no request.
     no_more(&server);
     // Input history is restored: ↑ refills the old input directly.
