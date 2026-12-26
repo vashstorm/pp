@@ -18,7 +18,21 @@ pub struct EntryView {
     pub source: String,
     pub path: PathBuf,
     pub status: &'static str,
+    pub details: Option<std::sync::Arc<super::ServerDetails>>,
 }
+
+impl EntryView {
+    pub fn can_toggle(&self) -> bool {
+        !self.source.starts_with("plugin:")
+    }
+
+    pub fn can_reconnect(&self) -> bool {
+        !matches!(self.status, "disabled" | "connecting")
+            && !self.status.starts_with("unsupported")
+            && !self.status.starts_with("suspended")
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct View {
     pub entries: Vec<EntryView>,

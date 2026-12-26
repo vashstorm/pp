@@ -4,6 +4,7 @@ mod command;
 mod config;
 mod connect;
 mod connect_status;
+mod inspection;
 mod lifecycle;
 mod manage;
 mod remote;
@@ -13,6 +14,7 @@ mod view;
 pub use command::{Action, SUBCOMMANDS, help};
 pub use config::{EntryView, View, clear_disabled_servers};
 pub use connect_status::{ConnectPhase, ConnectSnapshot, ServerConnect};
+pub use inspection::{ParameterView, ServerDetails, ToolView};
 pub use view::ToolSummary;
 
 use anyhow::{Result, ensure};
@@ -188,12 +190,15 @@ struct RemoteTool {
 pub(crate) struct SharedServer {
     state: Arc<Mutex<ServerState>>,
     connection: SharedConnection,
+    // Keep the committed discovery snapshot available during a concurrent tool call.
+    details: Option<Arc<ServerDetails>>,
     read_only_tools: BTreeSet<String>,
 }
 impl SharedServer {
     fn new(state: ServerState) -> Self {
         Self {
             connection: state.client.connection.clone(),
+            details: state.client.details.clone(),
             read_only_tools: state.config.read_only_tools.clone(),
             state: Arc::new(Mutex::new(state)),
         }

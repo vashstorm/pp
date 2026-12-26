@@ -410,6 +410,7 @@ fn handle_local_command<'a>(
             return Ok(Flow::Continue);
         }
         Some(commands::Command::Mcp(action)) => {
+            let action = action.unwrap_or(pp_mcp::Action::Help);
             if matches!(action, pp_mcp::Action::Help) {
                 writeln!(stderr, "{}", pp_mcp::help())?;
             } else {

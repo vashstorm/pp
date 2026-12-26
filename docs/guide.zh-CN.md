@@ -701,6 +701,8 @@ Stop:
 - **传输方式**：`stdio`（默认）、`http`（Streamable HTTP）与 `sse`（旧版 HTTP+SSE）。`env_headers` 在启动或 `/mcp reload` 时从环境变量读取请求头，不将密钥写回配置。
 - **权限分级**：列入 `read_only_tools` 的工具按 Read 级审批并向 Review 与只读子 Agent 开放；其余 MCP 工具按 Write 级审批且仅限 Execute / Plan。
 - **工具代理**：可用 MCP 工具数超过 `mcp.proxyThreshold`（默认 `12`）或设置 `mcp.proxy: always` 时，`pp` 隐藏全部 `mcp__*` schema，只暴露固定的 `mcp_search` + `mcp_call`（`mcp.proxy: never` 始终暴露完整 schema）。`mcp_call` 先解析出规范 `mcp__*` 名称，再经过与直接调用相同的允许列表、模式、只读与审批门禁。
+- **在 TUI 中浏览** — 输入 `/mcp` 或 `/mcp list` 打开服务列表。用 `↑/↓` 或 `j/k` 选择服务，按 `Enter` 进入详情，再选择 `View tools`。选中工具后按 `Enter` 查看完整名称、行为提示、描述和参数。用 `PgUp/PgDn` 翻页，按 `Esc` 逐层返回。行为提示来自服务端，不影响审批规则。
+- **快捷操作** — 用 `/` 或 `Ctrl+F` 筛选服务，按 `c` 重连，按 `r` 重载。按 `Space` 全局启停非插件服务，插件服务通过 `/plugins` 管理。`/mcp help` 显示命令帮助，行模式下的 `/mcp` 也保留此行为。
 - **上限与管理**：最多 32 个服务、256 个工具，单消息上限 1 MiB。使用 `/mcp [list|enable <name>|disable <name>|reconnect <name>|reload]` 实时管理；连接在 `/new`、`/resume`、`/tree` 与 Plan 切换间常驻复用。
 
 ### LSP 语义导航与修改建议

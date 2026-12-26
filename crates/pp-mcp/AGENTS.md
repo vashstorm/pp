@@ -13,6 +13,7 @@ MCP (Model Context Protocol) client, config discovery, connection lifecycle, and
 | `src/client.rs` | Stdio JSON-RPC client and process-group reclamation |
 | `src/remote.rs`, `src/remote_tests.rs` | Streamable HTTP and legacy SSE transports (internally owns a current-thread Tokio runtime) |
 | `src/connect.rs`, `src/connect_status.rs` | Startup background connection, blocking connection, and `ConnectSnapshot` progress snapshot: startup chunks config order into batches of at most 4 servers for parallel discovery while preserving config order for commits, progress, and the tool table; explicit `connect_enabled` runs two-phase discover→commit serially |
+| `src/inspection.rs` | Bounded display metadata from the negotiated protocol, advertised capabilities and tool schemas. Server annotations are hints only and never affect permissions or read-only filtering. |
 | `src/call.rs`, `src/view.rs` | Tool invocation (including read-only subagent proxy), tool table, list snapshot, and search/resolution APIs for the fixed dual-tool proxy (`available_tool_count`/`available_servers`/`search_tools`/`resolve_tool_name`/`ToolSummary`) |
 | `src/command.rs`, `src/manage.rs`, `src/lifecycle.rs` | `/mcp` subcommand table, `View` rendering, management entrypoints, and shutdown teardown |
 

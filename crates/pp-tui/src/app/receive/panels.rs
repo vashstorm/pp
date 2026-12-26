@@ -141,6 +141,9 @@ impl App {
             }
 
             WorkerEvent::McpSnapshot(view) => {
+                if let Some(panel) = &mut self.mcp_panel {
+                    panel.update_view(&view);
+                }
                 self.mcp_view = view;
                 changed = true;
             }
@@ -214,14 +217,16 @@ impl App {
                 show,
                 keep_panel,
             } => {
+                if keep_panel && let Some(panel) = &mut self.mcp_panel {
+                    panel.update_view(&view);
+                }
                 self.mcp_view = view;
                 self.active_cancellation = None;
                 self.secondary_status = None;
                 self.state = State::Ready;
                 match result {
                     Ok(()) => {
-                        if keep_panel && let Some(panel) = &mut self.mcp_panel {
-                            panel.update_view(&self.mcp_view);
+                        if keep_panel && self.mcp_panel.is_some() {
                             self.show_toast(Level::Success, "MCP state updated.");
                         } else if show {
                             self.mcp_panel = Some(crate::mcp::Panel::list(&self.mcp_view));

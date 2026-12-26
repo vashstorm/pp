@@ -428,8 +428,9 @@ impl App {
                 .filter(|(_, entry)| {
                     entry.name.starts_with(prefix)
                         && match action {
-                            "enable" => entry.status == "disabled",
-                            "disable" | "reconnect" => entry.status != "disabled",
+                            "enable" => entry.can_toggle() && entry.status == "disabled",
+                            "disable" => entry.can_toggle() && entry.status != "disabled",
+                            "reconnect" => entry.can_reconnect(),
                             _ => false,
                         }
                 })

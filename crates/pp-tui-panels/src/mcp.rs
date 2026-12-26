@@ -1,39 +1,15 @@
+//! Snapshot-only MCP browser. Management actions are dispatched by the TUI worker.
+mod render;
+#[cfg(test)]
+mod tests;
+
+use crate::render_cache::{LayoutKey, RenderCache};
 use crate::viewport::ScrollViewport;
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
-use pp_mcp::View;
-use pp_mcp::help;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
+use pp_mcp::{EntryView, ToolView, View};
 use pp_tui_render::input::MOUSE_SCROLL_LINES;
-use ratatui::{
-    Frame,
-    layout::Rect,
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
-};
-
-fn gold() -> Color {
-    crate::themes::palette().menu_file_selected
-}
-
-fn muted() -> Color {
-    crate::themes::palette().muted
-}
-
-fn border() -> Color {
-    crate::themes::palette().panel_border
-}
-
-fn ok_color() -> Color {
-    crate::themes::palette().added
-}
-
-fn warn_color() -> Color {
-    crate::themes::palette().plan_mode
-}
-
-fn err_color() -> Color {
-    crate::themes::palette().removed
-}
+use ratatui::text::Line;
+use std::sync::Arc;
 
 pub enum Action {
     None,
@@ -43,167 +19,175 @@ pub enum Action {
     Reload,
 }
 
-#[derive(Clone)]
-struct ServerRow {
-    name: String,
-    source: String,
-    path: String,
-    status: String,
-    enabled: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Servers,
+    Server,
+    Tools,
+    Tool,
+    Help,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Tools,
+    Reconnect,
+    Toggle,
+    Back,
+}
+
+fn group(server: &EntryView) -> (u8, &str) {
+    if server.status == "disabled" {
+        (3, "Disabled")
+    } else if server.source == "pp" {
+        (0, "pp")
+    } else if server.source.starts_with("plugin:") {
+        (1, "Plugin")
+    } else {
+        (2, &server.source)
+    }
 }
 
 pub struct Panel {
-    servers: Vec<ServerRow>,
-    diagnostics: Vec<String>,
-    selected: usize,
+    view: View,
+    page: Page,
+    server: usize,
+    choice: usize,
+    tool: usize,
     searching: bool,
     query: String,
-    help_lines: Vec<Line<'static>>,
-    title: &'static str,
     viewport: ScrollViewport,
-    allows_input: bool,
+    detail: RenderCache<LayoutKey, Vec<Line<'static>>>,
 }
 
 impl Panel {
     pub fn list(view: &View) -> Self {
-        let mut servers: Vec<ServerRow> = view
-            .entries
-            .iter()
-            .map(|entry| ServerRow {
-                name: entry.name.clone(),
-                source: entry.source.clone(),
-                path: entry.path.display().to_string(),
-                status: entry.status.to_string(),
-                enabled: entry.status != "disabled",
-            })
-            .collect();
-        servers.sort_by(|a, b| {
-            let group_rank = |s: &ServerRow| {
-                if !s.enabled {
-                    3
-                } else if s.source == "pp" {
-                    0
-                } else if s.source.starts_with("plugin:") {
-                    1
-                } else {
-                    2
-                }
-            };
-            group_rank(a)
-                .cmp(&group_rank(b))
+        let mut view = view.clone();
+        view.entries.sort_by(|a, b| {
+            group(a)
+                .cmp(&group(b))
                 .then_with(|| a.source.cmp(&b.source))
-                .then_with(|| a.path.cmp(&b.path))
                 .then_with(|| a.name.cmp(&b.name))
         });
         Self {
-            servers,
-            diagnostics: view.diagnostics.clone(),
-            selected: 0,
+            view,
+            page: Page::Servers,
+            server: 0,
+            choice: 0,
+            tool: 0,
             searching: false,
             query: String::new(),
-            help_lines: Vec::new(),
-            title: " Configured MCP Servers ",
             viewport: ScrollViewport::default(),
-            allows_input: true,
-        }
-    }
-
-    pub fn update_view(&mut self, view: &View) {
-        let prev_name = self.selected_server().map(|s| s.name.clone());
-        let updated = Self::list(view);
-        self.servers = updated.servers;
-        self.diagnostics = updated.diagnostics;
-        if let Some(name) = prev_name
-            && let Some(pos) = self
-                .filtered_indices()
-                .into_iter()
-                .position(|idx| self.servers[idx].name == name)
-        {
-            self.selected = pos;
-        } else {
-            self.selected = self
-                .selected
-                .min(self.filtered_indices().len().saturating_sub(1));
+            detail: RenderCache::default(),
         }
     }
 
     pub fn help() -> Self {
         Self {
-            servers: Vec::new(),
-            diagnostics: Vec::new(),
-            selected: 0,
-            searching: false,
-            query: String::new(),
-            help_lines: help()
-                .lines()
-                .map(|line| Line::from(format!(" {line}")))
-                .collect(),
-            title: " MCP Server Management ",
-            viewport: ScrollViewport::default(),
-            allows_input: false,
+            page: Page::Help,
+            ..Self::list(&View::default())
+        }
+    }
+
+    fn filtered(&self) -> impl Iterator<Item = &EntryView> {
+        let needle = self.query.to_ascii_lowercase();
+        self.view.entries.iter().filter(move |entry| {
+            needle.is_empty()
+                || [&entry.name, &entry.source, entry.status]
+                    .iter()
+                    .any(|text| text.to_ascii_lowercase().contains(&needle))
+        })
+    }
+
+    fn selected(&self) -> Option<&EntryView> {
+        self.filtered().nth(self.server)
+    }
+
+    fn tools(&self) -> &[Arc<ToolView>] {
+        self.selected()
+            .and_then(|s| s.details.as_ref())
+            .map_or(&[], |details| details.tools.as_slice())
+    }
+
+    fn choices(&self) -> Vec<Choice> {
+        let mut choices = Vec::new();
+        if let Some(server) = self.selected() {
+            if !self.tools().is_empty() {
+                choices.push(Choice::Tools);
+            }
+            if server.can_reconnect() {
+                choices.push(Choice::Reconnect);
+            }
+            if server.can_toggle() {
+                choices.push(Choice::Toggle);
+            }
+        }
+        choices.push(Choice::Back);
+        choices
+    }
+
+    pub fn update_view(&mut self, view: &View) {
+        if self.page == Page::Help {
+            return;
+        }
+        let server = self.selected().map(|s| (s.name.clone(), s.source.clone()));
+        let choice = self.choices().get(self.choice).copied();
+        let tool = self.tools().get(self.tool).cloned();
+        self.view = Self::list(view).view;
+        self.detail.clear();
+        let position = self.filtered().position(|s| {
+            server
+                .as_ref()
+                .is_some_and(|(name, source)| *name == s.name && *source == s.source)
+        });
+        let Some(index) = position else {
+            self.server = self.server.min(self.filtered().count().saturating_sub(1));
+            self.open(Page::Servers);
+            return;
+        };
+        self.server = index;
+        let choices = self.choices();
+        self.choice = choices.iter().position(|&c| Some(c) == choice).unwrap_or(0);
+        if matches!(self.page, Page::Tools | Page::Tool) {
+            if self.tools().is_empty() {
+                self.open(Page::Server);
+            } else if let Some(index) = self.tools().iter().position(|t| {
+                tool.as_ref()
+                    .is_some_and(|old| old.full_name == t.full_name)
+            }) {
+                self.tool = index;
+            } else {
+                self.tool = 0;
+                self.open(Page::Tools);
+            }
         }
     }
 
     pub fn allows_input(&self) -> bool {
-        self.allows_input
-    }
-
-    fn filtered_indices(&self) -> Vec<usize> {
-        if self.query.is_empty() {
-            return (0..self.servers.len()).collect();
-        }
-        let needle = self.query.to_ascii_lowercase();
-        self.servers
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| {
-                s.name.to_ascii_lowercase().contains(&needle)
-                    || s.source.to_ascii_lowercase().contains(&needle)
-                    || s.status.to_ascii_lowercase().contains(&needle)
-            })
-            .map(|(i, _)| i)
-            .collect()
-    }
-
-    fn selected_server(&self) -> Option<&ServerRow> {
-        let indices = self.filtered_indices();
-        indices
-            .get(self.selected)
-            .and_then(|&idx| self.servers.get(idx))
+        self.page == Page::Servers && !self.searching
     }
 
     pub fn captures(&self, event: &Event) -> bool {
-        if !self.allows_input {
+        if !self.allows_input() {
             return true;
         }
         match event {
-            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                if self.searching {
-                    return true;
-                }
-                if key.modifiers == KeyModifiers::CONTROL
-                    && key.code == KeyCode::Char('f')
-                    && key.kind == KeyEventKind::Press
-                {
-                    return true;
-                }
-                if key.modifiers.is_empty() {
-                    matches!(
-                        key.code,
-                        KeyCode::Esc
-                            | KeyCode::Up
-                            | KeyCode::Down
-                            | KeyCode::Home
-                            | KeyCode::End
-                            | KeyCode::PageUp
-                            | KeyCode::PageDown
-                            | KeyCode::Char('j' | 'k' | ' ' | 'c' | 'r' | '/')
-                    )
-                } else {
-                    false
-                }
+            Event::Key(key) => {
+                (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('f'))
+                    || (key.modifiers.is_empty()
+                        && matches!(
+                            key.code,
+                            KeyCode::Esc
+                                | KeyCode::Enter
+                                | KeyCode::Up
+                                | KeyCode::Down
+                                | KeyCode::Home
+                                | KeyCode::End
+                                | KeyCode::PageUp
+                                | KeyCode::PageDown
+                                | KeyCode::Char('j' | 'k' | ' ' | 'c' | 'r' | '/')
+                        ))
             }
-            Event::Paste(_) => self.searching,
             Event::Mouse(mouse) => matches!(
                 mouse.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -212,320 +196,161 @@ impl Panel {
         }
     }
 
-    pub fn handle(&mut self, event: &Event) -> Action {
-        if !self.allows_input {
-            match event {
-                Event::Key(key)
-                    if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
-                {
-                    match key.code {
-                        KeyCode::Esc => return Action::Close,
-                        KeyCode::Up | KeyCode::Char('k') => self.viewport.scroll_up(1),
-                        KeyCode::Down | KeyCode::Char('j') => self.viewport.scroll_down(1),
-                        KeyCode::PageUp => self.viewport.scroll_page_up(),
-                        KeyCode::PageDown => self.viewport.scroll_page_down(),
-                        KeyCode::Home => self.viewport.offset = 0,
-                        KeyCode::End => self.viewport.scroll_to_end(),
-                        _ => {}
-                    }
-                }
-                Event::Paste(text) if self.searching => {
-                    crate::filter::push_sanitized_paste(&mut self.query, text);
-                    self.selected = 0;
-                }
-                Event::Mouse(mouse) => match mouse.kind {
-                    MouseEventKind::ScrollUp => self.viewport.scroll_up(MOUSE_SCROLL_LINES),
-                    MouseEventKind::ScrollDown => self.viewport.scroll_down(MOUSE_SCROLL_LINES),
-                    _ => {}
-                },
-                _ => {}
-            }
-            self.viewport
-                .set_bounds(self.help_lines.len(), self.viewport.visible);
-            return Action::None;
-        }
+    fn open(&mut self, page: Page) {
+        self.page = page;
+        self.viewport.reset();
+        self.detail.clear();
+    }
 
-        let filtered_len = self.filtered_indices().len();
-        match event {
-            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                if self.searching {
-                    let control = key.modifiers.contains(KeyModifiers::CONTROL);
-                    match key.code {
-                        KeyCode::Esc => {
-                            self.searching = false;
-                            if !self.query.is_empty() {
-                                self.query.clear();
-                                self.selected = 0;
-                            }
-                        }
-                        KeyCode::Enter => {
-                            self.searching = false;
-                        }
-                        KeyCode::Char('w') if control => {
-                            if crate::filter::pop_word(&mut self.query) {
-                                self.selected = 0;
-                            }
-                        }
-                        KeyCode::Backspace if key.modifiers.contains(KeyModifiers::ALT) => {
-                            if crate::filter::pop_word(&mut self.query) {
-                                self.selected = 0;
-                            }
-                        }
-                        KeyCode::Backspace => {
-                            crate::filter::pop_grapheme(&mut self.query);
-                            self.selected = 0;
-                        }
-                        KeyCode::Char('u') if control => {
-                            self.query.clear();
-                            self.selected = 0;
-                        }
-                        KeyCode::Char(c)
-                            if !control && !key.modifiers.contains(KeyModifiers::ALT) =>
-                        {
-                            self.query.push(c);
-                            self.selected = 0;
-                        }
-                        _ => {}
-                    }
-                    return Action::None;
-                }
-                match key.code {
-                    KeyCode::Esc => {
-                        if !self.query.is_empty() {
-                            self.query.clear();
-                            self.selected = 0;
-                            return Action::None;
-                        }
-                        return Action::Close;
-                    }
-                    KeyCode::Char('f')
-                        if key.modifiers == KeyModifiers::CONTROL
-                            && key.kind == KeyEventKind::Press =>
-                    {
-                        self.searching = true;
-                    }
-                    KeyCode::Char('/') if key.kind == KeyEventKind::Press => {
-                        self.searching = true;
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        self.selected = self.selected.saturating_sub(1);
-                    }
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        self.selected = (self.selected + 1).min(filtered_len.saturating_sub(1));
-                    }
-                    KeyCode::Home => self.selected = 0,
-                    KeyCode::End => self.selected = filtered_len.saturating_sub(1),
-                    KeyCode::PageUp => {
-                        self.selected = self.selected.saturating_sub(self.viewport.visible.max(1));
-                    }
-                    KeyCode::PageDown => {
-                        self.selected = (self.selected + self.viewport.visible.max(1))
-                            .min(filtered_len.saturating_sub(1));
-                    }
-                    KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
-                        if let Some(server) = self.selected_server() {
-                            return Action::Toggle {
-                                name: server.name.clone(),
-                                enabled: !server.enabled,
-                            };
-                        }
-                    }
-                    KeyCode::Char('c') if key.kind == KeyEventKind::Press => {
-                        if let Some(server) = self.selected_server() {
-                            return Action::Reconnect {
-                                name: server.name.clone(),
-                            };
-                        }
-                    }
-                    KeyCode::Char('r') if key.kind == KeyEventKind::Press => {
-                        return Action::Reload;
-                    }
-                    _ => {}
-                }
+    fn back(&mut self) -> Action {
+        match self.page {
+            Page::Tool => self.open(Page::Tools),
+            Page::Tools => self.open(Page::Server),
+            Page::Server => self.open(Page::Servers),
+            Page::Servers if !self.query.is_empty() => {
+                self.query.clear();
+                self.server = 0;
             }
-            Event::Paste(text) if self.searching => {
-                crate::filter::push_sanitized_paste(&mut self.query, text);
-                self.selected = 0;
+            Page::Servers | Page::Help => return Action::Close,
+        }
+        Action::None
+    }
+
+    fn activate(&mut self, choice: Choice) -> Action {
+        let Some(server) = self.selected() else {
+            return Action::None;
+        };
+        match choice {
+            Choice::Tools => {
+                self.tool = 0;
+                self.open(Page::Tools);
+                Action::None
             }
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),
-                MouseEventKind::ScrollDown => {
-                    self.selected = (self.selected + 1).min(filtered_len.saturating_sub(1));
-                }
-                _ => {}
+            Choice::Reconnect if server.can_reconnect() => Action::Reconnect {
+                name: server.name.clone(),
             },
+            Choice::Toggle if server.can_toggle() => Action::Toggle {
+                name: server.name.clone(),
+                enabled: server.status == "disabled",
+            },
+            Choice::Back => self.back(),
+            _ => Action::None,
+        }
+    }
+
+    fn enter(&mut self) -> Action {
+        match self.page {
+            Page::Servers if self.selected().is_some() => {
+                self.choice = 0;
+                self.open(Page::Server);
+            }
+            Page::Server => return self.activate(self.choices()[self.choice]),
+            Page::Tools => self.open(Page::Tool),
             _ => {}
         }
         Action::None
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(border()))
-            .title(Line::styled(self.title, Style::default().fg(gold())));
-        let inner = crate::chrome::draw_panel_box(frame, area, block);
-        if inner.width == 0 || inner.height == 0 {
-            return;
-        }
-        if !self.allows_input {
-            let body_height = usize::from(inner.height.saturating_sub(2));
-            self.viewport.set_bounds(self.help_lines.len(), body_height);
-            let body = Rect::new(inner.x, inner.y, inner.width, self.viewport.visible as u16);
-            frame.render_widget(
-                Paragraph::new(
-                    self.help_lines
-                        .iter()
-                        .skip(self.viewport.offset)
-                        .take(self.viewport.visible)
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                )
-                .wrap(Wrap { trim: false }),
-                body,
-            );
-            let footer_area = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
-            frame.render_widget(
-                pp_tui_render::key_hint::fit_best(
-                    &[
-                        "`↑/↓/j/k` or `PgUp/PgDn` scroll · `Esc` close",
-                        "`Esc` close",
-                    ],
-                    footer_area.width,
-                ),
-                footer_area,
-            );
-            return;
-        }
-
-        let filtered = self.filtered_indices();
-        self.selected = self.selected.min(filtered.len().saturating_sub(1));
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        let mut selected_line = 0usize;
-        if self.servers.is_empty() {
-            lines.push(Line::styled(
-                " No MCP servers configured; edit ~/.pp/agent/mcp.json",
-                Style::default().fg(muted()),
-            ));
-        } else if filtered.is_empty() {
-            lines.push(Line::styled(
-                format!(" No MCP servers match \"{}\"", self.query),
-                Style::default().fg(muted()),
-            ));
-        } else {
-            let caret = if crate::themes::is_ascii() {
-                ">"
-            } else {
-                "❯"
-            };
-            let mut last_group: Option<(String, String)> = None;
-            for (pos, &idx) in filtered.iter().enumerate() {
-                let entry = &self.servers[idx];
-                let group_label = if entry.enabled {
-                    entry.source.clone()
-                } else {
-                    "Disabled".to_owned()
-                };
-                let key = (group_label.clone(), entry.path.clone());
-                if last_group.as_ref() != Some(&key) {
-                    if !lines.is_empty() {
-                        lines.push(Line::default());
-                    }
-                    let path_note = if !entry.enabled {
-                        " (configured servers):".to_owned()
-                    } else {
-                        format!(" ({}):", entry.path)
-                    };
-                    lines.push(Line::from(vec![
-                        Span::styled(format!(" {group_label}"), Style::default().fg(gold())),
-                        Span::styled(path_note, Style::default().fg(muted())),
-                    ]));
-                    last_group = Some(key);
-                }
-                if pos == self.selected {
-                    selected_line = lines.len();
-                }
-                let (icon, color) = match entry.status.as_str() {
-                    "connected" => ("●", ok_color()),
-                    "disabled" => ("◌", warn_color()),
-                    status if status.starts_with("failed") || status.starts_with("unsupported") => {
-                        ("○", err_color())
-                    }
-                    _ => ("○", muted()),
-                };
-                let is_sel = pos == self.selected;
-                let mut row_spans = vec![
-                    Span::styled(
-                        format!(" {} ", if is_sel { caret } else { " " }),
-                        Style::default().fg(gold()),
-                    ),
-                    Span::styled(
-                        format!("{} ", pp_core::text::display_text(&entry.name)),
-                        Style::default().fg(gold()).add_modifier(if is_sel {
-                            Modifier::BOLD
-                        } else {
-                            Modifier::empty()
-                        }),
-                    ),
-                    Span::styled(
-                        format!("{icon} {}", pp_core::text::display_text(&entry.status)),
-                        Style::default().fg(color),
-                    ),
-                ];
-                if !entry.enabled && entry.source.starts_with("plugin:") {
-                    row_spans.push(Span::styled(
-                        format!(" [{}]", pp_core::text::display_text(&entry.source)),
-                        Style::default().fg(muted()),
-                    ));
-                }
-                lines.push(Line::from(row_spans));
+    fn filter_key(&mut self, key: &KeyEvent) {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {
+                self.searching = false;
+                self.query.clear();
             }
-        }
-        for diagnostic in &self.diagnostics {
-            lines.push(Line::styled(
-                format!(" {}", pp_core::text::display_text(diagnostic)),
-                Style::default().fg(err_color()),
-            ));
-        }
-
-        let body_height = usize::from(inner.height.saturating_sub(2));
-        self.viewport.set_bounds(lines.len(), body_height);
-        if body_height > 0 {
-            if selected_line < self.viewport.offset {
-                self.viewport.offset = selected_line;
-            } else if selected_line >= self.viewport.offset + body_height {
-                self.viewport.offset = selected_line + 1 - body_height;
+            KeyCode::Enter => {
+                self.searching = false;
+                return;
             }
-            self.viewport.clamp();
+            KeyCode::Char('w') if control => {
+                crate::filter::pop_word(&mut self.query);
+            }
+            KeyCode::Backspace if key.modifiers.contains(KeyModifiers::ALT) => {
+                crate::filter::pop_word(&mut self.query);
+            }
+            KeyCode::Backspace => {
+                crate::filter::pop_grapheme(&mut self.query);
+            }
+            KeyCode::Char('u') if control => self.query.clear(),
+            KeyCode::Char(c) if !control && !key.modifiers.contains(KeyModifiers::ALT) => {
+                self.query.push(c)
+            }
+            _ => return,
         }
-        let body = Rect::new(inner.x, inner.y, inner.width, body_height as u16);
-        frame.render_widget(
-            Paragraph::new(
-                lines
-                    .into_iter()
-                    .skip(self.viewport.offset)
-                    .take(body_height)
-                    .collect::<Vec<_>>(),
-            )
-            .wrap(Wrap { trim: false }),
-            body,
-        );
-        let footer_area = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
-        let footer = if self.searching {
-            Line::styled(
-                format!(" /{}  (Enter keep · Esc clear)", self.query),
-                Style::default().fg(gold()),
-            )
-        } else {
-            pp_tui_render::key_hint::fit_best(
-                &[
-                    "`↑/↓/j/k` move · `Space` toggle · `c` reconnect · `r` reload · `/` filter · `Esc` close",
-                    "`Space` toggle · `c` reconnect · `r` reload · `/` filter · `Esc` close",
-                    "`Space` toggle · `Esc` close",
-                ],
-                footer_area.width,
-            )
+        self.server = 0;
+    }
+
+    fn navigate(&mut self, key: KeyCode, step: usize) {
+        let page = self.viewport.visible.max(1);
+        let (index, count) = match self.page {
+            Page::Servers => (self.server, self.filtered().count()),
+            Page::Server => (self.choice, self.choices().len()),
+            Page::Tools => (self.tool, self.tools().len()),
+            Page::Tool | Page::Help => (self.viewport.offset, self.viewport.max_offset() + 1),
         };
-        frame.render_widget(footer, footer_area);
+        let last = count.saturating_sub(1);
+        let next = match key {
+            KeyCode::Up | KeyCode::Char('k') => index.saturating_sub(step),
+            KeyCode::Down | KeyCode::Char('j') => (index + step).min(last),
+            KeyCode::PageUp => index.saturating_sub(page),
+            KeyCode::PageDown => (index + page).min(last),
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => return,
+        };
+        match self.page {
+            Page::Servers => self.server = next,
+            Page::Server => self.choice = next,
+            Page::Tools => self.tool = next,
+            Page::Tool | Page::Help => self.viewport.offset = next,
+        }
+    }
+
+    pub fn handle(&mut self, event: &Event) -> Action {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                let press = key.kind == KeyEventKind::Press;
+                if self.searching {
+                    self.filter_key(key);
+                } else if key.modifiers == KeyModifiers::CONTROL
+                    && key.code == KeyCode::Char('f')
+                    && self.page == Page::Servers
+                    && press
+                {
+                    self.searching = true;
+                } else if key.modifiers.is_empty() {
+                    let manage = press && matches!(self.page, Page::Servers | Page::Server);
+                    match key.code {
+                        KeyCode::Esc if press => return self.back(),
+                        KeyCode::Enter if press => return self.enter(),
+                        KeyCode::Char('/') if self.page == Page::Servers && press => {
+                            self.searching = true
+                        }
+                        KeyCode::Char(' ') if manage => return self.activate(Choice::Toggle),
+                        KeyCode::Char('c') if manage => return self.activate(Choice::Reconnect),
+                        KeyCode::Char('r') if manage => return Action::Reload,
+                        code => self.navigate(code, 1),
+                    }
+                }
+            }
+            Event::Paste(text) if self.searching => {
+                crate::filter::push_sanitized_paste(&mut self.query, text);
+                self.server = 0;
+            }
+            Event::Mouse(mouse) => {
+                let step = if matches!(self.page, Page::Tool | Page::Help) {
+                    MOUSE_SCROLL_LINES
+                } else {
+                    1
+                };
+                match mouse.kind {
+                    MouseEventKind::ScrollUp => self.navigate(KeyCode::Up, step),
+                    MouseEventKind::ScrollDown => self.navigate(KeyCode::Down, step),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Action::None
     }
 }

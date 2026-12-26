@@ -672,7 +672,7 @@ pub enum Command<'a> {
     Permissions(PermissionCommand),
     Skills(SkillCommand<'a>),
     Plugin(PluginCommand),
-    Mcp(pp_mcp::Action),
+    Mcp(Option<pp_mcp::Action>),
     Shell(&'a str),
     Prompt(String),
     /// Unregistered slash command; consumers must silently drop it and send no model
@@ -814,7 +814,8 @@ pub fn parse_with_skills<'a>(
             use pp_mcp::Action;
             let words: Vec<_> = argument.split_whitespace().collect();
             let action = match words.as_slice() {
-                [] | ["help"] => Action::Help,
+                [] => return Ok(Some(Command::Mcp(None))),
+                ["help"] => Action::Help,
                 ["list"] => Action::List,
                 ["reload"] => Action::Reload,
                 ["enable", name] => Action::Enable((*name).into()),
@@ -824,7 +825,7 @@ pub fn parse_with_skills<'a>(
                     "usage: /mcp [list|enable <name>|disable <name>|reconnect <name>|reload|help]"
                 ),
             };
-            return Ok(Some(Command::Mcp(action)));
+            return Ok(Some(Command::Mcp(Some(action))));
         }
         "/skills" => {
             if argument.is_empty() {

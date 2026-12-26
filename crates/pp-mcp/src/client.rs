@@ -47,6 +47,7 @@ pub(super) struct Client {
     timeout: Duration,
     next_id: u64,
     pub(super) stopped: bool,
+    pub(super) details: Option<Arc<super::ServerDetails>>,
 }
 
 impl Client {
@@ -77,6 +78,7 @@ impl Client {
             timeout: config.timeout(),
             next_id: 0,
             stopped: false,
+            details: None,
         })
     }
 

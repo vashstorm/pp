@@ -477,6 +477,7 @@ impl App {
             return false;
         }
         if let Some(Command::Mcp(action)) = &command {
+            let action = action.as_ref().unwrap_or(&pp_mcp::Action::List);
             if !matches!(self.state, State::Ready) || self.has_pending() {
                 self.notify(
                     Level::Error,

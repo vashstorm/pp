@@ -262,6 +262,7 @@ fn plugin_panel_skill_completion_hot_reload_and_hook_status() {
             source: "plugin:demo-plug".into(),
             path: temp.path().join(".mcp.json"),
             status: "disabled",
+            details: None,
         }],
         diagnostics: Vec::new(),
     });

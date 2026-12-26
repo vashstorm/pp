@@ -291,6 +291,7 @@ impl McpManager {
                 .entries
                 .iter()
                 .map(|(name, entry)| {
+                    let mut details = None;
                     let status = if !entry.enabled {
                         "disabled"
                     } else if entry.config.is_none() {
@@ -304,16 +305,20 @@ impl McpManager {
                     } else if let Some(server) = state.servers.get(name) {
                         // A server in use by a parallel call counts as available; management queries do not block.
                         match server.try_lock() {
-                            Ok(server) => {
-                                if server.restart_after_cancel {
-                                    "not connected (cancelled)"
-                                } else if server.client.stopped {
-                                    "failed (connection closed)"
-                                } else {
-                                    "connected"
+                            Ok(live) if live.restart_after_cancel => "not connected (cancelled)",
+                            Ok(live) if live.client.stopped => "failed (connection closed)",
+                            live => {
+                                details = match live {
+                                    Ok(live) => live.client.details.clone(),
+                                    Err(_) => server.details.clone(),
+                                };
+                                if access == Access::ReadOnly
+                                    && let Some(info) = &mut details
+                                {
+                                    std::sync::Arc::make_mut(info)
+                                        .tools
+                                        .retain(|tool| server.read_only_tools.contains(&tool.name));
                                 }
-                            }
-                            Err(TryLockError::Poisoned(_)) | Err(TryLockError::WouldBlock) => {
                                 "connected"
                             }
                         }
@@ -325,6 +330,7 @@ impl McpManager {
                         source: entry.source.clone(),
                         path: entry.path.clone(),
                         status,
+                        details,
                     }
                 })
                 .collect(),

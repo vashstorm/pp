@@ -579,6 +579,7 @@ fn discover(
                 .is_none_or(Value::is_object),
         "invalid MCP initialize result"
     );
+    let mut details = super::ServerDetails::from_initialize(&initialized);
     client.notify("notifications/initialized", json!({}), cancellation)?;
     let mut tools = BTreeMap::new();
     if initialized["capabilities"].get("tools").is_some() {
@@ -612,6 +613,9 @@ fn discover(
                         .is_none_or(|v| v.is_string() || v.is_null()),
                     "invalid MCP tool description"
                 );
+                details
+                    .tools
+                    .push(Arc::new(super::ToolView::from_tool(tool, &exposed)));
                 tools.insert(
                     exposed.clone(),
                     RemoteTool {
@@ -639,6 +643,7 @@ fn discover(
             }
         }
     }
+    client.details = Some(Arc::new(details));
     Ok(tools)
 }
 

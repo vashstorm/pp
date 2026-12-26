@@ -354,6 +354,12 @@ mod integration {
             );
 
             let name = exposed_name("remote", fixture::LONG_TOOL);
+            let view = manager.view(Access::ReadOnly);
+            let tools = &view.entries[0].details.as_ref().unwrap().tools;
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0].name, fixture::LONG_TOOL);
+            assert_eq!(tools[0].full_name, name);
+            assert!(view.entries[1].details.is_none());
             assert!(name.starts_with("mcp__remote__tool_"));
             assert_eq!(manager.definitions(Access::ReadOnly)[0].name, name);
             assert!(

@@ -12,6 +12,7 @@ fn mcp_list_preserves_draft_and_viewport_and_subcommands_complete() {
             source: "Claude Code".into(),
             path: "/fixture/.claude.json".into(),
             status: "connected",
+            details: None,
         }],
         diagnostics: vec![],
     };
@@ -19,10 +20,14 @@ fn mcp_list_preserves_draft_and_viewport_and_subcommands_complete() {
     app.mcp_view = view;
     assert!(app.needs_alternate());
     let text = draw(&mut app, 110, 25);
-    assert!(text.contains("Configured MCP Servers"));
+    assert!(text.contains("MCP servers"));
     assert!(text.contains("context7"));
     app.handle(key(KeyCode::Char('!')), &mut false);
     assert!(app.mcp_panel.is_some());
+    app.handle(key(KeyCode::Enter), &mut false);
+    assert!(draw(&mut app, 110, 25).contains("Reconnect"));
+    app.handle(key(KeyCode::Esc), &mut false);
+    assert!(draw(&mut app, 110, 25).contains("MCP servers"));
     app.handle(key(KeyCode::Esc), &mut false);
     assert!(app.mcp_panel.is_none());
     assert_eq!(app.input.lines(), ["pending draft!"]);
