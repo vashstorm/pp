@@ -50,7 +50,9 @@ cargo build --release --locked  # Release build -> ./target/release/pp
 ```
 
 - All profiles (`dev`, `test`, `release`) use the default LLVM backend (no Cranelift or nightly flags).
-- `.cargo/config.toml` only sets `build.jobs = 4`; no custom linker or `rustflags` is configured. Release packaging builds with `PCRE2_SYS_STATIC=1` so PCRE2 is linked statically.
+- Development and test builds use Cargo's default incremental compilation and optimization level (`0`). For a faster-running development binary, use `CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked`.
+- Cargo chooses build parallelism based on the available CPUs. To reduce memory use, run `cargo build --locked -j 4` or set `CARGO_BUILD_JOBS=4`.
+- Release packaging sets `PCRE2_SYS_STATIC=1` to link PCRE2 statically.
 - Ensure `~/.local/bin` is on your `PATH`:
 
 ```sh

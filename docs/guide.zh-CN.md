@@ -50,7 +50,9 @@ cargo build --release --locked  # 发布版 -> ./target/release/pp
 ```
 
 - `dev`、`test` 与 `release` 均使用默认 LLVM 后端，不依赖 Cranelift 或 nightly 参数。
-- `.cargo/config.toml` 仅设置 `build.jobs = 4`，未配置自定义链接器或 `rustflags`；发布打包以 `PCRE2_SYS_STATIC=1` 静态链接 PCRE2。
+- 开发和测试构建采用 Cargo 默认的增量编译和优化级别（`0`）。若希望开发版运行更快，可执行 `CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked`。
+- Cargo 根据可用 CPU 自动选择编译并发度。内存紧张时，可执行 `cargo build --locked -j 4` 或设置 `CARGO_BUILD_JOBS=4`。
+- 发布打包时设置 `PCRE2_SYS_STATIC=1`，静态链接 PCRE2。
 - 将 `~/.local/bin` 加入 `PATH` 并验证：
 
 ```sh
