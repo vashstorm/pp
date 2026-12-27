@@ -11,7 +11,7 @@ Persistent, stateful Python and JavaScript REPL kernel host and runtime probing:
 | `src/lib.rs` | Public contracts (`Session`, `Language`, `CellRequest`, `CellOutcome`, `CapturedImage`, `PythonRuntime`, `probe_python`, `JsRuntime`, `JsRuntimeKind`, `probe_js`) |
 | `src/runtime.rs` | Environment variable filtering, Python interpreter path resolution (explicit config, venv, `~/.pp/agent/python-env`, `PATH`), and lightweight probe cache |
 | `src/js_runtime.rs` | JavaScript runtime probing (explicit `eval.js_runtime`, Bun preferred, Node.js >= 18 fallback) and lightweight probe cache |
-| `src/kernel.rs` | Python/JS subprocess lifecycle, process-group supervision, protected control FDs (Python `dup`, JS fd 3/4 + `poll` draining), NDJSON frame loop, callback bridge dispatch, interrupt escalation, and output aggregation |
+| `src/kernel.rs`, `src/kernel/*` | Python/JS subprocess lifecycle, process-group supervision, protected control FDs (Python `dup`, JS fd 3/4 + `poll` draining), NDJSON frame protocol/loop, callback bridge dispatch, interrupt escalation, and output aggregation |
 | `src/runner.py` | Zero-dependency Python 3.9+ REPL kernel embedded in the binary, FD isolation, AST/magic-command rewriting, rich image extraction, and prelude helpers |
 | `src/runner.js` | Zero-dependency JavaScript REPL kernel (Bun / Node.js) embedded in the binary, control FD 3/4 isolation, `node:vm` persistent context, top-level `await`/binding persistence, image extraction, and prelude helpers |
 

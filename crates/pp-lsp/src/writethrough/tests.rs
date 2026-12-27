@@ -111,7 +111,7 @@ fn lsp_writethrough_mutation_cancellation_and_ack() {
         let registry = Registry::new(
             dir.path().to_path_buf(),
             None,
-            super::super::LspSettings::default(),
+            pp_config::config::LspSettings::default(),
         );
         let owner = Owner::new();
         let ticket = registry.diagnostics().mutate(&dir.path().join("file.rs"));
@@ -146,7 +146,7 @@ fn lsp_writethrough_stale_inbox_does_not_leak_to_next_mutation_or_session() {
     let registry = Registry::new(
         dir.path().to_path_buf(),
         None,
-        super::super::LspSettings::default(),
+        pp_config::config::LspSettings::default(),
     );
     let owner = Owner::new();
     let path = dir.path().join("file.rs");

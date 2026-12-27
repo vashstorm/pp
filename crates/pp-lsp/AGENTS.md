@@ -8,7 +8,8 @@ LSP (Language Server Protocol) client registry, stdio JSON-RPC transport, adapte
 
 | Source | Responsibility |
 |---|---|
-| `src/lib.rs` | `Registry` (lazy discovery and config snapshot caching), `Cleanup`, `ClientState`, and module boundaries |
+| `src/lib.rs` | Crate entry point, module boundaries, and public/crate re-exports |
+| `src/registry.rs`, `src/registry/*` | `Registry` (lazy discovery and config snapshot caching), project trust verification, client lifecycle/reaping, `Cleanup`, and `ClientState` |
 | `src/tool.rs`, `src/tool/*` | `LspToolHost` port trait, `lsp` tool schema, action-level access gating, and execution of all 14 actions |
 | `src/client.rs`, `src/client/*` | Managed stdio client lifecycle, document synchronization, saves, and diagnostics collection |
 | `src/transport.rs`, `src/transport/*` | JSON-RPC framing transport, dispatching, and subprocess management |

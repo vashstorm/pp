@@ -12,7 +12,7 @@ Dual-protocol model request domain: streaming drivers, retries, parsing, and usa
 | `src/chat.rs` | Chat Completions driver |
 | `src/responses.rs` | Responses driver |
 | `src/keepalive.rs` | Silent KV-cache keep-alive requests during `wait` (`keepalive_completion`/`keepalive_response`, `KeepaliveOutcome`, early stop on first Codex stream event, and 50ms settlement polling) |
-| `src/streaming.rs`, `src/streaming/tests.rs` | SSE reassembly and stream aggregation (implementation remains private) |
+| `src/streaming.rs`, `src/streaming/{chat,responses}.rs`, `src/streaming/tests.rs` | SSE reassembly and stream aggregation (implementation remains private) |
 | `src/retry.rs` | Failure classification, `Retry-After`, wait budget, and retry logic |
 | `src/parse.rs` | Response-to-turn conversion |
 | `src/dsml.rs` | Strict recovery of trailing DeepSeek DSML tool-call blocks leaked into reasoning streams |

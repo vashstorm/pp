@@ -1,5 +1,8 @@
 use super::*;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::{
+    io::Write,
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+};
 
 fn outside_dir() -> tempfile::TempDir {
     tempfile::Builder::new().tempdir_in("/var/tmp").unwrap()

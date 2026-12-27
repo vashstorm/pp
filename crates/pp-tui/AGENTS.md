@@ -9,7 +9,8 @@ TUI application shell and event loop: assembles the `App` state machine, main/al
 | Source | Responsibility |
 |---|---|
 | `src/lib.rs` | Sole public entrypoint `tui::run`, `App`, and core state type definitions (`State`, `MenuAction`, etc.) |
-| `src/app.rs`, `src/app/` | Cross-file `impl App`: `init` (`worker`), `state`, `draw`, `handle` (`escape`/`overlay_io`/`plan_keys`/`modals`/`keys`), `receive` (`ask`/`model`/`panels`/`plan`/`progress`/`run`), `input`, `slash_hint`, `navigation`, `panels`, `auth`, `history`, `hub`, `mcp_tip`, `permissions`, `resources`, `roles`, `session_panel`, `settings`, `themes` |
+| `src/surface_loop.rs` | Terminal surface guard, zero-buffer `CaptureBackend`, `MainLayout`, frame drawing, and poll-timeout helpers |
+| `src/app.rs`, `src/app/` | Cross-file `impl App`: `init` (`worker`), `state`, `draw`, `handle` (`escape`/`overlay_io`/`plan_keys`/`modals`/`keys`), `receive` (`ask`/`model`/`panels`/`plan`/`progress`/`run`), `input`, `slash_hint` (`actions`/`candidates`), `navigation`, `panels`, `submit`, `auth`, `history`, `hub`, `mcp_tip`, `permissions`, `resources`, `roles`, `session_panel`, `settings`, `themes` |
 | `src/worker_bridge.rs` | `WorkerCommand` / `WorkerEvent` protocol, snapshot publishing, and ACK helpers |
 | `src/history.rs` | Dedicated `pp-history` thread exclusively owning `history.db` |
 | `src/images.rs`, `src/image_terminal.rs`, `src/resources.rs`, `src/attachment_edit.rs` | Image attachments, terminal capability probing, resource bindings, and placeholder edit protection |

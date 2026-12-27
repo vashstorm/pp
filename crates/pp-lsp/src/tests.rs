@@ -1,6 +1,10 @@
 use super::*;
+use pp_config::config::LspSettings;
 use pp_core::cancellation::CancellationToken;
 use serde_json::json;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn fixture() -> (tempfile::TempDir, Registry) {
     fixture_pull("full")
