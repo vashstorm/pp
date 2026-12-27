@@ -135,45 +135,47 @@ impl crate::Gate {
             (policy == Some(PermissionPolicy::Prompt))
                 .then_some("required by the permission policy for this tool.")
         });
-        let mut approved = self.enforce_bash_analysis(
+        let mut approved = self.enforce_bash_analysis(BashAnalysisInput {
             mode,
             access,
             cwd,
             arguments,
             analysis,
             extra_writable,
-            &unapproved_outside_reads,
-            &unapproved_session_reads,
+            unapproved_outside_reads: &unapproved_outside_reads,
+            unapproved_session_reads: &unapproved_session_reads,
             extra_network,
-            read_reason.as_deref(),
+            read_reason: read_reason.as_deref(),
             forced_reason,
             doc,
             load_error,
             cancellation,
-        )?;
+        })?;
         approved.session_reads = session_reads;
         approved.outside_reads = outside_reads;
         Ok(approved)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn enforce_bash_analysis(
         &self,
-        mode: PermissionMode,
-        access: ToolAccess,
-        cwd: &Path,
-        arguments: &str,
-        analysis: ProgramAnalysis,
-        extra_writable: &[PathBuf],
-        unapproved_outside_reads: &[PathBuf],
-        unapproved_session_reads: &[PathBuf],
-        extra_network: bool,
-        read_reason: Option<&str>,
-        forced_reason: Option<&str>,
-        doc: Option<std::sync::Arc<rules::Document>>,
-        load_error: Option<String>,
-        cancellation: &CancellationToken,
+        input: BashAnalysisInput<'_>,
     ) -> Result<ApprovedBashScope> {
+        let BashAnalysisInput {
+            mode,
+            access,
+            cwd,
+            arguments,
+            analysis,
+            extra_writable,
+            unapproved_outside_reads,
+            unapproved_session_reads,
+            extra_network,
+            read_reason,
+            forced_reason,
+            doc,
+            load_error,
+            cancellation,
+        } = input;
         let saved_rules = doc.as_ref().map_or(&[][..], |d| d.rules.as_slice());
 
         let mut forced_prompt_patterns = Vec::new();
@@ -519,6 +521,23 @@ impl crate::Gate {
         }
         Ok(scope)
     }
+}
+
+pub(super) struct BashAnalysisInput<'a> {
+    pub(super) mode: PermissionMode,
+    pub(super) access: ToolAccess,
+    pub(super) cwd: &'a Path,
+    pub(super) arguments: &'a str,
+    pub(super) analysis: ProgramAnalysis,
+    pub(super) extra_writable: &'a [PathBuf],
+    pub(super) unapproved_outside_reads: &'a [PathBuf],
+    pub(super) unapproved_session_reads: &'a [PathBuf],
+    pub(super) extra_network: bool,
+    pub(super) read_reason: Option<&'a str>,
+    pub(super) forced_reason: Option<&'a str>,
+    pub(super) doc: Option<std::sync::Arc<rules::Document>>,
+    pub(super) load_error: Option<String>,
+    pub(super) cancellation: &'a CancellationToken,
 }
 
 fn outside_read_reason(paths: &[PathBuf]) -> String {

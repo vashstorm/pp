@@ -132,7 +132,10 @@ impl McpManager {
                     .definition
                     .description
                     .as_deref()
-                    .map(|d| truncate_chars(d.trim(), MAX_SUMMARY_DESC_CHARS))
+                    .map(|d| {
+                        pp_core::text::truncate_chars(d.trim(), MAX_SUMMARY_DESC_CHARS, "…")
+                            .into_owned()
+                    })
                     .filter(|d| !d.is_empty()),
                 parameters: tool
                     .definition
@@ -385,16 +388,6 @@ pub(super) fn read_only_tool(state: &State, tool: &RemoteTool) -> bool {
         .is_some_and(|server| server.read_only_tools.contains(&tool.original_name))
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let taken: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{taken}…")
-    } else {
-        taken
-    }
-}
-
 /// Compact parameter schema: keeps `required` plus each top-level property's type/enum/short description and drops verbose nested documentation.
 fn compact_parameters_schema(schema: &Value) -> Value {
     let Some(obj) = schema.as_object() else {
@@ -425,7 +418,10 @@ fn compact_parameters_schema(schema: &Value) -> Value {
                     if !trimmed.is_empty() {
                         summary.insert(
                             "description".into(),
-                            Value::String(truncate_chars(trimmed, MAX_PROP_DESC_CHARS)),
+                            Value::String(
+                                pp_core::text::truncate_chars(trimmed, MAX_PROP_DESC_CHARS, "…")
+                                    .into_owned(),
+                            ),
                         );
                     }
                 }

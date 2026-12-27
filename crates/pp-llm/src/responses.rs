@@ -134,29 +134,33 @@ impl OpenAiClient {
     ) -> Result<ResponseTurn> {
         let model_name = request.model.as_deref().unwrap_or_default();
         self.run_request_with(
-            ProtocolMeta {
-                api_label: "Responses",
-                stats_protocol: "responses",
-                #[cfg(debug_assertions)]
-                consume_mock_script: true,
+            crate::driver::RequestSpec {
+                meta: ProtocolMeta {
+                    api_label: "Responses",
+                    stats_protocol: "responses",
+                    #[cfg(debug_assertions)]
+                    consume_mock_script: true,
+                },
+                request,
+                model_name,
+                cancellation,
+                summary,
+                max_attempts,
+                agent: layout.and_then(|layout| match &request.input {
+                    async_openai::types::responses::InputParam::Items(items) => {
+                        Some(crate::transport::AgentInput {
+                            layout,
+                            items: crate::transport::Items::Responses(items),
+                        })
+                    }
+                    _ => None,
+                }),
             },
-            request,
-            model_name,
-            cancellation,
-            on_request_sent,
-            emit,
-            summary,
-            max_attempts,
-            precheck,
-            layout.and_then(|layout| match &request.input {
-                async_openai::types::responses::InputParam::Items(items) => {
-                    Some(crate::transport::AgentInput {
-                        layout,
-                        items: crate::transport::Items::Responses(items),
-                    })
-                }
-                _ => None,
-            }),
+            crate::driver::RequestCallbacks {
+                on_request_sent,
+                emit,
+                precheck,
+            },
             |_, _, _| Ok(()),
             |mut ctx, once_sent, progress| {
                 let mut snapshot = serde_json::Value::Null;

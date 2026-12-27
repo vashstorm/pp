@@ -124,7 +124,6 @@ pub(crate) fn sandbox_network_check(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_with_approval(
     arguments: &str,
     settings: &WebSearchSettings,

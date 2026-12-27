@@ -206,13 +206,6 @@ impl PluginRegistry {
             .collect()
     }
 
-    /// Agent file or directory paths from all enabled plugins.
-    pub fn agent_roots(&self) -> Vec<PathBuf> {
-        self.enabled_plugins()
-            .flat_map(|plugin| plugin.agent_paths.iter().cloned())
-            .collect()
-    }
-
     /// `(plugin_name, plugin_root, agent_path)` for all enabled plugins.
     pub fn agent_sources(&self) -> Vec<(String, PathBuf, PathBuf)> {
         self.enabled_plugins()

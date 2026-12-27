@@ -35,14 +35,16 @@ impl Tools {
         ensure!(!args.path.trim().is_empty(), "path must not be blank");
         self.check_mutation_instructions("write", arguments)?;
         let result = self.commit_file_mutation(
-            "write",
-            call_id,
+            &FileMutationContext {
+                tool: "write",
+                call_id,
+                permissions,
+                sandbox,
+                hook_ask,
+                cancellation,
+            },
             &args.path,
             true,
-            permissions,
-            sandbox,
-            hook_ask,
-            cancellation,
             emit,
             |registry| registry.settings().diagnostics_on_write,
             |target, _| {

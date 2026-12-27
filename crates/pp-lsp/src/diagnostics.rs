@@ -444,7 +444,12 @@ fn diagnostic_line(path: &str, diagnostic: &ReportDiagnostic) -> String {
         .as_deref()
         .map(|code| format!(" ({})", clean_text(code)))
         .unwrap_or_default();
-    let message = truncate_chars(&one_line(&diagnostic.message), MAX_DIAGNOSTIC_MESSAGE_CHARS);
+    let message = pp_core::text::truncate_chars(
+        &one_line(&diagnostic.message),
+        MAX_DIAGNOSTIC_MESSAGE_CHARS,
+        "…",
+    )
+    .into_owned();
     if diagnostic.line_only {
         format!(
             "{path}:{} [{severity}] {source}{message}{code}",
@@ -536,15 +541,12 @@ fn clean_text(text: &str) -> String {
 }
 
 fn note_text(note: &str) -> String {
-    truncate_chars(&one_line(&pp_core::logging::diagnostic_text(note)), 400)
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() > max_chars {
-        text.chars().take(max_chars).collect::<String>() + "…"
-    } else {
-        text.to_owned()
-    }
+    pp_core::text::truncate_chars(
+        &one_line(&pp_core::logging::diagnostic_text(note)),
+        400,
+        "…",
+    )
+    .into_owned()
 }
 
 fn one_line(text: &str) -> String {

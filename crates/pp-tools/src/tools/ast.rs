@@ -464,15 +464,19 @@ impl Tools {
             let committed_before = applied.len();
             let result = verify(&c).and_then(|target| {
                 self.commit_prepared(
-                    "ast_edit",
-                    call.call_id,
+                    &dispatch::FileMutationContext {
+                        tool: "ast_edit",
+                        call_id: call.call_id,
+                        permissions,
+                        sandbox: None,
+                        hook_ask,
+                        cancellation: call.cancellation,
+                    },
                     dispatch::MutationTarget {
                         record_key: path.clone().into(),
                         is_external: false,
                         target,
                     },
-                    permissions,
-                    call.cancellation,
                     call.emit,
                     |registry| registry.settings().diagnostics_on_edit,
                     |target, _| {

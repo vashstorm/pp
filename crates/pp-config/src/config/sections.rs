@@ -116,16 +116,6 @@ impl PermissionMode {
         }
     }
 
-    pub const fn short_label(self) -> &'static str {
-        match self {
-            Self::Plan => "Plan",
-            Self::Manual => "Manual",
-            Self::AcceptEdits => "Edits",
-            Self::Auto => "Auto",
-            Self::FullAccess => "Full",
-        }
-    }
-
     pub const fn description(self) -> &'static str {
         match self {
             Self::Plan => {

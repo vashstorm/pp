@@ -19,14 +19,16 @@ impl Tools {
         ensure!(!path.starts_with("artifact://"), "artifacts are read-only");
         self.check_mutation_instructions("edit", arguments)?;
         self.commit_file_mutation(
-            "edit",
-            call_id,
+            &FileMutationContext {
+                tool: "edit",
+                call_id,
+                permissions,
+                sandbox,
+                hook_ask,
+                cancellation,
+            },
             &path,
             false,
-            permissions,
-            sandbox,
-            hook_ask,
-            cancellation,
             emit,
             |registry| registry.settings().diagnostics_on_edit,
             |target, normalized_path| {

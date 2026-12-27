@@ -12,7 +12,7 @@ Shared pure contracts and executor-free utilities. `pp-core` **may only depend o
 | `src/todo.rs` | `TodoStatus`, `TodoItem`, `TodoPhase`, and `TodoStatus::as_str/is_closed/is_open` |
 | `src/lsp_report.rs` | `ReportStatus`, `ReportDiagnostic`, `ServerReport`, `FormatterStatus`, `DiagnosticReport`, and existing methods |
 | `src/shell_display.rs` | `ShellPresentation` versioned command display snapshot, semantic lines/spans, and execution state; carries no interpreter or terminal layout |
-| `src/text.rs` | `text::display_text(&str) -> Cow<'_, str>`: display-layer-only control character sanitization; original data remains unchanged |
+| `src/text.rs` | `text::display_text(&str) -> Cow<'_, str>` (display-layer-only control character sanitization; original data remains unchanged) and `text::truncate_chars(&str, usize, &str) -> Cow<'_, str>` (single-pass UTF-8 char-boundary truncation) |
 | `src/cancellation.rs` | Reuses `tokio_util::sync::CancellationToken`; `Cancelled`/`CleanupError`, `UsageError`/`MaxTurnsExceeded`/`TimedOut`/`SignalCancelled`, `exit_code_for_error`, and I/O-free `merge_cleanup_result` four-quadrant cleanup merging |
 | `src/context.rs` | `TokenUsage`, `ContextUsage`, the single authoritative usage estimation rule, and incremental per-message byte accumulation |
 | `src/events.rs` | `AgentEvent`, `FileDiff`/hunks, `TodoState::from_workflow` display copy, and shared event contracts |

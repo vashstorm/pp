@@ -18,15 +18,6 @@ use super::{
 use crate::themes::{self, Palette};
 use pp_tui_render::{text, transcript_style::search_icon};
 
-fn truncate_display(text: &str, max_width: usize) -> String {
-    let clean = display_text(text);
-    text::clip(&clean, max_width, true)
-}
-
-fn pad_to_width(text: &str, target_width: usize) -> String {
-    text::pad_right(text, target_width)
-}
-
 fn adjust_scroll(scroll: usize, selected: usize, visible: usize) -> usize {
     let vis = visible.max(1);
     if selected < scroll {
@@ -47,15 +38,7 @@ pub(super) fn format_updated_age(updated_at_ms: u64) -> String {
         .unwrap_or_default()
         .as_millis() as u64;
     let secs = now_ms.saturating_sub(updated_at_ms) / 1000;
-    if secs < 60 {
-        "updated just now".to_owned()
-    } else if secs < 3600 {
-        format!("updated {}m ago", secs / 60)
-    } else if secs < 86_400 {
-        format!("updated {}h ago", secs / 3600)
-    } else {
-        format!("updated {}d ago", secs / 86_400)
-    }
+    format!("updated {}", crate::chrome::format_short_age(secs))
 }
 
 fn component_counts_summary(plugin: &LoadedPlugin) -> String {
@@ -172,7 +155,11 @@ impl super::Panel {
         if cursor < area.right() {
             frame.render_widget(
                 Line::styled(
-                    truncate_display(title, usize::from(area.right().saturating_sub(cursor))),
+                    text::clip(
+                        title,
+                        usize::from(area.right().saturating_sub(cursor)),
+                        true,
+                    ),
                     Style::default().fg(p.text).add_modifier(Modifier::BOLD),
                 ),
                 Rect::new(cursor, area.y, title_w.min(area.right() - cursor), 1),
@@ -210,7 +197,7 @@ impl super::Panel {
             };
             let rect = Rect::new(cursor, area.y, w, 1);
             frame.render_widget(
-                Line::styled(truncate_display(&pill, usize::from(w)), style),
+                Line::styled(text::clip(&pill, usize::from(w), true), style),
                 rect,
             );
             self.tab_slots.push((rect, tab));
@@ -240,7 +227,7 @@ impl super::Panel {
         } else {
             let max_q = usize::from(area.width).saturating_sub(6);
             spans.push(Span::styled(
-                truncate_display(query, max_q),
+                text::clip(query, max_q, true),
                 Style::default().fg(p.text),
             ));
             if self.searching {
@@ -355,15 +342,15 @@ impl super::Panel {
 
             let row1_width = usize::from(area.width);
             let name_budget = left_col.saturating_sub(6).max(8);
-            let truncated_name = truncate_display(display_title, name_budget);
+            let truncated_name = text::clip(display_title, name_budget, true);
             let padded_name = if row1_width >= 60 {
-                pad_to_width(&truncated_name, left_col.saturating_sub(6))
+                text::pad_right(&truncated_name, left_col.saturating_sub(6))
             } else {
                 truncated_name
             };
             let prefix_w = 2 + 4 + Line::from(padded_name.as_str()).width() + 2;
             let meta_budget = row1_width.saturating_sub(prefix_w);
-            let meta_text = truncate_display(&right_meta, meta_budget);
+            let meta_text = text::clip(&right_meta, meta_budget, true);
 
             let mut spans = vec![
                 Span::styled(
@@ -388,7 +375,7 @@ impl super::Panel {
                     .or(entry.unsupported_reason.as_deref())
                     .unwrap_or("");
                 let desc_budget = row1_width.saturating_sub(6);
-                let desc_text = truncate_display(desc, desc_budget);
+                let desc_text = text::clip(desc, desc_budget, true);
                 frame.render_widget(
                     Line::styled(
                         format!("      {desc_text}"),
@@ -431,7 +418,7 @@ impl super::Panel {
             if avail == 0 {
                 break;
             }
-            let shown = truncate_display(&label, avail);
+            let shown = text::clip(&label, avail, true);
             let w = (Line::from(shown.as_str()).width() as u16).min(area.right() - cursor);
             let active = self.marketplace_filter == filter_val;
             let style = if active {
@@ -455,7 +442,7 @@ impl super::Panel {
         };
         if cursor < area.right() {
             let avail = usize::from(area.right() - cursor);
-            let shown = truncate_display(&suffix, avail);
+            let shown = text::clip(&suffix, avail, true);
             let style = if !self.selected_discover.is_empty() {
                 Style::default().fg(p.added)
             } else {
@@ -492,7 +479,7 @@ impl super::Panel {
             );
             frame.render_widget(
                 Line::styled(
-                    truncate_display(&summary, usize::from(area.width)),
+                    text::clip(&summary, usize::from(area.width), true),
                     Style::default().fg(p.muted),
                 ),
                 Rect::new(area.x, area.y, area.width, 1),
@@ -582,7 +569,11 @@ impl super::Panel {
                 ),
                 Span::styled(format!("{dot} "), Style::default().fg(dot_color)),
                 Span::styled(
-                    truncate_display(&plugin.name, usize::from(area.width).saturating_sub(12)),
+                    text::clip(
+                        &plugin.name,
+                        usize::from(area.width).saturating_sub(12),
+                        true,
+                    ),
                     name_style,
                 ),
                 Span::styled(
@@ -611,7 +602,7 @@ impl super::Panel {
                     Line::styled(
                         format!(
                             "    {}",
-                            truncate_display(&desc, usize::from(area.width).saturating_sub(4))
+                            text::clip(&desc, usize::from(area.width).saturating_sub(4), true)
                         ),
                         Style::default().fg(p.muted),
                     ),
@@ -700,7 +691,7 @@ impl super::Panel {
                 let line2 = format!("  {}{owner_part} · {age}", display_text(&mkt.source));
                 frame.render_widget(
                     Line::styled(
-                        truncate_display(&line2, usize::from(area.width)),
+                        text::clip(&line2, usize::from(area.width), true),
                         Style::default().fg(p.muted),
                     ),
                     Rect::new(area.x, y, area.width, 1),
@@ -749,7 +740,7 @@ impl super::Panel {
         }
         let line = if let Some(error) = &self.error {
             Line::styled(
-                truncate_display(&format!(" {error}"), usize::from(area.width)),
+                text::clip(&format!(" {error}"), usize::from(area.width), true),
                 Style::default().fg(p.removed),
             )
         } else if self.busy {

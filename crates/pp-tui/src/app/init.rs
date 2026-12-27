@@ -444,19 +444,17 @@ impl App {
             .filter(|path| !path.as_os_str().is_empty())
             .map(Path::to_path_buf);
         // Deliberately detached: quitting must not wait for HTTP or foreground tools.
+        let config = AgentWorkerConfig {
+            plugins: worker_plugins,
+            skills: worker_skills,
+            cwd: worker_cwd,
+            agent_dir: worker_agent_dir,
+            task_status_view,
+        };
         thread::Builder::new()
             .name("pp-agent".into())
             .spawn(move || {
-                worker::run_agent_worker(
-                    agent,
-                    receiver,
-                    sender,
-                    worker_plugins,
-                    worker_skills,
-                    worker_cwd,
-                    worker_agent_dir,
-                    task_status_view,
-                );
+                worker::run_agent_worker(agent, receiver, sender, config);
             })
             .context("starting agent worker")?;
         Ok(WorkerHandles {
@@ -509,7 +507,22 @@ fn prewarm_lsp(registry: Option<pp_lsp::Registry>, events: mpsc::SyncSender<Work
         });
 }
 
-#[allow(clippy::too_many_arguments)]
+struct AgentWorkerConfig {
+    plugins: pp_config::plugins::SharedPlugins,
+    skills: pp_config::skills::SharedSkills,
+    cwd: std::path::PathBuf,
+    agent_dir: Option<std::path::PathBuf>,
+    task_status_view: pp_config::task_status::View,
+}
+
+#[derive(Default)]
+struct PluginDependentsReload {
+    invocable_skills: Option<Vec<pp_config::skills::InvocableSkill>>,
+    file_commands: Option<commands::FileCommands>,
+    mcp_view: Option<pp_mcp::View>,
+    hook_listing: Option<pp_runtime::agent::HookListing>,
+}
+
 fn reload_plugin_dependents(
     reg: std::sync::MutexGuard<'_, pp_config::plugins::PluginRegistry>,
     worker_skills: &pp_config::skills::SharedSkills,
@@ -517,20 +530,17 @@ fn reload_plugin_dependents(
     worker_cwd: &Path,
     agent: &mut Agent,
     cancellation: &pp_core::cancellation::CancellationToken,
-    invocable_skills: &mut Option<Vec<pp_config::skills::InvocableSkill>>,
-    file_commands: &mut Option<commands::FileCommands>,
-    mcp_view: &mut Option<pp_mcp::View>,
-    hook_listing: &mut Option<pp_runtime::agent::HookListing>,
+    out: &mut PluginDependentsReload,
 ) -> Result<()> {
     {
         let mut skills_guard = worker_skills
             .lock()
             .map_err(|_| anyhow::anyhow!("skill registry unavailable"))?;
         skills_guard.reload_with_plugins(Some(&reg))?;
-        *invocable_skills = Some(skills_guard.invocable_skills());
+        out.invocable_skills = Some(skills_guard.invocable_skills());
     }
     if let Some(agent_dir) = worker_agent_dir {
-        *file_commands = Some(commands::FileCommands::from_sources(
+        out.file_commands = Some(commands::FileCommands::from_sources(
             agent_dir,
             Some(worker_cwd),
             Some(&reg),
@@ -538,9 +548,9 @@ fn reload_plugin_dependents(
     }
     drop(reg);
     let reloaded = agent.reload_plugins();
-    *hook_listing = Some(agent.hook_listing());
+    out.hook_listing = Some(agent.hook_listing());
     reloaded?;
     agent.manage_mcp(&pp_mcp::Action::Reload, cancellation)?;
-    *mcp_view = Some(agent.mcp_view());
+    out.mcp_view = Some(agent.mcp_view());
     Ok(())
 }

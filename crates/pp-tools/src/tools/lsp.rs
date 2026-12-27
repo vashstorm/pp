@@ -143,21 +143,22 @@ impl Tools {
     /// After the final commit and once the diff is published: sync clients and collect inline diagnostics per settings.
     ///
     /// Returns ordinary warnings; `Cancelled`/`CleanupError` still propagate upward with their types.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_lsp_save(
         &self,
-        call_id: &str,
-        origin: &str,
-        path: &Path,
-        created: bool,
-        ticket: Option<pp_lsp::writethrough::Ticket>,
-        formatter: Option<pp_core::lsp_report::FormatterStatus>,
-        diagnostics: bool,
-        permissions: pp_config::config::PermissionMode,
-        cancellation: &CancellationToken,
+        request: LspSaveRequest<'_>,
         emit: &mut dyn FnMut(AgentEvent),
         result: &mut Value,
     ) -> Result<Vec<String>> {
+        let LspSaveRequest {
+            call_id,
+            origin,
+            path,
+            created,
+            ticket,
+            diagnostics,
+            permissions,
+            cancellation,
+        } = request;
         let Some(registry) = self.lsp_save_registry() else {
             return Ok(Vec::new());
         };
@@ -180,7 +181,7 @@ impl Tools {
             ticket,
             origin,
             created,
-            formatter,
+            None,
         ) {
             Ok(Some(report)) => {
                 // The diff was already published in the previous step; the inline diagnostics event only displays that same report.
@@ -203,6 +204,17 @@ impl Tools {
         }
         Ok(warnings)
     }
+}
+
+pub(super) struct LspSaveRequest<'a> {
+    pub(super) call_id: &'a str,
+    pub(super) origin: &'a str,
+    pub(super) path: &'a Path,
+    pub(super) created: bool,
+    pub(super) ticket: Option<pp_lsp::writethrough::Ticket>,
+    pub(super) diagnostics: bool,
+    pub(super) permissions: pp_config::config::PermissionMode,
+    pub(super) cancellation: &'a CancellationToken,
 }
 
 /// Control-flow errors must keep their type; ordinary diagnostic failures are only status notes.

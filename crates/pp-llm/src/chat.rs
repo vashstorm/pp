@@ -127,24 +127,28 @@ impl OpenAiClient {
         layout: Option<&mut crate::transport::Layout<'_>>,
     ) -> Result<CompletionTurn> {
         self.run_request_with(
-            ProtocolMeta {
-                api_label: "Chat Completions",
-                stats_protocol: "chat-completions",
-                #[cfg(debug_assertions)]
-                consume_mock_script: false,
+            crate::driver::RequestSpec {
+                meta: ProtocolMeta {
+                    api_label: "Chat Completions",
+                    stats_protocol: "chat-completions",
+                    #[cfg(debug_assertions)]
+                    consume_mock_script: false,
+                },
+                request,
+                model_name: &request.model,
+                cancellation,
+                summary,
+                max_attempts,
+                agent: layout.map(|layout| crate::transport::AgentInput {
+                    layout,
+                    items: crate::transport::Items::Chat(&request.messages),
+                }),
             },
-            request,
-            &request.model,
-            cancellation,
-            on_request_sent,
-            emit,
-            summary,
-            max_attempts,
-            precheck,
-            layout.map(|layout| crate::transport::AgentInput {
-                layout,
-                items: crate::transport::Items::Chat(&request.messages),
-            }),
+            crate::driver::RequestCallbacks {
+                on_request_sent,
+                emit,
+                precheck,
+            },
             |client_self, wire, provider| {
                 inject_completion_reasoning(wire, &client_self.completion_reasoning, provider)
             },

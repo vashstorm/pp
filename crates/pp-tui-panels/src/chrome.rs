@@ -75,3 +75,13 @@ pub fn draw_footer(
     };
     frame.render_widget(line, Rect::new(area.x, area.y, area.width, 1));
 }
+
+/// Format an elapsed duration in seconds as a compact relative age (`just now`, `Nm ago`, `Nh ago`, `Nd ago`).
+pub(crate) fn format_short_age(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{}m ago", seconds / 60),
+        3600..86_400 => format!("{}h ago", seconds / 3600),
+        _ => format!("{}d ago", seconds / 86_400),
+    }
+}

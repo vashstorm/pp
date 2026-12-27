@@ -229,7 +229,11 @@ impl Panel {
                     Constraint::Length(1),
                 ])
                 .split(inner);
-            let subtitle = truncate_chars(self.content.subtitle(), usize::from(sections[0].width));
+            let subtitle = pp_tui_render::text::clip(
+                self.content.subtitle(),
+                usize::from(sections[0].width),
+                true,
+            );
             frame.render_widget(
                 Line::styled(subtitle, Style::default().fg(p.muted)),
                 sections[0],
@@ -390,10 +394,6 @@ fn body_color() -> Color {
 
 fn error_color() -> Color {
     crate::themes::palette().removed
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    pp_tui_render::text::clip(text, max_chars, true)
 }
 
 const KEYBINDING_GROUPS: &[(&str, &[(&str, &str)])] = &[

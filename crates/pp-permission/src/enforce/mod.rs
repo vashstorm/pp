@@ -36,24 +36,6 @@ pub struct ApprovedBashScope {
 }
 
 impl crate::Gate {
-    /// Confirms read permission for a protected session file identified by the sandbox.
-    pub fn authorize_session_read(
-        &self,
-        target: &Path,
-        hook_ask: Option<&str>,
-        cancellation: &CancellationToken,
-    ) -> Result<()> {
-        self.authorize_path_reads(
-            self.snapshot(),
-            "read",
-            Path::new("/"),
-            &[target.to_path_buf()],
-            &[],
-            hook_ask,
-            cancellation,
-        )
-    }
-
     /// Unified file/directory read approval gate (shared by `read` / `rg` / `glob` / `lsp`):
     /// - Protected session paths reuse read-only grants by exact path and need human confirmation the first time.
     /// - Ordinary paths outside the workspace reuse grants by directory scope; when not yet granted they go
@@ -353,22 +335,22 @@ impl crate::Gate {
             return Ok(ApprovedBashScope::default());
         }
         if let Some(analysis) = bash_analysis {
-            return self.enforce_bash_analysis(
+            return self.enforce_bash_analysis(bash::BashAnalysisInput {
                 mode,
                 access,
                 cwd,
                 arguments,
                 analysis,
-                &[],
-                &[],
-                &[],
-                false,
-                None,
-                None,
+                extra_writable: &[],
+                unapproved_outside_reads: &[],
+                unapproved_session_reads: &[],
+                extra_network: false,
+                read_reason: None,
+                forced_reason: None,
                 doc,
                 load_error,
                 cancellation,
-            );
+            });
         }
 
         let needs_prompt = match (mode, tier) {

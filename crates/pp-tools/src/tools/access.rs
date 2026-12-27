@@ -399,6 +399,144 @@ impl Tools {
         let sandbox = self.sandbox.view(sandbox_mode);
         let name = call.name;
         let arguments = call.arguments;
+        let policy_check = self.check_tool_policy_and_features(call)?;
+        let PolicyCheck {
+            mcp_access,
+            lsp_access,
+            is_mcp,
+            mcp_readonly_tool,
+            mcp_target_name,
+            resolved_mcp_call,
+            apply,
+        } = policy_check;
+        // MCP tools not marked read-only keep the Execute write-tier permission rules under Plan;
+        // local read tools (read/rg/glob/lsp) under Execute and Plan go through sandbox read-path classification and approval,
+        // while Review stays non-interactive and read-only, with the sandbox intercepting out-of-scope reads directly.
+        let needs_permission = match call.policy {
+            ToolPolicy::Execute { .. } => {
+                !(mcp_readonly_tool && self.subagent.as_ref().is_some_and(|b| b.plan_mode()))
+            }
+            ToolPolicy::Plan { .. } => is_mcp && !mcp_readonly_tool,
+            ToolPolicy::Review => false,
+        };
+        let is_read_checked_tool = matches!(
+            name,
+            "read" | "rg" | "glob" | "lsp" | "find" | "ast_grep" | "ast_edit"
+        );
+        let mut read_policy: Option<std::sync::Arc<pp_sandbox::Policy>> = None;
+        let mut plan_glob_scope = None;
+        let mut approved_session_read = None;
+
+        if matches!(call.policy, ToolPolicy::Review)
+            && name == "lsp"
+            && let Some(policy) = sandbox.policy()?
+        {
+            for target in
+                pp_lsp::tool::resolve_read_targets(&self.cwd, arguments, call.cancellation)?
+            {
+                policy.check_read(&target)?;
+            }
+        }
+
+        if needs_permission
+            || (matches!(call.policy, ToolPolicy::Plan { .. }) && is_read_checked_tool)
+        {
+            let perm_name = mcp_target_name.as_str();
+            let perm_args = resolved_mcp_call
+                .as_ref()
+                .map_or(arguments, |resolved| resolved.inner_arguments.as_str());
+            let tier = if mcp_readonly_tool {
+                permission::Tier::Read
+            } else {
+                permission::tier_of_arguments(perm_name, perm_args)
+            };
+            // Approval must reflect the real sandbox policy frozen for this call: only sandbox-constrained
+            // tools under Execute count as sandboxed when the policy really exists. off / auto degradation
+            // (policy is None) falls back to ordinary approval; explicitly enabled but unavailable on the
+            // platform fails closed, returning an error before approval or any side effect.
+            let sandbox_checked_tool = matches!(call.policy, ToolPolicy::Execute { .. })
+                && (apply || matches!(name, "write" | "edit" | "bash" | "bash_task" | "eval"));
+            let policy = if permissions == PermissionMode::FullAccess {
+                None
+            } else if sandbox_checked_tool
+                || (matches!(call.policy, ToolPolicy::Execute { .. }) && name == "web_search")
+                || (matches!(
+                    call.policy,
+                    ToolPolicy::Execute { .. } | ToolPolicy::Plan { .. }
+                ) && is_read_checked_tool)
+            {
+                sandbox.policy()?
+            } else {
+                None
+            };
+            let sandboxed = sandbox_checked_tool && policy.is_some();
+            let network_enabled = policy.as_ref().is_none_or(|p| p.network());
+            let read_target = (name == "read")
+                .then(|| super::read::parse_args(arguments, &self.cwd).ok())
+                .flatten()
+                .and_then(|path| super::read::Target::parse(&path, &self.cwd).ok());
+            let deferred_to_dispatch = matches!(call.policy, ToolPolicy::Execute { .. })
+                && (apply
+                    || matches!(name, "bash" | "write" | "edit" | "web_search")
+                    || read_target.as_ref().is_some_and(|target| target.is_url()));
+
+            let mut path_reads_authorized = false;
+            if is_read_checked_tool && let Some(policy) = policy.as_ref() {
+                let authorized = self.authorize_sandbox_read_paths(
+                    call,
+                    ReadPathCheck {
+                        perm_name,
+                        permissions,
+                        policy,
+                        apply,
+                        read_target,
+                        hook_ask,
+                    },
+                )?;
+                read_policy = Some(authorized.read_policy);
+                plan_glob_scope = authorized.plan_glob_scope;
+                approved_session_read = authorized.approved_session_read;
+                path_reads_authorized = authorized.authorized;
+            }
+
+            if needs_permission && !path_reads_authorized && !deferred_to_dispatch {
+                self.permission.enforce_for(
+                    permissions,
+                    perm_name,
+                    perm_args,
+                    ToolAccess {
+                        tier,
+                        sandboxed,
+                        network_enabled,
+                    },
+                    hook_ask,
+                    call.cancellation,
+                )?;
+            }
+        }
+        let lsp_registry = self.resolve_lsp_registry_trust(call, permissions)?;
+        Ok(AuthorizedAccess {
+            mcp_access,
+            lsp_access,
+            lsp_registry,
+            permissions,
+            sandbox,
+            read_policy,
+            plan_glob_scope,
+            hook_ask,
+            resolved_mcp_call,
+            approved_session_read,
+        })
+    }
+
+    /// Execution-layer policy gate and feature switches. Runs before argument parsing,
+    /// file access, process creation, and MCP dispatch.
+    fn check_tool_policy_and_features(
+        &self,
+        call: &ExecuteCall<'_, '_, '_>,
+    ) -> Result<PolicyCheck> {
+        let name = call.name;
+        let arguments = call.arguments;
         ensure!(
             self.yielded.borrow().is_none(),
             "subagent task is complete; further tools were not executed"
@@ -422,10 +560,6 @@ impl Tools {
         if let ToolPolicy::Plan { sealed: true, .. } = call.policy {
             bail!("Not executed: plan submitted for review.");
         }
-        // Execution-layer policy gate. It runs before argument parsing, file
-        // access, process creation and MCP dispatch, so denied tools have no
-        // side effects even with malformed arguments, and unknown names
-        // (including unseen MCP tools) cannot bypass it via the fallback.
         let is_mcp_search = name == super::mcp_proxy::MCP_SEARCH_TOOL;
         let is_mcp_call = name == super::mcp_proxy::MCP_CALL_TOOL;
         let resolved_mcp_call = if is_mcp_call {
@@ -532,297 +666,249 @@ impl Tools {
         if let Some(message) = self.instruction_batch_blocked() {
             bail!("{message}");
         }
-        // MCP tools not marked read-only keep the Execute write-tier permission rules under Plan;
-        // local read tools (read/rg/glob/lsp) under Execute and Plan go through sandbox read-path classification and approval,
-        // while Review stays non-interactive and read-only, with the sandbox intercepting out-of-scope reads directly.
-        let needs_permission = match call.policy {
-            ToolPolicy::Execute { .. } => {
-                !(mcp_readonly_tool && self.subagent.as_ref().is_some_and(|b| b.plan_mode()))
-            }
-            ToolPolicy::Plan { .. } => is_mcp && !mcp_readonly_tool,
-            ToolPolicy::Review => false,
-        };
-        let is_read_checked_tool = matches!(
-            name,
-            "read" | "rg" | "glob" | "lsp" | "find" | "ast_grep" | "ast_edit"
-        );
-        let mut read_policy: Option<std::sync::Arc<pp_sandbox::Policy>> = None;
-        let mut plan_glob_scope = None;
-        let mut approved_session_read = None;
-
-        if matches!(call.policy, ToolPolicy::Review)
-            && name == "lsp"
-            && let Some(policy) = sandbox.policy()?
-        {
-            for target in
-                pp_lsp::tool::resolve_read_targets(&self.cwd, arguments, call.cancellation)?
-            {
-                policy.check_read(&target)?;
-            }
-        }
-
-        if needs_permission
-            || (matches!(call.policy, ToolPolicy::Plan { .. }) && is_read_checked_tool)
-        {
-            let perm_name = mcp_target_name;
-            let perm_args = resolved_mcp_call
-                .as_ref()
-                .map_or(arguments, |resolved| resolved.inner_arguments.as_str());
-            let tier = if mcp_readonly_tool {
-                permission::Tier::Read
-            } else {
-                permission::tier_of_arguments(perm_name, perm_args)
-            };
-            // Approval must reflect the real sandbox policy frozen for this call: only sandbox-constrained
-            // tools under Execute count as sandboxed when the policy really exists. off / auto degradation
-            // (policy is None) falls back to ordinary approval; explicitly enabled but unavailable on the
-            // platform fails closed, returning an error before approval or any side effect.
-            let sandbox_checked_tool = matches!(call.policy, ToolPolicy::Execute { .. })
-                && (apply || matches!(name, "write" | "edit" | "bash" | "bash_task" | "eval"));
-            let policy = if permissions == PermissionMode::FullAccess {
-                None
-            } else if sandbox_checked_tool
-                || (matches!(call.policy, ToolPolicy::Execute { .. }) && name == "web_search")
-                || (matches!(
-                    call.policy,
-                    ToolPolicy::Execute { .. } | ToolPolicy::Plan { .. }
-                ) && is_read_checked_tool)
-            {
-                sandbox.policy()?
-            } else {
-                None
-            };
-            let sandboxed = sandbox_checked_tool && policy.is_some();
-            let network_enabled = policy.as_ref().is_none_or(|p| p.network());
-            let read_target = (name == "read")
-                .then(|| super::read::parse_args(arguments, &self.cwd).ok())
-                .flatten()
-                .and_then(|path| super::read::Target::parse(&path, &self.cwd).ok());
-            let deferred_to_dispatch = matches!(call.policy, ToolPolicy::Execute { .. })
-                && (apply
-                    || matches!(name, "bash" | "write" | "edit" | "web_search")
-                    || read_target.as_ref().is_some_and(|target| target.is_url()));
-
-            let mut path_reads_authorized = false;
-            if is_read_checked_tool && let Some(policy) = policy.as_ref() {
-                let raw_targets: Vec<PathBuf> = match name {
-                    "read" => read_target
-                        .as_ref()
-                        .and_then(|target| target.local_path(&self.cwd))
-                        .into_iter()
-                        .collect(),
-                    "ast_grep" | "find" | "ast_edit" if !apply => {
-                        self.candidate_roots(arguments)?
-                    }
-                    "rg" => super::rg::inspect_roots(&self.cwd, arguments)?,
-                    "glob" => super::glob::inspect_root(&self.cwd, arguments)?
-                        .into_iter()
-                        .collect(),
-                    "lsp" => {
-                        pp_lsp::tool::resolve_read_targets(&self.cwd, arguments, call.cancellation)?
-                    }
-                    _ => Vec::new(),
-                };
-
-                let mut session_checks = Vec::new();
-                let mut outside_checks = Vec::new();
-                let mut session_reads = Vec::new();
-                let mut outside_reads = Vec::new();
-                for local in raw_targets {
-                    match policy.classify_read(&local) {
-                        pp_sandbox::ReadAccessCheck::Allowed => {}
-                        pp_sandbox::ReadAccessCheck::ImmutableDenied(msg) => bail!("{msg}"),
-                        pp_sandbox::ReadAccessCheck::NeedsSessionApproval(path) => {
-                            if name == "read" {
-                                ensure!(path.is_file(), "read requires a regular file");
-                            }
-                            session_checks.push((local, path.clone()));
-                            if !session_reads.contains(&path) {
-                                session_reads.push(path);
-                            }
-                        }
-                        pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(path) => {
-                            // Glob can start at the shared plans directory in Plan mode, but the
-                            // walker must stay within the current project's subtree.
-                            if name == "glob"
-                                && matches!(call.policy, ToolPolicy::Plan { .. })
-                                && self.plan_dir().parent() == Some(path.as_path())
-                            {
-                                plan_glob_scope = Some(self.plan_dir());
-                                continue;
-                            }
-                            outside_checks.push((local, path.clone()));
-                            if !outside_reads.contains(&path) {
-                                outside_reads.push(path);
-                            }
-                        }
-                    }
-                }
-
-                if !session_reads.is_empty() || !outside_reads.is_empty() {
-                    self.permission.authorize_path_reads(
-                        permissions,
-                        perm_name,
-                        &self.cwd,
-                        &session_reads,
-                        &outside_reads,
-                        hook_ask,
-                        call.cancellation,
-                    )?;
-                    for (local, expected) in &session_checks {
-                        ensure!(
-                            policy.classify_read(local)
-                                == pp_sandbox::ReadAccessCheck::NeedsSessionApproval(
-                                    expected.clone()
-                                ),
-                            "approved session path changed during permission check"
-                        );
-                    }
-                    for (local, expected) in &outside_checks {
-                        let check = policy.classify_read(local);
-                        ensure!(
-                            matches!(
-                                &check,
-                                pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(current)
-                                    if current == expected
-                            ) || matches!(&check, pp_sandbox::ReadAccessCheck::Allowed),
-                            "approved read path changed during permission check"
-                        );
-                    }
-                    let scoped = policy.with_approved_reads(&session_reads, &outside_reads)?;
-                    if name == "read"
-                        && let Some(target) = read_target
-                        && let [only_session] = session_reads.as_slice()
-                    {
-                        approved_session_read = Some((target, only_session.clone()));
-                    }
-                    read_policy = Some(scoped);
-                    path_reads_authorized = true;
-                } else {
-                    read_policy = Some(std::sync::Arc::clone(policy));
-                }
-            }
-
-            if needs_permission && !path_reads_authorized && !deferred_to_dispatch {
-                self.permission.enforce_for(
-                    permissions,
-                    perm_name,
-                    perm_args,
-                    ToolAccess {
-                        tier,
-                        sandboxed,
-                        network_enabled,
-                    },
-                    hook_ask,
-                    call.cancellation,
-                )?;
-            }
-        }
-        let mut lsp_registry: Option<pp_lsp::Registry> = None;
-        if name == "lsp"
-            && let Some(registry) = &self.lsp
-        {
-            if permissions == PermissionMode::FullAccess
-                && matches!(call.policy, ToolPolicy::Execute { .. })
-            {
-                lsp_registry = Some(registry.with_full_access_bypass());
-            } else {
-                let parsed = serde_json::from_str::<Value>(arguments).ok();
-                let action_name = parsed
-                    .as_ref()
-                    .and_then(|v| v.get("action"))
-                    .and_then(Value::as_str);
-                let file_arg = parsed
-                    .as_ref()
-                    .and_then(|v| v.get("file"))
-                    .and_then(Value::as_str);
-                let is_passive_inspect = matches!(action_name, Some("status"));
-                if is_passive_inspect {
-                    lsp_registry = Some(registry.clone());
-                } else {
-                    let raw_targets = pp_lsp::tool::resolve_read_targets(
-                        &self.cwd,
-                        arguments,
-                        call.cancellation,
-                    )?;
-                    let check_all = raw_targets.is_empty()
-                        || file_arg
-                            .is_some_and(|f| f.contains(['*', '?', '[', '{']) || f.trim() == "*")
-                        || raw_targets.iter().any(|p| p.is_dir());
-                    let mut untrusted = Vec::new();
-                    let mut seen_servers = std::collections::HashSet::new();
-                    if check_all {
-                        for srv in registry.untrusted_project_servers()? {
-                            if seen_servers.insert((srv.name.clone(), srv.identity.clone())) {
-                                untrusted.push(srv);
-                            }
-                        }
-                    } else {
-                        for target in &raw_targets {
-                            for srv in registry.untrusted_project_servers_for_file(target)? {
-                                if seen_servers.insert((srv.name.clone(), srv.identity.clone())) {
-                                    untrusted.push(srv);
-                                }
-                            }
-                        }
-                    }
-                    let (already_trusted, needs_approval): (Vec<_>, Vec<_>) = untrusted
-                        .into_iter()
-                        .partition(|srv| self.permission.is_lsp_identity_trusted(&srv.identity));
-                    if !needs_approval.is_empty() {
-                        let details: Vec<String> = needs_approval
-                            .iter()
-                            .map(|s| {
-                                format!("{} ({}; {})", s.name, s.executable.display(), s.reason)
-                            })
-                            .collect();
-                        ensure!(
-                            matches!(call.policy, ToolPolicy::Execute { .. }),
-                            "Untrusted project-configured or workspace-local LSP server(s) require approval in Execute mode before starting: {}",
-                            details.join(", ")
-                        );
-                        let trust_reason = format!(
-                            "Project-configured or workspace-local LSP server(s) run unsandboxed and require trust approval before starting: {}",
-                            details.join("; ")
-                        );
-                        let decision = self.permission.authorize_lsp_trust(
-                            permissions,
-                            &trust_reason,
-                            call.cancellation,
-                        )?;
-                        let mut approved =
-                            Vec::with_capacity(already_trusted.len() + needs_approval.len());
-                        approved.extend(already_trusted);
-                        approved.extend(needs_approval.iter().cloned());
-                        let scoped = registry.with_approved_project_servers(&approved)?;
-                        if decision == permission::LspTrustDecision::Session {
-                            self.permission.grant_lsp_session_trust(
-                                needs_approval.into_iter().map(|s| s.identity),
-                            );
-                        }
-                        lsp_registry = Some(scoped);
-                    } else if !already_trusted.is_empty() {
-                        lsp_registry =
-                            Some(registry.with_approved_project_servers(&already_trusted)?);
-                    } else {
-                        lsp_registry = Some(registry.clone());
-                    }
-                }
-            }
-        }
-        Ok(AuthorizedAccess {
+        let mcp_target_name = resolved_mcp_call
+            .as_ref()
+            .map_or(name.to_owned(), |resolved| resolved.exposed_name.clone());
+        Ok(PolicyCheck {
             mcp_access,
             lsp_access,
-            lsp_registry,
-            permissions,
-            sandbox,
-            read_policy,
-            plan_glob_scope,
-            hook_ask,
+            is_mcp,
+            mcp_readonly_tool,
+            mcp_target_name,
             resolved_mcp_call,
-            approved_session_read,
+            apply,
         })
     }
+
+    fn authorize_sandbox_read_paths<'a>(
+        &'a self,
+        call: &ExecuteCall<'_, '_, '_>,
+        check: ReadPathCheck<'_>,
+    ) -> Result<AuthorizedReadPaths<'a>> {
+        let name = call.name;
+        let arguments = call.arguments;
+        let raw_targets: Vec<PathBuf> = match name {
+            "read" => check
+                .read_target
+                .as_ref()
+                .and_then(|target| target.local_path(&self.cwd))
+                .into_iter()
+                .collect(),
+            "ast_grep" | "find" | "ast_edit" if !check.apply => self.candidate_roots(arguments)?,
+            "rg" => super::rg::inspect_roots(&self.cwd, arguments)?,
+            "glob" => super::glob::inspect_root(&self.cwd, arguments)?
+                .into_iter()
+                .collect(),
+            "lsp" => pp_lsp::tool::resolve_read_targets(&self.cwd, arguments, call.cancellation)?,
+            _ => Vec::new(),
+        };
+
+        let mut session_checks = Vec::new();
+        let mut outside_checks = Vec::new();
+        let mut session_reads = Vec::new();
+        let mut outside_reads = Vec::new();
+        let mut plan_glob_scope = None;
+        for local in raw_targets {
+            match check.policy.classify_read(&local) {
+                pp_sandbox::ReadAccessCheck::Allowed => {}
+                pp_sandbox::ReadAccessCheck::ImmutableDenied(msg) => bail!("{msg}"),
+                pp_sandbox::ReadAccessCheck::NeedsSessionApproval(path) => {
+                    if name == "read" {
+                        ensure!(path.is_file(), "read requires a regular file");
+                    }
+                    session_checks.push((local, path.clone()));
+                    if !session_reads.contains(&path) {
+                        session_reads.push(path);
+                    }
+                }
+                pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(path) => {
+                    // Glob can start at the shared plans directory in Plan mode, but the
+                    // walker must stay within the current project's subtree.
+                    if name == "glob"
+                        && matches!(call.policy, ToolPolicy::Plan { .. })
+                        && self.plan_dir().parent() == Some(path.as_path())
+                    {
+                        plan_glob_scope = Some(self.plan_dir());
+                        continue;
+                    }
+                    outside_checks.push((local, path.clone()));
+                    if !outside_reads.contains(&path) {
+                        outside_reads.push(path);
+                    }
+                }
+            }
+        }
+
+        if session_reads.is_empty() && outside_reads.is_empty() {
+            return Ok(AuthorizedReadPaths {
+                read_policy: std::sync::Arc::clone(check.policy),
+                plan_glob_scope,
+                approved_session_read: None,
+                authorized: false,
+            });
+        }
+        self.permission.authorize_path_reads(
+            check.permissions,
+            check.perm_name,
+            &self.cwd,
+            &session_reads,
+            &outside_reads,
+            check.hook_ask,
+            call.cancellation,
+        )?;
+        for (local, expected) in &session_checks {
+            ensure!(
+                check.policy.classify_read(local)
+                    == pp_sandbox::ReadAccessCheck::NeedsSessionApproval(expected.clone()),
+                "approved session path changed during permission check"
+            );
+        }
+        for (local, expected) in &outside_checks {
+            let result = check.policy.classify_read(local);
+            ensure!(
+                matches!(
+                    &result,
+                    pp_sandbox::ReadAccessCheck::NeedsOutsideApproval(current)
+                        if current == expected
+                ) || matches!(&result, pp_sandbox::ReadAccessCheck::Allowed),
+                "approved read path changed during permission check"
+            );
+        }
+        let scoped = check
+            .policy
+            .with_approved_reads(&session_reads, &outside_reads)?;
+        let approved_session_read = if name == "read"
+            && let Some(target) = check.read_target
+            && let [only_session] = session_reads.as_slice()
+        {
+            Some((target, only_session.clone()))
+        } else {
+            None
+        };
+        Ok(AuthorizedReadPaths {
+            read_policy: scoped,
+            plan_glob_scope,
+            approved_session_read,
+            authorized: true,
+        })
+    }
+
+    fn resolve_lsp_registry_trust(
+        &self,
+        call: &ExecuteCall<'_, '_, '_>,
+        permissions: PermissionMode,
+    ) -> Result<Option<pp_lsp::Registry>> {
+        if call.name != "lsp" {
+            return Ok(None);
+        }
+        let Some(registry) = &self.lsp else {
+            return Ok(None);
+        };
+        if permissions == PermissionMode::FullAccess
+            && matches!(call.policy, ToolPolicy::Execute { .. })
+        {
+            return Ok(Some(registry.with_full_access_bypass()));
+        }
+        let arguments = call.arguments;
+        let parsed = serde_json::from_str::<Value>(arguments).ok();
+        let action_name = parsed
+            .as_ref()
+            .and_then(|v| v.get("action"))
+            .and_then(Value::as_str);
+        let file_arg = parsed
+            .as_ref()
+            .and_then(|v| v.get("file"))
+            .and_then(Value::as_str);
+        if matches!(action_name, Some("status")) {
+            return Ok(Some(registry.clone()));
+        }
+        let raw_targets =
+            pp_lsp::tool::resolve_read_targets(&self.cwd, arguments, call.cancellation)?;
+        let check_all = raw_targets.is_empty()
+            || file_arg.is_some_and(|f| f.contains(['*', '?', '[', '{']) || f.trim() == "*")
+            || raw_targets.iter().any(|p| p.is_dir());
+        let mut untrusted = Vec::new();
+        let mut seen_servers = std::collections::HashSet::new();
+        if check_all {
+            for srv in registry.untrusted_project_servers()? {
+                if seen_servers.insert((srv.name.clone(), srv.identity.clone())) {
+                    untrusted.push(srv);
+                }
+            }
+        } else {
+            for target in &raw_targets {
+                for srv in registry.untrusted_project_servers_for_file(target)? {
+                    if seen_servers.insert((srv.name.clone(), srv.identity.clone())) {
+                        untrusted.push(srv);
+                    }
+                }
+            }
+        }
+        let (already_trusted, needs_approval): (Vec<_>, Vec<_>) = untrusted
+            .into_iter()
+            .partition(|srv| self.permission.is_lsp_identity_trusted(&srv.identity));
+        if !needs_approval.is_empty() {
+            let details: Vec<String> = needs_approval
+                .iter()
+                .map(|s| format!("{} ({}; {})", s.name, s.executable.display(), s.reason))
+                .collect();
+            ensure!(
+                matches!(call.policy, ToolPolicy::Execute { .. }),
+                "Untrusted project-configured or workspace-local LSP server(s) require approval in Execute mode before starting: {}",
+                details.join(", ")
+            );
+            let trust_reason = format!(
+                "Project-configured or workspace-local LSP server(s) run unsandboxed and require trust approval before starting: {}",
+                details.join("; ")
+            );
+            let decision = self.permission.authorize_lsp_trust(
+                permissions,
+                &trust_reason,
+                call.cancellation,
+            )?;
+            let mut approved = Vec::with_capacity(already_trusted.len() + needs_approval.len());
+            approved.extend(already_trusted);
+            approved.extend(needs_approval.iter().cloned());
+            let scoped = registry.with_approved_project_servers(&approved)?;
+            if decision == permission::LspTrustDecision::Session {
+                self.permission
+                    .grant_lsp_session_trust(needs_approval.into_iter().map(|s| s.identity));
+            }
+            Ok(Some(scoped))
+        } else if !already_trusted.is_empty() {
+            Ok(Some(
+                registry.with_approved_project_servers(&already_trusted)?,
+            ))
+        } else {
+            Ok(Some(registry.clone()))
+        }
+    }
+}
+
+struct PolicyCheck {
+    mcp_access: pp_mcp::Access,
+    lsp_access: pp_lsp::tool::Access,
+    is_mcp: bool,
+    mcp_readonly_tool: bool,
+    mcp_target_name: String,
+    resolved_mcp_call: Option<super::mcp_proxy::ResolvedMcpCall>,
+    apply: bool,
+}
+
+struct ReadPathCheck<'a> {
+    perm_name: &'a str,
+    permissions: PermissionMode,
+    policy: &'a std::sync::Arc<pp_sandbox::Policy>,
+    apply: bool,
+    read_target: Option<super::read::Target>,
+    hook_ask: Option<&'a str>,
+}
+
+struct AuthorizedReadPaths<'a> {
+    read_policy: std::sync::Arc<pp_sandbox::Policy>,
+    plan_glob_scope: Option<&'a Path>,
+    approved_session_read: Option<(super::read::Target, PathBuf)>,
+    authorized: bool,
 }
 
 pub(super) struct AuthorizedAccess<'a> {

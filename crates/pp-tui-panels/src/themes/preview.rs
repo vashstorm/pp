@@ -186,10 +186,6 @@ pub(super) fn blit_scrolled_buffer(
     }
 }
 
-fn clip_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Span<'static>> {
-    pp_tui_render::text::clip_spans(spans, max_width, false)
-}
-
 fn paint_row(frame: &mut Frame, rect: Rect, bg: Color, spans: Vec<Span<'static>>) {
     paint_row_buf(frame.buffer_mut(), rect, bg, spans);
 }
@@ -200,7 +196,7 @@ pub(super) fn paint_row_buf(buf: &mut Buffer, rect: Rect, bg: Color, spans: Vec<
     }
     buf.set_style(rect, Style::default().bg(bg));
     if !spans.is_empty() {
-        let clipped = clip_spans(spans, usize::from(rect.width));
+        let clipped = pp_tui_render::text::clip_spans(spans, usize::from(rect.width), false);
         Line::from(clipped).render(rect, buf);
     }
 }

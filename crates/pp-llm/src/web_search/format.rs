@@ -3,13 +3,10 @@ use super::SearchSource;
 const MAX_SNIPPET_CHARS: usize = 240;
 
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {
-    for (count, (idx, _)) in text.char_indices().enumerate() {
-        if count == max_chars {
-            let trimmed = text[..idx].trim_end();
-            return format!("{trimmed}...");
-        }
+    match text.char_indices().nth(max_chars) {
+        Some((idx, _)) => format!("{}...", text[..idx].trim_end()),
+        None => text.to_owned(),
     }
-    text.to_owned()
 }
 
 pub fn format_age(age_seconds: Option<i64>) -> Option<String> {

@@ -650,31 +650,32 @@ fn decimal_digits(mut value: u64) -> usize {
     digits
 }
 
-fn format_age_len(time: SystemTime, now: SystemTime) -> usize {
-    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
-    match seconds {
-        0..60 => "just now".len(),
-        60..3600 => decimal_digits(seconds / 60) + "m ago".len(),
-        3600..86400 => decimal_digits(seconds / 3600) + "h ago".len(),
-        86400..604800 => decimal_digits(seconds / 86400) + "d ago".len(),
-        604800..2592000 => decimal_digits(seconds / 604800) + "w ago".len(),
-        2592000..31536000 => decimal_digits(seconds / 2592000) + "mo ago".len(),
-        _ => decimal_digits(seconds / 31536000) + "y ago".len(),
-    }
-}
-
-fn format_age(time: SystemTime, now: SystemTime) -> String {
-    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
-    let (value, unit) = match seconds {
-        0..60 => return "just now".into(),
+fn age_bucket(seconds: u64) -> Option<(u64, &'static str)> {
+    Some(match seconds {
+        0..60 => return None,
         60..3600 => (seconds / 60, "m"),
         3600..86400 => (seconds / 3600, "h"),
         86400..604800 => (seconds / 86400, "d"),
         604800..2592000 => (seconds / 604800, "w"),
         2592000..31536000 => (seconds / 2592000, "mo"),
         _ => (seconds / 31536000, "y"),
-    };
-    format!("{value}{unit} ago")
+    })
+}
+
+fn format_age_len(time: SystemTime, now: SystemTime) -> usize {
+    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
+    match age_bucket(seconds) {
+        None => "just now".len(),
+        Some((value, unit)) => decimal_digits(value) + unit.len() + " ago".len(),
+    }
+}
+
+fn format_age(time: SystemTime, now: SystemTime) -> String {
+    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
+    match age_bucket(seconds) {
+        None => "just now".into(),
+        Some((value, unit)) => format!("{value}{unit} ago"),
+    }
 }
 
 fn title_color(id: &str) -> Color {

@@ -110,13 +110,14 @@ impl Panel {
             ),
             Span::styled(" · ", Style::default().fg(p.muted)),
             Span::styled(
-                truncate_chars(
+                pp_tui_render::text::clip(
                     &format!(
                         "{} ({})",
                         display_text(&report.model_reference),
                         report.think_level.label()
                     ),
                     width.saturating_sub(10),
+                    true,
                 ),
                 Style::default().fg(p.accent).add_modifier(Modifier::BOLD),
             ),
@@ -143,7 +144,7 @@ impl Panel {
         };
         frame.render_widget(
             Line::styled(
-                truncate_chars(&line2_text, width),
+                pp_tui_render::text::clip(&line2_text, width, true),
                 Style::default().fg(p.muted),
             ),
             Rect::new(area.x, area.y + 1, area.width, 1),
@@ -190,7 +191,7 @@ impl Panel {
         }
         frame.render_widget(
             Line::styled(
-                truncate_chars(&line3_text, width),
+                pp_tui_render::text::clip(&line3_text, width, true),
                 Style::default().fg(p.muted),
             ),
             Rect::new(area.x, area.y + 2, area.width, 1),
@@ -341,7 +342,7 @@ fn draw_list_rows(
                     .saturating_sub(prefix_width + metrics.chars().count())
                     .max(4);
                 let raw_name = format!("{}{suffix}", cat.name);
-                let name_text = truncate_chars(&raw_name, name_budget);
+                let name_text = pp_tui_render::text::clip(&raw_name, name_budget, true);
 
                 let name_style = if selected {
                     Style::default().fg(p.text).add_modifier(Modifier::BOLD)
@@ -382,7 +383,7 @@ fn draw_list_rows(
                     } else {
                         clean_title.into_owned()
                     };
-                let label_text = truncate_chars(&label, name_budget);
+                let label_text = pp_tui_render::text::clip(&label, name_budget, true);
 
                 let title_style = if selected {
                     Style::default().fg(p.text).add_modifier(Modifier::BOLD)
@@ -409,7 +410,7 @@ fn draw_list_rows(
                 };
                 let metrics = format!("  {tok_str}  {pct_str}");
                 let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
-                let name_text = truncate_chars("Auto-Compact Buffer", name_budget);
+                let name_text = pp_tui_render::text::clip("Auto-Compact Buffer", name_budget, true);
                 let name_style = if selected {
                     Style::default().fg(p.text).add_modifier(Modifier::BOLD)
                 } else {
@@ -430,7 +431,7 @@ fn draw_list_rows(
                 };
                 let metrics = format!("  {tok_str}  {pct_str}");
                 let name_budget = width.saturating_sub(4 + metrics.chars().count()).max(4);
-                let name_text = truncate_chars("Free Space", name_budget);
+                let name_text = pp_tui_render::text::clip("Free Space", name_budget, true);
                 let name_style = if selected {
                     Style::default().fg(p.text).add_modifier(Modifier::BOLD)
                 } else {
@@ -651,10 +652,6 @@ fn format_pct(tokens: u64, denom: u64, in_context: bool) -> String {
     } else {
         format!("{pct:.1}%")
     }
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    pp_tui_render::text::clip(text, max_chars, true)
 }
 
 /// Fixed, widely separated hues per category so every segment of the grid stays distinguishable

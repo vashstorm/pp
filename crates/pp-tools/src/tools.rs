@@ -991,13 +991,15 @@ impl Tools {
         let (mut hook_context, mut hook_halt, serialized) = finalize_tool_execution(
             &mut call,
             hook,
-            pid,
-            tool,
-            started,
+            lifecycle::FinalizeMeta {
+                pid,
+                tool,
+                started,
+                has_stop_error: stop_error.is_some(),
+                artifacts: &self.artifacts,
+                output_settings: self.limits.output,
+            },
             &mut value,
-            stop_error.is_some(),
-            &self.artifacts,
-            self.limits.output,
         );
         if !call.nested_hook_context.is_empty() {
             hook_context.extend(call.nested_hook_context);

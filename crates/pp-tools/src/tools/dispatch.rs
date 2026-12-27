@@ -28,51 +28,41 @@ pub(in crate::tools) struct StagedFileCommit {
     pub(in crate::tools) result: Value,
 }
 
+pub(in crate::tools) struct FileMutationContext<'a> {
+    pub(in crate::tools) tool: &'a str,
+    pub(in crate::tools) call_id: &'a str,
+    pub(in crate::tools) permissions: pp_config::config::PermissionMode,
+    pub(in crate::tools) sandbox: Option<pp_sandbox::SandboxView<'a>>,
+    pub(in crate::tools) hook_ask: Option<&'a str>,
+    pub(in crate::tools) cancellation: &'a CancellationToken,
+}
+
 impl Tools {
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::tools) fn commit_file_mutation(
         &self,
-        tool: &str,
-        call_id: &str,
+        ctx: &FileMutationContext<'_>,
         raw_path: &str,
         create_parents: bool,
-        permissions: pp_config::config::PermissionMode,
-        sandbox: Option<pp_sandbox::SandboxView<'_>>,
-        hook_ask: Option<&str>,
-        cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
         diagnostics_enabled: fn(&pp_lsp::Registry) -> bool,
         stage_and_save: impl FnOnce(&save::Target, &Path) -> Result<StagedFileCommit>,
     ) -> Result<Value> {
         let prepared = self.prepare_mutation_target(
-            tool,
+            ctx.tool,
             raw_path,
             create_parents,
-            permissions,
-            sandbox,
-            hook_ask,
-            cancellation,
+            ctx.permissions,
+            ctx.sandbox,
+            ctx.hook_ask,
+            ctx.cancellation,
         )?;
-        self.commit_prepared(
-            tool,
-            call_id,
-            prepared,
-            permissions,
-            cancellation,
-            emit,
-            diagnostics_enabled,
-            stage_and_save,
-        )
+        self.commit_prepared(ctx, prepared, emit, diagnostics_enabled, stage_and_save)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::tools) fn commit_prepared(
         &self,
-        tool: &str,
-        call_id: &str,
+        ctx: &FileMutationContext<'_>,
         prepared: MutationTarget,
-        permissions: pp_config::config::PermissionMode,
-        cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
         diagnostics_enabled: fn(&pp_lsp::Registry) -> bool,
         stage_and_save: impl FnOnce(&save::Target, &Path) -> Result<StagedFileCommit>,
@@ -97,9 +87,9 @@ impl Tools {
             mut result,
         } = stage_and_save(&target, &normalized_path)?;
         // Recording and diff use the content actually committed by this call.
-        self.record_committed_file(call_id, normalized_path, original, &final_bytes, emit);
+        self.record_committed_file(ctx.call_id, normalized_path, original, &final_bytes, emit);
         drop(guard);
-        if cancellation.is_cancelled() {
+        if ctx.cancellation.is_cancelled() {
             // Committed side effects are kept and the existing cancellation chain is reused.
             return Err(Cancelled.into());
         }
@@ -111,15 +101,16 @@ impl Tools {
             diagnostics_enabled(registry) && registry.has_servers_for_file(&absolute)
         });
         warnings.extend(self.finish_lsp_save(
-            call_id,
-            tool,
-            &absolute,
-            created,
-            ticket,
-            None,
-            diagnostics,
-            permissions,
-            cancellation,
+            lsp::LspSaveRequest {
+                call_id: ctx.call_id,
+                origin: ctx.tool,
+                path: &absolute,
+                created,
+                ticket,
+                diagnostics,
+                permissions: ctx.permissions,
+                cancellation: ctx.cancellation,
+            },
             emit,
             &mut result,
         )?);

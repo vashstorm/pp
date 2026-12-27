@@ -570,11 +570,6 @@ impl Gate {
             .unwrap_or_else(|error| error.into_inner()) = Some(handler);
     }
 
-    /// Effective permission mode; read-only query that stores no extra state.
-    pub fn effective_mode(&self) -> PermissionMode {
-        self.snapshot()
-    }
-
     pub(crate) fn policy_for(&self, name: &str) -> Option<PermissionPolicy> {
         self.modes
             .lock()

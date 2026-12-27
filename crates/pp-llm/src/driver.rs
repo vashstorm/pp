@@ -43,36 +43,78 @@ pub(super) struct AttemptOutcome<Turn> {
     pub(super) failure_context: pp_core::logging::FailureContext,
 }
 
+pub(super) struct RequestSpec<'a, 'l, 'r, Req> {
+    pub(super) meta: ProtocolMeta,
+    pub(super) request: &'a Req,
+    pub(super) model_name: &'a str,
+    pub(super) cancellation: &'a CancellationToken,
+    pub(super) summary: bool,
+    pub(super) max_attempts: Option<u32>,
+    pub(super) agent: Option<crate::transport::AgentInput<'l, 'r>>,
+}
+
+pub(super) struct RequestCallbacks<'a> {
+    pub(super) on_request_sent: &'a mut dyn FnMut() -> Result<()>,
+    pub(super) emit: &'a mut dyn FnMut(AgentEvent),
+    pub(super) precheck: &'a mut dyn FnMut(u32) -> Result<()>,
+}
+
+struct ProtocolDriver<Prepare, Stream, Finalize, Usage> {
+    prepare_wire: Prepare,
+    run_stream: Stream,
+    finalize_turn: Finalize,
+    turn_usage: Usage,
+}
+
+struct AttemptSpec<'a, Req> {
+    meta: &'a ProtocolMeta,
+    request: &'a Req,
+    model_name: &'a str,
+    cancellation: &'a CancellationToken,
+}
+
+struct AttemptIO<'a> {
+    on_request_sent: &'a mut dyn FnMut() -> Result<()>,
+    emit: &'a mut dyn FnMut(AgentEvent),
+}
+
 impl OpenAiClient {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_request_with<Req, Turn>(
         &mut self,
-        meta: ProtocolMeta,
-        request: &Req,
-        model_name: &str,
-        cancellation: &CancellationToken,
-        on_request_sent: &mut dyn FnMut() -> Result<()>,
-        emit: &mut dyn FnMut(AgentEvent),
-        summary: bool,
-        max_attempts: Option<u32>,
-        precheck: &mut dyn FnMut(u32) -> Result<()>,
-        mut agent: Option<crate::transport::AgentInput<'_, '_>>,
-        mut prepare_wire: impl FnMut(
-            &Self,
-            &mut auth::WireRequest<'_, Req>,
-            Option<Provider>,
-        ) -> Result<()>,
-        mut run_stream: impl FnMut(
+        spec: RequestSpec<'_, '_, '_, Req>,
+        callbacks: RequestCallbacks<'_>,
+        prepare_wire: impl FnMut(&Self, &mut auth::WireRequest<'_, Req>, Option<Provider>) -> Result<()>,
+        run_stream: impl FnMut(
             AttemptContext<'_, '_, Req>,
             &mut dyn FnMut() -> Result<()>,
             &mut dyn FnMut(AgentEvent),
         ) -> AttemptOutcome<Turn>,
-        mut finalize_turn: impl FnMut(&mut Self, &Result<Turn>, bool) -> Result<()>,
+        finalize_turn: impl FnMut(&mut Self, &Result<Turn>, bool) -> Result<()>,
         turn_usage: impl Fn(&Turn) -> Option<TokenUsage>,
     ) -> Result<Turn>
     where
         Req: Serialize,
     {
+        let RequestCallbacks {
+            on_request_sent,
+            emit,
+            precheck,
+        } = callbacks;
+        let mut driver = ProtocolDriver {
+            prepare_wire,
+            run_stream,
+            finalize_turn,
+            turn_usage,
+        };
+        let RequestSpec {
+            meta,
+            request,
+            model_name,
+            cancellation,
+            summary,
+            max_attempts,
+            mut agent,
+        } = spec;
         let mut attempts = match max_attempts {
             Some(limit) => RequestAttempts::with_max_attempts(self.rate_limit_retry_budget, limit),
             None => RequestAttempts::new(self.rate_limit_retry_budget),
@@ -83,7 +125,7 @@ impl OpenAiClient {
             if sent {
                 return Ok(());
             }
-            on_request_sent()?;
+            (on_request_sent)()?;
             sent = true;
             Ok(())
         };
@@ -97,21 +139,23 @@ impl OpenAiClient {
             if attempts.attempt > 1 && !attempts.pending_open {
                 emit(AgentEvent::AssistantStarted);
             }
+            let attempt_spec = AttemptSpec {
+                meta: &meta,
+                request,
+                model_name,
+                cancellation,
+            };
             let outcome = match precheck(attempts.attempt) {
                 Ok(()) => self.run_attempt(
-                    &meta,
-                    request,
-                    model_name,
+                    &attempt_spec,
                     &mut prepared_wire,
                     agent.as_mut(),
-                    cancellation,
-                    &mut once_sent,
-                    emit,
+                    AttemptIO {
+                        on_request_sent: &mut once_sent,
+                        emit,
+                    },
                     &mut attempts,
-                    &mut prepare_wire,
-                    &mut run_stream,
-                    &mut finalize_turn,
-                    &turn_usage,
+                    &mut driver,
                 ),
                 Err(error) => Err(error),
             };
@@ -173,34 +217,36 @@ impl OpenAiClient {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn run_attempt<'a, Req, Turn>(
+    fn run_attempt<'a, Req, Turn, Prepare, Stream, Finalize, Usage>(
         &mut self,
-        meta: &ProtocolMeta,
-        request: &'a Req,
-        model_name: &str,
+        spec: &AttemptSpec<'a, Req>,
         prepared_wire: &mut Option<(auth::WireRequest<'a, Req>, &'static str, bool)>,
         agent: Option<&mut crate::transport::AgentInput<'_, '_>>,
-        cancellation: &CancellationToken,
-        on_request_sent: &mut dyn FnMut() -> Result<()>,
-        emit: &mut dyn FnMut(AgentEvent),
+        io: AttemptIO<'_>,
         attempts: &mut RequestAttempts,
-        prepare_wire: &mut impl FnMut(
-            &Self,
-            &mut auth::WireRequest<'_, Req>,
-            Option<Provider>,
-        ) -> Result<()>,
-        run_stream: &mut impl FnMut(
+        driver: &mut ProtocolDriver<Prepare, Stream, Finalize, Usage>,
+    ) -> Result<Turn>
+    where
+        Req: Serialize,
+        Prepare: FnMut(&Self, &mut auth::WireRequest<'_, Req>, Option<Provider>) -> Result<()>,
+        Stream: FnMut(
             AttemptContext<'_, '_, Req>,
             &mut dyn FnMut() -> Result<()>,
             &mut dyn FnMut(AgentEvent),
         ) -> AttemptOutcome<Turn>,
-        finalize_turn: &mut impl FnMut(&mut Self, &Result<Turn>, bool) -> Result<()>,
-        turn_usage: &impl Fn(&Turn) -> Option<TokenUsage>,
-    ) -> Result<Turn>
-    where
-        Req: Serialize,
+        Finalize: FnMut(&mut Self, &Result<Turn>, bool) -> Result<()>,
+        Usage: Fn(&Turn) -> Option<TokenUsage>,
     {
+        let AttemptIO {
+            on_request_sent,
+            emit,
+        } = io;
+        let &AttemptSpec {
+            meta,
+            request,
+            model_name,
+            cancellation,
+        } = spec;
         self.ensure_ready()?;
         let provider = self.auth.as_ref().map(|auth| auth.provider);
         #[cfg(debug_assertions)]
@@ -223,7 +269,7 @@ impl OpenAiClient {
             };
             let mut build = |client: &Self, start, cutoff| -> Result<auth::WireRequest<'a, Req>> {
                 let mut wire = auth::WireRequest::Adapted(input.body(start, provider, cutoff)?);
-                prepare_wire(client, &mut wire, provider)?;
+                (driver.prepare_wire)(client, &mut wire, provider)?;
                 if websocket && let auth::WireRequest::Adapted(body) = &mut wire {
                     client.socket.envelope(body, start);
                 }
@@ -297,7 +343,7 @@ impl OpenAiClient {
         } else {
             if prepared_wire.is_none() {
                 let mut wire = auth::wire_request(request, provider)?;
-                prepare_wire(self, &mut wire, provider)?;
+                (driver.prepare_wire)(self, &mut wire, provider)?;
                 let (initiator, has_images) = auth::request_metadata(&wire);
                 *prepared_wire = Some((wire, initiator, has_images));
             }
@@ -372,7 +418,7 @@ impl OpenAiClient {
             .runtime
             .as_ref()
             .expect("ensure_ready leaves a runtime in place");
-        let outcome = run_stream(
+        let outcome = (driver.run_stream)(
             AttemptContext {
                 client,
                 runtime,
@@ -397,7 +443,7 @@ impl OpenAiClient {
             failure_context,
         } = outcome;
 
-        let check = finalize_turn(self, &result, attempts.summary);
+        let check = (driver.finalize_turn)(self, &result, attempts.summary);
         let result = result.and_then(|turn| check.map(|()| turn));
         let result = result.map_err(|error| {
             if local_failure
@@ -445,7 +491,11 @@ impl OpenAiClient {
         if attempted && save_attempt {
             self.record_model_usage();
         }
-        let accounting_usage = result.as_ref().ok().and_then(turn_usage).or(reported_usage);
+        let accounting_usage = result
+            .as_ref()
+            .ok()
+            .and_then(&driver.turn_usage)
+            .or(reported_usage);
         if attempted && save_attempt {
             self.settle_task_request(attempts.accounting_id, accounting_rate, accounting_usage);
         }
@@ -488,7 +538,7 @@ impl OpenAiClient {
         if save_attempt {
             emit(AgentEvent::ModelRequestFinished {
                 elapsed_ms,
-                usage: result.as_ref().ok().and_then(turn_usage),
+                usage: result.as_ref().ok().and_then(&driver.turn_usage),
                 success: result.is_ok(),
             });
         }

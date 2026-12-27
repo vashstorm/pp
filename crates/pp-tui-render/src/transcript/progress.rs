@@ -293,190 +293,7 @@ impl Transcript {
                 id,
                 name,
                 arguments,
-            } => {
-                let manual_shell = name == "bash" && pp_core::events::is_manual_shell_call(&id);
-                let ask_args = (name == "ask")
-                    .then(|| pp_core::interaction::AskArgs::parse(&arguments).ok())
-                    .flatten();
-                let arguments = serde_json::from_str::<Value>(&arguments).ok();
-                let applying_ast = name == "ast_edit"
-                    && arguments.as_ref().is_some_and(|v| v["action"] == "apply");
-                let lsp_block = (name == "lsp" || applying_ast).then(crate::lsp::Block::default);
-                if name == "bash_task"
-                    && let Some(index) = arguments
-                        .as_ref()
-                        .and_then(|args| self.background_bash_index(args))
-                {
-                    let entry = &mut self.entries[index];
-                    entry.stdout.clear();
-                    entry.stderr.clear();
-                    entry.status = EntryStatus::Running;
-                    entry.layout = None;
-                    self.running_tools.push((id, index));
-                    return;
-                }
-                let detail = arguments.as_ref().and_then(|args| {
-                    args.get(match name.as_str() {
-                        "bash" => "command",
-                        _ => "path",
-                    })
-                    .and_then(Value::as_str)
-                    .or_else(|| {
-                        (name == "edit")
-                            .then(|| pp_tools::edit_path(args))
-                            .flatten()
-                    })
-                });
-                let kind = if matches!(name.as_str(), "bash" | "bash_task") {
-                    EntryKind::Bash
-                } else if name == "eval" {
-                    EntryKind::Eval
-                } else if name == "rg" {
-                    EntryKind::Rg
-                } else if matches!(name.as_str(), "edit" | "write") {
-                    EntryKind::Diff
-                } else if name == "ask" {
-                    EntryKind::Ask
-                } else if name == "lsp" || applying_ast {
-                    EntryKind::Lsp
-                } else {
-                    EntryKind::Data
-                };
-                let search_args = arguments
-                    .as_ref()
-                    .and_then(|args| args.get("args"))
-                    .and_then(Value::as_array)
-                    .filter(|args| args.iter().all(Value::is_string));
-                let label =
-                    palette::mcp_display_parts(&name, arguments.as_ref().unwrap_or(&Value::Null))
-                        .map(|(server, tool)| palette::mcp_label(&server, &tool).into())
-                        .unwrap_or_else(|| palette::tool_label(&name));
-                let title = if name == "lsp" {
-                    crate::lsp::tool_title(arguments.as_ref().unwrap_or(&Value::Null))
-                } else if name == "eval" {
-                    let args = arguments.as_ref();
-                    let lang =
-                        tool_display::EvalLang::from_raw(args.and_then(|a| a["language"].as_str()));
-                    let label = args
-                        .and_then(|a| a["title"].as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    match label {
-                        Some(label) => format!("{} · {label}", lang.label()),
-                        None => lang.label().to_owned(),
-                    }
-                } else if palette::is_mcp_tool(&name) {
-                    label.into_owned()
-                } else if name == "bash_task" {
-                    let args = arguments.as_ref();
-                    format!(
-                        "{label} · {} · {}",
-                        args.and_then(|args| args["action"].as_str())
-                            .unwrap_or("unknown"),
-                        args.and_then(|args| args["task_id"].as_str())
-                            .unwrap_or("unknown")
-                    )
-                } else if name == "todo" {
-                    // Keep Todo when op is missing; infer the operation from the result correction once it completes.
-                    match arguments.as_ref().and_then(|args| args["op"].as_str()) {
-                        Some(op) => format!("Todo · {}", pp_core::text::display_text(op)),
-                        None => "Todo".to_owned(),
-                    }
-                } else if matches!(
-                    name.as_str(),
-                    "ast_grep" | "ast_edit" | "checkpoint" | "rewind"
-                ) || (name == "find" && search_args.is_none())
-                {
-                    let field = match name.as_str() {
-                        "ast_grep" => "pattern",
-                        "ast_edit" => "action",
-                        "checkpoint" => "goal",
-                        "rewind" => "report",
-                        _ => "query",
-                    };
-                    let text = arguments
-                        .as_ref()
-                        .and_then(|v| v[field].as_str())
-                        .unwrap_or_default();
-                    format!(
-                        "{label} · {}",
-                        pp_core::text::display_text(&text[..text.floor_char_boundary(128)])
-                    )
-                } else if matches!(name.as_str(), "rg" | "find") {
-                    search_args.map_or_else(
-                        || {
-                            if name == "rg" {
-                                let pattern = arguments
-                                    .as_ref()
-                                    .and_then(|a| a["pattern"].as_str())
-                                    .unwrap_or("");
-                                let path = arguments
-                                    .as_ref()
-                                    .and_then(|a| a["path"].as_str())
-                                    .unwrap_or(".");
-                                format!("{label} · {pattern} · {path}")
-                            } else {
-                                label.to_string()
-                            }
-                        },
-                        |args| {
-                            format!(
-                                "{label} · {}",
-                                serde_json::to_string(args).expect("JSON values serialize")
-                            )
-                        },
-                    )
-                } else {
-                    match detail {
-                        Some(command) if name == "bash" => format!("$ {command}"),
-                        Some(path) if matches!(name.as_str(), "read" | "write" | "edit") => {
-                            let path = super::entry_tool::display_path(self.cwd.as_deref(), path);
-                            format!("{label} · {path}")
-                        }
-                        Some(path) => format!("{label} · {path}"),
-                        None => label.into_owned(),
-                    }
-                };
-                let title = if matches!(kind, EntryKind::Diff | EntryKind::Ask) {
-                    pp_core::text::display_text(&title).into_owned()
-                } else {
-                    title
-                };
-                let title = if matches!(name.as_str(), "bash" | "lsp" | "eval") {
-                    title
-                } else {
-                    format!("{} {title}", palette::tool_icon(&name))
-                };
-                let mut entry = TranscriptEntry::new(kind, title, String::new(), Some(name));
-                entry.manual_shell = manual_shell;
-                entry.cwd = self.cwd.clone();
-                entry.arguments = arguments.unwrap_or(Value::Null);
-                if entry.tool.as_deref() == Some("bash") && entry.arguments["mode"] != "background"
-                {
-                    entry.bash_timeout_seconds = Some(
-                        entry.arguments["timeout_seconds"]
-                            .as_u64()
-                            .unwrap_or(self.bash_timeout_seconds),
-                    );
-                } else if entry.tool.as_deref() == Some("eval") {
-                    entry.eval_timeout_seconds =
-                        Some(entry.arguments["timeout_seconds"].as_u64().unwrap_or(
-                            pp_config::config::ToolLimits::default().eval_timeout_seconds,
-                        ));
-                }
-                entry.display = self.display;
-                entry.expanded = self.tools_expanded && entry.is_collapsible_tool();
-                if let Some(args) = ask_args {
-                    entry.body = EntryBody::Ask(AskBlock::new(args));
-                }
-                if let Some(block) = lsp_block {
-                    entry.body = EntryBody::Lsp(block);
-                }
-                entry.status = EntryStatus::Running;
-                self.read_groups_key = None;
-                self.running_tools.push((id, self.entries.len()));
-                self.entries.push(entry);
-            }
+            } => self.on_tool_started(id, name, arguments),
             AgentEvent::FileChanged { id, path, diff } => {
                 if let Some(index) = self.tool_index(&id) {
                     let entry = &mut self.entries[index];
@@ -570,140 +387,324 @@ impl Transcript {
                     entry.display_title = None;
                 }
             }
-            AgentEvent::ToolFinished { id, mut result } => {
-                if self
-                    .tool_index(&id)
-                    .is_some_and(|index| self.entries[index].tool.as_deref() == Some("wait"))
-                {
-                    self.apply_wait_background(&result);
-                    mark_injected_jobs(&mut result, &self.injected_subagent_runs);
-                }
-                if let Some(position) = self.running_tools.iter().position(|(call, _)| call == &id)
-                {
-                    let (_, index) = self.running_tools.remove(position);
-                    self.merge_background_bash_result(index, &mut result);
-                    let entry = &mut self.entries[index];
-                    entry.status = if result.get("ok").and_then(Value::as_bool) == Some(false)
-                        || (matches!(entry.kind, EntryKind::Bash | EntryKind::Eval)
-                            && (result["timed_out"] == true || result["cancelled"] == true))
-                        || (entry.kind == EntryKind::Bash
-                            && result["exit_code"].as_i64().is_some_and(|code| code != 0))
-                    {
-                        EntryStatus::Failed
-                    } else if entry.kind == EntryKind::Bash && result["status"] == "running" {
-                        EntryStatus::Running
+            AgentEvent::ToolFinished { id, result } => self.on_tool_finished(id, result),
+        }
+    }
+
+    fn on_tool_started(&mut self, id: String, name: String, arguments: String) {
+        let manual_shell = name == "bash" && pp_core::events::is_manual_shell_call(&id);
+        let ask_args = (name == "ask")
+            .then(|| pp_core::interaction::AskArgs::parse(&arguments).ok())
+            .flatten();
+        let arguments = serde_json::from_str::<Value>(&arguments).ok();
+        let applying_ast =
+            name == "ast_edit" && arguments.as_ref().is_some_and(|v| v["action"] == "apply");
+        let lsp_block = (name == "lsp" || applying_ast).then(crate::lsp::Block::default);
+        if name == "bash_task"
+            && let Some(index) = arguments
+                .as_ref()
+                .and_then(|args| self.background_bash_index(args))
+        {
+            let entry = &mut self.entries[index];
+            entry.stdout.clear();
+            entry.stderr.clear();
+            entry.status = EntryStatus::Running;
+            entry.layout = None;
+            self.running_tools.push((id, index));
+            return;
+        }
+        let detail = arguments.as_ref().and_then(|args| {
+            args.get(match name.as_str() {
+                "bash" => "command",
+                _ => "path",
+            })
+            .and_then(Value::as_str)
+            .or_else(|| {
+                (name == "edit")
+                    .then(|| pp_tools::edit_path(args))
+                    .flatten()
+            })
+        });
+        let kind = if matches!(name.as_str(), "bash" | "bash_task") {
+            EntryKind::Bash
+        } else if name == "eval" {
+            EntryKind::Eval
+        } else if name == "rg" {
+            EntryKind::Rg
+        } else if matches!(name.as_str(), "edit" | "write") {
+            EntryKind::Diff
+        } else if name == "ask" {
+            EntryKind::Ask
+        } else if name == "lsp" || applying_ast {
+            EntryKind::Lsp
+        } else {
+            EntryKind::Data
+        };
+        let search_args = arguments
+            .as_ref()
+            .and_then(|args| args.get("args"))
+            .and_then(Value::as_array)
+            .filter(|args| args.iter().all(Value::is_string));
+        let label = palette::mcp_display_parts(&name, arguments.as_ref().unwrap_or(&Value::Null))
+            .map(|(server, tool)| palette::mcp_label(&server, &tool).into())
+            .unwrap_or_else(|| palette::tool_label(&name));
+        let title = if name == "lsp" {
+            crate::lsp::tool_title(arguments.as_ref().unwrap_or(&Value::Null))
+        } else if name == "eval" {
+            let args = arguments.as_ref();
+            let lang = tool_display::EvalLang::from_raw(args.and_then(|a| a["language"].as_str()));
+            let label = args
+                .and_then(|a| a["title"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match label {
+                Some(label) => format!("{} · {label}", lang.label()),
+                None => lang.label().to_owned(),
+            }
+        } else if palette::is_mcp_tool(&name) {
+            label.into_owned()
+        } else if name == "bash_task" {
+            let args = arguments.as_ref();
+            format!(
+                "{label} · {} · {}",
+                args.and_then(|args| args["action"].as_str())
+                    .unwrap_or("unknown"),
+                args.and_then(|args| args["task_id"].as_str())
+                    .unwrap_or("unknown")
+            )
+        } else if name == "todo" {
+            // Keep Todo when op is missing; infer the operation from the result correction once it completes.
+            match arguments.as_ref().and_then(|args| args["op"].as_str()) {
+                Some(op) => format!("Todo · {}", pp_core::text::display_text(op)),
+                None => "Todo".to_owned(),
+            }
+        } else if matches!(
+            name.as_str(),
+            "ast_grep" | "ast_edit" | "checkpoint" | "rewind"
+        ) || (name == "find" && search_args.is_none())
+        {
+            let field = match name.as_str() {
+                "ast_grep" => "pattern",
+                "ast_edit" => "action",
+                "checkpoint" => "goal",
+                "rewind" => "report",
+                _ => "query",
+            };
+            let text = arguments
+                .as_ref()
+                .and_then(|v| v[field].as_str())
+                .unwrap_or_default();
+            format!(
+                "{label} · {}",
+                pp_core::text::display_text(&text[..text.floor_char_boundary(128)])
+            )
+        } else if matches!(name.as_str(), "rg" | "find") {
+            search_args.map_or_else(
+                || {
+                    if name == "rg" {
+                        let pattern = arguments
+                            .as_ref()
+                            .and_then(|a| a["pattern"].as_str())
+                            .unwrap_or("");
+                        let path = arguments
+                            .as_ref()
+                            .and_then(|a| a["path"].as_str())
+                            .unwrap_or(".");
+                        format!("{label} · {pattern} · {path}")
                     } else {
-                        EntryStatus::Complete
+                        label.to_string()
+                    }
+                },
+                |args| {
+                    format!(
+                        "{label} · {}",
+                        serde_json::to_string(args).expect("JSON values serialize")
+                    )
+                },
+            )
+        } else {
+            match detail {
+                Some(command) if name == "bash" => format!("$ {command}"),
+                Some(path) if matches!(name.as_str(), "read" | "write" | "edit") => {
+                    let path = super::entry_tool::display_path(self.cwd.as_deref(), path);
+                    format!("{label} · {path}")
+                }
+                Some(path) => format!("{label} · {path}"),
+                None => label.into_owned(),
+            }
+        };
+        let title = if matches!(kind, EntryKind::Diff | EntryKind::Ask) {
+            pp_core::text::display_text(&title).into_owned()
+        } else {
+            title
+        };
+        let title = if matches!(name.as_str(), "bash" | "lsp" | "eval") {
+            title
+        } else {
+            format!("{} {title}", palette::tool_icon(&name))
+        };
+        let mut entry = TranscriptEntry::new(kind, title, String::new(), Some(name));
+        entry.manual_shell = manual_shell;
+        entry.cwd = self.cwd.clone();
+        entry.arguments = arguments.unwrap_or(Value::Null);
+        if entry.tool.as_deref() == Some("bash") && entry.arguments["mode"] != "background" {
+            entry.bash_timeout_seconds = Some(
+                entry.arguments["timeout_seconds"]
+                    .as_u64()
+                    .unwrap_or(self.bash_timeout_seconds),
+            );
+        } else if entry.tool.as_deref() == Some("eval") {
+            entry.eval_timeout_seconds = Some(
+                entry.arguments["timeout_seconds"]
+                    .as_u64()
+                    .unwrap_or(pp_config::config::ToolLimits::default().eval_timeout_seconds),
+            );
+        }
+        entry.display = self.display;
+        entry.expanded = self.tools_expanded && entry.is_collapsible_tool();
+        if let Some(args) = ask_args {
+            entry.body = EntryBody::Ask(AskBlock::new(args));
+        }
+        if let Some(block) = lsp_block {
+            entry.body = EntryBody::Lsp(block);
+        }
+        entry.status = EntryStatus::Running;
+        self.read_groups_key = None;
+        self.running_tools.push((id, self.entries.len()));
+        self.entries.push(entry);
+    }
+
+    fn on_tool_finished(&mut self, id: String, mut result: Value) {
+        if self
+            .tool_index(&id)
+            .is_some_and(|index| self.entries[index].tool.as_deref() == Some("wait"))
+        {
+            self.apply_wait_background(&result);
+            mark_injected_jobs(&mut result, &self.injected_subagent_runs);
+        }
+        if let Some(position) = self.running_tools.iter().position(|(call, _)| call == &id) {
+            let (_, index) = self.running_tools.remove(position);
+            self.merge_background_bash_result(index, &mut result);
+            let entry = &mut self.entries[index];
+            entry.status = if result.get("ok").and_then(Value::as_bool) == Some(false)
+                || (matches!(entry.kind, EntryKind::Bash | EntryKind::Eval)
+                    && (result["timed_out"] == true || result["cancelled"] == true))
+                || (entry.kind == EntryKind::Bash
+                    && result["exit_code"].as_i64().is_some_and(|code| code != 0))
+            {
+                EntryStatus::Failed
+            } else if entry.kind == EntryKind::Bash && result["status"] == "running" {
+                EntryStatus::Running
+            } else {
+                EntryStatus::Complete
+            };
+            if entry.tool.as_deref() == Some("todo")
+                && let Some(op) = result["op"].as_str()
+            {
+                // Successful results carry the real operation; fix the title that could not be inferred when it started.
+                entry.title = format!(
+                    "{} Todo · {}",
+                    palette::tool_icon("todo"),
+                    pp_core::text::display_text(op)
+                );
+                entry.layout = None;
+            }
+            entry.stdout.clear();
+            entry.stderr.clear();
+            if entry.tool.as_deref() == Some("ast_edit")
+                && let EntryBody::Lsp(block) = &mut entry.body
+                && let Some(error) = result["error"].as_str()
+            {
+                block.set_content(Some(pp_core::text::display_text(error).into_owned()));
+            }
+            if entry.tool.as_deref() == Some("lsp") {
+                // The tool result is the inline authority; structured diagnostics render directly,
+                // so the readable body of the same content is not repeated; other actions show content.
+                let reports = crate::lsp::reports_from_result(&result);
+                let text = tool_result(entry.kind, "lsp", &result);
+                let content = reports
+                    .is_empty()
+                    .then_some(text)
+                    .filter(|text| !text.is_empty());
+                if let EntryBody::Lsp(block) = &mut entry.body {
+                    block.set_content(content);
+                } else {
+                    let mut block = crate::lsp::Block::default();
+                    block.set_content(content);
+                    entry.body = EntryBody::Lsp(block);
+                }
+                for report in reports {
+                    entry.set_diagnostic(report);
+                }
+            }
+            if let EntryBody::Ask(block) = &mut entry.body {
+                if !block.finish(&result) {
+                    entry.body = EntryBody::Plain;
+                    entry.status = EntryStatus::Failed;
+                    entry.text = "invalid ask response".into();
+                } else {
+                    entry.text = if entry.status == EntryStatus::Failed {
+                        tool_result(entry.kind, "ask", &result)
+                    } else {
+                        String::new()
                     };
-                    if entry.tool.as_deref() == Some("todo")
-                        && let Some(op) = result["op"].as_str()
-                    {
-                        // Successful results carry the real operation; fix the title that could not be inferred when it started.
-                        entry.title = format!(
-                            "{} Todo · {}",
-                            palette::tool_icon("todo"),
-                            pp_core::text::display_text(op)
-                        );
-                        entry.layout = None;
-                    }
-                    entry.stdout.clear();
-                    entry.stderr.clear();
-                    if entry.tool.as_deref() == Some("ast_edit")
-                        && let EntryBody::Lsp(block) = &mut entry.body
-                        && let Some(error) = result["error"].as_str()
-                    {
-                        block.set_content(Some(pp_core::text::display_text(error).into_owned()));
-                    }
-                    if entry.tool.as_deref() == Some("lsp") {
-                        // The tool result is the inline authority; structured diagnostics render directly,
-                        // so the readable body of the same content is not repeated; other actions show content.
-                        let reports = crate::lsp::reports_from_result(&result);
-                        let text = tool_result(entry.kind, "lsp", &result);
-                        let content = reports
-                            .is_empty()
-                            .then_some(text)
-                            .filter(|text| !text.is_empty());
-                        if let EntryBody::Lsp(block) = &mut entry.body {
-                            block.set_content(content);
-                        } else {
-                            let mut block = crate::lsp::Block::default();
-                            block.set_content(content);
-                            entry.body = EntryBody::Lsp(block);
-                        }
-                        for report in reports {
-                            entry.set_diagnostic(report);
-                        }
-                    }
-                    if let EntryBody::Ask(block) = &mut entry.body {
-                        if !block.finish(&result) {
-                            entry.body = EntryBody::Plain;
-                            entry.status = EntryStatus::Failed;
-                            entry.text = "invalid ask response".into();
-                        } else {
-                            entry.text = if entry.status == EntryStatus::Failed {
-                                tool_result(entry.kind, "ask", &result)
-                            } else {
-                                String::new()
-                            };
-                        }
-                    } else {
-                        entry.text = if matches!(entry.body, EntryBody::Diff(_))
-                            && entry.status == EntryStatus::Complete
-                        {
-                            result
-                                .get("warning")
-                                .and_then(Value::as_str)
-                                .map(|warning| format!("Warning: {warning}"))
-                                .unwrap_or_default()
-                        } else if matches!(entry.body, EntryBody::Lsp(_)) {
-                            String::new()
-                        } else {
-                            tool_result(
-                                entry.kind,
-                                entry.tool.as_deref().unwrap_or_default(),
-                                &result,
-                            )
-                        };
-                    }
-                    if entry.diagnostics.is_empty() {
-                        for report in crate::lsp::reports_from_result(&result) {
-                            entry.set_diagnostic(report);
-                        }
-                    }
-                    if let Some(shell) = result
-                        .get("shell")
-                        .and_then(|value| {
-                            serde_json::from_value::<pp_core::shell_display::ShellPresentation>(
-                                value.clone(),
-                            )
-                            .ok()
-                        })
-                        .filter(|shell| shell.version == pp_core::shell_display::VERSION)
-                    {
-                        entry.shell = Some(shell);
-                    }
-                    entry.result = Some(result);
-                    if entry.kind == EntryKind::Bash {
-                        entry.update_bash_footer(
-                            entry
-                                .started
-                                .filter(|_| !self.replaying)
-                                .map(|started| started.elapsed()),
-                        );
-                    } else if entry.kind == EntryKind::Eval {
-                        entry.update_eval_footer(
-                            entry
-                                .started
-                                .filter(|_| !self.replaying)
-                                .map(|started| started.elapsed()),
-                        );
-                    }
-                    entry.layout = None;
-                    entry.display_title = None;
-                    if entry.tool.as_deref() == Some("read") {
-                        self.read_groups_key = None;
-                    }
                 }
+            } else {
+                entry.text = if matches!(entry.body, EntryBody::Diff(_))
+                    && entry.status == EntryStatus::Complete
+                {
+                    result
+                        .get("warning")
+                        .and_then(Value::as_str)
+                        .map(|warning| format!("Warning: {warning}"))
+                        .unwrap_or_default()
+                } else if matches!(entry.body, EntryBody::Lsp(_)) {
+                    String::new()
+                } else {
+                    tool_result(
+                        entry.kind,
+                        entry.tool.as_deref().unwrap_or_default(),
+                        &result,
+                    )
+                };
+            }
+            if entry.diagnostics.is_empty() {
+                for report in crate::lsp::reports_from_result(&result) {
+                    entry.set_diagnostic(report);
+                }
+            }
+            if let Some(shell) = result
+                .get("shell")
+                .and_then(|value| {
+                    serde_json::from_value::<pp_core::shell_display::ShellPresentation>(
+                        value.clone(),
+                    )
+                    .ok()
+                })
+                .filter(|shell| shell.version == pp_core::shell_display::VERSION)
+            {
+                entry.shell = Some(shell);
+            }
+            entry.result = Some(result);
+            if entry.kind == EntryKind::Bash {
+                entry.update_bash_footer(
+                    entry
+                        .started
+                        .filter(|_| !self.replaying)
+                        .map(|started| started.elapsed()),
+                );
+            } else if entry.kind == EntryKind::Eval {
+                entry.update_eval_footer(
+                    entry
+                        .started
+                        .filter(|_| !self.replaying)
+                        .map(|started| started.elapsed()),
+                );
+            }
+            entry.layout = None;
+            entry.display_title = None;
+            if entry.tool.as_deref() == Some("read") {
+                self.read_groups_key = None;
             }
         }
     }

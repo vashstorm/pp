@@ -261,7 +261,6 @@ pub(in crate::tools) fn inspect_root(cwd: &Path, arguments: &str) -> Result<Opti
     Ok(Some(parse_target(&directory, &args.pattern).root))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::tools) fn run_with_policy(
     cwd: &Path,
     arguments: &str,
@@ -320,6 +319,38 @@ fn run_with_timeout(
     let precompiled = (target.pattern == args.pattern).then_some(compiled);
     let deadline = Instant::now() + timeout;
     search_with_matcher(
+        SearchConfig {
+            cwd,
+            args,
+            target,
+            precompiled,
+            token,
+            requested,
+            limit,
+            policy,
+            plan_scope,
+        },
+        || Instant::now() >= deadline,
+    )
+}
+
+struct SearchConfig<'a> {
+    cwd: &'a Path,
+    args: Args,
+    target: Target,
+    precompiled: Option<GlobMatcher>,
+    token: &'a CancellationToken,
+    requested: f64,
+    limit: usize,
+    policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
+    plan_scope: Option<&'a Path>,
+}
+
+fn search_with_matcher(
+    config: SearchConfig<'_>,
+    mut expired: impl FnMut() -> bool,
+) -> Result<Value> {
+    let SearchConfig {
         cwd,
         args,
         target,
@@ -329,40 +360,7 @@ fn run_with_timeout(
         limit,
         policy,
         plan_scope,
-        || Instant::now() >= deadline,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-fn search(
-    cwd: &Path,
-    args: Args,
-    target: Target,
-    token: &CancellationToken,
-    requested: f64,
-    limit: usize,
-    policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
-    expired: impl FnMut() -> bool,
-) -> Result<Value> {
-    search_with_matcher(
-        cwd, args, target, None, token, requested, limit, policy, None, expired,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn search_with_matcher(
-    cwd: &Path,
-    args: Args,
-    target: Target,
-    precompiled: Option<GlobMatcher>,
-    token: &CancellationToken,
-    requested: f64,
-    limit: usize,
-    policy: Option<std::sync::Arc<pp_sandbox::Policy>>,
-    plan_scope: Option<&Path>,
-    mut expired: impl FnMut() -> bool,
-) -> Result<Value> {
+    } = config;
     let mut results = Results::new(limit);
     let mut warnings = Vec::new();
     let mut timed_out = false;
@@ -781,14 +779,18 @@ mod tests {
             assert!(!text(&result).contains("b.rs"));
             let args: Args = serde_json::from_value(json!({"pattern":"**/*"})).unwrap();
             let mut checkpoints = 0;
-            let result = search(
-                root,
-                args,
-                parse_target(root, "**/*"),
-                &CancellationToken::new(),
-                200.0,
-                200,
-                None,
+            let result = search_with_matcher(
+                SearchConfig {
+                    cwd: root,
+                    args,
+                    target: parse_target(root, "**/*"),
+                    precompiled: None,
+                    token: &CancellationToken::new(),
+                    requested: 200.0,
+                    limit: 200,
+                    policy: None,
+                    plan_scope: None,
+                },
                 || {
                     checkpoints += 1;
                     checkpoints > 2

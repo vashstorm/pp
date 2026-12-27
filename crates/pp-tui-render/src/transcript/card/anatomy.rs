@@ -109,14 +109,6 @@ pub(super) fn eval_description(entry: &TranscriptEntry) -> Option<String> {
     Some(pp_core::text::display_text(&single_line).into_owned())
 }
 
-pub(super) fn clip_spans(
-    spans: Vec<Span<'static>>,
-    max_width: usize,
-    ellipsis: bool,
-) -> Vec<Span<'static>> {
-    crate::text::clip_spans(spans, max_width, ellipsis)
-}
-
 /// The single header compositor: the right column hugs the right edge, and when space runs out the left side shrinks and gains an ellipsis so the status column never disappears.
 pub fn compose_header(
     left: Vec<Span<'static>>,
@@ -133,7 +125,7 @@ pub fn compose_header(
     };
     let right_w: usize = right.iter().map(Span::width).sum();
     if right_w == 0 {
-        let mut out = clip_spans(left, width, true);
+        let mut out = crate::text::clip_spans(left, width, true);
         let used: usize = out.iter().map(Span::width).sum();
         if used < width && bg.is_some() {
             out.push(Span::styled(
@@ -144,7 +136,7 @@ pub fn compose_header(
         return out;
     }
     if right_w >= width {
-        return clip_spans(right, width, false);
+        return crate::text::clip_spans(right, width, false);
     }
     let left_w: usize = left.iter().map(Span::width).sum();
     let min_gap = usize::from(!left.is_empty());
@@ -157,7 +149,7 @@ pub fn compose_header(
         v
     } else {
         let budget = width.saturating_sub(right_w + min_gap);
-        let mut v = clip_spans(left, budget, true);
+        let mut v = crate::text::clip_spans(left, budget, true);
         let used: usize = v.iter().map(Span::width).sum();
         let gap = width.saturating_sub(used + right_w);
         if gap > 0 {

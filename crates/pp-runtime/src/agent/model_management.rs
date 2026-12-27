@@ -1,7 +1,6 @@
 //! Read-only queries and save entry points for the model catalog, thinking levels and role bindings.
 use super::Agent;
 use anyhow::{Result, bail};
-use pp_config::config::ModelCatalog;
 use pp_config::config::ModelChoice;
 use pp_config::config::ModelRole;
 use pp_core::model::ModelSource;
@@ -126,10 +125,6 @@ impl Agent {
             self.model_source = self.models.source();
         }
         Ok(())
-    }
-
-    pub fn model_catalog(&self) -> ModelCatalog {
-        self.catalog.clone()
     }
 
     /// Source of the currently effective model (override/default/role/fallback).

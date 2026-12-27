@@ -370,7 +370,7 @@ impl Panel {
                     hash.wrapping_mul(31).wrapping_add(usize::from(byte))
                 }) % TITLE_COLORS.len();
                 spans.push(Span::styled(
-                    truncate_title(&display_text(&entry.title), title_width),
+                    pp_tui_render::text::clip(&display_text(&entry.title), title_width, true),
                     text_style(TITLE_COLORS[color_index]),
                 ));
                 spans.push(Span::styled(
@@ -404,17 +404,7 @@ pub(super) fn category_color(location: PlanLocation) -> Color {
     }
 }
 
-fn truncate_title(title: &str, width: usize) -> String {
-    pp_tui_render::text::clip(title, width, true)
-}
-
 fn format_age(time: SystemTime, now: SystemTime) -> String {
     let seconds = now.duration_since(time).unwrap_or_default().as_secs();
-    let (value, unit) = match seconds {
-        0..60 => return "just now".into(),
-        60..3600 => (seconds / 60, "m"),
-        3600..86_400 => (seconds / 3600, "h"),
-        _ => (seconds / 86_400, "d"),
-    };
-    format!("{value}{unit} ago")
+    crate::chrome::format_short_age(seconds)
 }

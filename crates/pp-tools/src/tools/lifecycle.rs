@@ -31,18 +31,29 @@ pub(super) fn tool_metric_name(name: &str) -> &'static str {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct FinalizeMeta<'a> {
+    pub(super) pid: u32,
+    pub(super) tool: &'a str,
+    pub(super) started: Instant,
+    pub(super) has_stop_error: bool,
+    pub(super) artifacts: &'a output::Store,
+    pub(super) output_settings: OutputSettings,
+}
+
 pub(super) fn finalize_tool_execution(
     call: &mut ExecuteCall<'_, '_, '_>,
     hook: Option<&dyn ToolHookCall>,
-    pid: u32,
-    tool: &str,
-    started: Instant,
+    meta: FinalizeMeta<'_>,
     value: &mut Value,
-    has_stop_error: bool,
-    artifacts: &output::Store,
-    output_settings: OutputSettings,
 ) -> (Vec<String>, Option<HookHalt>, String) {
+    let FinalizeMeta {
+        pid,
+        tool,
+        started,
+        has_stop_error,
+        artifacts,
+        output_settings,
+    } = meta;
     let status = if value.get("cancelled").and_then(Value::as_bool) == Some(true) {
         "cancelled"
     } else if value.get("ok").and_then(Value::as_bool) == Some(true) {
