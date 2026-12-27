@@ -76,6 +76,11 @@ impl Tools {
             limits: ToolLimits::default(),
             host_defaults: pp_workspace::host_defaults::current(),
             sandbox: std::sync::Arc::new(pp_sandbox::Sandbox::disabled()),
+            ast_enabled: true,
+            ast_preview: RefCell::default(),
+            find_settings: Default::default(),
+            rerank: None,
+            exploration: Default::default(),
             web_search: pp_config::config::WebSearchSettings::default(),
             definitions_revision: 0,
         })
@@ -352,6 +357,7 @@ impl Tools {
         after: &[u8],
         emit: &mut dyn FnMut(pp_core::events::AgentEvent),
     ) {
+        self.note_change(&path);
         let diff = diff::committed(&before, Some(after));
         self.snapshots.borrow_mut().invalidate(&path);
         self.invalidate_read_dedup_path(&path);
@@ -467,10 +473,14 @@ impl Tools {
                     || self.subagent.is_some() && matches!(name, "task" | "wait")
                     || name == "write"
                     || is_plan_tool(name)
+                    || matches!(name, "checkpoint" | "rewind" | "ast_edit")
                     || name == "ask" && self.ask_handler.is_some()
             }
         };
-        if !allowed {
+        // Legacy shell-style find calls remain unavailable even in research modes.
+        let legacy_find = name == "find"
+            && serde_json::from_str::<Value>(arguments).is_ok_and(|v| v.get("args").is_some());
+        if !allowed || (legacy_find && !matches!(call.policy, ToolPolicy::Execute { .. })) {
             bail!(
                 "{}",
                 match &call.policy {
@@ -481,6 +491,22 @@ impl Tools {
                     ToolPolicy::Plan { .. } => "Tool is not available in Plan mode.".to_owned(),
                 }
             );
+        }
+        let apply = name == "ast_edit" && super::ast::is_apply(arguments)?;
+        if matches!(name, "ast_grep" | "ast_edit") {
+            ensure!(self.ast_enabled, "AST tools disabled");
+            if name == "ast_edit" {
+                ensure!(
+                    !apply || matches!(call.policy, ToolPolicy::Execute { .. }),
+                    "AST edits are not allowed in this mode"
+                );
+            }
+        }
+        if name == "find" {
+            ensure!(self.find_settings.enabled, "find disabled");
+        }
+        if matches!(name, "checkpoint" | "rewind") {
+            ensure!(self.exploration_enabled(), "Exploration tools unavailable");
         }
         if name == "eval" && !self.eval_enabled {
             bail!("eval is disabled in settings.");
@@ -516,7 +542,10 @@ impl Tools {
             ToolPolicy::Plan { .. } => is_mcp && !mcp_readonly_tool,
             ToolPolicy::Review => false,
         };
-        let is_read_checked_tool = matches!(name, "read" | "rg" | "glob" | "lsp");
+        let is_read_checked_tool = matches!(
+            name,
+            "read" | "rg" | "glob" | "lsp" | "find" | "ast_grep" | "ast_edit"
+        );
         let mut read_policy: Option<std::sync::Arc<pp_sandbox::Policy>> = None;
         let mut plan_glob_scope = None;
         let mut approved_session_read = None;
@@ -549,7 +578,7 @@ impl Tools {
             // (policy is None) falls back to ordinary approval; explicitly enabled but unavailable on the
             // platform fails closed, returning an error before approval or any side effect.
             let sandbox_checked_tool = matches!(call.policy, ToolPolicy::Execute { .. })
-                && matches!(name, "write" | "edit" | "bash" | "bash_task" | "eval");
+                && (apply || matches!(name, "write" | "edit" | "bash" | "bash_task" | "eval"));
             let policy = if permissions == PermissionMode::FullAccess {
                 None
             } else if sandbox_checked_tool
@@ -570,7 +599,8 @@ impl Tools {
                 .flatten()
                 .and_then(|path| super::read::Target::parse(&path, &self.cwd).ok());
             let deferred_to_dispatch = matches!(call.policy, ToolPolicy::Execute { .. })
-                && (matches!(name, "bash" | "write" | "edit" | "web_search")
+                && (apply
+                    || matches!(name, "bash" | "write" | "edit" | "web_search")
                     || read_target.as_ref().is_some_and(|target| target.is_url()));
 
             let mut path_reads_authorized = false;
@@ -581,6 +611,9 @@ impl Tools {
                         .and_then(|target| target.local_path(&self.cwd))
                         .into_iter()
                         .collect(),
+                    "ast_grep" | "find" | "ast_edit" if !apply => {
+                        self.candidate_roots(arguments)?
+                    }
                     "rg" => super::rg::inspect_roots(&self.cwd, arguments)?,
                     "glob" => super::glob::inspect_root(&self.cwd, arguments)?
                         .into_iter()

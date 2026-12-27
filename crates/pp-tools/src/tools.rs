@@ -29,6 +29,11 @@ use pp_core::plan::PlanStatus;
 use std::io::{self, Read};
 
 mod access;
+mod ast;
+mod exploration;
+pub use exploration::ExplorationRequest;
+mod candidates;
+mod find;
 pub use access::edit_path;
 mod dispatch;
 mod edit;
@@ -70,6 +75,11 @@ const POST_SAVE_SYNC: Duration = Duration::from_millis(500);
 const WRITE_NEW_CONFLICT: &str = "File appeared after the write started; write refused instead of overwriting it. Read the file and use edit.";
 
 pub struct Tools {
+    ast_enabled: bool,
+    ast_preview: RefCell<Option<ast::Preview>>,
+    find_settings: pp_config::config::FindSettings,
+    rerank: Option<find::Ranker>,
+    exploration: exploration::State,
     pub artifacts: output::Store,
     pub ask_handler: Option<pp_core::interaction::SharedAskHandler>,
     pub permission: permission::Gate,
@@ -181,7 +191,7 @@ pub enum ToolPolicy<'a> {
 }
 
 /// In-process research tools; also used by the independent reviewer.
-pub(super) const PLAN_SEARCH_TOOLS: &[&str] = &["glob", "web_search"];
+pub(super) const PLAN_SEARCH_TOOLS: &[&str] = &["glob", "web_search", "ast_grep", "find"];
 /// Plan-mode-only tools that mutate the review boundary.
 const PLAN_WRITE_TOOLS: &[&str] = &["plan_submit"];
 /// Research tools Plan mode keeps from the ordinary Execute list.
@@ -771,6 +781,16 @@ impl Tools {
         };
         if self.ask_handler.is_some() {
             definitions.push(pp_core::interaction::definition());
+        }
+        if self.ast_enabled {
+            definitions.push(ast::search_definition());
+            definitions.push(ast::edit_definition(mode));
+        }
+        if self.find_settings.enabled {
+            definitions.push(find::definition());
+        }
+        if self.exploration_enabled() {
+            definitions.extend(exploration::definitions());
         }
         definitions.push(glob::definition(sandbox_active));
         definitions.push(rg::definition(self.edit_mode, sandbox_active));

@@ -12,6 +12,17 @@ use pp_core::todo::TodoPhase;
 pub(in crate::agent) struct Selection {
     #[serde(deserialize_with = "required_leaf")]
     pub leaf: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exploration: Option<ExplorationReplay>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::agent) struct ExplorationReplay {
+    pub goal: String,
+    pub steering: Vec<String>,
+    pub report: String,
+    pub changes: serde_json::Value,
 }
 
 fn required_leaf<'de, D: serde::Deserializer<'de>>(

@@ -38,6 +38,21 @@ fn replay_range(
         };
         let entry: Entry = serde_json::from_value(value)
             .map_err(|_| anyhow::anyhow!("invalid session tree replay"))?;
+        if let Payload::Custom {
+            custom: Custom::State(state),
+        } = &entry.payload
+            && let Some(summary) = state.tree.as_ref().and_then(|s| s.exploration.as_ref())
+        {
+            records.extend(summary.steering.iter().cloned().map(ReplayRecord::User));
+            records.push(ReplayRecord::Event(AgentEvent::ToolStarted {
+                id: entry.id.clone(),
+                name: "rewind".into(),
+                arguments: serde_json::json!({"report":summary.report}).to_string(),
+            }));
+            records.push(ReplayRecord::Event(AgentEvent::ToolFinished{
+                id:entry.id.clone(),result:serde_json::json!({"ok":true,"active":false,"changes":summary.changes,"report":summary.report}),
+            }));
+        }
         projector.feed_message_value(&entry.payload, message_value)?;
     }
     records.extend(projector.finish()?);

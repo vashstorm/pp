@@ -4,6 +4,7 @@ use pp_test_support::CapturedRequest;
 use serde_json::{Value, json};
 
 mod eval_cases;
+mod exploration_cases;
 mod hook_cases;
 mod hook_permission_cases;
 mod input_tool_cases;

@@ -44,11 +44,7 @@ impl Tools {
         diagnostics_enabled: fn(&pp_lsp::Registry) -> bool,
         stage_and_save: impl FnOnce(&save::Target, &Path) -> Result<StagedFileCommit>,
     ) -> Result<Value> {
-        let MutationTarget {
-            record_key: normalized_path,
-            is_external,
-            target,
-        } = self.prepare_mutation_target(
+        let prepared = self.prepare_mutation_target(
             tool,
             raw_path,
             create_parents,
@@ -57,6 +53,35 @@ impl Tools {
             hook_ask,
             cancellation,
         )?;
+        self.commit_prepared(
+            tool,
+            call_id,
+            prepared,
+            permissions,
+            cancellation,
+            emit,
+            diagnostics_enabled,
+            stage_and_save,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::tools) fn commit_prepared(
+        &self,
+        tool: &str,
+        call_id: &str,
+        prepared: MutationTarget,
+        permissions: pp_config::config::PermissionMode,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+        diagnostics_enabled: fn(&pp_lsp::Registry) -> bool,
+        stage_and_save: impl FnOnce(&save::Target, &Path) -> Result<StagedFileCommit>,
+    ) -> Result<Value> {
+        let MutationTarget {
+            record_key: normalized_path,
+            is_external,
+            target,
+        } = prepared;
         let registry = (!is_external).then(|| self.lsp_save_registry()).flatten();
         let absolute = registry
             .map(|registry| registry.cwd().join(&normalized_path))
@@ -236,6 +261,7 @@ impl Tools {
         images: &mut Vec<read::ToolImage>,
     ) -> Result<(Value, Option<PlanChange>, Option<todo::TodoChange>)> {
         let access = self.authorize_call(call, hook_ask)?;
+        self.note_effect(call.name);
         let sandbox = access.sandbox;
         if let Some(value) = self.dispatch_subagent(
             call.name,
@@ -351,7 +377,17 @@ impl Tools {
                     call.emit,
                 )
             }
-            "find" | "plan_find" => bail!("{} is no longer available; use glob", call.name),
+            "find" | "ast_grep" | "ast_edit" => {
+                let policy =
+                    self.effective_read_policy(access.permissions, access.read_policy, sandbox)?;
+                match call.name {
+                    "find" => self.find_code(call, policy),
+                    "ast_grep" => self.ast_search(call, policy),
+                    _ => self.ast_edit(call, policy, access.permissions, access.hook_ask),
+                }
+            }
+            "checkpoint" | "rewind" => self.exploration_request(call),
+            "plan_find" => bail!("{} is no longer available; use glob", call.name),
             "plan_submit" => {
                 // Only ToolPolicy::Plan passes the gate for plan tools; the
                 // outcome is reported to the caller instead of mutating any
@@ -428,7 +464,7 @@ impl Tools {
     }
 }
 
-fn protected_ancestor(cwd: &Path, abs_path: &Path) -> Option<PathBuf> {
+pub(super) fn protected_ancestor(cwd: &Path, abs_path: &Path) -> Option<PathBuf> {
     let mut cwd_comps = cwd.components();
     let mut path_comps = abs_path.components();
     loop {

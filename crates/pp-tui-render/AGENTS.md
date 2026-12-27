@@ -13,7 +13,7 @@ TUI rendering foundation and terminal surface layer: palettes and thread-local a
 | `src/markdown.rs`, `src/markdown/` | Streaming/incremental pulldown-cmark parsing, syntect highlighting (process-wide theme-isolated cache of capacity 64), and box-grid table layout |
 | `src/tool_display.rs`, `src/tool_display/` | Tool output preview budgets, `Ctrl + O` collapse state, `read` grouping, and `eval`/`shell`/`search`/`task`/`todo`/`wait`/`write`/`mcp_preview` card layouts |
 | `src/transcript.rs`, `src/transcript/` | Plain/Markdown/Diff/Ask/LSP blocks, `EntryLayout`, six tool card styles under `card/`, alternate-screen prefix geometry, `preview` argument previews, and native history commits in batches of up to 64 lines |
-| `src/edit_diff.rs`, `src/lsp.rs` | Edit diff colorization and LSP multi-file change/diagnostic card layout |
+| `src/edit_diff.rs`, `src/lsp.rs` | Edit diff colorization and multi-file change/diagnostic card layout shared by LSP and AST application |
 | `src/render_worker.rs` | Background incremental Markdown layout thread, `Ticket` version gating, and test pause barriers |
 | `src/surface.rs`, `src/scrollback.rs`, `src/input_shim.rs`, `src/external_editor.rs` | Main/alternate screen management, Kitty/modifyOtherKeys protocol negotiation, internal PTY key translation, and external editor suspend/resume |
 | `src/statusline.rs`, `src/statusline/` | Main status bar and `metric`/`speed`/`workspace`/`subagent` indicator clusters |

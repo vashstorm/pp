@@ -4,7 +4,9 @@ pub mod context;
 pub mod context_diagnosis;
 mod debug;
 pub mod dump;
+mod exploration;
 mod fallback;
+mod find;
 mod history;
 pub(crate) mod hooks;
 pub mod input;
@@ -224,6 +226,7 @@ impl Bootstrap {
 }
 
 pub struct Agent {
+    exploration: Option<exploration::Snapshot>,
     task_status: task_status::Runtime,
     context_snapshot: Option<context_diagnosis::Snapshot>,
     role_route: Option<pp_config::config::RoleRoute>,

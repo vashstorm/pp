@@ -25,6 +25,7 @@ impl Agent {
     ) -> Result<RunOutcome> {
         self.tools.yielded.borrow_mut().take();
         self.tools.start_wait_batch();
+        self.configure_find_ranker();
         let mut request_count = 0usize;
         let mut subagent_tokens = 0u64;
         let mut subagent_cost_usd = 0.0f64;
@@ -385,6 +386,10 @@ impl Agent {
             self.pending_instructions = None;
             self.journal.commit((&self.session).into())?;
             self.tools.commit_wait_results()?;
+            if self.commit_exploration(cancellation)? {
+                estimate.invalidate();
+                freshness.reset();
+            }
             if matches!(finished, TurnOutcome::PlanSubmitted) && !cancellation.is_cancelled() {
                 self.receive_subagents(emit)?;
             }
@@ -614,6 +619,23 @@ impl Agent {
                 if let Err(error) = self.persist_pending_input(Some(item.prompt())) {
                     self.truncate_session(before_len);
                     return Err(error);
+                }
+                if let Some(snapshot) = &mut self.exploration {
+                    snapshot.steering.push(item.prompt().to_owned());
+                    if let Some(prepared) = &item.prepared {
+                        turn::append_input_to(&mut snapshot.session, prepared);
+                    } else {
+                        turn::append_user_to(&mut snapshot.session, item.prompt());
+                    }
+                    if let Some(effect) = &effect
+                        && !effect.additional_context.is_empty()
+                    {
+                        turn::append_developer_to(
+                            &mut snapshot.session,
+                            effect.additional_context.join("\n\n"),
+                        );
+                    }
+                    self.check_snapshot_budget()?;
                 }
                 let item = batch.pop_front().expect("batch is non-empty");
                 accepted += 1;

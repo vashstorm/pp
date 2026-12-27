@@ -115,7 +115,7 @@ pp init-config          # 初始化缺失的 settings.yml / models.yml
 | 模块 | 亮点说明 |
 | --- | --- |
 | **终端界面与输入** | 流式 Markdown 与 `syntect` 语法高亮、20 套配色主题、7 种工具卡片样式、`@文件` 补全、`Ctrl + V`／`@图片` 附图、`!命令` 本地 Shell、运行中补充（`Enter`）与排队（`⌥/Alt + Enter`）、桌面通知 |
-| **内置工具** | 进程内 `read`（行范围、图片、静态网页、`skill://`、`artifact://`）、`edit`（`replace` 与 `hashline` 模式）、`write`、`rg`、`glob`、`bash`/`bash_task`/`wait`（超限落盘 `artifact://`）、持久 Python/JS `eval` 内核、免密钥 HTTP `web_search` 与 `lsp` |
+| **内置工具** | 进程内 `read`（行范围、图片、静态网页、`skill://`、`artifact://`）、`edit`（`replace` 与 `hashline` 模式）、`write`、`rg`、`glob`、结构化搜索与改写（`ast_grep`、`ast_edit`）、行为搜索（`find`）、探索快照（`checkpoint`、`rewind`）、`bash`/`bash_task`/`wait`（超限落盘 `artifact://`）、持久 Python/JS `eval` 内核、免密钥 HTTP `web_search` 与 `lsp` |
 | **规划与子 Agent** | `/plan` 与 `/plan-list` 支持调研、独立审阅、显式批准与 `~/.pp/plans/` 追踪；`/agents` 配置七个模型角色（`DEFAULT`、`FAST`、`SLOW`、`VISION`、`PLAN`、`REVIEW`、`EXPLORER`）与自定义角色；`/tasks` 打开 Agent Hub |
 | **权限与沙盒** | `plan`、`manual`（默认）、`acceptEdits`、`auto`（`REVIEW` 自动判权）与 `fullAccess`（`--yolo`）；`Shift + Tab` 快速切换；macOS Seatbelt 与 Linux Bubblewrap 沙盒；Codex 风格 `~/.pp/agent/permission.toml` |
 | **会话与上下文** | Zstd 自动持久化（`~/.pp/agent/sessions/`）、`/resume` 全文搜索、`/tree`（或双按 Esc）会话树回退、`/context` 占用分析、`/compact` 压缩、`/btw` 旁路提问、`/copy`、`/dump` |

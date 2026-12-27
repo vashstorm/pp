@@ -38,10 +38,39 @@ impl Default for RgSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolSwitch {
+    pub enabled: bool,
+}
+impl Default for ToolSwitch {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FindSettings {
+    pub enabled: bool,
+    pub rerank: bool,
+}
+impl Default for FindSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rerank: false,
+        }
+    }
+}
+
 /// The `tools:` section of settings.yml; field semantics are interpreted by `pp-permission` and `pp-sandbox`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ToolsSettingsFields")]
 pub struct ToolsSettings {
+    pub ast: ToolSwitch,
+    pub find: FindSettings,
+    pub checkpoint: ToolSwitch,
     #[serde(flatten)]
     pub output: OutputSettings,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -55,6 +84,9 @@ pub struct ToolsSettings {
 #[derive(Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct ToolsSettingsFields {
+    ast: ToolSwitch,
+    find: FindSettings,
+    checkpoint: ToolSwitch,
     artifact_spill_threshold: usize,
     artifact_head_bytes: usize,
     output_max_columns: usize,
@@ -67,6 +99,9 @@ impl Default for ToolsSettingsFields {
     fn default() -> Self {
         let output = OutputSettings::default();
         Self {
+            ast: ToolSwitch::default(),
+            find: FindSettings::default(),
+            checkpoint: ToolSwitch::default(),
             artifact_spill_threshold: output.artifact_spill_threshold,
             artifact_head_bytes: output.artifact_head_bytes,
             output_max_columns: output.output_max_columns,
@@ -80,6 +115,9 @@ impl Default for ToolsSettingsFields {
 impl From<ToolsSettingsFields> for ToolsSettings {
     fn from(fields: ToolsSettingsFields) -> Self {
         Self {
+            ast: fields.ast,
+            find: fields.find,
+            checkpoint: fields.checkpoint,
             output: OutputSettings {
                 artifact_spill_threshold: fields.artifact_spill_threshold,
                 artifact_head_bytes: fields.artifact_head_bytes,

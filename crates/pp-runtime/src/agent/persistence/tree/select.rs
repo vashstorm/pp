@@ -21,6 +21,7 @@ impl Tree {
             model_reference,
             replay,
             selection: Selection {
+                exploration: None,
                 leaf: leaf.map(|i| self.nodes[i].id.clone()),
             },
             draft: user.then(|| node.text.clone()),

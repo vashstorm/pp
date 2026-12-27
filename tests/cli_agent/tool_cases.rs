@@ -127,3 +127,102 @@ fn eval_persists_state_and_bridges_tools_end_to_end() {
     );
     no_more(&server);
 }
+
+#[test]
+fn exploration_batch_refactor_round_trip() {
+    let server = server();
+    let dir = tempfile::tempdir().unwrap();
+    for path in ["first.py", "second.py"] {
+        std::fs::write(dir.path().join(path), "legacy_cleanup(worker)\n").unwrap();
+    }
+    let cli = Cli::start(&server, dir.path(), Some("Migrate cleanup"));
+    let (request, _) = receive(&server);
+    calls_reply(
+        request,
+        json!([call(
+            "cp",
+            "checkpoint",
+            json!({"goal":"Migrate both workers"})
+        )]),
+    );
+    let (request, _) = receive(&server);
+    calls_reply(
+        request,
+        json!([
+            call(
+                "locate",
+                "find",
+                json!({"query":"cleanup","paths":["first.py"]})
+            ),
+            call(
+                "structure",
+                "ast_grep",
+                json!({"language":"python","pattern":"legacy_cleanup($JOB)"})
+            ),
+            call(
+                "preview",
+                "ast_edit",
+                json!({"action":"preview","language":"python","paths":["."],"ops":[{"pattern":"legacy_cleanup($JOB)","replacement":"cleanup($JOB)"}]})
+            )
+        ]),
+    );
+    let (request, body) = receive(&server);
+    let messages = body["messages"].as_array().unwrap();
+    let output = |id: &str| {
+        result(
+            messages.iter().find(|m| m["tool_call_id"] == id).unwrap(),
+            id,
+        )
+    };
+    assert_eq!(output("locate")["results"][0]["path"], "first.py");
+    assert_eq!(output("structure")["matches"].as_array().unwrap().len(), 2);
+    let preview = output("preview");
+    assert_eq!(preview["match_count"], 2, "{preview}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("first.py")).unwrap(),
+        "legacy_cleanup(worker)\n"
+    );
+    calls_reply(
+        request,
+        json!([call(
+            "apply",
+            "ast_edit",
+            json!({"action":"apply","preview_id":preview["preview_id"]})
+        )]),
+    );
+    let (request, body) = receive(&server);
+    let applied = result(
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["tool_call_id"] == "apply")
+            .unwrap(),
+        "apply",
+    );
+    assert_eq!(
+        applied["applied"].as_array().map(Vec::len),
+        Some(2),
+        "{applied}"
+    );
+    calls_reply(
+        request,
+        json!([call(
+            "rw",
+            "rewind",
+            json!({"report":"Both workers migrated"})
+        )]),
+    );
+    let (request, body) = receive(&server);
+    let history = body["messages"].to_string();
+    assert!(history.contains("Both workers migrated") && !history.contains("legacy_cleanup"));
+    for path in ["first.py", "second.py"] {
+        assert!(history.contains(path));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(path)).unwrap(),
+            "cleanup(worker)\n"
+        );
+    }
+    final_reply(request, "done");
+    assert!(cli.finish().status.success());
+}

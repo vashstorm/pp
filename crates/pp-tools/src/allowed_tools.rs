@@ -4,7 +4,7 @@ use anyhow::{Result, bail, ensure};
 use pp_permission::BashCommandPattern;
 use std::collections::BTreeSet;
 
-const VALID_TOOL_NAMES: &str = "Read, Grep (rg), Glob, Edit, Write, Bash, Bash(cmd:*), BashTask, Eval, WebSearch, Lsp, Todo, Wait, Task, mcp__*, mcp__<server>__*, *, none";
+const VALID_TOOL_NAMES: &str = "Read, Grep (rg), Glob, ast_grep, ast_edit, find, checkpoint, rewind, Edit, Write, Bash, Bash(cmd:*), BashTask, Eval, WebSearch, Lsp, Todo, Wait, Task, mcp__*, mcp__<server>__*, *, none";
 
 /// Tool capability allowlist and denylist; drives schema exposure, execution-time gating and CLI pre-approval.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,6 +178,9 @@ impl AllowedTools {
             "read" => {
                 self.exact.insert("read".to_owned());
             }
+            name @ ("ast_grep" | "ast_edit" | "find" | "checkpoint" | "rewind") => {
+                self.exact.insert(name.to_owned());
+            }
             "grep" | "rg" => {
                 self.exact.insert("rg".to_owned());
             }
@@ -271,6 +274,9 @@ impl AllowedTools {
         match token.to_ascii_lowercase().as_str() {
             "read" => {
                 self.disallowed_exact.insert("read".to_owned());
+            }
+            name @ ("ast_grep" | "ast_edit" | "find" | "checkpoint" | "rewind") => {
+                self.disallowed_exact.insert(name.to_owned());
             }
             "grep" | "rg" => {
                 self.disallowed_exact.insert("rg".to_owned());
@@ -394,7 +400,7 @@ impl AllowedTools {
 
     /// Initialize LSP only when `lsp` or a file-modifying tool (save-linked diagnostics) is allowed.
     pub fn allows_lsp_lifecycle(&self) -> bool {
-        self.allows("lsp") || self.allows("edit") || self.allows("write")
+        self.allows("ast_edit") || self.allows("lsp") || self.allows("edit") || self.allows("write")
     }
 
     /// Option B: sync `--allowed-tools` (after denylist subtraction) into this run's permission-gate pre-approval set.

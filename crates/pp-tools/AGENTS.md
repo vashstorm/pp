@@ -4,7 +4,7 @@ See the [workspace root guidelines](../../AGENTS.md) for general conventions; ru
 
 ## Responsibilities & Dependencies
 
-Synchronous tool executor, built-in tools (read/rg/glob/web_search/edit/replace/hashline/write/bash/eval/plan/plan_catalog/todo/wait/permission), hierarchical project instructions (`project_instructions`), and tool-side port traits (`ToolHookCall`, `PlanSubmitGate`, `SubagentHost`). Depends on `pp-core`, `pp-config`, `pp-workspace`, `pp-sandbox`, `pp-mcp`, `pp-lsp`, `pp-bash`, `pp-eval`, and `pp-llm`; must not depend on `pp-stats`, `pp-runtime`, `pp-cli`, or `pp-tui*`.
+Synchronous tool executor, built-in tools (read/rg/glob/ast_grep/ast_edit/find/checkpoint/rewind/web_search/edit/replace/hashline/write/bash/eval/plan/plan_catalog/todo/wait/permission), hierarchical project instructions (`project_instructions`), and tool-side port traits (`ToolHookCall`, `PlanSubmitGate`, `SubagentHost`). Depends on `pp-core`, `pp-config`, `pp-workspace`, `pp-sandbox`, `pp-mcp`, `pp-lsp`, `pp-bash`, `pp-eval`, and `pp-llm`; must not depend on `pp-stats`, `pp-runtime`, `pp-cli`, or `pp-tui*`.
 
 | Source | Responsibility |
 |---|---|
@@ -15,6 +15,9 @@ Synchronous tool executor, built-in tools (read/rg/glob/web_search/edit/replace/
 | `src/project_instructions.rs`, `src/project_instructions/*` | Hierarchical `AGENTS.md` scope resolution, loading, request snapshots, and modification gating |
 
 ## Key Constraints
+
+- `tools/ast.rs` uses in-process parsers for nine language modes. `tools/candidates.rs` shares the rg walker settings and applies bounded, workspace-only reads. Never apply an incomplete preview. Recheck all paths, project instructions, identities and contents before committing via the existing save pipeline. Per-file saves are atomic, batches are not. Plan allows preview only. Review and read-only children expose only the two search tools.
+- `tools/find.rs` accepts behavior queries, never legacy shell arguments. Rankers may only reorder validated candidates. `tools/exploration.rs` stages checkpoint intents for [pp-runtime](../pp-runtime/AGENTS.md). Keep these tools out of nested eval calls and child agents.
 
 - Tool tiering is maintained by this crate, while permission decisions are delegated to [pp-permission](../pp-permission/AGENTS.md). Each execution call freezes both the permission preset and the per-call `SandboxView`: only under Execute mode do `write`/`edit`/`bash`/`bash_task`/`eval` report `sandboxed` to the permission gate when `sandbox.policy()` returns an actual policy (`Some`); `off`/`auto` fallback reverts to normal approval, an explicitly enabled sandbox that is unavailable on the platform fails closed before approval and side effects, and subsequent dispatch reuses the same frozen snapshot without re-reading sandbox state. Bash overlays approved extra scopes onto the per-call sandbox policy.
 

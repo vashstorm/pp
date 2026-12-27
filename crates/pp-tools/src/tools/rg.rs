@@ -24,6 +24,7 @@ pub(super) use args::definition;
 use args::{Args, Many, OutputMode, count, file_types};
 use budget::Budget;
 pub(in crate::tools) use paths::inspect_roots;
+pub(super) use paths::walk_builder;
 use paths::{TargetIter, parse_paths};
 use pattern::{Compiled, compile};
 use render::grouped_header;

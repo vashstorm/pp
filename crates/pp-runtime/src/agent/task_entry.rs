@@ -309,6 +309,8 @@ impl Agent {
         input: Option<&InputQueue>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<RunOutcome> {
+        self.exploration = None;
+        self.tools.set_checkpoint_active(false);
         self.finish_task_title();
         if self.task_status.view.is_none() {
             self.set_task_accounting(None);

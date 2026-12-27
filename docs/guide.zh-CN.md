@@ -335,7 +335,7 @@ tools:
 | `SLOW` | 深度推理子 Agent 角色（`role: "slow"`） |
 | `VISION` | 视觉能力子 Agent 角色（`role: "vision"`） |
 | `REVIEW` | 独立只读审阅角色（`role: "review"`、Plan 审阅及 `auto` 权限模式自动判定） |
-| `EXPLORER` | 快速只读探索角色（`role: "explorer"`，仅可用 `read`、`rg`、`glob`、`lsp`、`web_search` 与只读 MCP） |
+| `EXPLORER` | 快速只读探索角色（`role: "explorer"`，仅可用 `read`、`rg`、`glob`、`ast_grep`、`find`、`lsp`、`web_search` 与只读 MCP） |
 
 - 每个角色可配置主模型＋effort 以及可选的备用（fallback）模型＋effort（主备可使用同一模型）。
 - 在 `/agents` 面板中：`Space` 切换启用状态、`Enter` 选模、`f` 设置备用模型、`t`/`e` 调整 effort、`x` 清除当前行、`Delete` 删除整项配置、`Backspace` 清除主会话的手动模型覆盖。
@@ -479,7 +479,7 @@ tools:
 #### Plan 模式
 
 默认处于 **EXEC** 模式。在 TUI 输入 `/plan`（或 `/plan <提示词>`）切换至 **PLAN** 模式：
-- **可用工具**：`read`、`rg`、`glob`、`web_search`、`ask`、`write`（仅限写入 `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`）、`plan_submit`、只读 `lsp`、子 Agent 与已连接 MCP 服务（`read_only_tools` 按 Read 审批，其余按 Write 审批）。禁止 `bash`、`edit`、`eval` 与 `todo`。
+- **可用工具**：`read`、`rg`、`glob`、`ast_grep`、仅预览的 `ast_edit`、`find`、`checkpoint`、`rewind`、`web_search`、`ask`、`write`（仅限写入 `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`）、`plan_submit`、只读 `lsp`、子 Agent 与已连接 MCP 服务（`read_only_tools` 按 Read 审批，其余按 Write 审批）。禁止 `bash`、`edit`、`eval` 与 `todo`。
 - **审阅界面**：模型调用 `plan_submit` 后打开分栏视图（左侧 **TOC** 目录、右侧可滚动 **Markdown 正文**与下方 5 项 **Actions**）：
   1. **Execute in a new session** — 仅带批准计划与执行规则开启全新会话。
   2. **Execute with context** — 保留当前对话历史并追加批准计划执行。
@@ -545,6 +545,38 @@ tools:
 | `lsp` | 只读查询：全部；`reload`：Execute | 语义跳转、引用、诊断与虚拟修改建议；只读会话还会拒绝工作区级 `diagnostics`（`file: "*"`）。见 [LSP 语义导航与修改建议](#lsp-语义导航与修改建议)。 |
 | `todo` | Execute（完整）/ 已批准计划执行（仅限锁定的计划任务） | 管理结构化任务清单（`init`、`start`、`done`、`rm`、`drop`、`block`、`unblock`、`append`、`view`）。 |
 | `ask` | Execute / Plan（仅 TUI） | 向用户发起结构化交互选择。 |
+
+#### 代码搜索、结构化改写与探索快照
+
+以下是 `settings.yml` 的默认配置。已有 `tools` 节时请合并字段。非交互模式默认仍只开放 Read、Grep、Glob。使用快照时需要同时允许 `checkpoint` 和 `rewind`。
+
+```yaml
+tools:
+  ast:
+    enabled: true
+  find:
+    enabled: true
+    rerank: false
+  checkpoint:
+    enabled: true
+```
+
+下面是模型分轮调用示例。应用时传入预览实际返回的标识。
+
+```text
+checkpoint({"goal":"Locate cleanup handlers"})
+find({"query":"Where are cancelled jobs cleaned up?","keywords":["cleanup","cancel"],"paths":["src"]})
+ast_grep({"pattern":"legacy_cleanup($JOB)","language":"rust","paths":["src"]})
+ast_edit({"action":"preview","language":"rust","paths":["src"],"ops":[{"pattern":"legacy_cleanup($JOB)","replacement":"cleanup($JOB)"}]})
+ast_edit({"action":"apply","preview_id":"<returned preview_id>"})
+rewind({"report":"Migrated the cleanup calls. Tests are pending."})
+```
+
+- `ast_grep` 按语法节点匹配。用 `$NAME` 捕获单个节点，用 `$$$ARGS` 捕获列表。支持 `rust`、`go`、`python`、`javascript`、`typescript`、`tsx`、`java`、`c`、`cpp`，省略语言则按扩展名识别。返回路径、从 1 开始的行号和捕获内容。可用 `skip` 与 `limit` 分页。
+- `find` 在有权读取的工作区文件中按字面匹配并排序。用中文提问时建议在 `keywords` 中提供代码中的英文标识符。按文件名查找仍用 `glob`。两个搜索工具最多接受 32 个相对文件或目录路径，跳过符号链接，扫描上限为 2,000 个文件、单文件 2 MiB，软时限为 10 秒。截断或零结果都不能证明相关实现不存在。
+- 开启 `tools.find.rerank: true` 并启用 FAST 角色后，非空搜索可额外请求一次模型，将查询和最多 24 个候选路径及代码片段发送给该提供商。候选请求最多 6,000 个 JSON 字节，超时 8 秒。FAST 不可用、请求失败或排序无效时使用本地顺序，可查看 `ranking` 和 `fallback_reason`。
+- `ast_edit` 在同一份原文上预览最多 16 条规则。检查差异后再应用，仅当前任务最近一次预览有效。Plan 仅允许预览。应用时逐目标检查，按需整批审批。文件过期、匹配重叠或扫描不完整时需要重新预览。每个文件单独原子保存，写入中途出错时查看 `applied`、`failed` 和 `pending` 后再重试。每批最多 50 个改动文件、1,000 处匹配，原文与结果合计不超过 16 MiB。
+- 主 Agent 每次单独调用 `checkpoint` 或 `rewind`，同一用户任务最多保留一个内存快照，在 32 MiB 预算内可跨自动压缩。回退后保留报告、已生效的用户补充指令和已知文件变更。文件、运行中的工作与用量保持现状，Bash、MCP 等外部操作的影响需要重新核实。任务结束或进程重启时快照失效，已成功回退的会话可以恢复。缩短模型上下文不会擦除原始日志。
 
 #### Bash 输出与 artifact 资源
 

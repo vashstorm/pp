@@ -6,7 +6,9 @@ fn plan_missing_archive_continuation_and_restore_detach() {
 
     for (protocol, already_reconciled) in [("completion", false), ("response", true)] {
         let dir = tempfile::tempdir().unwrap();
-        let server = pp_test_support::TestServer::start().unwrap();
+        // Keep the listener alive until the client consumes the last streamed frame.
+        let keepalive = std::sync::Arc::new(pp_test_support::TestServer::start().unwrap());
+        let server = keepalive.clone();
         let mut agent = runtime_input_agent(dir.path(), protocol, &server.addr().to_string(), "");
         agent.workflow = plan_workflow(PLAN_CONTENT, ORIGIN, PlanStatus::Executed);
         let document = agent.workflow.plan.as_mut().unwrap();

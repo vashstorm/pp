@@ -294,3 +294,46 @@ fn scenario_glob_and_web_search_cards_render_colors_grouping_and_replay() {
         assert!(done.contains("more lines (Ctrl + O to expand)"), "{done}");
     }
 }
+
+#[test]
+fn code_tools_show_preview_and_both_committed_paths() {
+    let mut transcript = Transcript::new();
+    tool(
+        &mut transcript,
+        "p",
+        "ast_edit",
+        json!({"action":"preview"}),
+    );
+    transcript.progress(AgentEvent::ToolFinished{id:"p".into(),result:json!({"ok":true,"match_count":2,"files":[{"path":"a.rs","diff":"-old_a\n+new_a"},{"path":"b.rs","diff":"-old_b\n+new_b"}]})});
+    transcript.toggle_tool_output();
+    let preview = entry_text(&mut transcript.entries[0], 100);
+    assert!(
+        preview.contains("new_a") && preview.contains("new_b"),
+        "{preview}"
+    );
+    tool(
+        &mut transcript,
+        "w",
+        "ast_edit",
+        json!({"action":"apply","preview_id":"pv"}),
+    );
+    for path in ["a.rs", "b.rs"] {
+        transcript.progress(AgentEvent::FileChanged {
+            id: "w".into(),
+            path: path.into(),
+            diff: pp_core::events::FileDiff::Text {
+                created: false,
+                deleted: false,
+                added: 1,
+                removed: 1,
+                hunks: vec![],
+            },
+        });
+    }
+    transcript.progress(AgentEvent::ToolFinished {
+        id: "w".into(),
+        result: json!({"ok":true}),
+    });
+    let body = entry_text(&mut transcript.entries[1], 100);
+    assert!(body.contains("a.rs") && body.contains("b.rs"), "{body}");
+}

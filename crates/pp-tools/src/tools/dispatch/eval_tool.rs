@@ -184,7 +184,10 @@ impl Tools {
         hook_context: &mut Vec<String>,
         hook_halt: &mut Option<HookHalt>,
     ) -> Result<Value> {
-        if matches!(name, "eval" | "yield") || is_plan_tool(name) || name.starts_with("plan_") {
+        if matches!(name, "eval" | "yield" | "checkpoint" | "rewind")
+            || is_plan_tool(name)
+            || name.starts_with("plan_")
+        {
             return Ok(json!({
                 "ok": false,
                 "error": format!("Tool '{name}' cannot be called from inside eval.")

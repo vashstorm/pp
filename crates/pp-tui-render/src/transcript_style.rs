@@ -292,7 +292,7 @@ pub fn tool_accent(name: &str) -> Color {
     let p = theme::palette();
     match name {
         "read" => p.read_title,
-        "rg" | "plan_search" | "web_search" => p.search_title,
+        "ast_grep" | "rg" | "plan_search" | "web_search" => p.search_title,
         "find" | "glob" | "plan_find" => p.glob_title,
         "edit" => p.edit_title,
         "write" => p.write_title,
@@ -422,6 +422,8 @@ pub fn file_icon(path: &str, icons: IconMode) -> &'static str {
 
 pub fn tool_label(name: &str) -> Cow<'_, str> {
     match name {
+        "ast_grep" => "AST Search".into(),
+        "ast_edit" => "AST Edit".into(),
         "rg" => "Grep".into(),
         "bash_task" => "Bash task".into(),
         USER_SHELL_TOOL => "User shell".into(),

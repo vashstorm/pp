@@ -88,6 +88,12 @@ impl Tools {
             {
                 continue;
             }
+            if name == "ast_edit" {
+                for path in self.preview_paths(arguments) {
+                    let _ = self.check_instruction_path(&path);
+                }
+                continue;
+            }
             // Invalid arguments, escapes and symlinks still return the original tool's error; the pre-check creates no directories.
             let Ok(Some(path)) = self.mutation_path(name, arguments) else {
                 continue;
@@ -133,14 +139,19 @@ impl Tools {
             return Ok(());
         }
         if let Some(path) = self.mutation_path(name, arguments)? {
-            let mut state = self.project_instructions.borrow_mut();
-            if let Some(state) = state.as_mut() {
-                let result = state.check(path.parent().unwrap_or(&self.cwd).to_owned());
-                if let Err(error) = &result {
-                    state.block(format!("{error:#}"));
-                }
-                result?;
+            self.check_instruction_path(&path)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_instruction_path(&self, path: &Path) -> Result<()> {
+        let mut state = self.project_instructions.borrow_mut();
+        if let Some(state) = state.as_mut() {
+            let result = state.check(path.parent().unwrap_or(&self.cwd).to_owned());
+            if let Err(error) = &result {
+                state.block(format!("{error:#}"));
             }
+            result?;
         }
         Ok(())
     }

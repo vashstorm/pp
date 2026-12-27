@@ -299,7 +299,14 @@ fn run_protocol_turn<R: TurnProtocol>(
     // pre-check, approval, ToolStarted and committed history all see the same effective arguments.
     let mut hook_session = None;
     let mut prepared: Option<PreparedBatch> = None;
-    if hooks.tool_events() {
+    let mixed = {
+        let calls = R::instruction_calls(&output);
+        calls.len() > 1
+            && calls
+                .iter()
+                .any(|(name, _)| matches!(*name, "checkpoint" | "rewind"))
+    };
+    if !mixed && hooks.tool_events() {
         let session = HookSession::prepare(
             hooks.clone(),
             journal,
@@ -316,7 +323,9 @@ fn run_protocol_turn<R: TurnProtocol>(
         }
         hook_session = Some(session);
     }
-    tools.prepare_instruction_batch(R::instruction_calls(&output), workflow.mode);
+    if !mixed {
+        tools.prepare_instruction_batch(R::instruction_calls(&output), workflow.mode);
+    }
     let calls = R::extract_calls(&output);
     let retention = request.prompt_cache_retention();
     let rollback_index = request.push_assistant_calls(output);
@@ -342,14 +351,14 @@ fn run_protocol_turn<R: TurnProtocol>(
                 name: call_name,
                 arguments: call_arguments,
             } = call;
-            if let Some(halt) = &hook_halt {
+            if mixed || hook_halt.is_some() {
                 let serialized = not_executed(
                     journal,
                     &mut *emit,
                     &call_id,
                     &call_name,
                     &call_arguments,
-                    halt,
+                    hook_halt.as_ref(),
                 );
                 request.push_tool_output(call_id, serialized, Vec::new(), &mut attachments);
                 continue;

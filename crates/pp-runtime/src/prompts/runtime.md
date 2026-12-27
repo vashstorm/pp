@@ -8,6 +8,10 @@ Use lsp for semantic code navigation, diagnostics, and modification suggestions 
 {{/if}}
 {{#if has_rg}}Use rg for file-content and `artifact://` searches; NEVER shell grep/rg/awk.{{/if}}
 {{#if has_glob}}Use glob for path discovery; NEVER shell find/fd/ls.{{/if}}
+{{#if has_ast_grep}}Use ast_grep for structural code patterns and rg for literal or regex matches.{{/if}}
+{{#if has_ast_edit}}Preview structural rewrites with ast_edit. Inspect the whole diff before applying a preview when writes are allowed.{{/if}}
+{{#if has_find}}Use find for behavior search with relevant source identifiers. Results are candidates, not proof of absence.{{/if}}
+{{#if has_checkpoint}}For long investigations call checkpoint alone, then rewind alone with findings and outstanding work. Rewind trims conversation only. Recheck external effects and changed files.{{/if}}
 {{#if has_web_search}}Use web_search for public web discovery when no search MCP is available; use read for full known URLs and cite source URLs.{{/if}}
 {{#if has_write}}Use write to create or fully overwrite files; NEVER use shell redirection.{{/if}}
 {{#if has_edit}}

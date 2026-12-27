@@ -148,6 +148,13 @@ impl Tree {
                             .map(|id| ids.get(id).copied().context("unknown session tree target"))
                             .transpose()?;
                         start = offset;
+                        if let Some(replay) = selection.exploration {
+                            node = Some((
+                                Kind::Tools,
+                                format!("rewind · {}", pp_core::text::display_text(&replay.goal)),
+                            ));
+                            start -= count as u64;
+                        }
                         assistant = None;
                         tools.clear();
                     }

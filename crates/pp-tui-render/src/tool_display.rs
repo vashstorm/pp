@@ -213,6 +213,15 @@ pub fn body(view: View<'_>, width: u16, style: Style) -> Vec<Line<'static>> {
             style,
             palette::muted(),
         ),
+        "ast_edit" if view.result.is_some_and(|v| v["files"].is_array()) => head(
+            text,
+            if expanded { usize::MAX } else { DIFF_LINES },
+            false,
+            true,
+            width,
+            style,
+            MoreHint::Expand("lines"),
+        ),
         "eval" => eval_body(&view, width, style),
         "write" => {
             let content = view.arguments["content"].as_str().unwrap_or(text);

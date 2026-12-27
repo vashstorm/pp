@@ -207,6 +207,7 @@ impl Agent {
             tools.mcp_shared = true;
             tools.set_allowed_tools(Some(allowed_tools));
             tools.configure_eval(catalog.eval_settings());
+            tools.configure_code_tools(&config.settings.tools, false);
             tools.configure_web_search(catalog.web_search_settings().clone());
             tools.configure_mcp(catalog.mcp_settings());
             tools.set_skills(skills.clone());
@@ -262,6 +263,7 @@ impl Agent {
                 subagent: Some(binding.clone()),
                 subagents_enabled: false,
                 task_max_concurrency: 0,
+                exploration: None,
                 task_status: Default::default(),
                 client: OpenAiClient::new(&config)?,
                 tools,

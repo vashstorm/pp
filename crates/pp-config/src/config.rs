@@ -48,7 +48,7 @@ mod general;
 pub use general::{SettingPatch, update_general_setting};
 
 mod limits;
-pub use limits::{RgSettings, ToolLimits, ToolsSettings};
+pub use limits::{FindSettings, RgSettings, ToolLimits, ToolSwitch, ToolsSettings};
 
 mod sandbox;
 pub use sandbox::{SandboxMode, SandboxReadScope, SandboxSettings};

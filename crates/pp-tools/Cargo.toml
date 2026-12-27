@@ -5,6 +5,10 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+similar.workspace = true
+getrandom.workspace = true
+ast-grep-core.workspace = true
+ast-grep-language.workspace = true
 pp-permission = { path = "../pp-permission" }
 pp-core = { path = "../pp-core" }
 pp-config = { path = "../pp-config" }

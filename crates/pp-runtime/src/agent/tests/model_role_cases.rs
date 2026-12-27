@@ -279,7 +279,7 @@ mod integration {
                     };
                     assert!(matches!(
                         name.as_str(),
-                        Some("read" | "rg" | "glob" | "web_search" | "lsp")
+                        Some("read" | "rg" | "glob" | "web_search" | "lsp" | "ast_grep" | "find")
                     ));
                 }
                 final_for(protocol, request, "investigation complete", true);

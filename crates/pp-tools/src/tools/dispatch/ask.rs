@@ -23,8 +23,8 @@ impl Tools {
         )?;
         pp_core::cancellation::check(cancellation)?;
         args.validate_answers(&answers)?;
-        Ok(pp_core::interaction::answer_result(
-            args.canonicalize_answers(answers),
-        ))
+        let result = pp_core::interaction::answer_result(args.canonicalize_answers(answers));
+        self.remember_answer(arguments, &result);
+        Ok(result)
     }
 }

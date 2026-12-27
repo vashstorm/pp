@@ -432,6 +432,117 @@ impl crate::Gate {
         Ok(ApprovedBashScope::default())
     }
 
+    /// Authorize the exact workspace set once. Never turn a batch decision into a broad grant.
+    pub fn authorize_ast_batch(
+        &self,
+        mode: PermissionMode,
+        cwd: &Path,
+        targets: &[(PathBuf, PathWriteKind<'_>)],
+        hook_ask: Option<&str>,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        pp_core::cancellation::check(cancellation)?;
+        let tool = "ast_edit";
+        let (doc, load_error) = self.load_store();
+        let policy = self.effective_tool_policy(tool, doc.as_deref());
+        if mode == PermissionMode::Plan {
+            bail!("AST writes are blocked in plan mode");
+        }
+        if mode != PermissionMode::FullAccess && policy == Some(PermissionPolicy::Deny) {
+            bail!("ast_edit is blocked by permission policy");
+        }
+        let mut protected = Vec::new();
+        let mut writable = Vec::new();
+        let mut needs_prompt = false;
+        let mut paths = Vec::new();
+        for (path, kind) in targets {
+            paths.push(path.clone());
+            if mode == PermissionMode::FullAccess {
+                continue;
+            }
+            if self.protects_path(path) {
+                bail!("permission rules must be managed with /permissions");
+            }
+            let access = self.lookup_fs_access(doc.as_deref(), cwd, path);
+            match access {
+                Some(FsAccess::None) => bail!("AST target blocked by filesystem policy"),
+                Some(FsAccess::Write) => continue,
+                _ => {}
+            }
+            if self
+                .path_grants
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|p| path.starts_with(p))
+            {
+                continue;
+            }
+            match kind {
+                PathWriteKind::Protected(root) => protected.push(root.to_path_buf()),
+                PathWriteKind::OutsideWorkspace => bail!("AST edits require workspace files"),
+                PathWriteKind::ReadOnlyWorkspace => writable.push(path.clone()),
+                PathWriteKind::WorkspaceRegular
+                    if access.is_none()
+                        && (matches!(mode, PermissionMode::AcceptEdits | PermissionMode::Auto)
+                            || policy == Some(PermissionPolicy::Allow)
+                            || self.is_preapproved(tool)
+                            || self
+                                .grants
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .contains(tool)) =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            needs_prompt = true;
+        }
+        let summary = format!(
+            "Apply preview to {} file(s): {}",
+            paths.len(),
+            display_paths(&paths)
+        );
+        if hook_ask.is_some()
+            || (mode != PermissionMode::FullAccess && policy == Some(PermissionPolicy::Prompt))
+        {
+            return self.prompt_once(
+                tool,
+                format!("{} {summary}", hook_ask.unwrap_or("Approval required.")),
+                load_error.as_deref(),
+                cancellation,
+            );
+        }
+        if !needs_prompt {
+            return Ok(());
+        }
+        self.decide_with_optional_review(
+            mode,
+            PermissionRequest {
+                tool: tool.into(),
+                agent: None,
+                reason: append_load_error(&summary, load_error.as_deref()),
+                session_grant: false,
+                persistent_grant: false,
+            },
+            AutoReviewRequest {
+                tool: tool.into(),
+                agent: None,
+                mode,
+                cwd: cwd.to_owned(),
+                trigger_reason: summary.clone(),
+                action_summary: summary,
+                requested_writable: writable,
+                requested_protected: protected,
+                requested_network: false,
+            },
+            None,
+            load_error.as_deref(),
+            cancellation,
+        )
+    }
+
     /// Fine-grained permission gate for write/modify path tools (`write` / `edit`):
     /// distinguishes ordinary files inside the workspace, protected paths (`.git` / `.agents` / `.pp`) and paths outside the workspace.
     #[allow(clippy::too_many_arguments)]

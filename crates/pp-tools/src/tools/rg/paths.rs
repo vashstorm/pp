@@ -31,6 +31,18 @@ pub(super) fn add_target(targets: &mut BTreeMap<PathBuf, Target>, mut target: Ta
     }
 }
 
+pub(in crate::tools) fn walk_builder(root: &Path, respect: bool) -> ignore::WalkBuilder {
+    let mut builder = ignore::WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .git_ignore(respect)
+        .git_global(respect)
+        .git_exclude(respect)
+        .ignore(respect)
+        .require_git(false);
+    builder
+}
 fn glob(pattern: &str) -> Result<GlobMatcher> {
     Ok(GlobBuilder::new(pattern)
         .literal_separator(true)
@@ -509,15 +521,8 @@ pub(super) fn parse_paths(
         let filter_root = root.clone();
         let filter_cwd = cwd.to_owned();
         let filter_policy = policy.clone();
-        let mut builder = ignore::WalkBuilder::new(&root);
+        let mut builder = walk_builder(&root, respect);
         builder
-            .hidden(false)
-            .follow_links(false)
-            .git_ignore(respect)
-            .git_global(respect)
-            .git_exclude(respect)
-            .ignore(respect)
-            .require_git(false)
             .filter_entry(move |entry| {
                 if entry.depth() == 0 {
                     return true;

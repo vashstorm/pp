@@ -38,7 +38,7 @@ Before modifying any crate, read the `AGENTS.md` in that crate's root; for cross
 - [`crates/pp-bash/AGENTS.md`](crates/pp-bash/AGENTS.md) — Embedded Bash host, process-group supervision, background tasks, pipeline stage failure diagnostics, and AST command display.
 - [`crates/pp-eval/AGENTS.md`](crates/pp-eval/AGENTS.md) — Persistent Python REPL kernel host, probe cache, process-group supervision, and duplex NDJSON tool bridge.
 - [`crates/pp-permission/AGENTS.md`](crates/pp-permission/AGENTS.md) — Tool approval gate, permission presets, and user-level out-of-workspace grants.
-- [`crates/pp-tools/AGENTS.md`](crates/pp-tools/AGENTS.md) — Synchronous tool executor, built-in tools (`read`/`rg`/`glob`/`edit`/`write`/`bash`/`eval`/`todo`/`wait`/`plan`/`approval`), and hierarchical project instructions.
+- [`crates/pp-tools/AGENTS.md`](crates/pp-tools/AGENTS.md) — Synchronous tool executor, built-in tools (`read`/`rg`/`glob`/`find`/`ast_grep`/`ast_edit`/`checkpoint`/`rewind`/`edit`/`write`/`bash`/`eval`/`todo`/`wait`/`plan`/`approval`), and hierarchical project instructions.
 - [`crates/pp-runtime/AGENTS.md`](crates/pp-runtime/AGENTS.md) — Agent loop, subagents, hooks, session persistence/tree, and model runtime control.
 - [`crates/pp-mock-ai/AGENTS.md`](crates/pp-mock-ai/AGENTS.md) — Dev/debug-only local Responses mock server and embedded debug scenarios (`/test-*`).
 - [`crates/pp-cli/AGENTS.md`](crates/pp-cli/AGENTS.md) — Non-interactive/line-mode CLI, command table, template expansion, `plugin_cli`, `/stats`, tips, and keybindings.

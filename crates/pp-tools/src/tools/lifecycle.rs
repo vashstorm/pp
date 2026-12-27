@@ -9,6 +9,11 @@ const GLOBAL_SPILL_CAP_BYTES: usize = 32 * 1024;
 
 pub(super) fn tool_metric_name(name: &str) -> &'static str {
     match name {
+        "ast_edit" => "ast_edit",
+        "ast_grep" => "ast_grep",
+        "find" => "find",
+        "checkpoint" => "checkpoint",
+        "rewind" => "rewind",
         "ask" => "ask",
         "read" => "read",
         "edit" => "edit",
@@ -91,8 +96,11 @@ fn spill_oversized_model_output(
     artifacts: &output::Store,
     output_settings: OutputSettings,
 ) -> String {
-    let guarded =
-        tool_name.starts_with("mcp__") || matches!(tool_name, "mcp_call" | "lsp" | "web_search");
+    let guarded = tool_name.starts_with("mcp__")
+        || matches!(
+            tool_name,
+            "mcp_call" | "lsp" | "web_search" | "find" | "ast_grep" | "ast_edit"
+        );
     if !guarded || value.get("kind").and_then(Value::as_str) == Some("image") {
         return serialized;
     }
@@ -119,6 +127,9 @@ fn spill_oversized_model_output(
     spilled["ok"] = Value::Bool(value.get("ok").and_then(Value::as_bool).unwrap_or(true));
     spilled["spilled"] = Value::Bool(true);
     spilled["tool"] = Value::String(tool_name.to_owned());
+    if let Some(id) = value.get("preview_id") {
+        spilled["preview_id"] = id.clone();
+    }
     spilled.to_string()
 }
 

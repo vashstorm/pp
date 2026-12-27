@@ -11,6 +11,33 @@ pub(super) fn background_status(result: &Value) -> Option<String> {
 }
 
 pub(super) fn tool_result(kind: EntryKind, name: &str, result: &Value) -> String {
+    if matches!(name, "find" | "ast_grep")
+        && let Some(items) = result[if name == "find" { "results" } else { "matches" }].as_array()
+    {
+        let mut text = Vec::new();
+        for item in items {
+            let path = item["path"].as_str().unwrap_or("");
+            let snippet = item["text"].as_str().unwrap_or("").trim();
+            text.push(format!("{path}:{}  {snippet}", item["start_line"]));
+        }
+        if items.is_empty() {
+            text.push("No matches".into());
+        }
+        if result["truncated"] == true {
+            text.push("Partial results".into());
+        }
+        return pp_core::text::display_text(&text.join("\n")).into_owned();
+    }
+    if name == "ast_edit"
+        && let Some(files) = result["files"].as_array()
+    {
+        let mut text = format!("{} matches in {} files", result["match_count"], files.len());
+        for patch in files.iter().filter_map(|f| f["diff"].as_str()) {
+            text.push('\n');
+            text.push_str(patch);
+        }
+        return pp_core::text::display_text(&text).into_owned();
+    }
     if name == "lsp" {
         if let Some(content) = result["content"].as_str() {
             return content.to_owned();

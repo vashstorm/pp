@@ -358,6 +358,41 @@ fn run_cli_execution(
                     "bash" | "bash_task" => "bash",
                     other => other,
                 };
+                if output_label == "ast_edit"
+                    && let Some(files) = result["files"].as_array()
+                {
+                    for patch in files.iter().filter_map(|f| f["diff"].as_str()) {
+                        cli_write(
+                            stderr,
+                            &format!("{}\n", pp_core::text::display_text(patch)),
+                            &mut err_broken,
+                            &mut first_error,
+                        );
+                    }
+                }
+                if matches!(
+                    output_label,
+                    "ast_grep" | "find" | "ast_edit" | "checkpoint" | "rewind"
+                ) {
+                    if let Some(error) = result["error"].as_str() {
+                        cli_write(
+                            stderr,
+                            &format!("{output_label}: {}\n", pp_core::text::display_text(error)),
+                            &mut err_broken,
+                            &mut first_error,
+                        );
+                    } else if let Some(items) = result["matches"]
+                        .as_array()
+                        .or_else(|| result["results"].as_array())
+                    {
+                        cli_write(
+                            stderr,
+                            &format!("{output_label}: {} matches\n", items.len()),
+                            &mut err_broken,
+                            &mut first_error,
+                        );
+                    }
+                }
                 if !is_read && result["output"].is_string() {
                     cli_write(
                         stderr,

@@ -335,7 +335,7 @@ Open `/agents` (or `/setting roles`) in the TUI to configure the seven built-in 
 | `SLOW` | Deep-reasoning subagent role (`role: "slow"`) |
 | `VISION` | Vision-capable subagent role (`role: "vision"`) |
 | `REVIEW` | Independent read-only review role (`role: "review"`, Plan review, and `auto` permission reviews) |
-| `EXPLORER` | Fast read-only codebase exploration role (`role: "explorer"`, limited to `read`, `rg`, `glob`, `lsp`, `web_search`, and read-only MCP) |
+| `EXPLORER` | Fast read-only codebase exploration role (`role: "explorer"`, limited to `read`, `rg`, `glob`, `ast_grep`, `find`, `lsp`, `web_search`, and read-only MCP) |
 
 - Each role holds a primary model + effort and an optional fallback model + effort (which may be the same model with a different effort).
 - In `/agents`: `Space` toggles enabled state, `Enter` picks a model, `f` sets fallback, `t`/`e` adjusts effort, `x` clears a row, `Delete` deletes the role, `Backspace` clears the main session's manual model override.
@@ -479,7 +479,7 @@ The `todo` model tool (`init`, `start`, `done`, `rm`, `drop`, `block`, `unblock`
 #### Plan Mode
 
 `pp` starts in **EXEC** mode. Run `/plan` (or `/plan <prompt>`) in the TUI to enter **PLAN** mode:
-- **Allowed tools**: `read`, `rg`, `glob`, `web_search`, `ask`, `write` (only under `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`), `plan_submit`, read-only `lsp`, subagents, and connected MCP servers (`read_only_tools` follow Read approval; others follow Write approval). `bash`, `edit`, `eval`, and `todo` are blocked.
+- **Allowed tools**: `read`, `rg`, `glob`, `ast_grep`, preview-only `ast_edit`, `find`, `checkpoint`, `rewind`, `web_search`, `ask`, `write` (only under `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`), `plan_submit`, read-only `lsp`, subagents, and connected MCP servers (`read_only_tools` follow Read approval; others follow Write approval). `bash`, `edit`, `eval`, and `todo` are blocked.
 - **Review UI**: When the model calls `plan_submit`, a split view opens with a left **TOC**, scrollable **Markdown body**, and 5 **Actions**:
   1. **Execute in a new session** — Fresh session containing only the approved plan and execution rules.
   2. **Execute with context** — Keeps current conversation and appends the approved plan.
@@ -545,6 +545,38 @@ Configured in `settings.yml` under `tools.sandbox` or overridden with `--sandbox
 | `lsp` | Read actions: All; `reload`: Execute | Semantic navigation, diagnostics, and virtual edit previews. Read-only sessions also reject workspace-wide `diagnostics` (`file: "*"`). See [Language Servers (LSP)](#language-servers-lsp). |
 | `todo` | Execute (full) / approved-plan execution (restricted to the locked plan tasks) | Manages the task checklist (`init`, `start`, `done`, `rm`, `drop`, `block`, `unblock`, `append`, `view`). |
 | `ask` | Execute / Plan (TUI only) | Presents structured interactive choices to the user. |
+
+#### Code search, structural edits and investigation snapshots
+
+The following defaults belong in `settings.yml`. Merge them into the existing `tools` section. In non-interactive mode the default allowlist stays Read, Grep, Glob. Explicitly include both snapshot tools to enable the pair.
+
+```yaml
+tools:
+  ast:
+    enabled: true
+  find:
+    enabled: true
+    rerank: false
+  checkpoint:
+    enabled: true
+```
+
+Example model calls in separate turns, using the ID returned by the preview.
+
+```text
+checkpoint({"goal":"Locate cleanup handlers"})
+find({"query":"Where are cancelled jobs cleaned up?","keywords":["cleanup","cancel"],"paths":["src"]})
+ast_grep({"pattern":"legacy_cleanup($JOB)","language":"rust","paths":["src"]})
+ast_edit({"action":"preview","language":"rust","paths":["src"],"ops":[{"pattern":"legacy_cleanup($JOB)","replacement":"cleanup($JOB)"}]})
+ast_edit({"action":"apply","preview_id":"<returned preview_id>"})
+rewind({"report":"Migrated the cleanup calls. Tests are pending."})
+```
+
+- `ast_grep` matches syntax nodes. Use `$NAME` for a capture and `$$$ARGS` for a list. Languages are `rust`, `go`, `python`, `javascript`, `typescript`, `tsx`, `java`, `c` and `cpp`. Omit the language for extension detection. Results include paths, 1-based lines and captures. Use `skip` and `limit` for paging.
+- `find` ranks literal matches from permitted workspace files. Include identifiers as keywords when the question and the source use different vocabulary. Filename searches still use `glob`. Both search tools accept up to 32 relative file or directory paths, ignore symlinks and bound scans to 2,000 files, 2 MiB per file and a soft 10-second deadline. A truncated or empty search cannot establish absence.
+- To rerank candidates, set `tools.find.rerank: true` and enable the FAST role. This allows one extra model request per nonempty search, sending the query and up to 24 candidate paths and excerpts to that provider. The candidate request is capped at 6,000 JSON bytes with an 8-second timeout. Missing FAST, errors or invalid rankings fall back to local order. Inspect `ranking` and `fallback_reason`.
+- `ast_edit` previews up to 16 rules against the same original files. Inspect the diff before applying. Only the latest preview in the current task is usable. Plan allows preview only. Apply checks every target and requests one batch approval when needed. Stale targets, overlaps and incomplete scans require another preview. Each file saves atomically. If a later write fails, check `applied`, `failed` and `pending` before retrying. The batch is limited to 50 changed files, 1,000 matches and 16 MiB of combined source and result bytes.
+- `checkpoint` and `rewind` run alone in separate tool batches on the main agent. One in-memory snapshot per task survives automatic compaction within its 32 MiB budget. Rewind retains the report, accepted steering messages and known file changes. Files, running work and usage remain unchanged. Recheck external effects such as Bash and MCP calls. The snapshot expires at task end or restart. A successful rewind is preserved on session restore. Conversation trimming does not erase the underlying journal.
 
 #### Bash Artifacts
 

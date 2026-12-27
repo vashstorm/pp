@@ -99,7 +99,7 @@ fn plan_review_case(action: usize) {
             assert!(
                 names.iter().all(|name| matches!(
                     *name,
-                    "read" | "rg" | "glob" | "web_search" | "lsp" | "mcp__remote__echo"
+                    "read" | "rg" | "glob" | "web_search" | "ast_grep" | "find" | "lsp" | "mcp__remote__echo"
                 ))
             );
             let calls = [

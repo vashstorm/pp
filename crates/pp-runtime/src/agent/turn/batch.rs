@@ -12,7 +12,7 @@ pub(super) fn not_executed(
     call_id: &str,
     name: &str,
     arguments: &str,
-    halt: &HookHalt,
+    halt: Option<&HookHalt>,
 ) -> String {
     let started = AgentEvent::ToolStarted {
         id: call_id.to_owned(),
@@ -22,13 +22,16 @@ pub(super) fn not_executed(
     journal.event(&started);
     emit(started);
     let result = match halt {
-        HookHalt::Stop(reason) => {
+        None => {
+            serde_json::json!({"ok":false,"code":"exclusive_batch_required","error":"Call checkpoint or rewind alone."})
+        }
+        Some(HookHalt::Stop(reason)) => {
             serde_json::json!({"ok": false, "error": format!("Not executed: {reason}")})
         }
-        HookHalt::Failure(error) if error.chain().any(|cause| cause.is::<Cancelled>()) => {
+        Some(HookHalt::Failure(error)) if error.chain().any(|cause| cause.is::<Cancelled>()) => {
             serde_json::json!({"ok": false, "cancelled": true, "error": "Not executed: task cancelled."})
         }
-        HookHalt::Failure(error) => {
+        Some(HookHalt::Failure(error)) => {
             serde_json::json!({"ok": false, "error": format!("Not executed: {error:#}")})
         }
     };

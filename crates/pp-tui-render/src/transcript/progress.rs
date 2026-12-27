@@ -299,7 +299,9 @@ impl Transcript {
                     .then(|| pp_core::interaction::AskArgs::parse(&arguments).ok())
                     .flatten();
                 let arguments = serde_json::from_str::<Value>(&arguments).ok();
-                let lsp_block = (name == "lsp").then(crate::lsp::Block::default);
+                let applying_ast = name == "ast_edit"
+                    && arguments.as_ref().is_some_and(|v| v["action"] == "apply");
+                let lsp_block = (name == "lsp" || applying_ast).then(crate::lsp::Block::default);
                 if name == "bash_task"
                     && let Some(index) = arguments
                         .as_ref()
@@ -335,7 +337,7 @@ impl Transcript {
                     EntryKind::Diff
                 } else if name == "ask" {
                     EntryKind::Ask
-                } else if name == "lsp" {
+                } else if name == "lsp" || applying_ast {
                     EntryKind::Lsp
                 } else {
                     EntryKind::Data
@@ -380,6 +382,26 @@ impl Transcript {
                         Some(op) => format!("Todo · {}", pp_core::text::display_text(op)),
                         None => "Todo".to_owned(),
                     }
+                } else if matches!(
+                    name.as_str(),
+                    "ast_grep" | "ast_edit" | "checkpoint" | "rewind"
+                ) || (name == "find" && search_args.is_none())
+                {
+                    let field = match name.as_str() {
+                        "ast_grep" => "pattern",
+                        "ast_edit" => "action",
+                        "checkpoint" => "goal",
+                        "rewind" => "report",
+                        _ => "query",
+                    };
+                    let text = arguments
+                        .as_ref()
+                        .and_then(|v| v[field].as_str())
+                        .unwrap_or_default();
+                    format!(
+                        "{label} · {}",
+                        pp_core::text::display_text(&text[..text.floor_char_boundary(128)])
+                    )
                 } else if matches!(name.as_str(), "rg" | "find") {
                     search_args.map_or_else(
                         || {
@@ -586,6 +608,12 @@ impl Transcript {
                     }
                     entry.stdout.clear();
                     entry.stderr.clear();
+                    if entry.tool.as_deref() == Some("ast_edit")
+                        && let EntryBody::Lsp(block) = &mut entry.body
+                        && let Some(error) = result["error"].as_str()
+                    {
+                        block.set_content(Some(pp_core::text::display_text(error).into_owned()));
+                    }
                     if entry.tool.as_deref() == Some("lsp") {
                         // The tool result is the inline authority; structured diagnostics render directly,
                         // so the readable body of the same content is not repeated; other actions show content.

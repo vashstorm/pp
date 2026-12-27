@@ -487,11 +487,10 @@ fn plan_review_rounds_gate_tools_and_persist_report() {
                         .unwrap()
                 })
                 .collect();
-            assert!(
-                tools
-                    .iter()
-                    .all(|name| matches!(*name, "read" | "rg" | "glob" | "web_search" | "lsp"))
-            );
+            assert!(tools.iter().all(|name| matches!(
+                *name,
+                "read" | "rg" | "glob" | "web_search" | "ast_grep" | "find" | "lsp"
+            )));
             calls_for(
                 &serving,
                 request,

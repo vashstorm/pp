@@ -203,6 +203,7 @@ impl Agent {
         let model_source = models.source();
         tools.set_limits(config.settings.tool_limits());
         tools.configure_eval(catalog.eval_settings());
+        tools.configure_code_tools(&config.settings.tools, true);
         tools.configure_web_search(catalog.web_search_settings().clone());
         tools.configure_mcp(catalog.mcp_settings());
         tools.permission.set_config(config.settings.tools.clone());
@@ -282,6 +283,7 @@ impl Agent {
             subagent: None,
             subagents_enabled: true,
             task_max_concurrency: config.settings.task.max_concurrency,
+            exploration: None,
             task_status: Default::default(),
             context_snapshot: None,
             session,
