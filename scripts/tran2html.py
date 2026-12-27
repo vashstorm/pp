@@ -23,23 +23,26 @@ import base64
 import mimetypes
 import re
 import sys
+import tomllib
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
+CARGO_TOML = ROOT / "Cargo.toml"
 DEFAULT_OUTPUT = ROOT / "dist" / "index.html"
 CSS_FILE = SCRIPTS / "tran2html.css"
 JS_FILE = SCRIPTS / "tran2html.js"
 LOGO_FILE = ROOT / "docs" / "assets" / "logo.svg"
-# Project home for guide links to ../README.md, which does not exist under the nginx root.
+# Project home for guide links to repo files (e.g. README, subagents.md, scripts)
+# that do not exist under the nginx root.
 REPO_URL = "https://github.com/vashstorm/pp"
-README_LINKS = ("../README.md", "../README.zh-CN.md")
+REPO_BLOB_BASE = f"{REPO_URL}/blob/main"
 GUIDE_LINKS = ("guide.md", "guide.zh-CN.md", "docs/guide.md", "docs/guide.zh-CN.md")
 
 
@@ -108,8 +111,8 @@ HTML_SRC = re.compile(r'src="([^"]*)"')
 HTML_LANG_LINK = re.compile(
     r'<a href="(?:docs/)?guide(?:\.zh-CN)?\.md(?:#[^"]*)?">(.*?)</a>', re.DOTALL
 )
-HTML_DEAD_LINK = re.compile(
-    r'<a href="(?!#|https?:|mailto:|data:)[^"]*">(.*?)</a>', re.DOTALL
+HTML_REL_LINK = re.compile(
+    r'<a href="((?!#|https?:|mailto:|data:)[^"]*)">(.*?)</a>', re.DOTALL
 )
 
 # Stroke icons drawn on a 24px grid; the page references them with <use href="#i-name">.
@@ -170,6 +173,30 @@ def svg_data_uri(path: Path) -> str:
     return f"data:image/svg+xml;base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
+def read_version() -> str:
+    """Read the workspace package version from Cargo.toml."""
+    data = tomllib.loads(CARGO_TOML.read_text(encoding="utf-8"))
+    version = data.get("workspace", {}).get("package", {}).get("version") or data.get(
+        "package", {}
+    ).get("version")
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError(f"missing package version in {CARGO_TOML}")
+    return f"v{version.strip()}"
+
+
+def repo_file_url(href: str, base: Path) -> str | None:
+    """Resolve an existing repo-relative file link to its GitHub URL."""
+    path_part, _, fragment = href.partition("#")
+    if not path_part:
+        return None
+    target = (base.parent / unquote(path_part)).resolve()
+    if not target.is_relative_to(ROOT) or not target.is_file():
+        return None
+    rel = target.relative_to(ROOT).as_posix()
+    url = REPO_URL if rel == "README.md" else f"{REPO_BLOB_BASE}/{quote(rel)}"
+    return f"{url}#{fragment}" if fragment else url
+
+
 def rewrite_html(html: str, prefix: str, base: Path) -> str:
     """Fix links and images inside raw HTML blocks of the guide."""
     html = HTML_LANG_LINK.sub(
@@ -186,7 +213,18 @@ def rewrite_html(html: str, prefix: str, base: Path) -> str:
         ),
         html,
     )
-    html = HTML_DEAD_LINK.sub(r'<span class="unlinked">\1</span>', html)
+
+    def resolve_rel_link(match: re.Match[str]) -> str:
+        href, label = match.group(1), match.group(2)
+        url = repo_file_url(href, base)
+        if url:
+            return (
+                f'<a href="{escape(url)}" target="_blank" '
+                f'rel="noopener noreferrer">{label}</a>'
+            )
+        return f'<span class="unlinked">{label}</span>'
+
+    html = HTML_REL_LINK.sub(resolve_rel_link, html)
     return HTML_SRC.sub(
         lambda m: f'src="{data_uri(m.group(1), base) or m.group(1)}"',
         html,
@@ -196,10 +234,9 @@ def rewrite_html(html: str, prefix: str, base: Path) -> str:
 def rewrite_tokens(tokens: list[Token], prefix: str, base: Path) -> None:
     """Prefix in-page anchors, inline local images, and resolve links that leave the page.
 
-    Links between the two guide files become language switches and links to the
-    project README point at the repository. Other relative links (e.g.
-    `subagents.md`) do not exist under the nginx root, so they are rendered as
-    plain text instead of producing 404s.
+    Links between the two guide files become language switches, and links to existing
+    repository files (README, docs/subagents.md, scripts) resolve to GitHub URLs.
+    Any remaining unresolvable relative links render as plain text instead of 404s.
     """
     for tok in tokens:
         if tok.type in ("html_block", "html_inline"):
@@ -223,9 +260,9 @@ def rewrite_tokens(tokens: list[Token], prefix: str, base: Path) -> None:
                 elif href.split("#", 1)[0] in GUIDE_LINKS:
                     lang = "zh" if "zh-CN" in href else "en"
                     child.attrs = {"href": "#", "data-lang": lang}
-                elif href in README_LINKS:
+                elif repo_url := repo_file_url(href, base):
                     child.attrs = {
-                        "href": REPO_URL,
+                        "href": repo_url,
                         "target": "_blank",
                         "rel": "noopener noreferrer",
                     }
@@ -286,9 +323,9 @@ def render_nav(headings: list[tuple[int, str, str]], label: str) -> str:
     return "\n".join(out)
 
 
-def render_doc(lang: Lang, logo: str) -> str:
+def render_doc(lang: Lang, logo: str, version: str) -> tuple[str, list[int]]:
     ui = lang.ui
-    md = MarkdownIt("commonmark").enable("table")
+    md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
     # Wide reference tables scroll inside their own box instead of stretching the page.
     md.renderer.rules["table_open"] = lambda tokens, idx, options, env: (
         '<div class="table-wrap"><table>'
@@ -303,12 +340,13 @@ def render_doc(lang: Lang, logo: str) -> str:
     # The dropped table of contents must not leave a dead link in the rail.
     body_ids = {tok.attrGet("id") for tok in body if tok.type == "heading_open"}
     nav = [heading for heading in headings if heading[1] in body_ids]
+    nav_levels = [level for level, _, _ in nav if 2 <= level <= 4]
     hero = md.renderer.render(preamble, md.options, {})
     content = md.renderer.render(body, md.options, {})
-    return f"""<div class="doc" data-doc="{lang.code}" lang="{lang.html_lang}" data-title="{escape(ui["title"])}" data-copy="{escape(ui["copy"])}" data-copied="{escape(ui["copied"])}" data-permalink="{escape(ui["permalink"])}" data-top="{escape(ui["top"])}">
+    rendered = f"""<div class="doc" data-doc="{lang.code}" lang="{lang.html_lang}" data-title="{escape(ui["title"])}" data-copy="{escape(ui["copy"])}" data-copied="{escape(ui["copied"])}" data-permalink="{escape(ui["permalink"])}" data-top="{escape(ui["top"])}">
 <a class="skip-link" href="#{lang.code}-content">{escape(ui["skip"])}</a>
 <aside class="rail" id="{lang.code}-rail">
-<a class="brand" href="#{lang.code}-top"><img class="brand-mark" src="{logo}" alt="" width="40" height="40"><span><span class="brand-name">pp</span><span class="brand-tag">{escape(ui["tagline"])}</span></span></a>
+<a class="brand" href="#{lang.code}-top"><img class="brand-mark" src="{logo}" alt="" width="40" height="40"><span><span class="brand-head"><span class="brand-name">pp</span><span class="brand-version">{escape(version)}</span></span><span class="brand-tag">{escape(ui["tagline"])}</span></span></a>
 <div class="filter">
 <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
 <input type="search" placeholder="{escape(ui["filter"])}" aria-label="{escape(ui["filter"])}" autocomplete="off" spellcheck="false">
@@ -335,17 +373,26 @@ def render_doc(lang: Lang, logo: str) -> str:
 </header>
 {content}
 </main>
-<footer class="colophon"><p>{escape(ui["colophon"])} <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">{escape(ui["home"])}</a></p></footer>
+<footer class="colophon"><p>pp {escape(version)} · {escape(ui["colophon"])} <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">{escape(ui["home"])}</a></p></footer>
 </div>
 </div>
 """
+    return rendered, nav_levels
 
 
 def convert() -> str:
     css = CSS_FILE.read_text(encoding="utf-8")
     js = JS_FILE.read_text(encoding="utf-8")
     logo = svg_data_uri(LOGO_FILE)
-    docs = "".join(render_doc(lang, logo) for lang in LANGS)
+    version = read_version()
+    rendered = [render_doc(lang, logo, version) for lang in LANGS]
+    levels = [doc_levels for _, doc_levels in rendered]
+    if len(levels) > 1 and any(item != levels[0] for item in levels[1:]):
+        print(
+            "warning: heading structure differs between guides; language switching may land on a mismatched section",
+            file=sys.stderr,
+        )
+    docs = "".join(doc_html for doc_html, _ in rendered)
     return f"""<!DOCTYPE html>
 <html lang="en" data-lang="en">
 <head>
@@ -390,7 +437,12 @@ def main() -> int:
         parser.print_usage(sys.stderr)
         print("error: pass -t to run the transformation", file=sys.stderr)
         return 2
-    for source in [lang.source for lang in LANGS] + [CSS_FILE, JS_FILE, LOGO_FILE]:
+    for source in [lang.source for lang in LANGS] + [
+        CARGO_TOML,
+        CSS_FILE,
+        JS_FILE,
+        LOGO_FILE,
+    ]:
         if not source.is_file():
             print(f"error: input not found: {source}", file=sys.stderr)
             return 1

@@ -307,6 +307,13 @@ task:
   #   reviewer: openai/gpt-5.4
 
 tools:
+  ast:
+    enabled: true
+  find:
+    enabled: true
+    rerank: false
+  checkpoint:
+    enabled: true
   artifactSpillThreshold: 51200
   artifactHeadBytes: 20480
   outputMaxColumns: 768
@@ -398,7 +405,7 @@ tools:
 
 #### 本地 Shell 模式（`!命令`）
 
-在 Execute 模式且空闲时输入 `!命令`，可在项目目录下按当前沙盒策略执行本地非交互 bash 命令，输出不发送给模型也不写入会话日志。TUI 中输入首个 `!` 即进入 shell 模式（不显示在正文里）；编辑时按 `Esc` 或空框按 `Backspace` 退出；运行中按 `Esc` 取消并等待进程回收。
+在 Execute 模式且空闲时输入 `!命令`，可在项目目录下按当前沙盒策略执行本地非交互 bash 命令，输出不发送给模型也不写入会话日志。手动执行的命令会渲染为独立的 `User shell` 卡片（带 `!` 提示符与专属配色/图标），以区分模型发起的 `bash` 卡片。TUI 中输入首个 `!` 即进入 shell 模式（不显示在正文里）；编辑时按 `Esc` 或空框按 `Backspace` 退出；运行中按 `Esc` 取消并等待进程回收。
 
 #### 快捷键一览
 
@@ -420,6 +427,7 @@ tools:
 | 展开／收起固定 TODO 区 | `⌥ + T` | `Ctrl + T` |
 | 翻页浏览展开的 TODO 区 | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | 查看／取回待处理输入 | `⌥ + Q` | `Ctrl + Q` |
+| 行首／行尾／删至行尾／撤销输入编辑 | `Ctrl + A` / `Ctrl + E` / `Ctrl + K` / `Ctrl + U` | `Ctrl + A` / `Ctrl + E` / `Ctrl + K` / `Ctrl + U` |
 | 删除前一个词／按词移动 | `Ctrl + W`、`⌥ + Backspace` / `⌥ + B`、`⌥ + F` | `Ctrl + W`、`Alt + Backspace` / `Alt + B`、`Alt + F` |
 | 浏览输入历史（光标在首行或末行时） | `↑` / `↓` | `↑` / `↓` |
 | 在外部编辑器中编辑当前草稿 | `Ctrl + G` | `Ctrl + G` |
@@ -444,6 +452,7 @@ tools:
 #### 主屏幕、状态栏与浮层菜单
 
 - 普通对话在主屏幕流式渲染，已完成条目随运行逐步提交到终端原生滚动历史。向上翻页（`PgUp`/`PgDn` 或滚轮）进入临时备用屏幕并显示带 `Esc` 提示与新行数计数的 `Jump to bottom` 浮标，按 `Esc` 返回实时输出。
+- 空闲且输入框为空、无更高优先级提示时，输入框光标右侧会显示内联占位提示（`/` 命令 · `@` 文件 · `!` Shell，窄终端下收窄为 `F1` 帮助）。输入斜杠命令时会显示内联参数提示，并与提示符左对齐展开补全菜单。
 - 输入框底部状态栏显示：当前 `provider/model`、思考档位（`off`、`low`、`med`、`hig`、`xhi`、`max`）、权限盾牌与模式、Plan 模式标识、工作目录以及每两秒刷新的 Git 分支／变更统计。
 - 输入框上沿右侧显示实时遥测指标：输出速度（`tok/s`，超过 `180 tok/s` 亮起火焰图标）、任务短标题、上下文用量（`81.6%/500K`；模型未配置 `context_window` 时显示 `<tokens>/?`）、最近输入／累计输出 Token、缓存读写、会话费用、耗时计时器、运行中／已完成子 Agent 计数，以及模型或档位待切换时的 `→ model · pending next request` 提示。待处理的 Steering／FollowUp 显示为 `Steering: N · Queued: M`（暂停时追加 `Paused · ⌥ + R resume`）。
 - **模型选择浮层（`/model` 或 `⌥/Ctrl + P`）**：紧贴输入框向上展开（最多 15 行），支持实时不区分大小写筛选、收藏优先（`Ctrl + F`）并按 `agent.db` 请求次数降序排列、保存默认（`Ctrl + S`），多档位模型原地切换 effort 选择。
@@ -463,12 +472,14 @@ tools:
 | --- | --- | --- |
 | `read`（含 `AGENTS.md` / `skill://`） | 仅路径／范围摘要、状态与错误（连续合并为 `Read (N)`） | 仍隐藏正文 |
 | `rg` | 命中与上下文（每卡片 6 行预算） | 全部返回文本（按列宽截断） |
-| `glob` | 前 8 行与剩余计数 | 全部返回路径（按列宽截断） |
+| `glob` / `find` / `web_search` | 前 8 行与剩余计数 | 全部返回行（按列宽截断） |
 | `bash` / `bash_task` | 最新 `min(10, max(6, H - 20))` 屏幕行 | 全部已保留输出 |
 | `eval` | 输出末尾 10 屏幕行 | 全部已保留输出 |
 | `task` | 派发状态、数量及前 4 个子 Agent 摘要 | 全部子 Agent 详情与结果 URI |
 | `edit` | 最多 16 屏幕行（实时参数预览或最多 8 个 hunk） | 完整预览或完整提交 diff |
+| `ast_edit`（预览） | 前 16 行与剩余计数 | 完整差异预览（按列宽截断） |
 | `write` | 末尾 16 屏幕行 | 完整写入正文 |
+| `ast_grep` / `checkpoint` / `rewind` | 前 4 条文本行或 6 行 JSON 摘要 | `Args` 与完整输出（或最多 200 行 JSON 树） |
 | MCP | 前 4 条文本行或 8 行 JSON 摘要 | 前 12 条文本行或 200 行 JSON 树 |
 | `lsp` | 正文预览前 4 行；诊断卡片 10 行 | 完整返回内容 |
 
@@ -538,6 +549,10 @@ tools:
 | `write` | Execute / Plan（`~/.pp/plans/`） | `{path, content}`。自动创建缺失父目录并原子写入 UTF-8 文件（工作区、`/tmp` 或受批绝对路径），拒绝符号链接。启用子 Agent 时还接受 `agent://<id>`（追问消息）与 `proc://<run_id>/kill`（取消运行中的子 Agent）。 |
 | `rg` | Execute / Plan / Review | 进程内正则／字面搜索（`pattern`、`path`、`case`、`-i`、`-F`、`-w`、`-t`、`-g`/`glob`、`context`/`-C`/`-A`/`-B`、`output_mode`: `content`\|`files_with_matches`\|`count`、`skip`、`head_limit`、`max_output_tokens`、`max_count`、`gitignore`）。默认上下文为 `rg: {contextBefore: 1, contextAfter: 3}`。 |
 | `glob` | Execute / Plan / Review | `{pattern, path?, hidden?, gitignore?, limit?}`。`path` 仅接受单个字面目录，按修改时间排序，上限 200 项 / 50 KiB / 5 秒扫描。 |
+| `ast_grep` | Execute / Plan / Review / Explorer | 基于 Tree-sitter 的结构化语法搜索（`pattern`、`language?`、`paths?`、`skip?`、`limit?`），支持 `$NAME` / `$$$ARGS` 捕获与 9 种语言。详见[代码搜索、结构化改写与探索快照](#代码搜索结构化改写与探索快照)。 |
+| `ast_edit` | Execute（预览＋应用）/ Plan（仅预览） | 两阶段结构化改写（`action: "preview"\|"apply"`，单次最多 16 条 `ops` 规则，`apply` 按需整批审批并逐文件原子保存）。 |
+| `find` | Execute / Plan / Review / Explorer | 工作区字面匹配排序搜索（`query`、`keywords?`、`paths?`），可选启用 `FAST` 角色重排（`tools.find.rerank: true`）。 |
+| `checkpoint` & `rewind` | Execute / Plan（仅主 Agent） | 单任务内存探索快照（`checkpoint({goal})`）与上下文回退（`rewind({report})`），保留总结报告、已生效的补充指令和已知文件变更。 |
 | `bash` & `bash_task` | Execute | 前台 `bash({command, timeout_seconds?})` 默认超时 `bash_timeout_seconds`（60s，硬上限 600s）。后台 `bash({command, mode: "background"})` 返回 `task_id`（`bg-1`），用 `bash_task({task_id, action: "status"\|"stop"})` 管理并在当前用户任务结束时自动回收。自动为每条命令分配 `.pp-tmp-*` 作为 `TMPDIR`，`XDG_CACHE_HOME` 指向 `~/.pp/cache`。可选 `sandbox_permissions: {writable, read, network}`，在一次审批弹窗中申请额外可写目录、工作区外读取路径或出站网络。 |
 | `wait` | Execute | `wait({task_ids?, run_ids?})`。阻塞等待冻结目标集合（后台 Bash 与子 Agent）全部进入终态并在同一 TUI 卡片实时刷新；固定上限 120 分钟（超时先终止并回收未完成工作）。 |
 | `eval` | Execute | 跨轮次保留状态的 Python 3.9+（`language: "py"`）与 JavaScript（`language: "js"`，优先 Bun、回退 Node.js >= 18）持久内核。支持顶层 `await`、末尾表达式回显、图片自动捕获（`matplotlib`/`PIL` 与 JS `{type:"image", mimeType, data}`）、Python 魔术命令（`%load`/`%pip`/`%cd`/`%env`/`!cmd`/`%%bash`）、`reset: true`，以及经双工 NDJSON 回调桥调用宿主工具（`tool.<name>(...)` 与 `read`/`write`/`rg`/`glob`/`sh`/`env`），完整受权限、`AGENTS.md` 与 Hooks 门禁约束。 |
@@ -548,7 +563,7 @@ tools:
 
 #### 代码搜索、结构化改写与探索快照
 
-以下是 `settings.yml` 的默认配置。已有 `tools` 节时请合并字段。非交互模式默认仍只开放 Read、Grep、Glob。使用快照时需要同时允许 `checkpoint` 和 `rewind`。
+`settings.yml` 中 `tools.ast`、`tools.find` 与 `tools.checkpoint` 默认开启（`tools.find.rerank` 默认 `false`）。非交互 `-p` 模式默认仍只开放 `Read, Grep, Glob`；使用探索快照时需要同时允许 `checkpoint` 和 `rewind`。
 
 ```yaml
 tools:

@@ -167,12 +167,30 @@ html[data-lang="zh"] .doc[data-doc="en"] {
   height: 2.5rem;
 }
 
+.brand-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
 .brand-name {
   display: block;
   font-size: 1.375rem;
   font-weight: 750;
   letter-spacing: -0.02em;
   line-height: 1.1;
+}
+
+.brand-version {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--chip);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-3);
 }
 
 .brand-tag {

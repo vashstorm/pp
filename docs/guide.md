@@ -307,6 +307,13 @@ task:
   #   reviewer: openai/gpt-5.4
 
 tools:
+  ast:
+    enabled: true
+  find:
+    enabled: true
+    rerank: false
+  checkpoint:
+    enabled: true
   artifactSpillThreshold: 51200
   artifactHeadBytes: 20480
   outputMaxColumns: 768
@@ -398,7 +405,7 @@ In dev/test builds (`#[cfg(debug_assertions)]`), 18 self-test commands (`/test-t
 
 #### Local Shell Escape (`!command`)
 
-Type `!command` in Execute mode (when idle) to run a local non-interactive bash command under the active sandbox policy without sending output to the model or session journal. In the TUI, the first `!` activates shell mode (without appearing in the editor); `Esc` or `Backspace` on an empty editor exits shell mode; `Esc` while running cancels the command.
+Type `!command` in Execute mode (when idle) to run a local non-interactive bash command under the active sandbox policy without sending output to the model or session journal. Manual runs render as distinct `User shell` cards with a `!` command prompt (separate from model-run `bash` cards). In the TUI, the first `!` activates shell mode (without appearing in the editor); `Esc` or `Backspace` on an empty editor exits shell mode; `Esc` while running cancels the command.
 
 #### Keyboard Shortcuts
 
@@ -420,6 +427,7 @@ Type `!command` in Execute mode (when idle) to run a local non-interactive bash 
 | Expand / collapse fixed TODO area | `⌥ + T` | `Ctrl + T` |
 | Page expanded TODO list | `⌥ + PgUp/PgDn` | `Ctrl + PgUp/PgDn` |
 | View / recall pending steering & queued inputs | `⌥ + Q` | `Ctrl + Q` |
+| Line start / end / kill to end / undo edit | `Ctrl + A` / `Ctrl + E` / `Ctrl + K` / `Ctrl + U` | `Ctrl + A` / `Ctrl + E` / `Ctrl + K` / `Ctrl + U` |
 | Delete previous word / move by word | `Ctrl + W`, `⌥ + Backspace` / `⌥ + B`, `⌥ + F` | `Ctrl + W`, `Alt + Backspace` / `Alt + B`, `Alt + F` |
 | Recall input history at the first or last line | `↑` / `↓` | `↑` / `↓` |
 | Edit current draft in external editor | `Ctrl + G` | `Ctrl + G` |
@@ -444,6 +452,7 @@ When a slash command, argument, or `@` path has multiple matches, the first `Tab
 #### Main Screen, Status Bar & Menus
 
 - Normal conversation streams on the main screen and commits completed items incrementally to native terminal scrollback. Scrolling up enters a temporary alternate view (`PgUp`/`PgDn`, mouse wheel) with a `Jump to bottom` pill showing `Esc` and the count of new rows; `Esc` returns to live output.
+- When idle with an empty editor and no higher-priority notice, the input box shows inline placeholder hints beside the cursor (`/` commands · `@` files · `!` shell, collapsing to `F1` help on narrow terminals). Typing slash commands displays inline argument hints and prompt-aligned completion menus.
 - The status bar below the input displays: active `provider/model`, thinking effort (`off`, `low`, `med`, `hig`, `xhi`, `max`), permission shield & mode, `Plan` indicator when in Plan mode, working directory, and Git branch/dirty/ahead-behind status (refreshed every 2s).
 - Above the input (right-aligned) are real-time telemetry metrics: throughput (`tok/s`, flame icon above `180 tok/s`), short task title, context usage (`81.6%/500K`, or `<tokens>/?` when the model has no `context_window`), last input/output tokens, cache read/write, session cost, elapsed timer, running/completed subagent counts, and a `→ model · pending next request` hint while a model or effort switch is queued. Pending Steering/FollowUp items show as `Steering: N · Queued: M` (plus `Paused · ⌥ + R resume` when paused).
 - **Model Picker (`/model` or `⌥/Ctrl + P`)**: Upward overlay (max 15 rows) with live case-insensitive filtering, favorites (`Ctrl + F`) sorted first followed by usage count from `agent.db`, default toggle (`Ctrl + S`), and in-place effort selection when a model supports multiple levels.
@@ -463,12 +472,14 @@ Configured via `tui.desktop_notifications` (`background` default, `always`, or `
 | --- | --- | --- |
 | `read` (`AGENTS.md` / `skill://`) | Path/range summary, status, and errors only (grouped `Read (N)`) | Body remains hidden |
 | `rg` | Match lines & context (6-line budget per card) | Full returned text (width-clipped) |
-| `glob` | First 8 lines + remaining count | All returned paths (width-clipped) |
+| `glob` / `find` / `web_search` | First 8 lines + remaining count | All returned lines (width-clipped) |
 | `bash` / `bash_task` | Last `min(10, max(6, H - 20))` screen lines | Full retained output |
 | `eval` | Last 10 screen lines of output | Full retained output |
 | `task` | Dispatch status, count, and first 4 subagents | Full subagent details & URIs |
 | `edit` | Up to 16 screen lines (live preview or up to 8 hunks) | Full preview / committed diff |
+| `ast_edit` (preview) | First 16 lines + remaining count | Full diff preview (width-clipped) |
 | `write` | Trailing 16 screen lines | Full written content |
+| `ast_grep` / `checkpoint` / `rewind` | First 4 text lines or 6-line JSON summary | `Args` + full output (or up to 200-line JSON tree) |
 | MCP | First 4 text lines or 8-line JSON summary | First 12 text lines or 200-line JSON tree |
 | `lsp` | Content preview: first 4 lines; diagnostics card: 10 rows | Full output |
 
@@ -538,6 +549,10 @@ Configured in `settings.yml` under `tools.sandbox` or overridden with `--sandbox
 | `write` | Execute / Plan (`~/.pp/plans/`) | `{path, content}`. Creates missing parent dirs and atomically writes UTF-8 files inside workspace or `/tmp` (or approved absolute paths). Rejects symlinks. When subagents are enabled, also accepts `agent://<id>` (follow-up message) and `proc://<run_id>/kill` (cancel a running subagent). |
 | `rg` | Execute / Plan / Review | In-process regex/literal search (`pattern`, `path`, `case`, `-i`, `-F`, `-w`, `-t`, `-g`/`glob`, `context`/`-C`/`-A`/`-B`, `output_mode`: `content`\|`files_with_matches`\|`count`, `skip`, `head_limit`, `max_output_tokens`, `max_count`, `gitignore`). Defaults: `rg: {contextBefore: 1, contextAfter: 3}`. |
 | `glob` | Execute / Plan / Review | `{pattern, path?, hidden?, gitignore?, limit?}`. `path` accepts one literal directory. Sorted by mtime, capped at 200 paths / 50 KiB / 5s cooperative scan. |
+| `ast_grep` | Execute / Plan / Review / Explorer | Tree-sitter structural search (`pattern`, `language?`, `paths?`, `skip?`, `limit?`) with `$NAME` / `$$$ARGS` captures across 9 languages. See [Code search, structural edits and investigation snapshots](#code-search-structural-edits-and-investigation-snapshots). |
+| `ast_edit` | Execute (preview + apply) / Plan (preview only) | Two-phase structural refactoring (`action: "preview"\|"apply"`, up to 16 `ops` rules, batch approval on `apply`, atomic per-file saves). |
+| `find` | Execute / Plan / Review / Explorer | Ranked literal workspace code search (`query`, `keywords?`, `paths?`) with optional `FAST`-model reranking (`tools.find.rerank: true`). |
+| `checkpoint` & `rewind` | Execute / Plan (Main agent) | Task-scoped in-memory investigation snapshot (`checkpoint({goal})`) and context rewind (`rewind({report})`) that preserves reports, steering messages, and file-change notes. |
 | `bash` & `bash_task` | Execute | Foreground `bash({command, timeout_seconds?})` defaults to `bash_timeout_seconds` (60s, max `bash_max_timeout_seconds` 600s). Background `bash({command, mode: "background"})` returns `task_id` (`bg-1`) managed via `bash_task({task_id, action: "status"\|"stop"})` and reaped when the user task ends. Sets per-command `TMPDIR` to `.pp-tmp-*` and `XDG_CACHE_HOME` to `~/.pp/cache`. Optional `sandbox_permissions: {writable, read, network}` requests extra write dirs, out-of-workspace read paths, or outbound network in one approval prompt. |
 | `wait` | Execute | `wait({task_ids?, run_ids?})`. Blocks until all frozen targets (background Bash tasks and subagents) settle, updating one live TUI card. Fixed 120-minute ceiling (reaps unfinished targets on timeout). |
 | `eval` | Execute | Persistent stateful kernels across turns for Python 3.9+ (`language: "py"`) and JavaScript (`language: "js"`, Bun preferred, Node.js >= 18 fallback). Supports top-level `await`, trailing expression echo, image capture (`matplotlib`/`PIL`, JS `{type:"image", mimeType, data}`), Python magics (`%load`, `%pip`, `%cd`, `%env`, `!cmd`, `%%bash`), `reset: true`, and an in-process duplex NDJSON bridge (`tool.<name>(...)`, `read`, `write`, `rg`, `glob`, `sh`, `env`) subject to full permission/`AGENTS.md`/hook gates. |
@@ -548,7 +563,7 @@ Configured in `settings.yml` under `tools.sandbox` or overridden with `--sandbox
 
 #### Code search, structural edits and investigation snapshots
 
-The following defaults belong in `settings.yml`. Merge them into the existing `tools` section. In non-interactive mode the default allowlist stays Read, Grep, Glob. Explicitly include both snapshot tools to enable the pair.
+`tools.ast`, `tools.find`, and `tools.checkpoint` default to enabled in `settings.yml` (`tools.find.rerank` defaults to `false`). In non-interactive `-p` mode the default allowlist remains `Read, Grep, Glob`; explicitly include both `checkpoint` and `rewind` to enable investigation snapshots.
 
 ```yaml
 tools:
