@@ -58,7 +58,7 @@ export PATH="$HOME/.local/bin:$PATH"
 pp --version
 ```
 
-Every startup creates any missing `settings.yml` and `models.yml` in `~/.pp/agent/`. When both `models.yml` and `models-sub.yml` were absent (a brand-new configuration), the new `settings.yml` records `tui.first_setting_pending`, and the next plain TUI launch opens the interactive appearance wizard (`/setup`); you can preview and save choices or press `Esc` to skip, then configure a model via `/login` or `models.yml`.
+Every startup creates any missing `settings.yml` and `models.yml` in `~/.pp/agent/`. When both configuration files are absent and no providers are signed in, the new `settings.yml` records `tui.first_setting_pending`, and the next plain TUI launch opens the interactive appearance wizard (`/setup`); you can preview and save choices or press `Esc` to skip, then configure a model via `/login` or `models.yml`.
 
 ### CLI Invocation and Modes
 
@@ -120,8 +120,7 @@ All user-level configuration and state live under `~/.pp/agent/` (project-local 
 
 - `settings.yml` — Declarative application settings (editable manually or via `/setting`). Optional; defaults apply when omitted. Unknown keys are silently ignored, while YAML syntax, duplicate keys, and known field values are strictly validated.
 - `models.yml` — Manual provider and model definitions, plus `provider_transport`.
-- `models-sub.yml` — Auto-discovered subscription models managed by `/login` and `/logout`.
-- `agent.db` — Authoritative SQLite store for default model, favorites, 7 model roles, global default effort, model request counts, and subscription credentials.
+- `agent.db` — Authoritative SQLite store for default model, favorites, 7 model roles, global default effort, model request counts, subscription credentials, discovered models, and refresh times.
 - `history.db` — Authoritative SQLite store for shared TUI input history (latest 200 entries across projects), session pins, and derived session search index.
 - `permission.toml` — Codex-style persistent global tool/filesystem/Bash/sandbox approvals.
 - `mcp.json`, `lsp.json`, `hooks.yml` — MCP server, LSP server, and user lifecycle hook configurations.
@@ -132,6 +131,7 @@ Settings updates acquire `settings.lock` before reading, re-read and compare the
 
 - `agent.db` and `history.db` enforce directory mode `0700` and file mode `0600` (including `-wal` and `-shm` sidecars) with WAL enabled.
 - Symlinks, non-regular files, world/group-accessible file permissions, or corrupted headers are rejected cleanly with `Agent database unavailable.` or `History database unavailable.` without overwriting or wiping data; a too-open parent directory is tightened to `0700` instead. A newer schema version reports `Agent database schema version is not supported.` / `History database schema version is not supported.`, and a structurally incomplete `history.db` reports `History database is corrupt.`
+- To import an existing `models-sub.yml`, run [`./scripts/migrate-subscriptions.sh`](../scripts/migrate-subscriptions.sh) from the repository root. It imports only matching signed-in providers without an existing catalog, uses the file modification time for missing timestamps, and preserves the source. Normal operation never reads or writes this file.
 - On first upgrade from legacy versions, `pp` transactionally migrates `default_model`, `favorite_models`, `model_roles`, `think_level` (from `settings.yml`) and `auth.yml` into `agent.db`, then removes those keys and deletes `auth.yml`. Never run old and new `pp` binaries concurrently during migration.
 - **Never delete `history.db` to rebuild the session index**: while the session catalog and full-text index can be rebuilt from `~/.pp/agent/sessions/*.zst`, your 200-entry input recall history and session pins live exclusively in `history.db` and would be permanently lost.
 
@@ -151,7 +151,8 @@ Even without `models.yml`, you can launch `pp` in TUI mode and run `/login` (and
 | `opencode-go` | OpenCode Go API key (masked input) | `response` |
 
 - `/login` opens the authorization URL in your browser (press `F2` to reopen, `Esc` to cancel). Credentials are stored in plaintext inside `agent.db` (`0600`); `pp` does not use OS keychains or read external CLI credential files.
-- `/model` reloads both `models.yml` and `models-sub.yml` every time it opens (`models.yml` takes precedence for identical `provider/model` references).
+- While pp runs, a single background worker refreshes signed-in providers one at a time. Each provider is due when its last successful discovery was more than five hours ago or its current authorization has no cached models. Each successful update appears immediately in the model and role pickers without interrupting active requests. If discovery fails, pp keeps the previous list and waits more than five hours before retrying in the same process. Use `/login` to retry immediately.
+- `/model` reloads `models.yml` and the subscription models in `agent.db` every time it opens (`models.yml` takes precedence for identical `provider/model` references).
 - You can also reference subscription auth manually in `models.yml` via `auth: <source>` (mutually exclusive with `api_key` and `base_url`):
 
 ```yaml

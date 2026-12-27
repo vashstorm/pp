@@ -156,6 +156,15 @@ impl App {
         changed
     }
 
+    pub(crate) fn refresh_subscription_models(&mut self) {
+        if let Some(control) = &self.model_control {
+            control.submit(pp_runtime::model_control::Change::RefreshCatalog);
+        } else {
+            // Successful discovery can supply the first usable model.
+            self.reload_model_catalog();
+        }
+    }
+
     pub(crate) fn reload_model_catalog(&mut self) {
         if self.model_refresh_pending {
             return;

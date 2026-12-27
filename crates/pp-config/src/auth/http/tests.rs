@@ -356,11 +356,13 @@ mod integration {
                     .await
                     .unwrap()
                 });
-                let cache_path = dir.path().join("models-sub.yml");
+                let mut db =
+                    crate::agent_store::AgentStore::open(&dir.path().join("agent.db")).unwrap();
                 let cache = models::Catalog {
                     providers: std::collections::BTreeMap::from([(
                         provider.id().into(),
                         models::Entry {
+                            refreshed_at: None,
                             auth: provider,
                             generation: credential.generation.clone(),
                             protocol: provider.protocol(),
@@ -368,8 +370,8 @@ mod integration {
                         },
                     )]),
                 };
-                cache.save(&cache_path).unwrap();
-                let cache = models::Catalog::load(&cache_path).unwrap();
+                db.save_subscription_models(cache).unwrap();
+                let cache = db.subscription_models().unwrap();
                 assert_eq!(
                     cache.providers[id].models["a-response"].protocol,
                     Some(Protocol::Response)
@@ -438,12 +440,7 @@ mod integration {
                         .credentials
                         .is_empty()
                 );
-                assert!(
-                    models::Catalog::load(&cache_path)
-                        .unwrap()
-                        .providers
-                        .is_empty()
-                );
+                assert!(db.subscription_models().unwrap().providers.is_empty());
                 catalog.reload_models().unwrap();
                 assert_eq!(catalog.choices().len(), 1);
                 assert!(

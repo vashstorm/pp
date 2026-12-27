@@ -1,4 +1,5 @@
 use super::{Credential, Provider, Store, StoreLock, generation, models};
+use crate::agent_store::AgentStore;
 use anyhow::{Result, ensure};
 use pp_core::cancellation::CancellationToken;
 use pp_core::cancellation::check;
@@ -100,68 +101,14 @@ pub fn discover(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Update> {
     progress(Progress::Discovering);
-    let path = dir.join("agent.db");
-    // Every storage step outside the network discovery goes through agent.db; initialization must finish before taking the lock.
     crate::agent_store::initialize(dir, cancellation)?;
-    let result = (|| {
-        let http = crate::auth::http::Http::new()?;
-        let mut credential = {
-            let _lock = StoreLock::acquire(&path, cancellation)?;
-            let mut store = Store::load(&path)?;
-            let mut credential = store
-                .credentials
-                .remove(&provider)
-                .ok_or_else(|| anyhow::anyhow!("Provider is logged out; use /login."))?;
-            ensure!(
-                !credential.generation.is_empty(),
-                "Authorization needs to be renewed; use /login."
-            );
-            if credential
-                .expires_at
-                .is_some_and(|expiry| expiry <= super::now().saturating_add(60))
-            {
-                credential = http.renew(provider, &credential, cancellation)?;
-                // The refreshed token shares the same directory generation as the original authorization.
-                store.credentials.insert(provider, credential);
-                check(cancellation)?;
-                store.save(&path)?;
-                store
-                    .credentials
-                    .remove(&provider)
-                    .expect("just-saved authorization")
-            } else {
-                credential
-            }
-        };
-        let discovered = http.discover(provider, &credential, cancellation)?;
-        let _lock = StoreLock::acquire(&path, cancellation)?;
-        let store = Store::load(&path)?;
-        ensure!(
-            store
-                .credentials
-                .get(&provider)
-                .is_some_and(|current| current.generation == credential.generation),
-            "Authorization changed; retry model discovery."
-        );
-        let models_path = dir.join("models-sub.yml");
-        let mut catalog = models::Catalog::load(&models_path)?;
-        let count = discovered.len();
-        catalog.providers.insert(
-            provider.id().into(),
-            models::Entry {
-                auth: provider,
-                generation: std::mem::take(&mut credential.generation),
-                protocol: provider.protocol(),
-                models: discovered,
-            },
-        );
-        check(cancellation)?;
-        catalog.save(&models_path)?;
-        Ok(count)
-    })();
+    let result = discover_and_save(dir, provider, cancellation, false);
     // A discovery failure after the authorization commits must still show the saved state; failures are never disguised as successful discovery.
     let message = match result {
-        Ok(count) => format!("Logged in. Discovered {count} models. Use /model to select a model."),
+        Ok(Some(count)) => {
+            format!("Logged in. Discovered {count} models. Use /model to select a model.")
+        }
+        Ok(None) => unreachable!("manual discovery always runs"),
         Err(error) => format!(
             "Authorization saved; model discovery did not complete: {error:#}. Retry discovery in /login."
         ),
@@ -172,25 +119,92 @@ pub fn discover(
     })
 }
 
+pub(super) fn discover_and_save(
+    dir: &Path,
+    provider: Provider,
+    cancellation: &CancellationToken,
+    background: bool,
+) -> Result<Option<usize>> {
+    discover_with(dir, provider, cancellation, background, |credential| {
+        super::http::Http::new()?.discover(provider, credential, cancellation)
+    })
+}
+
+pub(super) fn discover_with(
+    dir: &Path,
+    provider: Provider,
+    cancellation: &CancellationToken,
+    background: bool,
+    fetch: impl FnOnce(&Credential) -> Result<std::collections::BTreeMap<String, models::Model>>,
+) -> Result<Option<usize>> {
+    let path = dir.join("agent.db");
+    let credential = {
+        let _lock = StoreLock::acquire(&path, cancellation)?;
+        let mut db = AgentStore::open(&path)?;
+        let mut store = db.load_auth()?;
+        let credential = store
+            .credentials
+            .remove(&provider)
+            .ok_or_else(|| anyhow::anyhow!("Provider is logged out; use /login."))?;
+        ensure!(
+            !credential.generation.is_empty(),
+            "Authorization needs to be renewed; use /login."
+        );
+        if background && !super::refresh::due(&db, provider, &credential.generation, super::now())?
+        {
+            return Ok(None);
+        }
+        if credential
+            .expires_at
+            .is_some_and(|expiry| expiry <= super::now().saturating_add(60))
+        {
+            let credential =
+                super::http::Http::new()?.renew(provider, &credential, cancellation)?;
+            // The refreshed token shares the same directory generation as the original authorization.
+            store.credentials.insert(provider, credential);
+            check(cancellation)?;
+            db.save_auth(&store)?;
+            store
+                .credentials
+                .remove(&provider)
+                .expect("just-saved authorization")
+        } else {
+            credential
+        }
+    };
+    let discovered = fetch(&credential)?;
+    let _lock = StoreLock::acquire(&path, cancellation)?;
+    let mut db = AgentStore::open(&path)?;
+    if background && !super::refresh::due(&db, provider, &credential.generation, super::now())? {
+        return Ok(None);
+    }
+    let mut catalog = models::Catalog::default();
+    let count = discovered.len();
+    catalog.providers.insert(
+        provider.id().into(),
+        models::Entry {
+            auth: provider,
+            generation: credential.generation,
+            refreshed_at: Some(super::now()),
+            protocol: provider.protocol(),
+            models: discovered,
+        },
+    );
+    check(cancellation)?;
+    db.save_subscription_models(catalog)?;
+    Ok(Some(count))
+}
+
 pub fn logout(dir: &Path, provider: Provider, cancellation: &CancellationToken) -> Result<Update> {
     let path = dir.join("agent.db");
     // Complete the one-time migration before acquiring the auth lock; the old auth.yml is no longer read under the lock.
     crate::agent_store::initialize(dir, cancellation)?;
     let _lock = StoreLock::acquire(&path, cancellation)?;
     let mut store = Store::load(&path)?;
-    let models_path = dir.join("models-sub.yml");
     check(cancellation)?;
     store.credentials.remove(&provider);
     store.save(&path)?;
-    let saved = models::Catalog::load(&models_path).and_then(|mut catalog| {
-        catalog.providers.retain(|_, entry| entry.auth != provider);
-        catalog.save(&models_path)
-    });
-    let message = if saved.is_ok() {
-        "Logged out locally.".into()
-    } else {
-        "Logged out locally; cached models could not be removed and will be ignored.".into()
-    };
+    let message = "Logged out locally.".into();
     Ok(Update {
         logged: store.credentials.keys().copied().collect(),
         message,

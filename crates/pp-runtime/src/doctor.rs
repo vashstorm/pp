@@ -367,8 +367,7 @@ fn check_models(
     if !fs::symlink_metadata(&agent_db).is_ok_and(|m| m.is_file()) {
         // Avoid creating agent.db in read-only doctor mode.
         let has_manual = fs::symlink_metadata(&models_path).is_ok_and(|m| m.is_file());
-        let has_sub = fs::symlink_metadata(dir.join("models-sub.yml")).is_ok_and(|m| m.is_file());
-        if !has_manual && !has_sub {
+        if !has_manual {
             items.push(CheckItem {
                 name: "Models".into(),
                 status: CheckStatus::Warn,

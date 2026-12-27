@@ -864,7 +864,7 @@ fn run(
     let settings = match &global_dir {
         Ok(dir) => (|| {
             if migration_error.is_none() {
-                config::initialize_defaults(dir)?;
+                config::initialize_defaults_with_store(dir, initialized_store.0.as_ref())?;
             }
             config::read_settings(&dir.join("settings.yml")).map(|settings| (dir.clone(), settings))
         })(),
@@ -1046,6 +1046,7 @@ fn run(
                 output_schema: output_schema.clone(),
             }
         });
+        let migrated = migration_error.is_none();
         let mut agent = if let Some(error) = migration_error {
             if restored.is_some() {
                 drop(restored);
@@ -1121,6 +1122,15 @@ fn run(
                 )?;
             }
         }
+        let model_refresh = global_dir
+            .as_ref()
+            .ok()
+            .filter(|_| migrated)
+            .and_then(|dir| {
+                pp_config::auth::refresh::Worker::start(dir.clone(), models)
+                    .inspect_err(|_| tracing::warn!("Could not start subscription model refresh"))
+                    .ok()
+            });
         if use_tui {
             if let Ok(agent) = agent.as_mut()
                 && startup_permission == Some(pp_config::config::PermissionMode::Plan)
@@ -1145,6 +1155,7 @@ fn run(
                 bootstrap,
                 initial_command,
                 logging_guard,
+                model_refresh,
             );
         }
         if let Ok(agent) = &mut agent {
@@ -1258,6 +1269,7 @@ fn run(
             &cwd,
             file_commands,
             initial_command,
+            model_refresh,
         )
     })();
     stop_mcp(&mcp, result)

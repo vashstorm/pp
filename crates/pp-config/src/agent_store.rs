@@ -16,7 +16,9 @@ use crate::models::ModelThinking;
 use pp_core::model::ThinkLevel;
 
 mod migration;
+mod subscriptions;
 pub use migration::{initialize, initialize_store};
+pub use subscriptions::import_subscription_models;
 
 const UNAVAILABLE: &str = "Agent database unavailable.";
 const UNSUPPORTED_VERSION: &str = "Agent database schema version is not supported.";
@@ -207,7 +209,7 @@ impl AgentStore {
         Ok(crate::auth::Store { credentials })
     }
 
-    /// Replaces the authorization table wholesale in one transaction without touching preferences or model_usage.
+    /// Delete only departed authorizations so token renewal preserves their subscription models.
     pub(crate) fn save_auth(&mut self, store: &crate::auth::Store) -> Result<()> {
         for (provider, credential) in &store.credentials {
             credential.validate(*provider)?;
@@ -216,8 +218,17 @@ impl AgentStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-        tx.execute("DELETE FROM auth_credentials", [])
+        for provider in crate::auth::Provider::ALL {
+            let generation = store
+                .credentials
+                .get(&provider)
+                .map(|c| c.generation.as_str());
+            tx.execute(
+                "DELETE FROM auth_credentials WHERE provider=?1 AND generation IS NOT ?2",
+                params![provider.id(), generation],
+            )
             .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+        }
         for (provider, credential) in &store.credentials {
             let expires_at = credential
                 .expires_at
@@ -226,7 +237,11 @@ impl AgentStore {
             tx.execute(
                 "INSERT INTO auth_credentials(provider, generation, access_token, refresh_token,
                                               expires_at, account_id, api_endpoint, device_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(provider) DO UPDATE SET
+                    access_token=excluded.access_token, refresh_token=excluded.refresh_token,
+                    expires_at=excluded.expires_at, account_id=excluded.account_id,
+                    api_endpoint=excluded.api_endpoint, device_id=excluded.device_id",
                 params![
                     provider.id(),
                     credential.generation,

@@ -58,7 +58,7 @@ export PATH="$HOME/.local/bin:$PATH"
 pp --version
 ```
 
-每次启动都会在 `~/.pp/agent/` 自动补全缺失的 `settings.yml` 和 `models.yml`。仅当 `models.yml` 与 `models-sub.yml` 同时缺失（全新配置）时，新建的 `settings.yml` 会写入 `tui.first_setting_pending`，随后首次普通 TUI 启动会打开全屏外观向导（`/setup`）；可以逐项预览并保存，或按 `Esc` 跳过，再通过 `/login` 或 `models.yml` 配置模型。
+每次启动都会在 `~/.pp/agent/` 自动补全缺失的 `settings.yml` 和 `models.yml`。仅当两个配置文件都不存在且没有已登录的服务商时，新建的 `settings.yml` 会写入 `tui.first_setting_pending`，随后首次普通 TUI 启动会打开全屏外观向导（`/setup`）；可以逐项预览并保存，或按 `Esc` 跳过，再通过 `/login` 或 `models.yml` 配置模型。
 
 ### 启动参数与运行模式
 
@@ -120,8 +120,7 @@ pp --version
 
 - `settings.yml` — 声明式应用设置（可手动编辑或在 `/setting` 面板修改）。可省略；未知键静默忽略，YAML 格式、重复键与已知字段值严格校验。
 - `models.yml` — 手工维护的供应商与模型目录，以及 `provider_transport`。
-- `models-sub.yml` — `/login` 与 `/logout` 自动维护的订阅模型目录。
-- `agent.db` — 默认模型、收藏、七个模型 Role、全局默认 effort、模型请求次数与订阅凭证的唯一权威数据库。
+- `agent.db` — 默认模型、收藏、七个模型 Role、全局默认 effort、模型请求次数、订阅凭证、订阅模型列表和刷新时间均保存在这个 SQLite 数据库中。
 - `history.db` — 跨项目共享的最近 200 条 TUI 输入历史、会话置顶偏好与派生全文检索索引。
 - `permission.toml` — Codex 风格的全局持久化工具、文件系统、Bash 与沙盒授权规则。
 - `mcp.json`、`lsp.json`、`hooks.yml` — MCP 服务、LSP 服务与用户级生命周期 Hooks 配置。
@@ -132,6 +131,7 @@ pp --version
 
 - `agent.db` 与 `history.db` 均强制目录权限 `0700`、文件（含 `-wal`、`-shm`）权限 `0600` 并启用 WAL。
 - 拒绝符号链接、非普通文件、组或其他用户可读的文件权限及损坏内容，出现异常时明确报 `Agent database unavailable.` 或 `History database unavailable.` 并保留原文件，不覆盖或清空；父目录权限过宽时改为收紧到 `0700`。schema 版本更新时报 `Agent database schema version is not supported.` / `History database schema version is not supported.`，`history.db` 结构缺失时报 `History database is corrupt.`
+- 如有旧的 `models-sub.yml`，请在仓库根目录运行 [`./scripts/migrate-subscriptions.sh`](../scripts/migrate-subscriptions.sh)。脚本只导入与当前登录匹配且数据库中尚未缓存的订阅，保留原文件。缺少刷新时间时采用文件修改时间。日常运行不再读写该文件。
 - 从旧版首次升级时，将 `settings.yml` 的 `default_model`、`favorite_models`、`model_roles`、`think_level` 与旧 `auth.yml` 一次性事务迁移入 `agent.db`，随后从源文件清除这些字段并删除 `auth.yml`。迁移前请先退出所有旧版 `pp` 进程。
 - **切勿删除 `history.db` 来重建会话索引**：会话目录与全文索引可从 `~/.pp/agent/sessions/*.zst` 重建，但最近 200 条输入召回历史和会话置顶状态仅保存在 `history.db` 中，删除会永久丢失。
 
@@ -151,7 +151,8 @@ pp --version
 | `opencode-go` | OpenCode Go API Key（遮蔽输入） | `response` |
 
 - `/login` 会自动打开浏览器授权页（可按 `F2` 重开，`Esc` 取消）。凭证以明文保存在 `agent.db`（`0600`）中，不接入系统钥匙串，也不读取其他 CLI 工具的凭证文件。
-- `/model` 每次打开都会重新加载 `models.yml` 与 `models-sub.yml`（同名 `provider/model` 以 `models.yml` 为准）。
+- pp 运行期间会在后台逐个刷新已登录服务商的模型列表。每个服务商单独计时，距上次成功刷新超过 5 小时，或当前授权还没有缓存时，就会自动获取列表。每次成功后，`/model` 和 `/agents` 立即显示新列表，正在执行的请求不受影响。刷新失败时保留原列表，同一进程会等到超过 5 小时后再尝试，也可通过 `/login` 立即重试。
+- `/model` 每次打开都会重新加载 `models.yml` 和 `agent.db` 中的订阅模型（同名 `provider/model` 以 `models.yml` 为准）。
 - 也可以在 `models.yml` 中使用 `auth: <来源>` 手动绑定订阅认证（与 `api_key`、`base_url` 互斥）：
 
 ```yaml

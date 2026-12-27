@@ -19,6 +19,13 @@ providers: {}\n\
 #       main: { model: your-model-id }\n";
 
 pub fn initialize_defaults(dir: &Path) -> Result<()> {
+    initialize_defaults_with_store(dir, None)
+}
+
+pub fn initialize_defaults_with_store(
+    dir: &Path,
+    store: Option<&crate::agent_store::AgentStore>,
+) -> Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -28,9 +35,17 @@ pub fn initialize_defaults(dir: &Path) -> Result<()> {
         fs::symlink_metadata(dir)?.is_dir(),
         "User configuration directory is unavailable"
     );
-    let new_config = ["models.yml", "models-sub.yml"].into_iter().all(|name| {
+    let new_config = ["settings.yml", "models.yml"].into_iter().all(|name| {
         fs::symlink_metadata(dir.join(name)).is_err_and(|error| error.kind() == ErrorKind::NotFound)
-    });
+    }) && match store {
+        Some(store) => store.subscription_status()?.is_empty(),
+        None if dir.join("agent.db").try_exists()? => {
+            crate::agent_store::AgentStore::open(&dir.join("agent.db"))?
+                .subscription_status()?
+                .is_empty()
+        }
+        None => true,
+    };
     let settings = if new_config {
         "tui:\n  first_setting_pending: true\n"
     } else {

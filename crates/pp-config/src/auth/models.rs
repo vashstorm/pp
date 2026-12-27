@@ -1,9 +1,9 @@
-use super::{Provider, Store, read_yaml, save_yaml};
+use super::{Provider, Store};
 use crate::models::{ModelThinking, Protocol, ValidatedModel, ValidatedProvider};
 use anyhow::{Result, ensure};
 use pp_core::model::ThinkLevel;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Catalog {
@@ -14,6 +14,8 @@ pub struct Catalog {
 pub struct Entry {
     pub auth: Provider,
     pub generation: String,
+    #[serde(default)]
+    pub refreshed_at: Option<u64>,
     pub protocol: Protocol,
     pub models: BTreeMap<String, Model>,
 }
@@ -30,9 +32,8 @@ pub struct Model {
 }
 
 impl Catalog {
-    pub fn load(path: &Path) -> Result<Self> {
-        let mut catalog: Self = read_yaml(path, "subscription models")?.unwrap_or_default();
-        for (id, entry) in &mut catalog.providers {
+    pub(crate) fn validate(&mut self) -> Result<()> {
+        for (id, entry) in &mut self.providers {
             ensure!(
                 id == entry.auth.id() && !entry.generation.is_empty(),
                 "invalid subscription model source"
@@ -73,11 +74,7 @@ impl Catalog {
                 );
             }
         }
-        Ok(catalog)
-    }
-
-    pub fn save(&self, path: &Path) -> Result<()> {
-        save_yaml(path, self)
+        Ok(())
     }
 
     pub(crate) fn validated(self, store: &Store) -> Vec<ValidatedProvider> {

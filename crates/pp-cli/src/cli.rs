@@ -47,6 +47,7 @@ use pp_runtime::agent;
 /// synthesizes a single line and prints no prompt; an unknown command or a parse error
 /// fails this run (scripts see a non-zero exit code), while real stdin lines keep their
 /// existing semantics.
+#[allow(clippy::too_many_arguments)]
 pub fn run_line_mode(
     mut agent: Result<agent::Agent>,
     skills: skills::SharedSkills,
@@ -55,6 +56,7 @@ pub fn run_line_mode(
     cwd: &Path,
     mut file_commands: commands::FileCommands,
     initial_command: Option<String>,
+    model_refresh: Option<pp_config::auth::refresh::Worker>,
 ) -> Result<()> {
     let mut stderr = io::stderr();
     let mut stdout = io::stdout().lock();
@@ -86,6 +88,17 @@ pub fn run_line_mode(
             Ok(None) => break,
             Err(error) => return stop_cli_lsp(agent.as_ref().ok(), Err(error)),
         };
+        if model_refresh
+            .as_ref()
+            .is_some_and(|worker| worker.updated())
+        {
+            if let Ok(active) = &mut agent {
+                // Keep the working snapshot on failure. An explicit /model reports errors.
+                let _ = active.refresh_model_catalog();
+            } else if let Some(factory) = bootstrap {
+                agent = factory.build();
+            }
+        }
         let prompt = line.trim();
         if prompt.is_empty() {
             continue;

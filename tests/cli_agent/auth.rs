@@ -13,6 +13,17 @@ fn auth_model_list_and_switch_support_mixed_protocols_and_legacy_cache() {
         for path in [&auth_path, &cache_path] {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
+        let agent_dir = cache_path.parent().unwrap();
+        pp_config::agent_store::initialize(
+            agent_dir,
+            &pp_core::cancellation::CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            pp_config::agent_store::import_subscription_models(agent_dir).unwrap(),
+            (1, 3)
+        );
+        std::fs::write(&cache_path, "invalid: [ignored").unwrap();
         let mut cli = Cli::start_with_existing_files(dir.path(), None);
         cli.input(&format!("/model\n/model {provider}/response-model\n/model\n/model {provider}/legacy-model\n/model\n/quit\n"));
         let output = cli.finish();

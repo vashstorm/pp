@@ -14,7 +14,7 @@
 
 use std::{
     path::Path,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use anyhow::{Result, ensure};
@@ -37,12 +37,15 @@ struct Inner {
 }
 
 pub struct ModelState {
+    // Serialize catalog replacement with preference saves without blocking snapshot readers on I/O.
+    catalog_update: Mutex<()>,
     inner: RwLock<Inner>,
 }
 
 impl ModelState {
     pub fn from_catalog(catalog: ModelCatalog) -> Self {
         Self {
+            catalog_update: Mutex::new(()),
             inner: RwLock::new(Inner {
                 catalog,
                 override_selection: None,
@@ -79,6 +82,10 @@ impl ModelState {
     /// Configuration snapshot; callers refresh it at request boundaries instead of cloning per request.
     pub fn catalog_snapshot(&self) -> ModelCatalog {
         self.read().catalog.clone()
+    }
+
+    pub(crate) fn agent_store(&self) -> Arc<Mutex<crate::agent_store::AgentStore>> {
+        Arc::clone(&self.read().catalog.agent_store)
     }
 
     pub fn model_roles(&self) -> ModelRoles {
@@ -266,6 +273,10 @@ impl ModelState {
 
     /// Write entry point: validate/persist outside the lock, and only swap the snapshot and bump the revision inside it.
     fn mutate(&self, update: impl FnOnce(&mut ModelCatalog) -> Result<()>) -> Result<()> {
+        let _update = self
+            .catalog_update
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut next = self.catalog_snapshot();
         update(&mut next)?;
         let mut inner = self.write();

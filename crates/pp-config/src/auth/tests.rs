@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_store::AgentStore;
 
 #[test]
 fn auth_store_locking_and_yaml_legacy_migration() {
@@ -102,10 +103,11 @@ fn auth_store_locking_and_yaml_legacy_migration() {
 
 fn subscription(dir: &Path, provider: Provider, ids: &[&str]) {
     let store = Store::load(&dir.join("agent.db")).unwrap();
-    let mut catalog = models::Catalog::load(&dir.join("models-sub.yml")).unwrap();
+    let mut catalog = models::Catalog::default();
     catalog.providers.insert(
         provider.id().into(),
         models::Entry {
+            refreshed_at: None,
             auth: provider,
             generation: store.credentials[&provider].generation.clone(),
             protocol: provider.protocol(),
@@ -125,7 +127,10 @@ fn subscription(dir: &Path, provider: Provider, ids: &[&str]) {
                 .collect(),
         },
     );
-    catalog.save(&dir.join("models-sub.yml")).unwrap();
+    AgentStore::open(&dir.join("agent.db"))
+        .unwrap()
+        .save_subscription_models(catalog)
+        .unwrap();
 }
 
 #[test]
@@ -154,6 +159,10 @@ fn opencode_go_legacy_cache_resolves_responses_without_login_or_rewrite() {
 "#;
     fs::write(&path, legacy).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        crate::agent_store::import_subscription_models(dir.path()).unwrap(),
+        (1, 2)
+    );
     let catalog = crate::config::ModelCatalog::from_files(
         &dir.path().join("settings.yml"),
         &dir.path().join("models.yml"),
@@ -209,6 +218,7 @@ fn auth_catalog_bootstrap_merge_and_logout() {
         sub.providers.insert(
             "glm".into(),
             models::Entry {
+                refreshed_at: None,
                 auth: Provider::Glm,
                 generation: store.credentials[&Provider::Glm].generation.clone(),
                 protocol: Provider::Glm.protocol(),
@@ -223,7 +233,10 @@ fn auth_catalog_bootstrap_merge_and_logout() {
                 )]),
             },
         );
-        sub.save(&dir.path().join("models-sub.yml")).unwrap();
+        AgentStore::open(&path)
+            .unwrap()
+            .save_subscription_models(sub)
+            .unwrap();
         let catalog = crate::config::ModelCatalog::from_files(&settings, &models).unwrap();
         let config = catalog.resolve(catalog.default_reference()).unwrap();
         assert_eq!(config.auth.unwrap().provider, Provider::Glm);
@@ -296,7 +309,9 @@ fn auth_catalog_bootstrap_merge_and_logout() {
         .unwrap();
         subscription(dir.path(), Provider::Glm, &["discovered"]);
         let cached = || {
-            models::Catalog::load(&dir.path().join("models-sub.yml"))
+            AgentStore::open(&dir.path().join("agent.db"))
+                .unwrap()
+                .subscription_models()
                 .unwrap()
                 .validated(&Store::load(&dir.path().join("agent.db")).unwrap())
         };
@@ -359,7 +374,9 @@ fn auth_catalog_bootstrap_merge_and_logout() {
         service::logout(dir.path(), Provider::Glm, &token).unwrap();
         assert_eq!(service::list(dir.path()).unwrap(), [Provider::Zai]);
         assert_eq!(
-            models::Catalog::load(&dir.path().join("models-sub.yml"))
+            AgentStore::open(&dir.path().join("agent.db"))
+                .unwrap()
+                .subscription_models()
                 .unwrap()
                 .providers
                 .len(),
@@ -368,7 +385,15 @@ fn auth_catalog_bootstrap_merge_and_logout() {
         fs::write(dir.path().join("models-sub.yml"), "secret-invalid-file").unwrap();
         let result = service::logout(dir.path(), Provider::Zai, &token).unwrap();
         assert!(result.logged.is_empty());
-        assert!(result.message.contains("could not be removed"));
+        assert!(result.message.contains("Logged out"));
+        assert!(
+            AgentStore::open(&dir.path().join("agent.db"))
+                .unwrap()
+                .subscription_models()
+                .unwrap()
+                .providers
+                .is_empty()
+        );
         assert!(!result.message.contains("secret"));
     }
 }
@@ -418,18 +443,17 @@ fn auth_provider_constraints_and_discovery_guards() {
     }
 
     {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("models-sub.yml");
         for provider in Provider::ALL {
             let other = if provider.protocol() == crate::models::Protocol::Completion {
                 crate::models::Protocol::Response
             } else {
                 crate::models::Protocol::Completion
             };
-            let catalog = models::Catalog {
+            let mut catalog = models::Catalog {
                 providers: BTreeMap::from([(
                     provider.id().into(),
                     models::Entry {
+                        refreshed_at: None,
                         auth: provider,
                         generation: "fixture".into(),
                         protocol: provider.protocol(),
@@ -445,9 +469,8 @@ fn auth_provider_constraints_and_discovery_guards() {
                     },
                 )]),
             };
-            catalog.save(&path).unwrap();
             assert_eq!(
-                models::Catalog::load(&path).is_ok(),
+                catalog.validate().is_ok(),
                 matches!(
                     provider,
                     Provider::GithubCopilot

@@ -235,6 +235,19 @@ impl App {
         let changed = !reports.is_empty();
         for report in reports {
             match report {
+                Report::CatalogRefreshed {
+                    choices,
+                    default,
+                    override_selection,
+                } => {
+                    self.choices = choices;
+                    self.default_model_reference = Some(default);
+                    self.override_selection = override_selection;
+                    self.refresh_model_panels();
+                    if let Some(commands) = &self.commands {
+                        let _ = commands.send(WorkerCommand::ApplyModelTargets);
+                    }
+                }
                 Report::Cleared { role, revision } => {
                     if role == pp_config::config::ModelRole::Default
                         && revision > self.model_revision

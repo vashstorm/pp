@@ -100,6 +100,7 @@ pub fn run(
     bootstrap: Option<pp_runtime::agent::Bootstrap>,
     initial_command: Option<String>,
     logging: Option<pp_core::logging::LoggingGuard>,
+    model_refresh: Option<pp_config::auth::refresh::Worker>,
 ) -> Result<()> {
     let fallback_hooks = if agent.is_err() {
         bootstrap.as_ref().map(|bootstrap| bootstrap.hook_listing())
@@ -202,6 +203,14 @@ pub fn run(
         // Adopt background results that already arrived first, then interpret the next
         // key batch against the newest state.
         dirty |= app.receive();
+        if !app.auth_pending
+            && !app.model_refresh_pending
+            && model_refresh
+                .as_ref()
+                .is_some_and(|worker| worker.updated())
+        {
+            app.refresh_subscription_models();
+        }
         if let Some(fps) = app.pending_max_fps.take() {
             clock = frame_clock::FrameClock::new(fps);
         }

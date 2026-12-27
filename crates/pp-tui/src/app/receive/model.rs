@@ -4,6 +4,18 @@
 use crate::{App, Level, Selection, State, WorkerEvent};
 
 impl App {
+    pub(crate) fn refresh_model_panels(&mut self) {
+        let choices = self.choices.clone();
+        let favorites = self.favorite_models.clone();
+        let override_sel = self.override_selection.clone();
+        if let Some(panel) = self.roles_panel_mut() {
+            panel.update_choices(choices);
+            panel.update_favorites(favorites);
+            panel.update_override(override_sel);
+        }
+        self.refresh_candidates(false);
+    }
+
     /// Model event family; `ModelState` is marked dirty only when the revision matches.
     pub(super) fn on_model_event(&mut self, event: WorkerEvent) -> bool {
         let mut changed = false;
@@ -20,15 +32,7 @@ impl App {
                         self.default_think_level = listing.default_effort;
                         self.current_source = Some(listing.source);
                         self.override_selection = listing.override_selection;
-                        let choices = self.choices.clone();
-                        let favorites = self.favorite_models.clone();
-                        let override_sel = self.override_selection.clone();
-                        if let Some(panel) = self.roles_panel_mut() {
-                            panel.update_choices(choices);
-                            panel.update_favorites(favorites);
-                            panel.update_override(override_sel);
-                        }
-                        self.refresh_candidates(false);
+                        self.refresh_model_panels();
                     }
                     Err(error) => {
                         self.notify(Level::Error, format!("Could not refresh models: {error:#}"))

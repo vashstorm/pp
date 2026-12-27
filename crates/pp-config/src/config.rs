@@ -16,7 +16,7 @@ use std::fs;
 mod io;
 pub use io::{load_hooks, read_hooks, read_settings};
 mod initialize;
-pub use initialize::initialize_defaults;
+pub use initialize::{initialize_defaults, initialize_defaults_with_store};
 pub(crate) use io::{update_settings, update_settings_fields, update_settings_fields_returning};
 
 mod roles;
@@ -86,7 +86,7 @@ pub struct ModelCatalog {
     agent_db_path: PathBuf,
     /// The agent.db connection opened at construction: read-only access such as `model_usage` reuses it instead of reopening per call;
     /// writes still open their own connection and transaction, and the `Mutex` serializes reads across threads.
-    agent_store: Arc<Mutex<crate::agent_store::AgentStore>>,
+    pub(crate) agent_store: Arc<Mutex<crate::agent_store::AgentStore>>,
     providers: Vec<models::ValidatedProvider>,
     pricing: models::ModelPricing,
     preferences: ModelPreferences,
@@ -614,8 +614,7 @@ impl ModelCatalog {
                 .auth
                 .is_none_or(|auth| store.credentials.contains_key(&auth))
         });
-        let subscription =
-            crate::auth::models::Catalog::load(&settings_path.with_file_name("models-sub.yml"))?;
+        let subscription = agent_store.subscription_models()?;
         let manual_references: std::collections::HashSet<_> = providers
             .iter()
             .flat_map(|provider| {

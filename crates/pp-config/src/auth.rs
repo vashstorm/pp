@@ -14,6 +14,7 @@ use pp_core::cancellation::Cancelled;
 
 pub mod http;
 pub mod models;
+pub mod refresh;
 pub mod service;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -221,6 +222,8 @@ pub(crate) fn load_legacy_store(path: &Path) -> Result<Store> {
     Ok(store)
 }
 
+const MAX_AUTH_YAML_BYTES: usize = 1024 * 1024;
+
 pub(super) fn read_yaml<T: serde::de::DeserializeOwned>(
     path: &Path,
     kind: &str,
@@ -245,30 +248,13 @@ pub(super) fn read_yaml<T: serde::de::DeserializeOwned>(
     );
     let mut bytes = Vec::new();
     (&mut file)
-        .take(1024 * 1024 + 1)
+        .take(MAX_AUTH_YAML_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| anyhow::anyhow!("failed to read the auth file"))?;
-    ensure!(bytes.len() <= 1024 * 1024, "auth file is too large");
+    ensure!(bytes.len() <= MAX_AUTH_YAML_BYTES, "auth file is too large");
     let text =
         std::str::from_utf8(&bytes).map_err(|_| anyhow::anyhow!("invalid auth file format"))?;
     crate::yaml::parse(text, kind).map(Some)
-}
-
-pub(super) fn save_yaml(path: &Path, value: &impl Serialize) -> Result<()> {
-    if let Ok(metadata) = fs::symlink_metadata(path) {
-        ensure!(
-            metadata.is_file() && !metadata.file_type().is_symlink(),
-            "auth file must be a regular file"
-        );
-    }
-    let parent = path.parent().context("invalid auth file directory")?;
-    let yaml = serde_yaml::to_string(value)
-        .map_err(|_| anyhow::anyhow!("failed to serialize auth file"))?;
-    let temp = crate::atomic::write_private_temp(parent, yaml.as_bytes())
-        .map_err(|_| anyhow::anyhow!("failed to sync auth file"))?;
-    temp.persist(path)
-        .map_err(|_| anyhow::anyhow!("failed to save auth file"))?;
-    Ok(())
 }
 
 // All processes share the same lock; writes serialize across processes within one directory and one domain.

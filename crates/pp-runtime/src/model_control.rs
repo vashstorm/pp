@@ -56,6 +56,7 @@ struct State {
 pub struct Registry(Arc<Mutex<State>>);
 
 pub enum Change {
+    RefreshCatalog,
     /// Root agent manual selection (⌥P, `/model`, `--model`): writes `a`.
     Override(Selection),
     /// Clears the manual override and returns to the configured default.
@@ -71,6 +72,11 @@ pub enum Change {
 }
 
 pub enum Report {
+    CatalogRefreshed {
+        choices: Vec<ModelChoice>,
+        default: String,
+        override_selection: Option<Selection>,
+    },
     Cleared {
         role: ModelRole,
         revision: u64,
@@ -374,6 +380,22 @@ impl Drop for Service {
 /// Applies one config change: after writing `ModelState`, publishes the target awaiting application and the report to the registry.
 fn apply(models: &Arc<ModelState>, registry: &Registry, change: Change) -> Result<()> {
     match change {
+        Change::RefreshCatalog => {
+            if models.reload_models().is_err() {
+                tracing::warn!("Could not reload subscription models");
+                return Ok(());
+            }
+            let catalog = models.catalog_snapshot();
+            let report = Report::CatalogRefreshed {
+                choices: catalog.choices(),
+                default: catalog.default_reference().to_owned(),
+                override_selection: models.override_selection(),
+            };
+            let mut state = registry.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.catalog = Some(Arc::new(catalog));
+            state.reports.push_back(report);
+            Ok(())
+        }
         Change::Think(level) => {
             models.set_override_effort(level)?;
             let mut state = registry.0.lock().unwrap_or_else(|e| e.into_inner());

@@ -11,6 +11,11 @@ use std::collections::BTreeMap;
 impl Agent {
     pub fn reload_models(&mut self) -> Result<()> {
         self.stop_subagents()?;
+        self.refresh_model_catalog()
+    }
+
+    /// Publish new choices without interrupting active subagents or switching the current model.
+    pub fn refresh_model_catalog(&mut self) -> Result<()> {
         self.models.reload_models()?;
         self.catalog = self.models.catalog_snapshot();
         if let Some(binding) = &self.subagent {

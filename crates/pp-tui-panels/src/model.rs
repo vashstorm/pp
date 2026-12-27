@@ -322,10 +322,15 @@ impl Panel {
             })
             .collect();
         if edited || self.menu.items() != items || self.menu.label_suffixes() != suffixes {
-            let selected = (!edited).then(|| self.selected()).flatten();
+            // A refreshed catalog may insert or remove rows before the highlighted model.
+            let selected = self
+                .menu
+                .selected_index()
+                .filter(|_| !edited)
+                .map(|index| &self.menu.items()[index].label);
             let preferred = items
                 .iter()
-                .position(|item| Some(item.value) == selected.map(MenuAction::Model))
+                .position(|item| Some(&item.label) == selected)
                 .or_else(|| {
                     items.iter().position(|item| match item.value {
                         MenuAction::Model(index) => choices[index].reference == query,
