@@ -78,7 +78,7 @@ impl HookCounters {
     }
 
     fn value(&self) -> Value {
-        let avg = (self.runs > 0).then(|| self.total_duration_ms / self.runs as f64);
+        let avg = (self.runs > 0).then_some(self.total_duration_ms / self.runs as f64);
         json!({
             "runs": self.runs,
             "ok": self.ok,
