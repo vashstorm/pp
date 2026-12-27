@@ -5,9 +5,9 @@
 //! keeps the serde_json Syntax/Eof category, and extreme numbers that RawValue accepts but Value rejects
 //! still land in the existing `invalid JSON structure` bucket through `redacted_error`.
 
-use super::{ChatEvent, ResponseEvent};
+use super::{ChatEvent, ResponseEvent, ResponsesStream};
 use async_openai::types::responses::ResponseStreamEvent;
-use pp_core::context::TokenUsage;
+use pp_core::{context::TokenUsage, events::AgentEvent};
 use serde_json::{error::Category, json};
 
 // Same deserialization boundary as BYOT: the SDK calls from_str directly on the SSE data payload.
@@ -47,6 +47,55 @@ fn chat_event_preserves_wire_bytes_and_syntax_category() {
     .to_string();
     assert!(redacted.contains("invalid JSON structure"), "{redacted}");
     assert!(redacted.contains("line 1"), "{redacted}");
+}
+
+#[test]
+fn responses_reasoning_aliases_stream_once_and_preserve_wire_data() {
+    for kind in ["response.reasoning", "response.reasoning_text"] {
+        let mut stream = ResponsesStream::default();
+        let mut thinking = Vec::new();
+        let mut progress = Vec::new();
+        for (sequence, suffix, field, text) in [
+            (3, "delta", "delta", "inspect"),
+            (4, "done", "text", "inspect more"),
+        ] {
+            let raw = json!({
+                "type":format!("{kind}.{suffix}"), "sequence_number":sequence,
+                "item_id":"rs", "output_index":0, "content_index":0, field:text
+            })
+            .to_string();
+            let ResponseEvent(event, _, original) = serde_json::from_str(&raw).unwrap();
+            assert_eq!(original, raw);
+            stream
+                .push(event, &mut |event| match event {
+                    AgentEvent::ThinkingDelta { text } => thinking.push(text),
+                    AgentEvent::ModelOutputProgress { output_bytes } => progress.push(output_bytes),
+                    _ => {}
+                })
+                .unwrap();
+        }
+        assert_eq!(thinking, ["inspect", " more"]);
+        assert_eq!(progress, [7]);
+    }
+}
+
+#[test]
+fn responses_reasoning_aliases_reject_invalid_payloads_and_unknown_events() {
+    let mut frame = json!({
+        "type":"response.reasoning.delta", "sequence_number":3,
+        "item_id":"rs", "output_index":0, "content_index":0, "delta":"inspect"
+    });
+    for (field, invalid) in [
+        ("type", json!("response.reasoning.done")),
+        ("type", json!("response.reasoning.other")),
+        ("content_index", json!(-1)),
+        ("delta", json!(null)),
+    ] {
+        let original = frame[field].take();
+        frame[field] = invalid;
+        assert!(serde_json::from_str::<ResponseEvent>(&frame.to_string()).is_err());
+        frame[field] = original;
+    }
 }
 
 #[test]

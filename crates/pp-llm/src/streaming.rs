@@ -19,7 +19,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-// Normal chunks go straight to the SDK; only a missing compatible field forces the JSON tree needed to patch it in.
+// Normal chunks go straight to the SDK. Only compatibility handling needs a JSON tree.
 pub(super) struct ResponseEvent(
     pub(super) ResponseStreamEvent,
     pub(super) Option<TokenUsage>,
@@ -115,24 +115,39 @@ impl<'de> Deserialize<'de> for ResponseEvent {
 }
 
 fn decode_response_event(raw: &str) -> serde_json::Result<ResponseStreamEvent> {
-    match serde_json::from_str(raw) {
+    let error = match serde_json::from_str(raw) {
         Ok(event) => return Ok(event),
-        Err(error)
-            if error.is_data()
-                && (error.to_string().starts_with("missing field `annotations`")
-                    || error
-                        .to_string()
-                        .starts_with("missing field `content_index`")
-                    || error.to_string().starts_with("missing field `arguments`")
-                    || error
-                        .to_string()
-                        .starts_with("missing field `output_tokens_details`")
-                    || error
-                        .to_string()
-                        .starts_with("invalid type: null, expected a string")) => {}
+        Err(error) if error.is_data() => error,
         Err(error) => return Err(error),
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(raw) else {
+        return Err(error);
+    };
+    // Command Code uses shorter reasoning tags. Keep the SDK's required fields and types.
+    match value["type"].as_str() {
+        Some("response.reasoning.delta") => {
+            return serde_json::from_value(value)
+                .map(ResponseStreamEvent::ResponseReasoningTextDelta);
+        }
+        Some("response.reasoning.done") => {
+            return serde_json::from_value(value)
+                .map(ResponseStreamEvent::ResponseReasoningTextDone);
+        }
+        _ => {}
     }
-    let mut value: Value = serde_json::from_str(raw)?;
+    let message = error.to_string();
+    if ![
+        "missing field `annotations`",
+        "missing field `content_index`",
+        "missing field `arguments`",
+        "missing field `output_tokens_details`",
+        "invalid type: null, expected a string",
+    ]
+    .iter()
+    .any(|prefix| message.starts_with(prefix))
+    {
+        return Err(error);
+    }
     normalize_content_index(&mut value);
     if let Some(usage) = value
         .pointer_mut("/response/usage")
