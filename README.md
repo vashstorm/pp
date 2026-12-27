@@ -105,6 +105,7 @@ pp --model deepseek/deepseek-flash:high /commit
 # Standalone subcommands (no model config required)
 pp stats                # Start local usage & trace web dashboard (127.0.0.1:3848)
 pp gc [DAYS]            # Clean expired sessions/logs/stats (default 90 days) and recompress journals
+pp doctor               # Check configuration, auth, sandbox, and runtimes
 pp plugins list         # Manage plugins and marketplaces
 pp init-config          # Create missing settings.yml / models.yml
 ```

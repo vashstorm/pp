@@ -105,6 +105,7 @@ pp --model deepseek/deepseek-flash:high /commit
 # 独立子命令（无需模型配置）
 pp stats                # 启动本地请求统计面板（127.0.0.1:3848）
 pp gc [天数]            # 清理过期会话/日志/统计（默认 90 天）并重压会话日志
+pp doctor               # 检查配置、认证、沙盒与运行时环境
 pp plugins list         # 管理插件与市场
 pp init-config          # 初始化缺失的 settings.yml / models.yml
 ```

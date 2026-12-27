@@ -85,6 +85,7 @@ pp --version
 
 - `pp stats [--host IP] [--port PORT] [--no-open]` — 启动本地请求与耗时统计看板（默认 `127.0.0.1:3848`）。
 - `pp gc [天数]` — 清理超过指定天数（默认 `90`，范围 `1..=36500`）的过期会话、日志、统计和闲置锁，并重压多帧会话日志。
+- `pp doctor [--json]` — 执行离线只读的环境与配置自检（配置、认证、沙盒、运行时与工作区集成）；`--json` 输出机器可读报告。
 - `pp init-config` — 创建缺失的 `~/.pp/agent/settings.yml` 与 `models.yml`。
 - `pp plugins ...`（别名 `pp plugin ...`）— 从命令行管理插件与插件市场。
 
@@ -788,7 +789,7 @@ pp stats --host 192.168.1.20 --port 4000 --no-open
 
 ### 运行诊断日志
 
-- 除 `pp gc` 与 `pp init-config` 外，其余运行模式自动向 `~/.pp/logs/pp.yyyy-mm-dd.number.log` 追加 JSON Lines（单卷 10 MiB、`0600`、跨进程 flock 协调）。
+- 除 `pp gc`、`pp init-config` 与 `pp doctor` 外，其余运行模式自动向 `~/.pp/logs/pp.yyyy-mm-dd.number.log` 追加 JSON Lines（单卷 10 MiB、`0600`、跨进程 flock 协调）。
 - 启动、跨自然日写入或修改 `log_retention_days`（默认 7 天）时自动按文件名日期清理过期日志。
 - 自动遮蔽密钥与 Bearer 令牌；模型请求失败时会截取有界脱敏分片（最多 64 KiB）以便排查协议兼容性。
 - **Debug 日志（`settings.yml` 设置 `debug: true`）**：额外记录首次请求完整组装 prompt（`~/.pp/logs/prompt-debug.<SESSION_ID>`）与每轮请求状态快照（`~/.pp/logs/debug.yyyy-mm-dd.xxxx`）。`prompt-debug.*` 含源码与提示词，请妥善保管。

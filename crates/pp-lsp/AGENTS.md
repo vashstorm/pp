@@ -30,6 +30,7 @@ LSP (Language Server Protocol) client registry, stdio JSON-RPC transport, adapte
 - A single-file read failure during save sync (`client/save.rs`) does not fail the entire batch: first clear `pending_write`, invalidate diagnostics for that URI, and record the known change kind in `didChangeWatchedFiles`, then return it as a warning and continue with the remaining files in the batch; `edits/sync.rs` merges these warnings into the `sync_saved` report. Transport, cancellation, and notification errors still propagate unchanged.
 - Test fixture paths reference `../../tests/fixtures` two levels up from this crate's manifest; do not copy fixtures.
 - Report DTOs (`ReportStatus`, etc.) come from `pp_core::lsp_report`; the configuration type `LspSettings` comes from `pp_config::config`.
+- Save coordination waits at most `INLINE_WAIT` (500 ms, `src/writethrough.rs`) inline for diagnostics; after the inline timeout the same job continues in the background without re-sending the diagnostic request. Normal saves write to disk as-is and then synchronize real text and versions. Plan/Review/read-only subagents may obtain suggestions while edits remain subject to normal tool gating; queries are in the Read tier and `reload` is in the Write tier. Server processes themselves are not a filesystem sandbox.
 
 ## Entrypoints & Verification
 

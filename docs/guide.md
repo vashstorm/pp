@@ -85,6 +85,7 @@ When the first positional argument matches one of the subcommands below, `pp` ru
 
 - `pp stats [--host IP] [--port PORT] [--no-open]` — Start the local usage and trace web dashboard (default `127.0.0.1:3848`).
 - `pp gc [DAYS]` — Clean expired sessions, logs, stats, and idle locks older than `DAYS` (default `90`, valid `1..=36500`), and recompress multi-frame session journals.
+- `pp doctor [--json]` — Run offline read-only diagnostics for configuration, authentication, sandbox, runtimes, and workspace integrations; `--json` prints the machine-readable report.
 - `pp init-config` — Create missing `~/.pp/agent/settings.yml` and `models.yml`.
 - `pp plugins ...` (alias `pp plugin ...`) — Install, enable, disable, update, list, or manage plugins and marketplaces.
 
@@ -788,7 +789,7 @@ Or run `/stats` inside an interactive session. The web UI includes **Overview**,
 
 ### Diagnostic Logs
 
-- All modes except `pp gc` and `pp init-config` append JSON Lines to `~/.pp/logs/pp.yyyy-mm-dd.number.log` (10 MiB volume rotation, `0600`, flock-synchronized across processes).
+- All modes except `pp gc`, `pp init-config`, and `pp doctor` append JSON Lines to `~/.pp/logs/pp.yyyy-mm-dd.number.log` (10 MiB volume rotation, `0600`, flock-synchronized across processes).
 - Automatically pruned after `log_retention_days` (default 7 days) on startup, day rollover, or setting update.
 - Credentials and bearer tokens are redacted; failed AI responses capture bounded sanitized chunks (up to 64 KiB) for protocol troubleshooting.
 - **Debug logs (`debug: true` in `settings.yml`)**: Also writes full initial assembled prompts to `~/.pp/logs/prompt-debug.<SESSION_ID>` and per-request harness state snapshots to `~/.pp/logs/debug.yyyy-mm-dd.xxxx`. Treat `prompt-debug.*` as sensitive data.

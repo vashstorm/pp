@@ -4,7 +4,7 @@ See the [workspace root guidelines](../../AGENTS.md) for general conventions; ru
 
 ## Responsibilities & Dependencies
 
-macOS Seatbelt (`sandbox-exec`) sandbox policy resolution, platform probing, command-line wrapper generation, and path read/write guards. Depends on `pp-config` and `anyhow`; must not depend on `pp-core`, `pp-workspace`, `pp-bash`, `pp-eval`, `pp-tools`, `pp-runtime`, `pp-cli`, or `pp-tui*`.
+macOS Seatbelt (`sandbox-exec`) and Linux Bubblewrap (`bwrap`) sandbox policy resolution, platform probing, command-line wrapper generation, and path read/write guards. Depends on `pp-config` and `anyhow`; must not depend on `pp-core`, `pp-workspace`, `pp-bash`, `pp-eval`, `pp-tools`, `pp-runtime`, `pp-cli`, or `pp-tui*`.
 
 | Source | Responsibility |
 |---|---|
@@ -21,8 +21,8 @@ macOS Seatbelt (`sandbox-exec`) sandbox policy resolution, platform probing, com
 - The read guard has two entrypoints: single-path `Policy::check_read` always normalizes; traversal pruning `Policy::is_read_denied` first takes a component-level lexical fast path for paths that are already absolute and contain no `..`—if the path is neither an ancestor nor a descendant of any denied root (including system aliases such as macOS `/tmp` ↔ `/private/tmp`), it allows immediately without calling `canonicalize`; all other cases fall back to `normalize_path` so the denied set never shrinks. `is_read_denied_resolved` always normalizes and is used during traversal only for symlink entries (and entries whose `file_type` cannot be obtained), because lexical paths cannot foresee link targets.
 - Platform probing runs at most once when needed: `Sandbox::new` does not call `seatbelt::probe_platform()` when `mode = off`, leaving `SandboxState.probe` unprobed (`status()` still reports `effective=off` with no downgrade reason, and `policy()` is `None`); the first transition to an enabled mode via `set_mode_override`/`update_settings_mode` runs the probe once, preserving fail-closed semantics for explicit `workspace-write`/`read-only`. `Sandbox::disabled()` and `with_probe_for_test` remain the existing placeholder/injection entrypoints.
 - SBPL templates contain only fixed literals and `(param "...")` references; all paths are passed via `-D K=V` parameters to prevent escape injection.
-- `auto` degrades to off with a recorded reason when unavailable on macOS (missing binary or nested sandbox); explicit `workspace-write`/`read-only` must fail closed with an error when unavailable.
-- On non-macOS platforms, `probe_platform()` always reports unavailable and `auto` is equivalent to `off`.
+- `auto` degrades to off with a recorded reason when the platform probe fails (macOS: missing binary or nested sandbox; Linux: missing `bwrap`, old `bwrap`, or unavailable unprivileged user namespaces); explicit `workspace-write`/`read-only` must fail closed with an error when unavailable.
+- On other platforms (neither macOS nor Linux), `probe_platform()` always reports unavailable and `auto` is equivalent to `off`.
 
 ## Entrypoints & Verification
 

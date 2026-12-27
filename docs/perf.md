@@ -12,7 +12,7 @@
 - 回环 mock provider（Chat Completions SSE）由 `docs/perf.md` 记录的最小 Python 脚本提供，
   通过 `probe.json` 指定本轮要触发的一次工具调用与轮数，因此既能测启动，也能测真实工具路径。
 
-release profile 本轮保持不变（`opt-level = "z"`、`codegen-units = 16`、`strip = true`）。
+release profile 本轮保持不变（`opt-level = 2`、`codegen-units = 4`、`strip = true`、`lto = "fat"`）。
 
 ```sh
 # 夹具（/private/tmp/perf_fixtures）：1k / 10k / 50k 个文件的多层目录，5k 行文本，3k 行文本

@@ -21,11 +21,11 @@ TUI 按帧合并同一目标、类型和轮次的文本分片；达到 64 KiB �
 
 ## 帧成本机制（本轮改动）
 
-本节只描述机制与可重复验证的确定性断言，不引入新的本机数字；上文“本机测量”的数字来自既有基线，本轮未重新采集。上一轮执行环境禁止创建伪终端（`openpty: Operation not permitted`），`PP_TUI_PERF_ASSERT=1` 的 release PTY 断言与 `cli_agent` `tui::` 用例当时无法运行；作为替代，整帧拷贝、预览回退、输入框排版与状态栏字段的复用均有 `-p pp-ui` 的确定性用例覆盖。本轮环境允许创建伪终端，相关 PTY 断言已按下文“第二轮改动与复测”重新运行。
+本节只描述机制与可重复验证的确定性断言，不引入新的本机数字；上文“本机测量”的数字来自既有基线，本轮未重新采集。上一轮执行环境禁止创建伪终端（`openpty: Operation not permitted`），`PP_TUI_PERF_ASSERT=1` 的 release PTY 断言与 `cli_agent` `tui::` 用例当时无法运行；作为替代，整帧拷贝、预览回退、输入框排版与状态栏字段的复用均有 `pp-tui-render`/`pp-tui-panels`/`pp-tui` 的确定性用例覆盖。本轮环境允许创建伪终端，相关 PTY 断言已按下文“第二轮改动与复测”重新运行。
 
 - **整帧缓冲只保留一份**：`surface.rs` 的差分基线与主屏幕基线改为 `Arc<Buffer>`，普通帧的 `previous` 与 `main` 共享同一块内存；`App::draw_with_layout` 只在退出路径写 `normal_snapshot`，`paint_surface` 只在非退出帧保留一份整帧拷贝。此前普通帧每帧最多产生 4 次整帧克隆，现在固定为 2 次（一份交给差分基线，一份是帧本身的拷贝）。`cleaned`／`scrolled` 分支仍在需要时另行构造清理后的基线，语义未变。
 - **输入框几何每帧只算一次**：`paint_surface` 先算 `App::main_layout`，原生批次与整帧绘制共用同一 `MainLayout`；`App::main_layout` 签名保持不变，仍可由测试直接调用。此前每帧会经 `input_rows` 把主输入框排版 3 次（布局一次、绘制一次、原生批次路径再一次）。
-- **预览回退只复制续接行**：`EntryLayout` 改为“已排版前缀 `Option<Arc<EntryLayout>>` + 预览尾部 `Vec<LayoutLine>`”，按 `len()`／`iter()`／`get(i)` 读取；“续接末行”由 `EntryLayout::appended` 复制一次，其余前缀行跨帧共享 `Arc`。因此已进入原生历史的前缀行不会被预览改写，滚动锚点保持稳定。确定性断言：`layout_worker_preview_reuses_rendered_prefix_without_copying_lines` 用 `std::ptr::eq` 断言首行仍是同一块内存、末行被复制，并用 `Arc::ptr_eq` 断言无新增正文时整份布局直接复用。
+- **预览回退只复制续接行**：`EntryLayout` 改为“已排版前缀 `Option<Arc<EntryLayout>>` + 预览尾部 `Vec<LayoutLine>`”，按 `len()`／`iter()`／`get(i)` 读取；“续接末行”由 `EntryLayout::appended` 复制一次，其余前缀行跨帧共享 `Arc`。因此已进入原生历史的前缀行不会被预览改写，滚动锚点保持稳定。确定性断言：`render_worker::tests::layout_worker_append_preview_matches_markdown_for_word_wrap_indents_and_newlines` 用 `std::ptr::eq` 断言首行仍是同一块内存、末行被复制，并用 `Arc::ptr_eq` 断言无新增正文时整份布局直接复用。
 - **排版背压**：`render_worker::Ticket` 记录 `in_flight`；上一任务未回写前不再排队新任务，流式增量只让 `version` 单调自增，回写后同一帧内补发最新版本。避免每个分片都排成一次全量重解析。
 - **bash 尾部预览只生成尾部**：`tail_output` 从末尾逻辑行反向生成，攒满 `limit` 个屏幕行即停止，头部只统计行数（可打印 ASCII 且不超宽时走长度快路径），`[stderr]` 分隔后的着色与“N earlier lines, showing L of T”的计数口径保持不变；展开视图仍完整换行。
 - **状态栏**：`title_field` 按字素增量累加列宽，不再为每个前缀重新度量整串；`metric_fields` 先按列宽预算决定保留哪些字段，最后只调用一次 `join_fields`（此前每降一级都重建整行并克隆全部 span）；`context_field` 由 `draw_input_status` 每帧构造一次后经 `statusline::Metrics` 传入。
@@ -126,12 +126,12 @@ Completions provider、隔离 HOME、release 二进制）：进程 CPU 0.84–0.
 本轮新增的确定性断言：
 
 ```sh
-cargo nextest run --locked -p pp-ui --lib -E 'test(layout_worker_) | test(bash_card) | test(metric_fields) | test(context_field)'
+cargo nextest run --locked -p pp-tui-render -E 'test(layout_worker_) | test(bash_card) | test(metric_fields)'
 ```
 
 ```sh
-cargo nextest run --locked --workspace -E 'test(frame_clock) | test(stream_buffer) | test(markdown_block_cache) | test(layout_worker_) | test(tui_max_fps) | test(streaming_frame_batches)'
-cargo nextest run --locked --workspace -E 'test(tui::render_worker::) | test(tui::transcript::) | test(tui::surface::) | test(streaming_frame_batches) | test(stream_buffer) | test(tui_runtime_responsiveness) | test(tui_scrolled_stream_) | test(native_tui_)'
+cargo nextest run --locked --workspace -E 'test(frame_clock) | test(stream_buffer) | test(markdown_block_cache) | test(layout_worker_)'
+cargo nextest run --locked --workspace -E 'test(render_worker::) | test(transcript::) | test(surface::) | test(stream_buffer) | test(tui_runtime_responsiveness) | test(tui_scrolled_stream_) | test(native_tui_)'
 PP_TUI_PERF_ASSERT=1 cargo nextest run --release --locked -p pp --test cli_agent tui_runtime_responsiveness --success-output immediate
 cargo nextest run --locked --workspace
 cargo check --locked --workspace --all-targets
@@ -141,26 +141,28 @@ cargo fmt --all --check
 
 完整回归运行工作区默认档。`--profile quick` 只保留少量真实 PTY 冒烟用例，性能回归使用上面的定向命令。
 
-`streaming_frame_batches` 这条筛选在当前测试集中零匹配：先从 `cargo nextest list` 确认命中再运行，零匹配不算通过。实际存在的是
+上面每条筛选在运行前先以 `cargo nextest list --locked --workspace` 确认命中；零匹配不算通过。早期版本的 `streaming_frame_batches`、`tui_max_fps` 与 `context_field` 筛选已随测试重组失效，当前由
 `tui::native_tui_resume_hides_cursor_until_history_rebuild_finishes_both_protocols`、
-`tui::tui_scrolled_stream_assistant_keeps_history_and_input_both_protocols` 与
-`tui::streaming_cases::streaming_tui_both_protocols_live_colors_scroll_resize_and_bash`。
+`tui::tui_scrolled_stream_assistant_keeps_history_and_input_both_protocols`、
+`tui::streaming_cases::streaming_tui_both_protocols_live_colors_scroll_resize_and_bash` 与
+`render_worker::tests::layout_worker_append_preview_matches_markdown_for_word_wrap_indents_and_newlines`
+等用例覆盖。
 
 第二轮实际运行的命令（`TMPDIR` 必须在工作树外，否则仓库自身的 `AGENTS.md` 会被当成项目指令）：
 
 ```sh
-TMPDIR=/tmp cargo nextest run --locked -p pp-ui --lib
+TMPDIR=/tmp cargo nextest run --locked --workspace --lib
 TMPDIR=/tmp cargo nextest run --release --locked -p pp --test cli_agent -E 'test(native_tui_) | test(tui_scrolled_stream_) | test(streaming_tui_both_protocols) | test(transcript_blocks_markdown_thinking)'
 TMPDIR=/tmp PP_TUI_PERF_ASSERT=1 cargo nextest run --release --locked -p pp --test cli_agent tui_runtime_responsiveness --success-output immediate
 TMPDIR=/tmp cargo nextest run --locked --workspace
 ```
 
-结果：`-p pp-ui --lib` 361 项、release PTY 定向 4 项、`tui_runtime_responsiveness` 1 项、全量 `--workspace` 1180 项全部通过。
+结果：当时 `-p pp-ui --lib` 361 项、release PTY 定向 4 项、`tui_runtime_responsiveness` 1 项、全量 `--workspace` 1180 项全部通过（`pp-ui` 已拆分为 `pp-tui-render`/`pp-tui-panels`/`pp-tui`；当前等价命令为 `cargo nextest run --locked --workspace --lib`）。当前仓库核对：全量 `TMPDIR=/tmp cargo nextest run --locked --workspace` 1149 项全部通过，`--profile quick` 782 项通过。
 三次全量回归中有一次（第二轮编辑文档前）出现单项失败 `pp-runtime agent::plan_workflow::tests::reconcile_resume_cases::plan_missing_archive_continuation_and_restore_detach`：
 该用例单独运行、`-p pp-runtime --lib` 连跑三次、`test(plan_)` 并行连跑三次以及随后两次全量运行都通过，未复现，也不能归因于本轮改动；
 报告全量结果时以通过的两次为准，并把这次未复现的失败如实记录在此。
 
-全量并行回归运行 1437 项，1436 项通过，`tui_menu_overlay_keeps_input_cursor_and_history_anchored` 失败；该用例随后单独串行通过，与持续输出用例组成的小集合并行运行也通过。尚未确定首次失败原因，不能将本轮验证表述为全量通过。全量之后新增的分块工作量对照用例已单独通过；最后的缓冲阈值调整也通过流式与 PTY 定向验证，未重复全量回归。
+全量并行回归运行 1437 项（当时用例数），1436 项通过，`tui_menu_overlay_keeps_input_cursor_and_history_anchored` 失败；该用例随后单独串行通过，与持续输出用例组成的小集合并行运行也通过。尚未确定首次失败原因，不能将本轮验证表述为全量通过。全量之后新增的分块工作量对照用例已单独通过；最后的缓冲阈值调整也通过流式与 PTY 定向验证，未重复全量回归。`tui_menu_overlay_keeps_input_cursor_and_history_anchored` 已不在当前测试集中；当前全量核对为 1149/1149 通过。
 
 滚动稳定性回归使用通道暂停后台排版，分别断言等待期间和完成后的正文、样式与锚点，并覆盖长消息、宽度变化、替换、取消与原生历史门禁。双协议 PTY 用例以默认 60 FPS 发送真实 SGR 滚轮、列表／代码块和连续正文／思考分片，比较固定历史区域的终端内容与样式，验证输入、回到底部及备用屏幕切换次数。这些自动检查不等同于真实终端渲染器的视觉验收，终端同步更新兼容性需要另行观察。
 
