@@ -3,17 +3,14 @@
 # requires-python = ">=3.11"
 # dependencies = ["markdown-it-py>=3.0"]
 # ///
-"""Convert docs/guide.md and docs/guide.zh-CN.md into one bilingual index.html.
+"""Build a bilingual guide index and one HTML file per chapter.
 
 Usage:
     scripts/tran2html.py -t [-o dist/index.html]
 
-English comes from docs/guide.md and Simplified Chinese from docs/guide.zh-CN.md.
-Both are embedded in a single page; English is shown by default and a switch in
-the top bar (or `?lang=zh`) selects Chinese. The stylesheet, script, and logo in
-scripts/tran2html.css, scripts/tran2html.js, and docs/assets/logo.svg are inlined,
-so the file has no external assets and can be copied as-is into an nginx root
-directory.
+Both languages, the stylesheet, script, and logo are embedded in each page.
+Keep the generated files together when moving or serving the guide. A custom
+entry name such as book.html prefixes the chapters (book-getting-started.html).
 """
 
 from __future__ import annotations
@@ -56,8 +53,7 @@ class Lang:
     ui: dict[str, str]
 
 
-# `contents` is both the navigation label and the heading of the in-page table of
-# contents, which the navigation rail replaces and the HTML therefore drops.
+# The generated directory replaces the Markdown section named by `contents`.
 LANGS = (
     Lang(
         "en",
@@ -124,6 +120,16 @@ ICONS = """<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="t
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
 <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
 <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+<symbol id="i-getting-started" viewBox="0 0 24 24"><path d="m3 4 18 7-18 9 3-8-3-8Zm3 8 15-1"/></symbol>
+<symbol id="i-configuration" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+<symbol id="i-interactive-experience" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+<symbol id="i-tools-security" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5l8-3Zm-4 10 3 3 5-6"/></symbol>
+<symbol id="i-extensibility" viewBox="0 0 24 24"><path d="M4 7h5a3 3 0 1 1 5 0h4v4a3 3 0 1 1 0 5v5h-5a3 3 0 1 0-5 0H4Z"/></symbol>
+<symbol id="i-sessions-context" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></symbol>
+<symbol id="i-operations" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+<symbol id="i-engineering" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
 </svg>"""
 
 
@@ -140,10 +146,13 @@ def inline_text(token: Token) -> str:
     )
 
 
-def assign_heading_ids(tokens: list[Token], prefix: str) -> list[tuple[int, str, str]]:
+Heading = tuple[int, str, str]
+
+
+def assign_heading_ids(tokens: list[Token], prefix: str) -> list[Heading]:
     """Set a language-prefixed `id` on every heading; return (level, id, title)."""
     seen: dict[str, int] = {}
-    headings: list[tuple[int, str, str]] = []
+    headings: list[Heading] = []
     for i, tok in enumerate(tokens):
         if tok.type != "heading_open":
             continue
@@ -275,130 +284,221 @@ def rewrite_tokens(tokens: list[Token], prefix: str, base: Path) -> None:
                 dead = False
 
 
-def split_document(tokens: list[Token], skip: str) -> tuple[list[Token], list[Token]]:
-    """Split tokens into the preamble before the first h2 and the body.
+@dataclass
+class Page:
+    tokens: list[Token]
+    headings: list[Heading]
+    name: str = ""
+    icon_name: str = "book"
 
-    The body drops the h2 section titled `skip`, whose table of contents the
-    navigation rail replaces.
-    """
-    starts = [
-        i
-        for i, tok in enumerate(tokens)
-        if tok.type == "heading_open" and tok.tag == "h2"
-    ]
-    if not starts:
-        return tokens, []
-    preamble = tokens[: starts[0]]
-    body: list[Token] = []
-    for start, end in zip(starts, starts[1:] + [len(tokens)]):
-        if inline_text(tokens[start + 1]) != skip:
-            body.extend(tokens[start:end])
-    return preamble, body
+    @property
+    def title(self) -> str:
+        return self.headings[0][2]
 
+    @property
+    def slug(self) -> str:
+        return self.headings[0][1]
 
-def render_nav(headings: list[tuple[int, str, str]], label: str) -> str:
-    """Render headings as nested lists: chapters, their sections, their subsections."""
-    out = [f'<nav class="toc" aria-label="{escape(label)}">', "<ol>"]
-    depth = 1
-    first = True
-    for level, slug, title in headings:
-        if not 2 <= level <= 4:
-            continue
-        target = min(level - 1, depth + 1)
-        if first:
-            first = False
-        elif target > depth:
-            out.append("<ol>")
-            depth += 1
-        else:
-            out.append("</li>")
-            while depth > target:
-                out.append("</ol></li>")
-                depth -= 1
-        out.append(f'<li><a href="#{escape(slug)}">{escape(title)}</a>')
-    while depth > 0:
-        out.append("</li></ol>")
-        depth -= 1
-    out.append("</nav>")
-    return "\n".join(out)
+    def document_title(self, lang: Lang) -> str:
+        guide = lang.ui["title"]
+        return f"{self.title} · {guide}" if self.headings[0][0] == 2 else guide
+
+    def href(self, current: Page, slug: str = "") -> str:
+        path = "" if self is current else quote(self.name)
+        return escape(f"{path}#{slug or self.slug}")
 
 
-def render_doc(lang: Lang, logo: str, version: str) -> tuple[str, list[int]]:
-    ui = lang.ui
-    md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
-    # Wide reference tables scroll inside their own box instead of stretching the page.
-    md.renderer.rules["table_open"] = lambda tokens, idx, options, env: (
-        '<div class="table-wrap"><table>'
-    )
-    md.renderer.rules["table_close"] = lambda tokens, idx, options, env: (
-        "</table></div>"
-    )
+def split_document(md: MarkdownIt, lang: Lang) -> list[Page]:
+    """Assign stable IDs before splitting so old deep links still resolve."""
     tokens = md.parse(lang.source.read_text(encoding="utf-8"))
     headings = assign_heading_ids(tokens, lang.code)
     rewrite_tokens(tokens, lang.code, lang.source)
-    preamble, body = split_document(tokens, ui["contents"])
-    # The dropped table of contents must not leave a dead link in the rail.
-    body_ids = {tok.attrGet("id") for tok in body if tok.type == "heading_open"}
-    nav = [heading for heading in headings if heading[1] in body_ids]
-    nav_levels = [level for level, _, _ in nav if 2 <= level <= 4]
-    hero = md.renderer.render(preamble, md.options, {})
-    content = md.renderer.render(body, md.options, {})
-    rendered = f"""<div class="doc" data-doc="{lang.code}" lang="{lang.html_lang}" data-title="{escape(ui["title"])}" data-copy="{escape(ui["copy"])}" data-copied="{escape(ui["copied"])}" data-permalink="{escape(ui["permalink"])}" data-top="{escape(ui["top"])}">
+    starts = [
+        i
+        for i, tok in enumerate(tokens)
+        if tok.type == "heading_open" and tok.tag == "h2" and tok.level == 0
+    ]
+    pages = []
+    for start, end in zip([0, *starts], [*starts, len(tokens)]):
+        if start and inline_text(tokens[start + 1]) == lang.ui["contents"]:
+            continue
+        part = tokens[start:end]
+        ids = {tok.attrGet("id") for tok in part if tok.type == "heading_open"}
+        if start:
+            # Each chapter becomes a standalone document with one h1.
+            for tok in part:
+                if tok.type in ("heading_open", "heading_close"):
+                    tok.tag = f"h{int(tok.tag[1:]) - 1}"
+        pages.append(Page(part, [h for h in headings if h[1] in ids]))
+    return pages
+
+
+def icon(name: str) -> str:
+    return f'<svg class="icon" aria-hidden="true"><use href="#i-{name}"/></svg>'
+
+
+def render_nav(pages: list[Page], current: Page, label: str) -> str:
+    """Keep all sections searchable, expanding only the current chapter."""
+    out = [f'<nav class="toc" aria-label="{escape(label)}"><ol>']
+    for page in pages:
+        active = ' aria-current="page"' if page is current else ""
+        out.append(
+            f'<li><a href="{page.href(current)}"{active}>'
+            f"{icon(page.icon_name)}{escape(label if page is pages[0] else page.title)}</a>"
+        )
+        if len(page.headings) > 1:
+            out.append("<ol>")
+            for level, slug, title in page.headings[1:]:
+                if level <= 4:
+                    out.append(
+                        f'<li class="level-{level}"><a href="{page.href(current, slug)}">'
+                        f"{escape(title)}</a></li>"
+                    )
+            out.append("</ol>")
+        out.append("</li>")
+    return "".join(out) + "</ol></nav>"
+
+
+def directory(pages: list[Page], lang: Lang) -> str:
+    out = [
+        f'<h2 id="{lang.code}-{github_slug(lang.ui["contents"])}">{lang.ui["contents"]}</h2>',
+        '<ol class="directory">',
+    ]
+    for page in pages[1:]:
+        sections = "".join(
+            f'<li><a href="{page.href(pages[0], slug)}">{escape(title)}</a></li>'
+            for level, slug, title in page.headings
+            if level == 3
+        )
+        out.append(
+            f'<li><a class="chapter" href="{page.href(pages[0])}">'
+            f"{escape(page.title)}{icon('arrow')}</a><ul>{sections}</ul></li>"
+        )
+    return "".join(out) + "</ol>"
+
+
+def pager(pages: list[Page], index: int) -> str:
+    current = pages[index]
+    prev = pages[index - 1]
+    links = f'<a rel="prev" href="{prev.href(current)}">{icon("arrow")}{escape(prev.title)}</a>'
+    if index + 1 < len(pages):
+        following = pages[index + 1]
+        links += f'<a rel="next" href="{following.href(current)}">{escape(following.title)}{icon("arrow")}</a>'
+    return f'<nav class="pager">{links}</nav>'
+
+
+def render_doc(
+    md: MarkdownIt,
+    lang: Lang,
+    pages: list[Page],
+    index: int,
+    logo: str,
+    version: str,
+) -> str:
+    ui = lang.ui
+    page = pages[index]
+    title = page.document_title(lang)
+    content = md.renderer.render(page.tokens, md.options, {})
+    # Resolve the prefixed fragments from both Markdown and raw HTML.
+    targets = {slug: target for target in pages for _, slug, _ in target.headings}
+    targets[f"{lang.code}-{github_slug(ui['contents'])}"] = pages[0]
+
+    def resolve(match: re.Match[str]) -> str:
+        href = match.group(1)
+        if href.startswith("#") and (target := targets.get(href[1:])):
+            return f'href="{target.href(page, href[1:])}"'
+        return match.group(0)
+
+    content = HTML_HREF.sub(resolve, content)
+    if index:
+        content = f"<article>{content}</article>{pager(pages, index)}"
+    else:
+        content = f"""<header class="hero">
+<div class="hero-text">{content}</div>
+<svg class="route" viewBox="0 0 240 150" aria-hidden="true">
+<path d="M5 129C60 104 108 149 120 108S56 75 84 112Q111 146 182 60" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5"/>
+<circle cx="5" cy="129" r="4" fill="currentColor"/>
+<image href="{logo}" x="145" y="6" width="88" height="88" transform="rotate(-15 189 50)"/>
+</svg>
+</header>{directory(pages, lang)}"""
+    return f"""<div class="doc" data-doc="{lang.code}" lang="{lang.html_lang}" data-title="{escape(title)}" data-copy="{escape(ui["copy"])}" data-copied="{escape(ui["copied"])}" data-permalink="{escape(ui["permalink"])}" data-top="{escape(ui["top"])}">
 <a class="skip-link" href="#{lang.code}-content">{escape(ui["skip"])}</a>
 <aside class="rail" id="{lang.code}-rail">
-<a class="brand" href="#{lang.code}-top"><img class="brand-mark" src="{logo}" alt="" width="40" height="40"><span><span class="brand-head"><span class="brand-name">pp</span><span class="brand-version">{escape(version)}</span></span><span class="brand-tag">{escape(ui["tagline"])}</span></span></a>
+<a class="brand" href="{pages[0].href(page)}"><img class="brand-mark" src="{logo}" alt="" width="40" height="40"><span><span class="brand-head"><span class="brand-name">pp</span><span class="brand-version">{escape(version)}</span></span><span class="brand-tag">{escape(ui["tagline"])}</span></span></a>
 <div class="filter">
 <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
 <input type="search" placeholder="{escape(ui["filter"])}" aria-label="{escape(ui["filter"])}" autocomplete="off" spellcheck="false">
+<kbd>/</kbd>
 <button class="filter-clear" type="button" aria-label="{escape(ui["clear"])}" hidden><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
 </div>
-{render_nav(nav, ui["contents"])}
+{render_nav(pages, page, ui["contents"])}
 <p class="toc-empty" hidden>{escape(ui["filter_empty"])}</p>
 </aside>
-<div class="sheet">
+<div class="sheet" id="{lang.code}-top">
 <header class="masthead">
 <button class="menu" type="button" aria-controls="{lang.code}-rail" aria-expanded="false" aria-label="{escape(ui["menu"])}"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
-<p class="running" aria-hidden="true"><span class="running-chapter"></span><span class="running-section"></span></p>
+<p class="running"><a href="{pages[0].href(page)}">{escape(pages[0].title)}</a><span class="running-chapter">{escape(page.title) if index else ""}</span><span class="running-section"></span></p>
 <div class="lang-switch" role="group" aria-label="{escape(ui["language"])}">
 <a href="#" data-lang="en" lang="en">English</a><a href="#" data-lang="zh" lang="zh-CN">中文</a>
 </div>
 <div class="flight" aria-hidden="true"><i></i><img src="{logo}" alt=""></div>
 </header>
 <main id="{lang.code}-content" tabindex="-1">
-<header class="hero" id="{lang.code}-top">
-<img class="hero-mark" src="{logo}" alt="" width="88" height="88">
-<div class="hero-text">
-{hero}
-</div>
-</header>
 {content}
 </main>
 <footer class="colophon"><p>pp {escape(version)} · {escape(ui["colophon"])} <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">{escape(ui["home"])}</a></p></footer>
 </div>
 </div>
 """
-    return rendered, nav_levels
 
 
-def convert() -> str:
+def convert(output: Path) -> dict[str, str]:
     css = CSS_FILE.read_text(encoding="utf-8")
     js = JS_FILE.read_text(encoding="utf-8")
     logo = svg_data_uri(LOGO_FILE)
     version = read_version()
-    rendered = [render_doc(lang, logo, version) for lang in LANGS]
-    levels = [doc_levels for _, doc_levels in rendered]
-    if len(levels) > 1 and any(item != levels[0] for item in levels[1:]):
-        print(
-            "warning: heading structure differs between guides; language switching may land on a mismatched section",
-            file=sys.stderr,
+    md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+    md.renderer.rules["table_open"] = lambda tokens, idx, options, env: (
+        '<div class="table-wrap"><table>'
+    )
+    md.renderer.rules["table_close"] = lambda tokens, idx, options, env: (
+        "</table></div>"
+    )
+    guides = [split_document(md, lang) for lang in LANGS]
+    if len(guides[0]) != len(guides[1]):
+        raise ValueError("Both guides must have the same number of chapters")
+    prefix = "" if output.stem == "index" else output.stem + "-"
+    names = set()
+    for index, pair in enumerate(zip(*guides)):
+        english, chinese = pair
+        if [h[0] for h in english.headings] != [h[0] for h in chinese.headings]:
+            print(
+                f"warning: heading structure differs in {english.title}",
+                file=sys.stderr,
+            )
+        key = re.sub("-+", "-", english.slug.removeprefix("en-"))
+        name = f"{prefix}{key}.html" if index else output.name
+        if name in names:
+            raise ValueError(f"Duplicate output name: {name}")
+        names.add(name)
+        for page in pair:
+            page.name = name
+            if index:
+                page.icon_name = key if f'id="i-{key}"' in ICONS else "book"
+
+    files = {}
+    for index, page in enumerate(guides[0]):
+        docs = "".join(
+            render_doc(md, lang, pages, index, logo, version)
+            for lang, pages in zip(LANGS, guides)
         )
-    docs = "".join(doc_html for doc_html, _ in rendered)
-    return f"""<!DOCTYPE html>
+        title = page.document_title(LANGS[0])
+        files[page.name] = f"""<!DOCTYPE html>
 <html lang="en" data-lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pp · User Guide</title>
+<title>{escape(title)}</title>
 <meta name="description" content="User guide for pp, a Pi-style terminal coding agent written in Rust.">
 <link rel="icon" href="{logo}">
 <style>
@@ -409,15 +509,16 @@ def convert() -> str:
 <body>
 {ICONS}
 <div class="scrim"></div>
-{docs}<button class="to-top" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
+{docs}<button class="to-top" type="button" hidden>{icon("up")}</button>
 </body>
 </html>
 """
+    return files
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Convert docs/guide.md and docs/guide.zh-CN.md into one bilingual index.html."
+        description="Generate a bilingual guide index and one HTML page per chapter."
     )
     parser.add_argument(
         "-t",
@@ -430,7 +531,7 @@ def main() -> int:
         "--output",
         type=Path,
         default=DEFAULT_OUTPUT,
-        help="output file (default: dist/index.html)",
+        help="index file (default: dist/index.html), with chapters alongside it",
     )
     args = parser.parse_args()
     if not args.transform:
@@ -446,10 +547,16 @@ def main() -> int:
         if not source.is_file():
             print(f"error: input not found: {source}", file=sys.stderr)
             return 1
-    html = convert()
+    try:
+        files = convert(args.output)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(html, encoding="utf-8")
-    print(f"tran2html: wrote {args.output} ({args.output.stat().st_size} bytes)")
+    for name, html in files.items():
+        path = args.output.with_name(name)
+        path.write_text(html, encoding="utf-8")
+        print(f"tran2html: wrote {path} ({path.stat().st_size} bytes)")
     return 0
 
 

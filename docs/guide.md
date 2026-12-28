@@ -35,7 +35,7 @@ Install `pp` and learn how each invocation starts and exits.
 
 #### Building from Source
 
-Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets also require `uv` (they regenerate `dist/index.html` from `docs/guide.md` and `docs/guide.zh-CN.md` first); `make install-dev` additionally requires `jq`.
+Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets use `uv` to regenerate `dist/index.html` and the chapter pages alongside it from `docs/guide.md` and `docs/guide.zh-CN.md` before installation. `make install-dev` also requires `jq`.
 
 ```sh
 make install            # Build release binary and install to ~/.local/bin/pp (same as make install-release)

@@ -1,11 +1,11 @@
 /*
- * Behaviour for the single-file bilingual guide page built by scripts/tran2html.py.
+ * Behaviour for the bilingual guide pages built by scripts/tran2html.py.
  * Loaded in <head> so the selected language applies before first paint; DOM work waits for readiness.
  */
 (() => {
   const root = document.documentElement;
   const STORE_KEY = "pp-lang";
-  const HEADINGS = "main h2[id], main h3[id], main h4[id]";
+  const HEADINGS = "article h1[id], article h2[id], article h3[id]";
   const MOBILE_WIDTH = 900;
   const ACTIVE_SLACK = 4;
 
@@ -81,7 +81,6 @@
         filter: el.querySelector(".filter input"),
         filterClear: el.querySelector(".filter-clear"),
         empty: el.querySelector(".toc-empty"),
-        chapter: el.querySelector(".running-chapter"),
         section: el.querySelector(".running-section"),
         flight: el.querySelector(".flight"),
         menu: el.querySelector(".menu"),
@@ -171,6 +170,7 @@
     function runFilter(view) {
       const query = view.filter.value.trim().toLowerCase();
       view.filterClear.hidden = query === "";
+      view.rail.classList.toggle("filtering", query !== "");
       for (const item of view.el.querySelectorAll(".toc li")) {
         item.hidden = query !== "" && !item.textContent.toLowerCase().includes(query);
       }
@@ -179,7 +179,17 @@
 
     function activeIndex(view) {
       // A heading jumped to from the rail lands exactly on the offset; the slack keeps it active.
-      let index = -1;
+      if (!view.headings.length) return -1;
+      // The last few sections may be too short to reach the sticky header.
+      if (window.scrollY + window.innerHeight >= root.scrollHeight - 1) {
+        const target = view.headings.findIndex(({ el }) =>
+          location.hash === `#${encodeURIComponent(el.id)}` &&
+          el.getBoundingClientRect().top >= offset - ACTIVE_SLACK
+        );
+        if (target >= 0) return target;
+        if (window.scrollY > 0) return view.headings.length - 1;
+      }
+      let index = 0;
       for (let i = 0; i < view.headings.length; i++) {
         if (view.headings[i].el.getBoundingClientRect().top > offset + ACTIVE_SLACK) break;
         index = i;
@@ -203,26 +213,33 @@
       for (const link of view.links) {
         const on = id !== null && link.getAttribute("href") === `#${id}`;
         link.classList.toggle("is-active", on);
-        if (on) {
-          link.setAttribute("aria-current", "location");
-          activeLink = link;
-        } else {
-          link.removeAttribute("aria-current");
-        }
+        if (on) activeLink = link;
+        if (link.getAttribute("aria-current") === "page") continue;
+        if (on) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
       }
-      let chapter = "";
       let section = "";
       for (let i = index; i >= 0; i--) {
         const heading = view.headings[i];
-        if (!section && heading.level === 3) section = heading.text;
         if (heading.level === 2) {
-          chapter = heading.text;
+          section = heading.text;
           break;
         }
       }
-      view.chapter.textContent = chapter;
       view.section.textContent = section;
       if (activeLink) revealInRail(view.rail, activeLink);
+    }
+
+    // Legacy bookmarks point to index.html#<language>-<heading>.
+    function followHash() {
+      const lang = /^#(en|zh)-/.exec(location.hash)?.[1];
+      if (lang) applyLang(lang);
+      const view = currentView();
+      if (!view || !location.hash) return;
+      const link = view.links.find((item) => item.hash === location.hash);
+      if (link && link.pathname !== location.pathname) {
+        location.replace(link.href);
+      }
     }
 
     function update() {
@@ -246,6 +263,7 @@
 
     function setNav(open) {
       root.classList.toggle("nav-open", open);
+      toTop.inert = open;
       for (const view of views) {
         view.menu.setAttribute("aria-expanded", String(open));
         view.sheet.inert = open;
@@ -270,7 +288,7 @@
         history.replaceState(null, "", `#${target.id}`);
       } else {
         window.scrollTo(0, 0);
-        history.replaceState(null, "", `${location.pathname}${location.search}`);
+        history.replaceState(null, "", `#${lang}-top`);
       }
       update();
     }
@@ -297,6 +315,7 @@
         behavior: reducedMotion() ? "auto" : "smooth",
       });
       history.pushState(null, "", href);
+      onScroll();
       // The skip link must also move focus, which the prevented default would have done.
       if (link.classList.contains("skip-link")) target.focus({ preventScroll: true });
     });
@@ -305,11 +324,10 @@
       const view = currentView();
       if (!view) return;
       if (event.key === "Escape") {
-        if (root.classList.contains("nav-open")) closeNav(true);
-        else if (document.activeElement === view.filter && view.filter.value) {
+        if (document.activeElement === view.filter && view.filter.value) {
           view.filter.value = "";
           runFilter(view);
-        }
+        } else closeNav(true);
         return;
       }
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -347,6 +365,12 @@
       onScroll();
     });
 
+    window.addEventListener("hashchange", () => {
+      followHash();
+      update();
+    });
+    applyLang(currentLang());
+    followHash();
     update();
   });
 })();

@@ -35,7 +35,7 @@
 
 #### 源码构建安装
 
-需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒；两个 `make install*` 目标还需 `uv`（会先由 `docs/guide.md` 与 `docs/guide.zh-CN.md` 重新生成 `dist/index.html`），`make install-dev` 另需 `jq`）。
+需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒）。两个 `make install*` 目标都会在安装前使用 `uv`，从 `docs/guide.md` 和 `docs/guide.zh-CN.md` 重新生成指南首页 `dist/index.html` 和同目录下的各章 HTML 文件。`make install-dev` 另需 `jq`。
 
 ```sh
 make install            # 发布版构建并安装到 ~/.local/bin/pp（等价于 make install-release）
