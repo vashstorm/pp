@@ -17,11 +17,9 @@
   --sky: #225ac6;
   --sky-tint: rgba(31, 95, 204, 0.1);
   --gold: #b8862b;
-  --ok: #86d9a6;
-  --code-bg: #101726;
-  --code-ink: #e6ecf7;
-  --code-muted: #93a0b8;
-  --code-line: #243049;
+  --ok: #147449;
+  --code-bg: #f8faff;
+  --code-scroll: #8293ad;
   --shadow: 0 1px 2px rgba(22, 32, 51, 0.08), 0 10px 28px rgba(22, 32, 51, 0.1);
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
@@ -49,8 +47,9 @@
     --sky: #8db4ff;
     --sky-tint: rgba(141, 180, 255, 0.12);
     --gold: #d7af5f;
+    --ok: #86d9a6;
     --code-bg: #070b13;
-    --code-line: #1c2538;
+    --code-scroll: #62728e;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.45);
   }
 }
@@ -738,70 +737,75 @@ code {
 }
 
 pre {
+  --code-inset: clamp(0.875rem, 3vw, 1.125rem);
   position: relative;
   margin: 0 0 1.25rem;
-  padding: 2.65rem 0 0.875rem;
+  padding-bottom: 0.5rem;
+  border: 1px solid var(--line);
   border-radius: 0.625rem;
   background: var(--code-bg);
-  color: var(--code-ink);
+  color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.84375rem;
   line-height: 1.65;
   tab-size: 2;
-  scrollbar-color: var(--code-line) transparent;
-  scrollbar-width: thin;
 }
 
 pre code {
   display: block;
   overflow-x: auto;
-  padding: 0.5rem 1.25rem 0.25rem;
+  margin: 0 var(--code-inset);
+  padding: 0.875rem 0 0.5rem;
   border-radius: 0;
   background: none;
   color: inherit;
   font-size: inherit;
   overflow-wrap: normal;
+  scrollbar-color: var(--code-scroll) transparent;
+  scrollbar-width: thin;
 }
 
-pre[data-lang]::before {
+pre[data-lang]::before,
+pre:has(.copy)::before {
   content: attr(data-lang);
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  padding: 0.75rem 1.25rem;
-  border-bottom: 1px solid var(--code-line);
+  display: block;
+  padding: 0 3rem 0 var(--code-inset);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0.5625rem 0.5625rem 0 0;
+  background: var(--chip);
+  color: var(--sky);
   font-size: 0.6875rem;
   font-weight: 600;
+  line-height: 2.5rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--code-muted);
 }
 
 .copy {
   position: absolute;
-  top: 0.45rem;
-  right: 0.45rem;
+  top: 0.25rem;
+  right: 0.5rem;
   display: grid;
   place-items: center;
-  width: 1.875rem;
-  height: 1.875rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
-  border: 1px solid var(--code-line);
+  border: 0;
   border-radius: 0.4rem;
-  background: var(--code-bg);
-  color: var(--code-muted);
+  background: transparent;
+  color: var(--ink-3);
   cursor: pointer;
-  transition: color 0.15s;
+  transition: color 0.15s, background-color 0.15s;
 }
 
-.copy:hover {
-  color: var(--code-ink);
+.copy:hover,
+.copy:focus-visible {
+  background: var(--paper);
+  color: var(--sky);
 }
 
 .copy.is-done {
   color: var(--ok);
-  opacity: 1;
 }
 
 blockquote {
