@@ -423,10 +423,9 @@ impl Panel {
         };
         self.clock = now_ms;
         let detail_changed = self.detail.as_mut().is_some_and(|detail| {
-            if let Some(binding) = binding {
-                detail.sample_model_progress(binding);
-            }
-            detail.tick(instant)
+            let preview_changed =
+                binding.is_some_and(|binding| detail.sample_model_progress(binding));
+            detail.tick(instant) || preview_changed
         });
         // age/elapsed refresh once per second instead of re-reading the whole file for the clock.
         let sec_changed = if now_ms.saturating_sub(self.rendered) >= 1000 {

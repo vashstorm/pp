@@ -186,6 +186,9 @@ struct Activity {
     started: Option<Instant>,
     phase_started: Instant,
     last_delta_at: Instant,
+    last_visible_at: Instant,
+    output_bytes: u64,
+    generating: Option<(u64, Instant)>,
     waiting_started: Option<Instant>,
     label: String,
     summary_label: Option<String>,
@@ -486,6 +489,7 @@ impl Transcript {
     }
 
     pub fn cancelling(&mut self) {
+        self.clear_argument_previews();
         if let Some(activity) = &mut self.activity {
             activity.phase("Cancelling");
         }
@@ -675,6 +679,7 @@ impl Transcript {
     }
 
     pub fn fail(&mut self) {
+        self.clear_argument_previews();
         self.background_bash.clear();
         if let Some(activity) = &mut self.activity {
             activity.stop("Failed");
@@ -727,7 +732,7 @@ impl Transcript {
         self.tools_expanded = !self.tools_expanded;
         self.read_groups_key = None;
         for entry in &mut self.entries {
-            if entry.is_collapsible_tool() {
+            if entry.is_collapsible_tool() || entry.is_argument_preview() {
                 entry.expanded = self.tools_expanded;
                 entry.layout = None;
             }

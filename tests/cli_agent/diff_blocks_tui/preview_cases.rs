@@ -125,3 +125,177 @@ fn edit_preview_tui_streams_before_commit_both_protocols_and_edit_modes() {
         }
 }
 
+
+#[test]
+fn builtin_preview_tui_streams_then_cancels_without_execution() {
+    for protocol in ["completion", "response"] {
+        let fixture = server();
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let mut pty = plan_start(&fixture, home.path(), project.path(), protocol);
+        pty.ready();
+        pty.input("preview command\r");
+        let (request, _) = pty.request_at(&fixture, api_path(protocol));
+        let mut stream = request.start_sse().unwrap();
+        diff_blocks_stream_delta(
+            &mut stream,
+            protocol,
+            "bash",
+            "cmd",
+            "fc",
+            r#"{"command":"touch transient-"#,
+            true,
+        );
+        pty.wait_for("partial command and progress", |screen| {
+            let text = screen.contents();
+            text.contains("Generating Bash") && text.contains("touch transient-")
+        });
+        diff_blocks_stream_delta(
+            &mut stream,
+            protocol,
+            "bash",
+            "cmd",
+            "fc",
+            r#"marker"}"#,
+            false,
+        );
+        pty.text("touch transient-marker");
+        assert!(!project.path().join("transient-marker").exists());
+        if protocol == "completion" {
+            pty.input("\x1b");
+            cancel_wait_cancelled_ready(&mut pty);
+            assert!(!pty.contents().contains("transient-marker"));
+            pty.input("/quit\r");
+        } else {
+            let (history, _) = diff_blocks_exit_scrollback(&mut pty, "preview command");
+            assert!(!history.contains("transient-marker"));
+        }
+        assert!(!project.path().join("transient-marker").exists());
+        pty.finish();
+    }
+}
+
+#[test]
+fn builtin_preview_tui_plan_and_independent_review() {
+    let protocol = "response";
+    let fixture = server();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let mut pty = plan_start(&fixture, home.path(), project.path(), protocol);
+    plan_enter(&mut pty, &fixture);
+    pty.input("inspect evidence\r");
+    let (request, _) = pty.request_at(&fixture, api_path(protocol));
+    let mut stream = request.start_sse().unwrap();
+    diff_blocks_stream_delta(
+        &mut stream,
+        protocol,
+        "read",
+        "probe",
+        "fc",
+        r#"{"path":"draft-evidence"#,
+        true,
+    );
+    pty.text("draft-evidence");
+    pty.input("\x1b");
+    cancel_wait_cancelled_ready(&mut pty);
+    assert!(!pty.contents().contains("draft-evidence"));
+    plan_drive_ready(
+        &mut pty,
+        &fixture,
+        home.path(),
+        project.path(),
+        protocol,
+        "Prepare plan",
+        PLAN_TUI_BODY,
+    );
+    plan_choose(&mut pty, 3);
+    let (request, _) = pty.request_at(&fixture, api_path(protocol));
+    let mut review = request.start_sse().unwrap();
+    diff_blocks_stream_delta(
+        &mut review,
+        protocol,
+        "rg",
+        "review",
+        "search",
+        r#"{"pattern":"review-evidence"#,
+        true,
+    );
+    pty.text("review-evidence");
+    assert!(pty.contents().contains("Generating Grep"));
+    pty.input("\x1b");
+    plan_wait_review(&mut pty);
+    assert!(!pty.contents().contains("review-evidence"));
+}
+
+#[test]
+fn builtin_preview_tui_parallel_subagents_restore_the_current_call() {
+    let fixture = server();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let protocol = "response";
+    std::fs::write(
+        config_path(home.path(), "settings.yml"),
+        json!({
+            "default_model":"fixture/primary",
+            "model_roles":{"fast":{"model":"fixture/primary","effort":"none"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        config_path(home.path(), "models.yml"),
+        response_models(&fixture, Some(protocol)),
+    )
+    .unwrap();
+    let mut pty = Pty::start_with_args(project.path(), home.path(), &["--yolo"]);
+    pty.ready();
+    pty.input("parallel preview\r");
+    let mut children = hub_dispatch(
+        &mut pty,
+        &fixture,
+        protocol,
+        json!({
+            "context":"inspect files",
+            "tasks":[{"role":"fast","name":"First","task":"inspect one"},{"role":"fast","name":"Second","task":"inspect two"}]
+        }),
+        &["inspect one", "inspect two"],
+    );
+    let mut first = children.remove(0).start_sse().unwrap();
+    let mut second = children.remove(0).start_sse().unwrap();
+    diff_blocks_stream_delta(
+        &mut first,
+        protocol,
+        "read",
+        "call",
+        "fc",
+        r#"{"path":"first-preview"#,
+        true,
+    );
+    diff_blocks_stream_delta(
+        &mut second,
+        protocol,
+        "read",
+        "call",
+        "fc",
+        r#"{"path":"second-preview"#,
+        true,
+    );
+    pty.input("/tasks\r");
+    pty.text("Roster ·");
+    pty.text("First");
+    pty.text("Second");
+    pty.input("/First\r\r");
+    pty.text("first-preview");
+    assert!(!pty.contents().contains("second-preview"));
+    hub_escape(&mut pty, "Roster ·");
+    hub_clear_filter(&mut pty, "Second");
+    pty.input("/Second\r\r");
+    pty.text("second-preview");
+    assert!(!pty.contents().contains("first-preview"));
+    diff_blocks_stream_delta(&mut second, protocol, "read", "call", "fc", "-tail", false);
+    pty.text("second-preview-tail");
+    hub_escape(&mut pty, "Roster ·");
+    pty.input("\r");
+    pty.text("second-preview-tail");
+    assert_eq!(hub_count(&pty.contents(), "second-preview-tail"), 1);
+}

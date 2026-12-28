@@ -467,6 +467,14 @@ Configured via `tui.desktop_notifications` (`background` default, `always`, or `
 - **macOS**: Allow notifications for the sending terminal/Script Editor in System Settings → Notifications.
 - **Linux**: Requires a desktop notification daemon and `notify-send` (`libnotify-bin` on Ubuntu, `libnotify` on Fedora). In tmux, enable `set -g focus-events on`.
 
+#### Live tool previews
+
+While a model streams built-in tool arguments, the activity line shows the tool name, bytes received for that call and elapsed time. A temporary card shows selected fields such as a command, code, search pattern or question. The tool still needs a complete call and the usual permission checks. A question becomes interactive only when the answer panel opens.
+
+Main chat, Plan, Review and subagent details show their own previews. Long previews follow the last 16 screen lines by default. New field previews retain up to 64 KiB per call. For MCP proxy calls, only the server and tool names appear. Dynamic MCP tools have no argument preview. Providers that send only a completed call skip the preview.
+
+Token speed includes argument bytes. When bytes continue arriving without visible text, the activity line can show `Receiving model output`. After 15 seconds without new output, it shows `waiting for response`.
+
 #### Tool Output Folding (`Ctrl + O`)
 
 `Ctrl + O` toggles expanded vs collapsed previews globally for existing and future tool cards (except `read`, which never displays file bodies, and `ask`). Folding affects only the display. Tool-specific limits and [artifact previews](#bash-artifacts) still apply to results sent to the model.

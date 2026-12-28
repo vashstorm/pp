@@ -1201,3 +1201,80 @@ fn delta_coalescing_boundaries_flush_and_failure_bounds() {
         ));
     }
 }
+
+#[test]
+fn argument_previews_only_follow_the_matching_live_request() {
+    let home = tempfile::tempdir().unwrap();
+    let binding = binding(home.path(), "a1");
+    let send = |run, generation, sequence, event| {
+        binding.inner.observe(
+            "a1",
+            Some(run),
+            generation,
+            Some(sequence),
+            Some(&event),
+            None,
+        )
+    };
+    let delta = |index, text: &str| AgentEvent::ToolArgumentsDelta {
+        tool: "bash".into(),
+        index,
+        text: text.into(),
+    };
+    send("r1", 1, 1, AgentEvent::ModelRequestStarted);
+    send("r1", 1, 2, delta(0, "first"));
+    send("r1", 1, 3, delta(1, "parallel"));
+    send("r1", 1, 4, delta(0, "-tail"));
+    send("r1", 1, 2, delta(0, "stale"));
+    let (seq, calls) = binding.argument_previews("a1", "r1", 1, 1, 3).unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].text, "first-tail");
+    assert_eq!(calls[0].bytes, 10);
+    assert!(
+        binding
+            .argument_previews("a1", "r1", 1, 1, seq)
+            .unwrap()
+            .1
+            .is_empty()
+    );
+    send("r2", 2, 1, AgentEvent::ModelRequestStarted);
+    send("r1", 1, 5, delta(0, "late"));
+    assert!(binding.argument_previews("a1", "r1", 1, 1, 0).is_none());
+    assert!(
+        binding
+            .argument_previews("a1", "r2", 2, 1, 0)
+            .unwrap()
+            .1
+            .is_empty()
+    );
+    send("r2", 2, 2, delta(0, &"x".repeat(70000)));
+    let call = binding
+        .argument_previews("a1", "r2", 2, 1, 0)
+        .unwrap()
+        .1
+        .pop()
+        .unwrap();
+    assert!(call.text.len() < 70000 && call.bytes == 70000);
+    send(
+        "r2",
+        2,
+        3,
+        AgentEvent::ModelRequestFinished {
+            elapsed_ms: 30,
+            usage: None,
+            success: true,
+        },
+    );
+    assert!(binding.argument_previews("a1", "r2", 2, 1, 0).is_none());
+    assert!(
+        binding
+            .read_events("a1", None)
+            .unwrap()
+            .entries
+            .iter()
+            .all(|entry| !matches!(
+                entry.record.event,
+                Some(AgentEvent::ToolArgumentsDelta { .. })
+            ))
+    );
+}

@@ -435,3 +435,57 @@ fn scenario_live_activity_phases_and_sweep_rendering() {
     transcript.cancel();
     assert!(!transcript.tick(started + Duration::from_secs(90)));
 }
+
+#[test]
+fn only_new_bytes_postpone_waiting_and_visible_text_restores_the_phase() {
+    let start = Instant::now();
+    let mut activity = Activity::new(start);
+    let at = |sec| start + Duration::from_secs(sec);
+    activity.note_output(3, at(1));
+    activity.note_output(12, at(2));
+    assert!(
+        activity
+            .live_line(at(2))
+            .to_string()
+            .contains("Receiving model output")
+    );
+    activity.note_output(13, at(16));
+    assert!(!activity.live_line(at(17)).to_string().contains("waiting"));
+    activity.note_output(13, at(30));
+    assert!(
+        activity
+            .live_line(at(31))
+            .to_string()
+            .contains("waiting for response")
+    );
+    activity.note_delta(at(32));
+    assert!(!activity.live_line(at(32)).to_string().contains("Receiving"));
+
+    let mut t = Transcript::new();
+    t.begin_run();
+    t.progress(AgentEvent::ReasoningSummaryDelta {
+        text: "**Old summary**\n".into(),
+    });
+    publish_pending_summary(&mut t);
+    for (index, text) in [(0, "123"), (1, "123456"), (0, "45")] {
+        t.progress(AgentEvent::ToolArgumentsDelta {
+            index,
+            tool: "bash".into(),
+            text: text.into(),
+        });
+    }
+    let label = live_activity_label(&t);
+    assert!(
+        label.contains("Generating Bash") && label.contains("5 B"),
+        "{label}"
+    );
+    let a = t.activity.as_ref().unwrap();
+    assert!(
+        a.live_line(a.last_delta_at + Duration::from_secs(15))
+            .to_string()
+            .contains("waiting for response")
+    );
+    t.cancelling();
+    assert!(live_activity_label(&t).contains("Cancelling"));
+    assert!(t.argument_previews.is_empty());
+}

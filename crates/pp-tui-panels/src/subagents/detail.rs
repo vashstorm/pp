@@ -48,6 +48,7 @@ pub(super) struct Detail {
     token_speed: statusline::TokenSpeed,
     /// Worker generation and starting event sequence number of the current model request.
     speed_request: Option<(u64, u64)>,
+    preview_sequence: u64,
     /// run -> index of the first user card entry.
     by_run: BTreeMap<String, usize>,
     /// Starting source line offset -> entry index.
@@ -109,6 +110,7 @@ impl Detail {
             retry_notice: RetryNotice::default(),
             token_speed: Default::default(),
             speed_request: None,
+            preview_sequence: 0,
             by_run: BTreeMap::new(),
             by_offset: BTreeMap::new(),
             by_tool: BTreeMap::new(),
@@ -147,14 +149,47 @@ impl Detail {
         self.history_error = Some(message);
     }
 
-    pub(super) fn sample_model_progress(&mut self, binding: &Binding) {
-        if let Some(run_id) = &self.active_run
-            && let Some((generation, sequence)) = self.speed_request
-            && let Some((bytes, first_output)) =
-                binding.model_output_progress(&self.agent, run_id, generation, sequence)
+    pub(super) fn sample_model_progress(&mut self, binding: &Binding) -> bool {
+        let (Some(run_id), Some((generation, sequence))) = (&self.active_run, self.speed_request)
+        else {
+            return false;
+        };
+        if let Some((bytes, first_output)) =
+            binding.model_output_progress(&self.agent, run_id, generation, sequence)
         {
             self.token_speed.progress(bytes, first_output);
+            self.transcript.progress(AgentEvent::ModelOutputProgress {
+                output_bytes: bytes,
+            });
         }
+        if !self.caught_up {
+            return false;
+        }
+        let Some((latest, changed)) = binding.argument_previews(
+            &self.agent,
+            run_id,
+            generation,
+            sequence,
+            self.preview_sequence,
+        ) else {
+            if self.preview_sequence > sequence {
+                self.transcript.clear_argument_previews();
+                self.preview_sequence = sequence;
+                return true;
+            }
+            return false;
+        };
+        if latest == self.preview_sequence {
+            return false;
+        }
+        self.preview_sequence = latest;
+        if changed.is_empty() {
+            self.transcript.clear_argument_previews();
+        }
+        for snapshot in changed {
+            self.transcript.apply_argument_preview(snapshot);
+        }
+        true
     }
 
     /// settled is the terminal state frozen before the worker read the page; it may only be used to complete after the whole page was read.
@@ -302,6 +337,7 @@ impl Detail {
                     .as_ref()
                     .zip(record.sequence)
                     .map(|(_, sequence)| (record.generation, sequence));
+                self.preview_sequence = record.sequence.unwrap_or_default();
                 self.token_speed.start(recorded_at());
             }
             AgentEvent::ModelOutputProgress { output_bytes } => {

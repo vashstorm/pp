@@ -122,7 +122,20 @@ pub struct EventPage {
     pub warnings: Vec<String>,
 }
 
+/// One bounded prefix per live call, never serialized into observation history.
+#[derive(Clone)]
+pub struct ArgumentPreview {
+    pub tool: String,
+    pub index: u32,
+    pub text: String,
+    pub bytes: u64,
+    pub started: Instant,
+    pub sequence: u64,
+}
+
 pub(super) struct ModelProgress {
+    previews: BTreeMap<u32, ArgumentPreview>,
+    preview_sequence: u64,
     run_id: String,
     generation: u64,
     request_sequence: u64,
@@ -346,19 +359,70 @@ impl Inner {
         match event {
             AgentEvent::ModelRequestStarted => {
                 let mut requests = lock(&self.model_progress);
-                if requests
-                    .get(agent_id)
-                    .is_none_or(|request| generation >= request.generation)
-                {
+                if requests.get(agent_id).is_none_or(|request| {
+                    generation > request.generation
+                        || (generation == request.generation
+                            && (request.run_id != run_id || sequence > request.request_sequence))
+                }) {
                     requests.insert(
                         agent_id.to_owned(),
                         ModelProgress {
                             run_id: run_id.to_owned(),
                             generation,
                             request_sequence: sequence,
+                            previews: BTreeMap::new(),
+                            preview_sequence: sequence,
                             sample: None,
                         },
                     );
+                }
+            }
+            AgentEvent::ToolArgumentsDelta { tool, index, text } if !text.is_empty() => {
+                let mut requests = lock(&self.model_progress);
+                let Some(request) = requests.get_mut(agent_id) else {
+                    return;
+                };
+                if request.run_id != run_id
+                    || request.generation != generation
+                    || sequence <= request.preview_sequence
+                    || !pp_core::events::PREVIEW_TOOLS.contains(&tool.as_str())
+                    || (request.previews.len() >= 32 && !request.previews.contains_key(index))
+                {
+                    return;
+                }
+                let call = request
+                    .previews
+                    .entry(*index)
+                    .or_insert_with(|| ArgumentPreview {
+                        index: *index,
+                        tool: tool.clone(),
+                        text: String::new(),
+                        bytes: 0,
+                        started: Instant::now(),
+                        sequence,
+                    });
+                if call.tool != *tool {
+                    return;
+                }
+                // Once truncated, never splice later bytes across the omitted range.
+                if call.bytes == call.text.len() as u64 {
+                    let remaining = (64 * 1024usize).saturating_sub(call.text.len());
+                    call.text
+                        .push_str(&text[..text.floor_char_boundary(remaining)]);
+                }
+                call.bytes = call.bytes.saturating_add(text.len() as u64);
+                call.sequence = sequence;
+                request.preview_sequence = sequence;
+            }
+            AgentEvent::ModelAttemptFailed { .. } | AgentEvent::RequestRetrying { .. } => {
+                let mut requests = lock(&self.model_progress);
+                if let Some(request) = requests.get_mut(agent_id)
+                    && request.run_id == run_id
+                    && request.generation == generation
+                    && sequence > request.preview_sequence
+                {
+                    request.previews.clear();
+                    request.preview_sequence = sequence;
                 }
             }
             AgentEvent::ModelOutputProgress { output_bytes } if *output_bytes > 0 => {
@@ -577,6 +641,33 @@ impl Binding {
         } else {
             None
         }
+    }
+
+    /// Copy only changed call snapshots for the currently displayed request.
+    pub fn argument_previews(
+        &self,
+        agent_id: &str,
+        run_id: &str,
+        generation: u64,
+        request_sequence: u64,
+        after: u64,
+    ) -> Option<(u64, Vec<ArgumentPreview>)> {
+        let requests = lock(&self.inner.model_progress);
+        let request = requests.get(agent_id)?;
+        if request.run_id != run_id
+            || request.generation != generation
+            || request.request_sequence != request_sequence
+        {
+            return None;
+        }
+        let mut changed: Vec<_> = request
+            .previews
+            .values()
+            .filter(|call| call.sequence > after)
+            .cloned()
+            .collect();
+        changed.sort_by_key(|call| call.sequence);
+        Some((request.preview_sequence, changed))
     }
 
     /// Typed snapshot: clone records under the state lock only, then query the model control registry after releasing it.

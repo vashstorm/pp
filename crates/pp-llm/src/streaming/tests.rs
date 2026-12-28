@@ -1,3 +1,4 @@
+mod argument_previews;
 use super::*;
 use crate::parse::into_completion_turn;
 use async_openai::types::chat::ChatCompletionRequestAssistantMessageContent;
@@ -85,7 +86,7 @@ fn streaming_file_argument_previews_and_argument_progress() {
     let mut stream = ChatStream::default();
     let mut events = Vec::new();
     // Split tool names and arguments that arrive before the name is complete publish only the not-yet-shown arguments;
-    // non-file tools (bash) are not on the preview allowlist.
+    // the Bash preview is independent of the two file calls.
     for delta in [
         json!({"tool_calls":[{"index":2,"id":"edit-call","type":"function","function":{"name":"ed","arguments":"{\"path\":"}}]}),
         json!({"tool_calls":[{"index":2,"function":{"name":"it","arguments":"\"demo\""}}]}),
@@ -112,6 +113,7 @@ fn streaming_file_argument_previews_and_argument_progress() {
         vec![
             ("edit", 2, r#"{"path":"demo""#),
             ("edit", 2, r#","edits":["#),
+            ("bash", 0, r#"{"command":"true"}"#),
             ("write", 1, r#"{"path":"demo.txt","#),
             ("write", 1, r#""content":"hi"}"#),
         ]
@@ -145,14 +147,13 @@ fn streaming_file_argument_previews_and_argument_progress() {
             })
             .unwrap();
     }
-    // Non-file tools (bash) are not on the preview allowlist: neither added nor delta publishes a preview.
-    let item = json!({"type":"function_call","id":"fc-bash","call_id":"bash-call","name":"bash","arguments":"{\"command\":\"true\"}"});
+    // A non-file preview also includes arguments supplied by the added event.
+    let item = json!({"type":"function_call","id":"fc-bash","call_id":"bash-call","name":"bash","arguments":"{\"command\":"});
     stream.push(event(json!({"type":"response.output_item.added","sequence_number":0,"output_index":2,"item":item})), &mut |event| events.push(event)).unwrap();
     stream
-        .push(
-            arguments_delta("fc-bash", 2, "{\"command\":\"true\"}"),
-            &mut |event| events.push(event),
-        )
+        .push(arguments_delta("fc-bash", 2, "\"true\"}"), &mut |event| {
+            events.push(event)
+        })
         .unwrap();
     // done is a duplicate copy and does not publish the arguments again.
     stream.push(event(json!({"type":"response.function_call_arguments.done","sequence_number":2,"item_id":"fc","output_index":0,"arguments":"{}","name":"edit"})), &mut |event| events.push(event)).unwrap();
@@ -172,6 +173,8 @@ fn streaming_file_argument_previews_and_argument_progress() {
             ("edit", 0, "PUT 1.=1:\\n+中"),
             ("write", 1, r#"{"path":"demo.txt","#),
             ("write", 1, r#""content":"hi"}"#),
+            ("bash", 2, r#"{"command":"#),
+            ("bash", 2, r#""true"}"#),
         ]
     );
     assert!(!events.iter().any(|event| matches!(
@@ -342,6 +345,10 @@ fn streaming_responses_decode_aliases_and_pending_arguments() {
             "type":"function_call", "id":"fc", "call_id":"call", "name":"ask",
             "status":"in_progress"
         });
+        let expected_preview = arguments
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
         if let Some(arguments) = arguments {
             item["arguments"] = arguments;
         }
@@ -362,7 +369,11 @@ fn streaming_responses_decode_aliases_and_pending_arguments() {
                 .is_none()
         );
         assert!(
-            events.is_empty(),
+            if expected_preview {
+                matches!(events.as_slice(), [AgentEvent::ToolArgumentsDelta {tool,index:0,text}] if tool == "ask" && text == "{\"questions\":")
+            } else {
+                events.is_empty()
+            },
             "starting arguments should not trigger a question or error display"
         );
     }

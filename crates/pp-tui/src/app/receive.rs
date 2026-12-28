@@ -282,6 +282,8 @@ impl App {
                 AgentEvent::ThinkingDelta { .. }
                     | AgentEvent::ReasoningSummaryDelta { .. }
                     | AgentEvent::AssistantDelta { .. }
+                    | AgentEvent::ToolArgumentsDelta { .. }
+                    | AgentEvent::ModelOutputProgress { .. }
             ) | WorkerEvent::BtwDelta(_)
         )
     }

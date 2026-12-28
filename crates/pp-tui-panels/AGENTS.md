@@ -18,6 +18,7 @@ TUI interactive panels and modals layer: hosts the state machines, keyboard/mous
 
 ## Key Constraints
 
+- Subagent detail samples changed argument previews only after catching up on history. Match the active run, generation and request sequence, and never replay temporary arguments from disk.
 - Panels only render snapshots and maintain local UI state—**never read/write databases, touch the network, or invoke tools directly in the event loop**; persistence and background tasks are dispatched via dedicated workers or posted to workers by the `pp-tui` main loop.
 - `/themes` and the `/setting` `Themes` tab render live previews using an offscreen `Transcript` and extended components from `pp-tui-render`; the `Color Theme` picker caps at 8 visible rows with scrolling and paging enabled, and the caller rolls back `Appearance` when leaving without saving; `/setup` records the first `Esc` as skipped on first launch and closes cleanly without saving when opened manually.
 - `/mcp` and `/mcp list` open the server browser. `Enter` navigates from servers to server actions, tools and scrollable tool details. `Esc` returns one level. Preserve server filtering (`/` or `Ctrl+F`), `↑/↓`/`j/k`, `Space` to toggle non-plugin servers globally, `c` to reconnect, `r` to reload and the separate read-only `/mcp help` view. Plugin servers follow [pp-mcp](../pp-mcp/AGENTS.md).

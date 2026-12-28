@@ -621,3 +621,76 @@ fn scenario_diff_preview_folding_and_unavailable_fallback() {
     let expanded = parser.screen().contents();
     assert!(expanded.contains("saved-00") && expanded.contains("saved-19"));
 }
+
+#[test]
+fn builtin_preview_fields_are_scoped_and_visible_before_completion() {
+    let cases = [
+        ("read", r#"{"path":"src/lib.rs"#, "src/lib.rs"),
+        (
+            "edit",
+            r#"{"edits":[{"newText":"edit-marker"#,
+            "edit-marker",
+        ),
+        ("write", r#"{"content":"write-marker"#, "write-marker"),
+        (
+            "bash",
+            r#"{"":{"command":"HIDDEN"},"nested":{"command":"HIDDEN"},"command":"echo \u001b[31mhello"#,
+            "hello",
+        ),
+        ("bash_task", r#"{"action":"stop","task_id":"bg-12"#, "bg-12"),
+        ("eval", r#"{"code":"print(\"hello\")"#, "print(\"hello\")"),
+        ("rg", r#"{"pattern":"Option"#, "Option"),
+        ("glob", r#"{"pattern":"*.rs"#, "*.rs"),
+        ("ast_grep", r#"{"pattern":"foo($A)"#, "foo($A)"),
+        ("ast_edit", r#"{"ops":[{"replacement":"foo($B)"#, "foo($B)"),
+        ("find", r#"{"query":"search-target"#, "search-target"),
+        ("web_search", r#"{"query":"history"#, "history"),
+        ("lsp", r#"{"file":"main.rs"#, "main.rs"),
+        (
+            "ask",
+            r#"{"questions":[{"options":[{"label":"Review now"#,
+            "Review now",
+        ),
+        (
+            "task",
+            r#"{"tasks":[{"role":"fast","task":"Inspect files"#,
+            "Inspect files",
+        ),
+        ("todo", r#"{"list":[{"items":["first","second"#, "second"),
+        ("wait", r#"{"run_ids":["r7"#, "r7"),
+        ("checkpoint", r#"{"goal":"find callers"#, "find callers"),
+        ("rewind", r#"{"report":"found callers"#, "found callers"),
+        ("plan_submit", "{}", "Plan submit"),
+        ("yield", r#"{"data":{"secret":"HIDDEN"#, "fields: 1"),
+        ("mcp_search", r#"{"query":"lookup"#, "lookup"),
+        (
+            "mcp_call",
+            r#"{"arguments":{"tool":"HIDDEN"},"tool":"authorized-target"#,
+            "authorized-target",
+        ),
+    ];
+    for (tool, raw, expected) in cases {
+        let mut t = Transcript::new();
+        t.begin_run();
+        // Split escape sequences and object keys across transport events.
+        for chunk in raw.as_bytes().chunks(2) {
+            arguments(&mut t, tool, 0, std::str::from_utf8(chunk).unwrap());
+        }
+        let view = screen(&render(&mut t, 100, 12));
+        assert!(
+            view.contains(expected) && !view.contains("HIDDEN") && !view.contains('\x1b'),
+            "{tool}: {view}"
+        );
+        assert!(t.next_native_batch(100, 1, true).is_none());
+        t.fail();
+        assert!(t.argument_previews.is_empty());
+    }
+    let mut t = Transcript::new();
+    t.begin_run();
+    arguments(&mut t, "bash", 0, r#"{"command":"printf \uD83D"#);
+    arguments(&mut t, "bash", 0, r#"\uDE42"#);
+    // A surrogate pair must survive a split stream.
+    assert!(screen(&render(&mut t, 100, 12)).contains("printf 🙂"));
+    arguments(&mut t, "mcp__external__tool", 1, r#"{"command":"HIDDEN"#);
+    assert!(!t.argument_previews.contains_key(&1));
+}

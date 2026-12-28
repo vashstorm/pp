@@ -68,9 +68,13 @@ impl App {
                     temporary,
                 });
             }
-            AgentEvent::ModelRequestStarted => self.token_speed.start(Instant::now()),
+            AgentEvent::ModelRequestStarted => {
+                self.token_speed.start(Instant::now());
+                self.conversation.progress(event);
+            }
             AgentEvent::ModelOutputProgress { output_bytes } => {
-                self.token_speed.progress(output_bytes, Instant::now())
+                self.token_speed.progress(output_bytes, Instant::now());
+                self.conversation.progress(event);
             }
             AgentEvent::ModelRequestFinished {
                 elapsed_ms,
@@ -78,6 +82,7 @@ impl App {
                 success,
             } => {
                 self.retry_notice.clear();
+                self.conversation.progress(event);
                 self.token_speed.finish(
                     elapsed_ms,
                     usage.map(|usage| usage.output_tokens),
@@ -98,13 +103,16 @@ impl App {
                 detail,
                 attempt,
                 wait_ms,
-            } => self.retry_notice.start(
-                reason,
-                detail,
-                attempt,
-                Duration::from_millis(wait_ms),
-                Instant::now(),
-            ),
+            } => {
+                self.conversation.clear_argument_previews();
+                self.retry_notice.start(
+                    reason,
+                    detail,
+                    attempt,
+                    Duration::from_millis(wait_ms),
+                    Instant::now(),
+                );
+            }
             // Input acceptance is echoed directly by App; it never enters Transcript progress and
             // records no duplicate history.
             AgentEvent::UserInputAccepted { text, .. } => {
@@ -147,6 +155,7 @@ impl App {
             AgentEvent::ThinkingDelta { .. }
                 | AgentEvent::ReasoningSummaryDelta { .. }
                 | AgentEvent::AssistantDelta { .. }
+                | AgentEvent::ToolArgumentsDelta { .. }
         ) {
             if let Some(previous) = self.review_stream.push(event)
                 && let Some(review) = &mut self.review_transcript

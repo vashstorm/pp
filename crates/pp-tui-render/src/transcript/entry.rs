@@ -95,6 +95,9 @@ impl Activity {
             started: Some(started),
             phase_started: started,
             last_delta_at: started,
+            last_visible_at: started,
+            generating: None,
+            output_bytes: 0,
             waiting_started: None,
             label: "Requesting model".into(),
             summary_label: None,
@@ -128,7 +131,22 @@ impl Activity {
     }
 
     pub(super) fn note_delta(&mut self, now: Instant) {
+        self.last_visible_at = now;
         self.last_delta_at = now;
+        self.generating = None;
+    }
+
+    pub(super) fn note_output(&mut self, bytes: u64, now: Instant) {
+        if bytes > self.output_bytes {
+            if self.output_bytes == 0 {
+                self.last_visible_at = now;
+            }
+            self.output_bytes = bytes;
+            self.last_delta_at = now;
+            if self.label == "Waiting to retry" {
+                self.phase("Requesting model");
+            }
+        }
     }
 
     pub(super) fn tick(&mut self, now: Instant) -> bool {
@@ -164,7 +182,7 @@ impl Activity {
 
     pub(super) fn live_line(&self, now: Instant) -> Line<'static> {
         let urgent = Self::is_urgent_phase(&self.label);
-        let label = if urgent {
+        let label = if urgent || self.generating.is_some() {
             self.label.as_str()
         } else {
             self.summary_label.as_deref().unwrap_or(&self.label)
@@ -178,10 +196,27 @@ impl Activity {
             self.label.as_str(),
             "Requesting model" | "Thinking" | "Responding"
         );
-        if streaming_phase && idle_secs >= 15 {
+        if (streaming_phase || self.generating.is_some()) && idle_secs >= 15 {
             self.sweep_line(&format!(
                 "{label} · waiting for response ({})",
                 Self::format_duration(idle_secs)
+            ))
+        } else if !urgent && let Some((bytes, started)) = self.generating {
+            self.sweep_line(&format!(
+                "{label} · {} · {}s",
+                super::entry_user::format_bytes(bytes),
+                now.saturating_duration_since(started).as_secs()
+            ))
+        } else if streaming_phase
+            && self.output_bytes > 0
+            && self
+                .last_delta_at
+                .saturating_duration_since(self.last_visible_at)
+                >= Duration::from_secs(1)
+        {
+            self.sweep_line(&format!(
+                "Receiving model output · {}",
+                super::entry_user::format_bytes(self.output_bytes)
             ))
         } else if phase_secs >= 3 && self.label != "Cancelling" {
             self.sweep_line(&format!("{label} · {}", Self::format_duration(phase_secs)))
@@ -346,6 +381,7 @@ impl Activity {
 
     pub(super) fn phase(&mut self, label: &str) {
         if self.running && self.label != "Cancelling" && self.label != label {
+            self.generating = None;
             self.label = label.into();
             if Self::clears_summary(label) {
                 self.summary_label = None;

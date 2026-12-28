@@ -375,6 +375,14 @@ impl ChatStream {
                 // No preview until the tool name is complete; the emitted byte offset guarantees each chunk is appended once.
                 if let Some(tool) = preview_tool(&call.function.name) {
                     let sent = self.preview_emitted.entry(delta.index).or_default();
+                    // Arguments can precede the rest of a split "bash_task" name.
+                    // Wait for the discriminator before exposing a Bash command.
+                    if tool == "bash"
+                        && *sent == 0
+                        && !call.function.arguments.contains("\"command\"")
+                    {
+                        continue;
+                    }
                     let tail = &call.function.arguments[*sent..];
                     if !tail.is_empty() {
                         emit(AgentEvent::ToolArgumentsDelta {

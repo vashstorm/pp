@@ -1,5 +1,33 @@
 use serde::{Deserialize, Serialize};
 
+/// Fixed, trusted tool labels for temporary argument previews. Never forward arbitrary
+/// provider names (including dynamically discovered MCP tools) to a terminal.
+pub const PREVIEW_TOOLS: &[&str] = &[
+    "read",
+    "write",
+    "edit",
+    "bash",
+    "bash_task",
+    "eval",
+    "rg",
+    "glob",
+    "find",
+    "ast_grep",
+    "ast_edit",
+    "web_search",
+    "lsp",
+    "ask",
+    "todo",
+    "task",
+    "wait",
+    "checkpoint",
+    "rewind",
+    "plan_submit",
+    "yield",
+    "mcp_search",
+    "mcp_call",
+];
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputStream {
@@ -215,7 +243,7 @@ pub enum AgentEvent {
     AssistantFinished {
         text: String,
     },
-    /// File tool arguments while the model is generating; for temporary preview only and neither
+    /// Built-in arguments while the model is generating; for temporary preview only and neither
     /// proof that the tool ran nor that the file was saved.
     ToolArgumentsDelta {
         tool: String,

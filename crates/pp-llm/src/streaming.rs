@@ -28,11 +28,10 @@ fn cache_write_tokens(usage: &serde_json::Value, details: &str) -> Option<u64> {
 
 /// Preview allowlist: accept literal tool names only and never carry the model's raw string into events or the UI.
 fn preview_tool(name: &str) -> Option<&'static str> {
-    match name {
-        "edit" => Some("edit"),
-        "write" => Some("write"),
-        _ => None,
-    }
+    pp_core::events::PREVIEW_TOOLS
+        .iter()
+        .copied()
+        .find(|&tool| tool == name)
 }
 
 #[cfg(test)]

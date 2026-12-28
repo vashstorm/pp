@@ -313,6 +313,10 @@ pub fn run(
         if quit {
             drop(desktop_notifier);
             app.flush_stream();
+            app.conversation.clear_argument_previews();
+            if let Some(review) = &mut app.review_transcript {
+                review.clear_argument_previews();
+            }
             app.conversation.finish_markdown_streams();
             if let Some(cancellation) = &app.active_cancellation {
                 cancellation.cancel();

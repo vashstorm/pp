@@ -236,6 +236,8 @@ struct Item {
 pub(crate) struct ResponsesStream {
     items: BTreeMap<usize, Item>,
     preview_items: BTreeMap<u32, (String, &'static str)>,
+    // Some providers deliver argument fragments before the item's name.
+    pending_previews: BTreeMap<u32, (String, String)>,
     output_index: usize,
     content_index: usize,
     content: String,
@@ -444,28 +446,57 @@ impl ResponsesStream {
                     && let Some(tool) = preview_tool(&call.name)
                     && !self.preview_items.contains_key(&event.output_index)
                 {
-                    if !call.arguments.is_empty() {
+                    let id = call.id.unwrap_or_default();
+                    let mut text = call.arguments;
+                    if let Some((pending_id, pending)) =
+                        self.pending_previews.remove(&event.output_index)
+                        && pending_id == id
+                        && !id.is_empty()
+                    {
+                        if pending.starts_with(&text) {
+                            text = pending;
+                        } else if !text.starts_with(&pending) {
+                            text.push_str(&pending);
+                        }
+                    }
+                    if !text.is_empty() {
                         emit(AgentEvent::ToolArgumentsDelta {
                             tool: tool.to_owned(),
                             index: event.output_index,
-                            text: call.arguments,
+                            text,
                         });
                     }
-                    self.preview_items
-                        .insert(event.output_index, (call.id.unwrap_or_default(), tool));
+                    self.preview_items.insert(event.output_index, (id, tool));
                 }
             }
             ResponseStreamEvent::ResponseFunctionCallArgumentsDelta(event) => {
                 bytes = bytes.saturating_add(event.delta.len() as u64);
-                if let Some((id, tool)) = self.preview_items.get(&event.output_index)
-                    && *id == event.item_id
+                if let Some((id, tool)) = self.preview_items.get(&event.output_index) {
+                    if !id.is_empty() && *id == event.item_id && !event.delta.is_empty() {
+                        emit(AgentEvent::ToolArgumentsDelta {
+                            tool: (*tool).to_owned(),
+                            index: event.output_index,
+                            text: event.delta,
+                        });
+                    }
+                } else if !event.item_id.is_empty()
                     && !event.delta.is_empty()
+                    && (self.pending_previews.len() < 32
+                        || self.pending_previews.contains_key(&event.output_index))
                 {
-                    emit(AgentEvent::ToolArgumentsDelta {
-                        tool: (*tool).to_owned(),
-                        index: event.output_index,
-                        text: event.delta,
-                    });
+                    let (id, pending) = self
+                        .pending_previews
+                        .entry(event.output_index)
+                        .or_insert_with(|| (event.item_id.clone(), String::new()));
+                    if *id == event.item_id
+                        && pending.len().saturating_add(event.delta.len()) <= 64 * 1024
+                    {
+                        pending.push_str(&event.delta);
+                    } else {
+                        // Do not stitch a later suffix onto a conflicting or incomplete prefix.
+                        id.clear();
+                        pending.clear();
+                    }
                 }
             }
             // Added items and annotations cannot trigger tool execution and do not count toward output bytes.

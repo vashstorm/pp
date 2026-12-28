@@ -172,6 +172,9 @@ impl Transcript {
                 frontier = self.native.entry + offset;
             }
             let mut index = self.entries.len();
+            while index > 0 && self.entries[index - 1].is_argument_preview() {
+                index -= 1;
+            }
             while index > 0 && self.entries[index - 1].tool.as_deref() == Some("read") {
                 index -= 1;
             }

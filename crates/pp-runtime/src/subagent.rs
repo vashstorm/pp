@@ -21,7 +21,8 @@ pub use observe::HubAgent;
 pub use observe::ObservedRecord;
 pub(crate) use observe::events_log_path;
 pub use observe::{
-    EventCursor, EventPage, HubEvent, HubSnapshot, ObservedEntry, OverviewPage, SubagentCounts,
+    ArgumentPreview, EventCursor, EventPage, HubEvent, HubSnapshot, ObservedEntry, OverviewPage,
+    SubagentCounts,
 };
 
 use pp_config::config::TaskSettings;

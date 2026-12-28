@@ -510,7 +510,7 @@ fn format_dimensions((width, height): (u32, u32), icons: IconMode) -> String {
     }
 }
 
-fn format_bytes(bytes: u64) -> String {
+pub(super) fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * 1024;
     if bytes < KB {

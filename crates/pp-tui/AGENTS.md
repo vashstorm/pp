@@ -29,6 +29,7 @@ TUI application shell and event loop: assembles the `App` state machine, main/al
 - On `/plan`'s `ExecutionPrepared`, the UI adopts the workflow/replay/usage/todo snapshots before sending ACK; `Ctrl + G` suspends the TUI (`surface::suspend`), launches the external editor for either the saved plan file or the main input draft, and re-imports revisions upon return.
 - Non-error notifications (`Normal`/`Success`/`Warning`) surface in an auto-expiring ephemeral toast bar on the input border without clearing `show_welcome`; `Ctrl + C` is progressive (close overlay → cancel active run & arm force-quit → clear draft/shell mode → double-tap exit within 1.5s), and `Ctrl + D` exits cleanly when idle with an empty draft.
 - `/doctor` runs read-only diagnostics on a `"pp-doctor"` OS thread and works even in `State::Unavailable`; main-input `Ctrl + W` / `Alt + Backspace` / `Alt + B` / `Alt + F` support word editing with attachment-boundary protection; `App::submit_initial_command` runs before the first frame along the same submission path as pressing Enter; unknown slash commands emit a suggestion toast/error and preserve the draft.
+- Main and Plan share the conversation stream. Review coalesces arguments in its own stream without changing main usage or speed. Clear transient previews before painting the exit frame.
 - All `/test-*` debug entrypoints are uniformly gated behind `#[cfg(debug_assertions)]`.
 
 ## Verification Entrypoints

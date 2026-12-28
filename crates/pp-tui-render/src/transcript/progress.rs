@@ -48,11 +48,16 @@ impl Transcript {
                 AgentEvent::TodoSnapshot { .. } | AgentEvent::TodoStateUpdated { .. } => {}
                 // Reminder notifications do not change the activity stage.
                 AgentEvent::TodoReminder { .. } => {}
-                // Runtime metrics only serve the status bar; retries switch the activity label so users see backoff.
+
                 AgentEvent::RequestRetrying { .. } => activity.phase("Waiting to retry"),
-                AgentEvent::ModelRequestStarted
-                | AgentEvent::ModelOutputProgress { .. }
-                | AgentEvent::ModelRequestFinished { .. } => {}
+                AgentEvent::ModelRequestStarted => {
+                    activity.output_bytes = 0;
+                    activity.note_delta(Instant::now());
+                }
+                AgentEvent::ModelOutputProgress { output_bytes } => {
+                    activity.note_output(*output_bytes, Instant::now())
+                }
+                AgentEvent::ModelRequestFinished { .. } => activity.output_bytes = 0,
                 // Runtime context management: a compaction start switches the stage; usage updates do not affect the activity display.
                 AgentEvent::ContextUpdated { .. } | AgentEvent::PlanProgressUpdated { .. } => {}
                 AgentEvent::CompactionStarted { automatic: true } => {
@@ -82,8 +87,20 @@ impl Transcript {
             AgentEvent::AssistantStarted
                 | AgentEvent::AssistantFinished { .. }
                 | AgentEvent::ModelAttemptFailed { .. }
+                | AgentEvent::ModelRequestStarted
+                | AgentEvent::ModelRequestFinished { .. }
+                | AgentEvent::RequestRetrying { .. }
         ) {
             self.clear_argument_previews();
+        }
+        if let AgentEvent::ToolArgumentsDelta { tool, .. } = &event
+            && (!pp_core::events::PREVIEW_TOOLS.contains(&tool.as_str())
+                || self
+                    .activity
+                    .as_ref()
+                    .is_some_and(|a| !a.running || a.label == "Cancelling"))
+        {
+            return;
         }
         if !self.replaying {
             self.progress_phase(&event);

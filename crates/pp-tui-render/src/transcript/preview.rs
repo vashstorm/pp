@@ -1,11 +1,12 @@
-//! File tool argument preview: renders the `edit`/`write` arguments the model is still generating as a temporary card.
+//! Temporary cards for built-in tool arguments while the model is generating.
 //! The preview is not parsed into an executable tool call and never reads the disk; the full call is still validated by the original execution path.
+mod fields;
 use super::{
     Color, EntryBody, EntryKind, EntryStatus, Line, Style, Transcript, TranscriptEntry, palette,
     wrap_block,
 };
 
-/// Body limit of the `edit` preview; `write` has no limit and only relies on tail folding to cap the card height.
+/// Retain a bounded prefix, except for direct write previews which fold the full content.
 const LIMIT: usize = 64 * 1024;
 /// Shares the body quota with the committed diff; the omission hint takes one extra line.
 const COLLAPSED_LINES: usize = super::tool_display::DIFF_LINES;
@@ -18,14 +19,22 @@ impl Transcript {
         if text.is_empty() || self.replaying {
             return;
         }
+        let file = matches!(tool, "edit" | "write");
         let entry_index = *self.argument_previews.entry(index).or_insert_with(|| {
             let mut entry = TranscriptEntry::new(
-                EntryKind::Diff,
+                if file {
+                    EntryKind::Diff
+                } else {
+                    EntryKind::Data
+                },
                 String::new(),
                 String::new(),
-                Some(tool.to_owned()),
+                file.then(|| tool.to_owned()),
             );
-            entry.body = EntryBody::ArgumentsPreview(Box::default());
+            entry.body = EntryBody::ArgumentsPreview(Box::new(PreviewState {
+                tool: tool.to_owned(),
+                ..Default::default()
+            }));
             entry.cwd = self.cwd.clone();
             entry.status = EntryStatus::Running;
             entry.expanded = self.tools_expanded;
@@ -37,17 +46,31 @@ impl Transcript {
         let EntryBody::ArgumentsPreview(state) = &mut entry.body else {
             return;
         };
+        if state.tool != tool {
+            return;
+        }
+        state.bytes = state.bytes.saturating_add(text.len() as u64);
+        if let Some(activity) = &mut self.activity {
+            activity.generating = Some((
+                state.bytes,
+                entry.started.unwrap_or_else(std::time::Instant::now),
+            ));
+        }
         if state.truncated {
             return;
         }
-        if tool == "edit" {
+        if tool != "write" {
             let mut end = text.len().min(LIMIT.saturating_sub(entry.text.len()));
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
             if end > 0 {
                 entry.text.push_str(&text[..end]);
-                state.advance(&entry.text);
+                if file {
+                    state.advance(&entry.text);
+                } else {
+                    state.selected.advance(tool, &entry.text);
+                }
                 entry.layout = None;
             }
             if end < text.len() {
@@ -62,10 +85,60 @@ impl Transcript {
         }
     }
 
-    pub(super) fn clear_argument_previews(&mut self) {
-        for index in std::mem::take(&mut self.argument_previews).into_values() {
-            self.entries[index].discard_preview();
+    /// Observation pages can skip any number of intermediate frames. Apply only
+    /// the contiguous suffix of the latest snapshot, even after reopening a detail.
+    pub fn apply_argument_preview(&mut self, call: pp_runtime::subagent::ArgumentPreview) {
+        let offset = self
+            .argument_previews
+            .get(&call.index)
+            .map_or(0, |&i| self.entries[i].text.len());
+        if let Some(tail) = call.text.get(offset..)
+            && !tail.is_empty()
+        {
+            self.progress(pp_core::events::AgentEvent::ToolArgumentsDelta {
+                tool: call.tool,
+                index: call.index,
+                text: tail.to_owned(),
+            });
         }
+        if let Some(&i) = self.argument_previews.get(&call.index) {
+            let entry = &mut self.entries[i];
+            entry.started = Some(call.started);
+            if let EntryBody::ArgumentsPreview(state) = &mut entry.body {
+                state.bytes = call.bytes;
+                if call.bytes > entry.text.len() as u64 && !state.truncated {
+                    state.truncated = true;
+                    entry.layout = None;
+                }
+            }
+            if let Some(activity) = &mut self.activity {
+                activity.generating = Some((call.bytes, call.started));
+            }
+        }
+    }
+
+    pub fn clear_argument_previews(&mut self) {
+        if let Some(activity) = &mut self.activity {
+            activity.generating = None;
+        }
+        if self.argument_previews.is_empty() {
+            return;
+        }
+        // A discarded tail must not split consecutive reads. Never shift stable
+        // indices when text or another permanent entry followed the preview.
+        while self
+            .entries
+            .last()
+            .is_some_and(TranscriptEntry::is_argument_preview)
+        {
+            self.entries.pop();
+        }
+        for index in std::mem::take(&mut self.argument_previews).into_values() {
+            if let Some(entry) = self.entries.get_mut(index) {
+                entry.discard_preview();
+            }
+        }
+        self.read_groups_key = None;
     }
 }
 
@@ -75,6 +148,9 @@ impl Transcript {
 #[derive(Default)]
 pub(super) struct PreviewState {
     pub(super) truncated: bool,
+    tool: String,
+    bytes: u64,
+    selected: fields::Fields,
     cursor: usize,
     pending_key: Option<String>,
     pending_closed: Option<PendingClosed>,
@@ -473,6 +549,11 @@ impl PreviewState {
     }
 
     pub(super) fn layout(&self, tool: &str, width: u16, expanded: bool) -> Vec<Line<'static>> {
+        if !matches!(tool, "edit" | "write") {
+            return self
+                .selected
+                .layout(&self.tool, width, expanded, self.truncated);
+        }
         let base = match super::card::surface_bg(super::card::CardSurface::from_file_tool(tool)) {
             Some(bg) => Style::default().bg(bg),
             None => Style::default(),
@@ -494,12 +575,16 @@ impl PreviewState {
                         .map(|open| open.decoded.as_str())
                 })
                 .unwrap_or("");
-            return super::tool_display::write_body(
+            let mut lines = super::tool_display::write_body(
                 content,
                 width,
                 expanded,
                 base.fg(palette::edit_added()),
             );
+            if self.truncated {
+                lines.extend(wrap_block(Line::styled(LIMIT_HINT, base), width, ""));
+            }
+            return lines;
         }
 
         let pending_field = self.pending_closed.as_ref().and_then(|pending| {

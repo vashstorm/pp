@@ -334,7 +334,10 @@ impl TranscriptEntry {
                         height: 1,
                     }),
             );
-        } else if self.kind != EntryKind::Lsp && !self.kind.hides_title() {
+        } else if self.kind != EntryKind::Lsp
+            && !self.kind.hides_title()
+            && !self.is_argument_preview()
+        {
             self.add_lines(Source::Title, &mut lines);
         }
         let eval_has_output = self.eval_has_output();

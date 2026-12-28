@@ -169,7 +169,7 @@ impl TranscriptEntry {
         self.tool.as_deref() == Some("edit")
     }
 
-    /// Argument preview of a file tool being generated: the body is the uncommitted JSON chunks.
+    /// The body is a temporary projection of the uncommitted argument stream.
     pub(super) fn is_argument_preview(&self) -> bool {
         matches!(self.body, EntryBody::ArgumentsPreview(_))
     }
