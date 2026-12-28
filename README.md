@@ -1,153 +1,72 @@
 <h1 align="center"><img src="docs/assets/logo.svg" alt="pp" width="40" height="40" align="middle" /> pp</h1>
 
-<p align="center"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><strong>Paper Plane · A coding agent for your terminal</strong></p>
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/guide.md">User guide</a></p>
 
-<p align="center"><strong>paper plane · Your coding agent in the terminal</strong></p>
-<p align="center">Rust · macOS / Linux · OpenAI-compatible Responses / Chat Completions</p>
+Run `pp` in your project directory to explore code, edit files, and run tests. Use `pp` for a conversation or add `-p` for a single answer.
 
-<p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#extensions">Extensions</a> ·
-  <a href="#development">Development</a> ·
-  <a href="docs/guide.md">Full Guide</a>
-</p>
-
----
-
-`pp` is a Pi-style terminal coding agent written in Rust. It lets models read projects, edit files, search code, run sandboxed shell commands or persistent Python/JavaScript kernels, and coordinate multi-turn workflows directly in your terminal.
-
-> Looking for exhaustive configuration schemas, keyboard shortcuts, tool parameters, sandbox rules, or protocol details? See the **[Full User Guide](docs/guide.md)** ([简体中文指南](docs/guide.zh-CN.md)).
+```sh
+pp "Trace a request through this project, starting at the entry point."
+git diff --staged | pp -p "Review the staged changes for bugs and include line numbers."
+```
 
 ## Install
 
-### Release packages
-
-| Platform | Install command / steps |
-| --- | --- |
-| macOS | Open the `.dmg` and run `Install pp.command` (installs to `~/.local/bin` without `sudo`) |
-| Fedora | `sudo dnf install ./PACKAGE.rpm` |
-| Ubuntu | `sudo apt install ./PACKAGE.deb` |
-
-### Build from source
-
-Requires GNU Make, a stable Rust toolchain (Edition 2024), `bash` on `PATH`, and a C toolchain (`Xcode Command Line Tools` on macOS; `bubblewrap` recommended on Linux for sandboxing; `jq` for `make install-dev`).
+`pp` runs on macOS and Linux and requires `bash`. [Install a release package](docs/guide.md#release-packages) or build from source with stable Rust (Edition 2024), a C toolchain, GNU Make, and `uv`. Run the following commands from the root of this repository to build and install `pp`.
 
 ```sh
-make install            # Release build -> ~/.local/bin/pp (also: make install-release)
-make install-dev        # Development build -> ~/.local/bin/pp
-```
-
-Ensure `~/.local/bin` is in your `PATH`, then verify:
-
-```sh
+make install
+export PATH="$HOME/.local/bin:$PATH"
 pp --version
 ```
 
-## Quick start
+## First session
 
-### 1. Configure a model
+1. Open a terminal in the project you want to work on and run `pp`. Press `Esc` to skip the appearance wizard if it opens.
+2. In the `pp` input box, type `/login`, choose a provider, and follow the prompts. If you use an API key, skip login and edit `~/.pp/agent/models.yml` using the [model configuration example](docs/guide.md#model-catalog-modelsyml).
+3. Type `/model` to select a model. Enter your question and press `Enter` to send it.
 
-Start `pp` even without any config file, then use `/login` inside the TUI to authenticate with a subscription provider (ChatGPT/Codex, GitHub Copilot, Kimi Code, GLM, Z.AI, Command Code, OpenCode Zen, or OpenCode Go):
+## Edit code in a conversation
 
-```sh
-pp
+Type `@` to pick a file or directory. In this repository, try asking `pp` to explain how a command works.
+
+```text
+Starting at @src/main.rs, trace how pp -p combines a prompt with piped input. Leave the code unchanged for now.
 ```
 
-Or configure an API key directly in `~/.pp/agent/models.yml`:
+Once it answers, follow up in the same session.
 
-```yaml
-providers:
-  openai:
-    api_key: your-api-key
-    base_url: https://api.openai.com/v1
-    protocol: response # "response" (default) or "completion"
-    models:
-      main:
-        model: your-model-id
+```text
+Check whether a test verifies that both inputs are preserved. Add one if needed, then run the relevant tests and report the results.
 ```
 
-```sh
-chmod 600 ~/.pp/agent/models.yml
-```
+The default `manual` mode lets `pp` read workspace files. It asks for confirmation before writing files or running commands that require approval. For larger changes, start with a prompt like `/plan Split up the config loader while keeping existing configurations compatible`. Review the plan before deciding whether to run it.
 
-Optional application preferences live in `~/.pp/agent/settings.yml` or can be edited interactively via `/setting` (`/config`). See [Configuration](docs/guide.md#configuration) for all settings, model roles, and transport options.
-
-### 2. Run `pp`
-
-`pp` launches the Ratatui TUI when attached to a terminal, or line mode when piped/redirected.
-
-```sh
-# Interactive TUI
-pp
-
-# Start interactively with an initial prompt or slash command
-pp "Explain how this project is organized."
-pp /stats --no-open
-
-# Non-interactive single-shot task (-p) and piped stdin
-pp -p 'Read the current project and summarize its architecture.'
-git diff | pp -p 'Review this diff for bugs.'
-
-# Resume a saved session or continue the latest one
-pp -r [SESSION_ID]
-pp -p -c 'Check the failing edge case too.'
-
-# Ephemeral automated run with guardrails, scoped Bash, and JSON output
-pp -C /path/to/repo -p --ephemeral --max-turns 5 --timeout 2m \
-  --allowed-tools 'Read,Grep,Bash(git status:*),Bash(cargo nextest run:*)' \
-  --mode json 'Run tests and report status.'
-
-# Override model/effort for this run without saving
-pp --model deepseek/deepseek-flash:high /commit
-
-# Standalone subcommands (no model config required)
-pp stats                # Start local usage & trace web dashboard (127.0.0.1:3848)
-pp gc [DAYS]            # Clean expired sessions/logs/stats (default 90 days) and recompress journals
-pp doctor               # Check configuration, auth, sandbox, and runtimes
-pp plugins list         # Manage plugins and marketplaces
-pp init-config          # Create missing settings.yml / models.yml
-```
-
-## Features
-
-| Area | Highlights |
+| Action | In `pp` |
 | --- | --- |
-| **Terminal UI & Input** | Streaming Markdown + `syntect` highlighting, 20 themes, 7 tool-card styles, `@file` completion, `Ctrl + V` / `@image` attachments, `!cmd` shell escape, steering (`Enter`) & queued follow-ups (`⌥/Alt + Enter`), desktop notifications |
-| **Built-in Tools** | In-process `read` (line ranges, images, static web pages, `skill://`, `artifact://`), `edit` (`replace` & `hashline` modes), `write`, `rg`, `glob`, structural search and previewed edits (`ast_grep`, `ast_edit`), behavior search (`find`), investigation snapshots (`checkpoint`, `rewind`), `bash`/`bash_task`/`wait` (with `artifact://` spill), persistent Python & JS `eval` kernels, keyless HTTP `web_search`, and `lsp` |
-| **Planning & Subagents** | `/plan` & `/plan-list` for research, review, approval, and tracked execution under `~/.pp/plans/`; `/agents` for 7 model roles (`DEFAULT`, `FAST`, `SLOW`, `VISION`, `PLAN`, `REVIEW`, `EXPLORER`) + custom roles; `/tasks` Agent Hub |
-| **Permissions & Sandbox** | `plan`, `manual` (default), `acceptEdits`, `auto` (reviewed by `REVIEW` model), and `fullAccess` (`--yolo`); `Shift + Tab` cycling; macOS Seatbelt & Linux Bubblewrap isolation; Codex-style `~/.pp/agent/permission.toml` |
-| **Sessions & Context** | Auto-saved Zstd journals (`~/.pp/agent/sessions/`), `/resume` full-prompt search, `/tree` (or double-Esc) rewind, `/context` breakdown, `/compact`, `/btw` side questions, `/copy`, `/dump` |
-| **Local Observability** | `pp stats` / `/stats` web dashboard (`default`, `modern`, `folio`, `cyberpunk` themes) tracking requests, tokens, cache hits, costs, errors, traces, tools, hooks, and projects |
+| Add instructions to the current task | Type the instructions and press `Enter` |
+| Queue a task to run afterward | Type the task and press `Alt + Enter` (`⌥ + Enter` on macOS) |
+| Cancel the running task | Press `Esc` |
+| Start a session or find a previous one | `/new` or `/resume` |
+| Get help or quit | `/help` or `/exit` |
 
-## Extensions
+Sessions are saved automatically by default. After exiting, run `pp -c` in your terminal to continue the most recently modified session, or `pp -r` to search and choose one.
 
-| Extension | Location / Entry | Summary |
-| --- | --- | --- |
-| [Project instructions](docs/guide.md#project-instructions-agentsmd) | Ancestor & on-demand `AGENTS.md` | Layered repo rules refreshed per directory and enforced before local edits |
-| [System prompts](docs/guide.md#system-prompts) | `.pp/` or `~/.pp/agent/` | Override with `SYSTEM.md` / `SYSTEM_TEMPLATE.md` or append with `APPEND_SYSTEM.md` |
-| [Markdown commands](docs/guide.md#markdown-prompt-commands) | `~/.pp/agent/commands/*.md` | Custom `/command` templates with `$1` / `$@` / `$ARGUMENTS` expansion |
-| [Skills](docs/guide.md#skills) | `~/.pp/agent/skills/`, `~/.pp/skills/`, `<cwd>/.pp/skills/` | On-demand `SKILL.md` loading via `skill://` URIs, `/skills` manager, Claude/Codex source inheritance |
-| [Plugins](docs/guide.md#plugins) | `~/.pp/plugins/`, `pp plugins`, `/plugins` | Install marketplace, git, or local plugins bundling skills, commands, agents, hooks, and MCP servers |
-| [Lifecycle hooks](docs/guide.md#lifecycle-hooks) | `~/.pp/agent/hooks.yml`, `.pp/hooks.yml` | External command hooks on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop` |
-| [MCP tools](docs/guide.md#mcp-tools) | `~/.pp/agent/mcp.json`, `/mcp` | Stdio, Streamable HTTP, and legacy SSE servers (including Context7 & Exa); Claude/Codex config auto-discovery |
-| [Language servers (LSP)](docs/guide.md#language-servers-lsp) | `~/.pp/agent/lsp.json`, `settings.yml` `lsp:` | Semantic navigation, diagnostics, and virtual edit previews via the `lsp` tool |
+## Use in scripts
 
-## Development
-
-The repository is a Cargo workspace with the root `pp` package and 18 internal library crates (plus `pp-test-support` for dev tests). Use `--workspace` to build or test across all crates.
+`pp -p` combines piped input with your prompt, prints the result, and exits. By default, only `Read`, `Grep`, and `Glob` are available, which works well for code analysis and reviews.
 
 ```sh
-cargo check --locked --workspace --all-targets
-TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) cargo nextest run --locked --workspace --profile quick   # macOS
-TMPDIR=/tmp cargo nextest run --locked --workspace --profile quick                              # Linux
-cargo nextest run --locked --workspace                                                          # Full L1-L4 suite
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo fmt --all --check
+# Save a review of unstaged changes to a file
+git diff | pp -p -o review.md "Identify changes that could affect existing behavior and suggest how to verify them."
+
+# Emit one JSON result with a two-minute timeout and no saved session
+pp -p --mode json --timeout 2m --ephemeral "Find the test entry points and commands for this project."
 ```
 
-See [Development & Verification](docs/guide.md#development-and-verification) and [Subagents](docs/subagents.md) for workspace architecture, test layers, and contributor notes.
+Run `pp --help` for startup options or `pp doctor` to check your configuration and environment offline.
+
+[Commands and shortcuts](docs/guide.md#commands-and-shortcuts) · [Permissions and sandboxing](docs/guide.md#tools-permissions-and-sandboxing) · [Extensions](docs/guide.md#extensibility) · [Development](docs/guide.md#development-and-verification)
 
 ---
 
