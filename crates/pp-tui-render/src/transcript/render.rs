@@ -27,6 +27,27 @@ impl Transcript {
         }
     }
 
+    pub(super) fn can_reuse_cached_layout(
+        entry: &TranscriptEntry,
+        context: DisplayContext,
+        width: u16,
+        compact: bool,
+    ) -> bool {
+        let display = DisplayContext {
+            full: context.full || entry.display.full,
+            ..context
+        };
+        if entry.display != display {
+            return false;
+        }
+        let padding = card::entry_padding(entry, compact, width);
+        let expected_width = width.saturating_sub(padding).max(1);
+        entry
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.width == expected_width)
+    }
+
     pub(super) fn layout_entry(
         entry: &mut TranscriptEntry,
         context: DisplayContext,
@@ -193,7 +214,22 @@ impl Transcript {
             let background = card::entry_background(entry);
             let mut seen_body = false;
             let mut before_divider = true;
-            for (line_idx, line) in layout.iter().enumerate() {
+            // Assistant/Think layouts consist exclusively of 1-row styled lines without chrome,
+            // so long streaming entries can jump straight to the visible viewport row in O(1).
+            let start_idx = if !full_rows
+                && skip > 0
+                && layout.height == total
+                && matches!(entry.kind, EntryKind::Assistant | EntryKind::Think)
+            {
+                let skipped = skip.min(total);
+                skip -= skipped;
+                seen_body = skipped > 0;
+                skipped
+            } else {
+                0
+            };
+            for line_idx in start_idx..total {
+                let line = layout.get(line_idx).expect("line index within bounds");
                 let source = line.source();
                 before_divider &= !matches!(source, Some(Source::Divider));
                 let is_chrome =

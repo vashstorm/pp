@@ -116,13 +116,14 @@ impl App {
     /// layout and active attachments precomputed by `paint_surface`.
     #[cfg(test)]
     pub(crate) fn draw(&mut self, frame: &mut Frame, context: &StatusContext) {
-        self.draw_with_layout(frame, context, None, None, false, false);
+        self.draw_with_layout(frame, context, None, None, false, false, false);
     }
 
     /// Reuses `layout` and `images` when `paint_surface` computed them first, so the input box
     /// and active attachments are not laid out or collected again every frame; with `exiting` a
     /// full-frame snapshot is also kept for the exit draw, while other frames avoid the extra
     /// copy.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_with_layout(
         &mut self,
         frame: &mut Frame,
@@ -130,11 +131,21 @@ impl App {
         known: Option<&MainLayout>,
         images: Option<&[Image]>,
         native_prepared: bool,
+        reuse_cached_transcript: bool,
         exiting: bool,
     ) {
-        self.draw_base_layout(frame, context, known, images, native_prepared, exiting);
+        self.draw_base_layout(
+            frame,
+            context,
+            known,
+            images,
+            native_prepared,
+            reuse_cached_transcript,
+            exiting,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_base_layout(
         &mut self,
         frame: &mut Frame,
@@ -142,6 +153,7 @@ impl App {
         known: Option<&MainLayout>,
         images: Option<&[Image]>,
         native_prepared: bool,
+        reuse_cached_transcript: bool,
         exiting: bool,
     ) {
         self.conversation.set_terminal_rows(frame.area().height);
@@ -401,6 +413,9 @@ impl App {
         if self.native_render {
             if native_prepared {
                 self.conversation.draw_native_prepared(frame, conversation);
+            } else if reuse_cached_transcript {
+                self.conversation
+                    .draw_native_reuse_cached(frame, conversation);
             } else {
                 self.conversation.draw_native(frame, conversation);
             }
@@ -787,11 +802,9 @@ impl App {
         let left = area.x;
         let avail_left = right - left;
         let now = crate::Instant::now();
-        let scroll_info = pp_tui_render::input::input_scroll_metrics(
-            &self.input,
-            area.width.saturating_sub(4),
-            6,
-        );
+        let scroll_info = || {
+            pp_tui_render::input::input_scroll_metrics(&self.input, area.width.saturating_sub(4), 6)
+        };
         if let Some(toast) = self.toast.as_ref().filter(|t| now < t.expires_at) {
             let fg = match toast.level {
                 crate::Level::Success => transcript_style::added(),
@@ -851,7 +864,7 @@ impl App {
                     .min(avail_left);
                 frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
             }
-        } else if scroll_info.overflowing {
+        } else if let Some(scroll_info) = Some(scroll_info()).filter(|info| info.overflowing) {
             if avail_left >= 8 {
                 let line = Line::styled(
                     format!(

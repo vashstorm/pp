@@ -30,8 +30,11 @@ pub fn input_rows(editor: &TextArea<'_>, width: u16, max_rows: u16) -> u16 {
     let lines = editor.lines();
     if lines.len() == 1 {
         let line = &lines[0];
+        // Every non-control UTF-8 character has display width <= its UTF-8 byte length, so a
+        // single line whose byte length is strictly below `width` (and free of control/tab bytes)
+        // always fits in one screen row without invoking the offscreen wrap measurement.
         if line.is_empty()
-            || (line.len() < usize::from(width) && line.bytes().all(|b| (0x20..0x7f).contains(&b)))
+            || (line.len() < usize::from(width) && line.bytes().all(|b| b >= 0x20 && b != 0x7f))
         {
             return 1;
         }
@@ -120,7 +123,10 @@ mod tests {
             ("123456789012345678901", 20, 6),
             ("a\tb", 20, 6),
             ("中文宽字符测试", 8, 6),
+            ("中文宽字符测试", 22, 6),
+            ("中文", 8, 6),
             ("🚀✨", 4, 6),
+            ("🚀✨", 9, 6),
             ("first\nsecond\nthird", 20, 6),
             ("x", 1, 4),
             ("x", 10, 0),

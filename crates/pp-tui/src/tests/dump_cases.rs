@@ -215,6 +215,7 @@ fn tips_f1_leaves_alternate_screen_in_surface() {
             Some(&[]),
             false,
             false,
+            false,
         )
         .unwrap();
         let cursor = canvas

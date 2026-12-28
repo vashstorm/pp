@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Byte cap for the main thread's synchronous Markdown preview of the active tail block; beyond it, fall back to bounded tail-row continuation.
-const PREVIEW_MARKDOWN_LIMIT: usize = 8192;
+const PREVIEW_MARKDOWN_LIMIT: usize = 2048;
 
 thread_local! { static CURRENT: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) }; }
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -315,6 +315,7 @@ pub struct Ticket {
     icons: IconMode,
     source: Arc<str>,
     revision: u64,
+    seen_revision: u64,
     snapshot_revision: u64,
     fallback: Option<Arc<EntryLayout>>,
     displayed: Option<Rendered>,
@@ -336,6 +337,7 @@ impl Default for Ticket {
             icons,
             source: Arc::from(""),
             revision: 1,
+            seen_revision: 0,
             snapshot_revision: 0,
             fallback: None,
             displayed: None,
@@ -380,6 +382,13 @@ impl Ticket {
     ) -> Arc<EntryLayout> {
         let (theme, icons) = crate::theme::current();
         let appearance_changed = self.theme != theme || self.icons != icons;
+        let source_changed = self.revision != self.seen_revision;
+        if !appearance_changed && width == self.width && self.version > 0 {
+            self.absorb(width);
+            if let Some(result) = &self.displayed {
+                self.exact = result.version == self.version && result.width == width;
+            }
+        }
         let mode_changed = self.streaming != streaming;
         self.streaming = streaming;
         // At the end, lay out the still-previewed trailing line into the table; reuse it directly when the body is already fully laid out.
@@ -390,7 +399,6 @@ impl Ticket {
                     .displayed
                     .as_ref()
                     .is_some_and(|result| result.table_tail_start.is_some()));
-        let source_changed = self.revision != self.snapshot_revision;
         if source_changed
             || width != self.width
             || self.version == 0
@@ -398,10 +406,7 @@ impl Ticket {
             || appearance_changed
         {
             self.version += 1;
-            if source_changed {
-                self.source = Arc::from(text);
-                self.snapshot_revision = self.revision;
-            }
+            self.seen_revision = self.revision;
             self.fallback = None;
             if appearance_changed {
                 self.displayed = None;
@@ -415,7 +420,7 @@ impl Ticket {
         // Do not queue while the previous job awaits write-back: the version keeps increasing so each streaming
         // delta does not schedule a full re-parse, and the latest version is dispatched in the same frame after write-back.
         if self.in_flight.is_none() && self.unrendered() {
-            self.spawn(muted);
+            self.spawn(text, muted);
         }
         if let Some(result) = &self.displayed {
             self.exact = result.version == self.version && result.width == width;
@@ -499,7 +504,11 @@ impl Ticket {
             .is_none_or(|result| result.version < self.version || result.width != self.width)
     }
 
-    fn spawn(&mut self, muted: bool) {
+    fn spawn(&mut self, text: &str, muted: bool) {
+        if self.snapshot_revision != self.revision {
+            self.source = Arc::from(text);
+            self.snapshot_revision = self.revision;
+        }
         let job = Job {
             id: self.id,
             epoch: self.epoch,

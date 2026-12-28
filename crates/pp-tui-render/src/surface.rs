@@ -678,21 +678,29 @@ impl<W: Write> Surface<W> {
                 }
                 let mut backend = CrosstermBackend::new(writer);
                 if redraw {
-                    // The graphics protocol may move the cursor or change styles; the next text batch must reposition explicitly.
-                    let mut text = Vec::new();
-                    for &(x, y, idx) in &diff_scratch {
-                        let cell = &buffer.content[idx];
-                        if cell.symbol().contains('\x1b') {
-                            if !text.is_empty() {
-                                backend.draw(text.drain(..))?;
+                    if graphics.is_empty() && !clear_graphics {
+                        backend.draw(
+                            diff_scratch
+                                .iter()
+                                .map(|&(x, y, idx)| (x, y, &buffer.content[idx])),
+                        )?;
+                    } else {
+                        // The graphics protocol may move the cursor or change styles; the next text batch must reposition explicitly.
+                        let mut text = Vec::new();
+                        for &(x, y, idx) in &diff_scratch {
+                            let cell = &buffer.content[idx];
+                            if cell.symbol().contains('\x1b') {
+                                if !text.is_empty() {
+                                    backend.draw(text.drain(..))?;
+                                }
+                                backend.draw(std::iter::once((x, y, cell)))?;
+                            } else {
+                                text.push((x, y, cell));
                             }
-                            backend.draw(std::iter::once((x, y, cell)))?;
-                        } else {
-                            text.push((x, y, cell));
                         }
-                    }
-                    if !text.is_empty() {
-                        backend.draw(text.into_iter())?;
+                        if !text.is_empty() {
+                            backend.draw(text.into_iter())?;
+                        }
                     }
                 }
                 if let Some(cursor) = cursor {

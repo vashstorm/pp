@@ -17,12 +17,19 @@ impl Transcript {
     }
 
     fn prepare_native_layout(&mut self, width: u16) {
+        self.prepare_native_layout_inner(width, false);
+    }
+
+    fn prepare_native_layout_inner(&mut self, width: u16, reuse_cached: bool) {
         self.reflow_native(width);
         self.prepare_read_groups();
         for entry in self.entries[self.native.entry..]
             .iter_mut()
             .chain(self.activity.as_mut().and_then(Activity::summary_mut))
         {
+            if reuse_cached && Self::can_reuse_cached_layout(entry, self.display, width, false) {
+                continue;
+            }
             Self::layout_entry(entry, self.display, width, false);
         }
     }
@@ -191,10 +198,12 @@ impl Transcript {
         // decides first, because retained rows have to leave the screen before anything is
         // committed.
         let draining = overflow > 0 && !self.native.retained.is_empty();
-        if !draining
-            && ((overflow == 0 && self.native.row == 0)
-                || self.native.entry >= self.native_frontier(exiting))
-        {
+        let frontier = if draining {
+            self.native.entry
+        } else {
+            self.native_frontier(exiting)
+        };
+        if !draining && ((overflow == 0 && self.native.row == 0) || self.native.entry >= frontier) {
             return None;
         }
         let mut next = self.native.clone();
@@ -204,47 +213,70 @@ impl Transcript {
                 rows.push(next.retained.pop_front().expect("retained row"));
             }
         } else {
-            let entry = &self.entries[next.entry];
-            if next.commit_layout.is_none() {
-                next.commit_layout = entry.layout.clone();
-            }
-            let entry_height = next
-                .commit_layout
-                .as_ref()
-                .expect("layout initialized")
-                .height;
-            // Group members without a body produce no separator line.
-            let span = if entry_height == 0 {
-                0
-            } else {
-                entry_height
-                    + usize::from(next.entry + 1 < self.entries.len() || self.activity.is_some())
-            };
-            let count = span.saturating_sub(next.row).min(64);
-            if count > 0 {
-                let area = Rect::new(0, 0, width, count as u16);
-                let mut buffer = Buffer::empty(area);
-                Self::render_entry_layouts(
-                    std::iter::once((entry, next.commit_layout.as_deref(), next.commit_full_rows)),
-                    &mut buffer,
-                    area,
-                    next.row,
-                    false,
-                );
-                for row in buffer.content.chunks(usize::from(width)) {
-                    next.retained.push_back(NativeRow::from(row));
-                }
-                next.row += count;
-            }
-            if next.row >= span {
+            // Skip zero-height entries (such as hidden read-group members or completed todo calls)
+            // without wasting a frame emitting an empty batch before the next visible entry.
+            while next.entry < frontier
+                && next.row == 0
+                && next.commit_layout.is_none()
+                && self.entries[next.entry]
+                    .layout
+                    .as_ref()
+                    .expect("layout initialized")
+                    .height
+                    == 0
+            {
                 next.entry += 1;
-                next.row = 0;
-                next.commit_layout = None;
-                next.commit_full_rows = false;
             }
-            overflow = (next.retained.len() + self.native_height(&next)).saturating_sub(capacity);
-            for _ in 0..overflow.min(next.retained.len()) {
-                rows.push(next.retained.pop_front().expect("retained row"));
+            if next.entry < frontier {
+                let entry = &self.entries[next.entry];
+                if next.commit_layout.is_none() {
+                    next.commit_layout = entry.layout.clone();
+                }
+                let entry_height = next
+                    .commit_layout
+                    .as_ref()
+                    .expect("layout initialized")
+                    .height;
+                // Group members without a body produce no separator line.
+                let span = if entry_height == 0 {
+                    0
+                } else {
+                    entry_height
+                        + usize::from(
+                            next.entry + 1 < self.entries.len() || self.activity.is_some(),
+                        )
+                };
+                let count = span.saturating_sub(next.row).min(64);
+                if count > 0 {
+                    let area = Rect::new(0, 0, width, count as u16);
+                    let mut buffer = Buffer::empty(area);
+                    Self::render_entry_layouts(
+                        std::iter::once((
+                            entry,
+                            next.commit_layout.as_deref(),
+                            next.commit_full_rows,
+                        )),
+                        &mut buffer,
+                        area,
+                        next.row,
+                        false,
+                    );
+                    for row in buffer.content.chunks(usize::from(width)) {
+                        next.retained.push_back(NativeRow::from(row));
+                    }
+                    next.row += count;
+                }
+                if next.row >= span {
+                    next.entry += 1;
+                    next.row = 0;
+                    next.commit_layout = None;
+                    next.commit_full_rows = false;
+                }
+                overflow =
+                    (next.retained.len() + self.native_height(&next)).saturating_sub(capacity);
+                for _ in 0..overflow.min(next.retained.len()) {
+                    rows.push(next.retained.pop_front().expect("retained row"));
+                }
             }
         }
         Some(NativeBatch {
@@ -275,17 +307,29 @@ impl Transcript {
     }
 
     pub fn draw_native(&mut self, frame: &mut Frame, area: Rect) {
-        self.draw_native_inner(frame, area, true);
+        self.draw_native_inner(frame, area, true, false);
     }
 
     /// Renders native history when `next_native_batch` already ran `prepare_native_layout` for
     /// `area.width` in the same frame, avoiding a duplicate layout pass over all tail entries.
     pub fn draw_native_prepared(&mut self, frame: &mut Frame, area: Rect) {
         let needs_prepare = self.native.width != area.width;
-        self.draw_native_inner(frame, area, needs_prepare);
+        self.draw_native_inner(frame, area, needs_prepare, false);
     }
 
-    fn draw_native_inner(&mut self, frame: &mut Frame, area: Rect, prepare: bool) {
+    /// Renders native history on an input-priority frame without re-running `Ticket::layout` or
+    /// locking the background layout worker for entries that already have a width-matched layout.
+    pub fn draw_native_reuse_cached(&mut self, frame: &mut Frame, area: Rect) {
+        self.draw_native_inner(frame, area, true, true);
+    }
+
+    fn draw_native_inner(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        prepare: bool,
+        reuse_cached: bool,
+    ) {
         self.viewport_width = area.width;
         self.viewport_bottom = area.bottom();
         self.viewport_height = usize::from(area.height);
@@ -293,7 +337,7 @@ impl Transcript {
             return;
         }
         if prepare {
-            self.prepare_native_layout(area.width);
+            self.prepare_native_layout_inner(area.width, reuse_cached);
         }
         let state = self.native_preview.as_ref().unwrap_or(&self.native);
         let live = self.native_height(state);

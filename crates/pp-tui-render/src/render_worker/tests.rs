@@ -503,3 +503,36 @@ fn layout_worker_resize_preserves_highlighted_layout_while_recomputing() {
     assert!(ticket.exact);
     assert!(narrow.height > wide.height);
 }
+
+#[test]
+fn layout_worker_skips_source_snapshot_clones_while_job_is_in_flight() {
+    let worker = Worker::start().unwrap();
+    let pause = worker.pause();
+    let mut ticket = Ticket::default();
+
+    ticket.layout("first chunk", 80, false, true);
+    pause.wait();
+    assert!(ticket.in_flight.is_some());
+    let in_flight_source = ticket.source.clone();
+
+    // Repeated streaming deltas while the background job is running must advance version and
+    // render previews without cloning the full accumulated string into `ticket.source`.
+    let mut text = String::from("first chunk");
+    for i in 0..20 {
+        text.push_str(&format!("\n\nline {i}"));
+        ticket.invalidate(false);
+        let preview = ticket.layout(&text, 80, false, true);
+        assert!(
+            Arc::ptr_eq(&in_flight_source, &ticket.source),
+            "source snapshot should not be cloned while a worker job is in flight"
+        );
+        assert!(layout_text(&preview).contains(&format!("line {i}")));
+    }
+
+    drop(pause);
+    let settled = wait_for_exact(&mut ticket, &text, 80, true);
+    assert!(ticket.exact);
+    assert!(!Arc::ptr_eq(&in_flight_source, &ticket.source));
+    assert_eq!(ticket.source.as_ref(), text.as_str());
+    assert!(layout_text(&settled).contains("line 19"));
+}

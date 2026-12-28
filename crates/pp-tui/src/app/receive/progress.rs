@@ -12,7 +12,8 @@ impl App {
         match event {
             event @ (AgentEvent::ThinkingDelta { .. }
             | AgentEvent::ReasoningSummaryDelta { .. }
-            | AgentEvent::AssistantDelta { .. }) => {
+            | AgentEvent::AssistantDelta { .. }
+            | AgentEvent::ToolArgumentsDelta { .. }) => {
                 if let Some(previous) = self.review_stream.take()
                     && let Some(review) = &mut self.review_transcript
                 {

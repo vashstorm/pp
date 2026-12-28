@@ -8,6 +8,10 @@ mod run;
 use crate::{AgentEvent, App, Instant, Level, Receiver, State, TryRecvError, WorkerEvent, skills};
 
 impl App {
+    pub(crate) fn has_pending_stream(&self) -> bool {
+        !self.stream.is_empty() || !self.review_stream.is_empty()
+    }
+
     pub(crate) fn flush_stream(&mut self) {
         if let Some(event) = self.review_stream.take()
             && let Some(review) = &mut self.review_transcript
@@ -210,8 +214,12 @@ impl App {
         }
         let mut refresh_candidates = changed;
         let receive_started = Instant::now();
+        let mut drained = 0usize;
+        let mut hit_time_budget = false;
+        self.receive_saturated = false;
         for _ in 0..64 {
             if receive_started.elapsed() >= std::time::Duration::from_millis(2) {
+                hit_time_budget = true;
                 break;
             }
             // The normal worker and the isolated mock worker share one event budget; a missing
@@ -219,6 +227,7 @@ impl App {
             let Some(incoming) = self.next_worker_event() else {
                 break;
             };
+            drained += 1;
             let is_delta = incoming.as_ref().is_ok_and(Self::is_streaming_delta);
             if !is_delta {
                 self.flush_stream();
@@ -236,6 +245,7 @@ impl App {
                 }
             }
         }
+        self.receive_saturated = hit_time_budget || drained == 64;
         let queue_changed = self.refresh_queue() | self.dispatch_next(false);
         changed |= queue_changed;
         refresh_candidates |= queue_changed;
@@ -266,6 +276,7 @@ impl App {
                 AgentEvent::ThinkingDelta { .. }
                     | AgentEvent::ReasoningSummaryDelta { .. }
                     | AgentEvent::AssistantDelta { .. }
+                    | AgentEvent::ToolArgumentsDelta { .. }
                     | AgentEvent::ModelOutputProgress { .. }
             ) | WorkerEvent::ReviewProgress(
                 AgentEvent::ThinkingDelta { .. }

@@ -820,3 +820,169 @@ fn app_layout_worker_blocked_keeps_input_and_defers_native_batch() {
     assert_eq!(app.input.lines(), &["可继续输入🙂"]);
     drop(pause);
 }
+
+#[test]
+fn high_rate_streaming_keeps_input_priority_diff_minimal_and_coalesces_tool_deltas() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    struct ByteSink(Rc<RefCell<Vec<u8>>>);
+
+    impl std::io::Write for ByteSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let worker = crate::render_worker::Worker::start().unwrap();
+    let mut app = App::new(Err(anyhow::anyhow!("fixture"))).unwrap();
+    app.conversation = app.conversation.fresh();
+    app.state = State::Running;
+    app.show_welcome = false;
+    app.native_render = true;
+
+    // Seed a long scrolling assistant response so the conversation viewport is full.
+    app.conversation.progress(AgentEvent::AssistantStarted);
+    let mut initial = String::new();
+    for i in 0..80 {
+        initial.push_str(&format!(
+            "Streaming paragraph line {i:03} with **markdown** and `code` tokens.\n"
+        ));
+    }
+    app.conversation.progress(AgentEvent::AssistantDelta {
+        text: initial,
+        refusal: false,
+    });
+
+    let area = Rect::new(0, 0, 100, 30);
+    let sink = ByteSink::default();
+    let mut surface = crate::surface::Surface::new(sink.clone());
+    let mut canvas = ratatui::Terminal::new(CaptureBackend::new(area.width, area.height)).unwrap();
+    canvas.resize(area).unwrap();
+    let context = StatusContext::default();
+
+    let paint_once = |app: &mut App,
+                      canvas: &mut ratatui::Terminal<CaptureBackend>,
+                      surface: &mut crate::surface::Surface<ByteSink>,
+                      reuse_cached: bool| {
+        let layout = app.main_layout(area, 0);
+        let rendered = draw_frame(
+            app,
+            canvas,
+            surface,
+            &context,
+            Some(&layout),
+            Some(&[]),
+            false,
+            reuse_cached,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let cursor = canvas
+            .backend()
+            .cursor_visible()
+            .then(|| canvas.backend().cursor_position());
+        surface
+            .paint_images(rendered, cursor, false, &[], &[])
+            .unwrap();
+    };
+
+    // Baseline frame so Surface has a full-screen previous buffer.
+    paint_once(&mut app, &mut canvas, &mut surface, false);
+
+    // Pause the background layout worker to simulate heavy Markdown layout pressure, and flood
+    // the worker channel with a 1000-token burst (AssistantDelta + ModelOutputProgress).
+    let pause = worker.pause();
+    let (sender, receiver) = mpsc::sync_channel(4096);
+    app.events = Some(receiver);
+    for i in 0..1000u64 {
+        sender
+            .send(WorkerEvent::Progress(AgentEvent::AssistantDelta {
+                text: format!("tok{i} "),
+                refusal: false,
+            }))
+            .unwrap();
+        sender
+            .send(WorkerEvent::Progress(AgentEvent::ModelOutputProgress {
+                output_bytes: (i + 1) * 6,
+            }))
+            .unwrap();
+    }
+
+    // First receive() hits the 64-event cap and marks `receive_saturated` so the main loop keeps
+    // draining without sleeping for FrameClock.
+    assert!(app.receive());
+    assert!(app.receive_saturated);
+    assert!(app.has_pending_stream());
+
+    // Drain the full 2000-event burst in bounded 64-event batches into StreamBuffer.
+    let mut drain_calls = 1usize;
+    while app.receive_saturated {
+        app.receive();
+        drain_calls += 1;
+        assert!(drain_calls < 64, "bounded drain must terminate");
+    }
+    assert!(!app.receive_saturated);
+    assert!(app.has_pending_stream());
+
+    // Type into the input bar (including CJK wide chars) while stream deltas remain buffered and
+    // the layout worker is paused: input-priority paint reuses cached transcript layouts and emits
+    // only the tiny input-bar diff instead of redrawing the scrolling conversation.
+    sink.0.borrow_mut().clear();
+    let mut input_dirty = false;
+    app.handle(Event::Paste("及时响应".into()), &mut input_dirty);
+    assert!(input_dirty);
+    paint_once(&mut app, &mut canvas, &mut surface, true);
+    let input_frame_bytes = sink.0.borrow().len();
+    assert!(
+        app.has_pending_stream(),
+        "input-priority paint must not flush pending stream deltas"
+    );
+    assert_eq!(app.input.lines(), &["及时响应"]);
+    assert!(
+        input_frame_bytes > 0 && input_frame_bytes < 512,
+        "input-priority frame should emit only the input-bar diff, got {input_frame_bytes} bytes"
+    );
+
+    // Flushing the 1000-token stream produces the scrolling conversation update and preserves the
+    // user's draft intact.
+    sink.0.borrow_mut().clear();
+    app.flush_stream();
+    assert!(!app.has_pending_stream());
+    paint_once(&mut app, &mut canvas, &mut surface, false);
+    let stream_frame_bytes = sink.0.borrow().len();
+    assert!(
+        stream_frame_bytes > input_frame_bytes * 4,
+        "scrolling stream frame ({stream_frame_bytes}B) should dwarf input-only diff ({input_frame_bytes}B)"
+    );
+    assert_eq!(app.input.lines(), &["及时响应"]);
+    assert!(draw(&mut app, 100, 30).contains("tok999"));
+    drop(pause);
+
+    // ToolArgumentsDelta bursts are also coalesced into StreamBuffer without flushing per token.
+    for chunk in [
+        r#"{"path":"demo.rs","#,
+        r#""content":"line1\n"#,
+        r#"line2"}"#,
+    ] {
+        sender
+            .send(WorkerEvent::Progress(AgentEvent::ToolArgumentsDelta {
+                tool: "write".into(),
+                index: 0,
+                text: chunk.into(),
+            }))
+            .unwrap();
+    }
+    assert!(app.receive());
+    assert!(app.has_pending_stream());
+    app.flush_stream();
+    assert!(!app.has_pending_stream());
+    let screen = draw(&mut app, 100, 30);
+    assert!(screen.contains("demo.rs") && screen.contains("line2"));
+}

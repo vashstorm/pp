@@ -6,8 +6,19 @@ pub struct StreamBuffer {
     pending: Option<AgentEvent>,
 }
 impl StreamBuffer {
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_none()
+    }
     pub fn is_full(&self) -> bool {
-        matches!(&self.pending, Some(AgentEvent::ThinkingDelta { text } | AgentEvent::ReasoningSummaryDelta { text } | AgentEvent::AssistantDelta { text, .. }) if text.len() >= LIMIT)
+        matches!(
+            &self.pending,
+            Some(
+                AgentEvent::ThinkingDelta { text }
+                    | AgentEvent::ReasoningSummaryDelta { text }
+                    | AgentEvent::AssistantDelta { text, .. }
+                    | AgentEvent::ToolArgumentsDelta { text, .. }
+            ) if text.len() >= LIMIT
+        )
     }
     pub fn take(&mut self) -> Option<AgentEvent> {
         self.pending.take()
@@ -22,8 +33,19 @@ impl StreamBuffer {
                 Some(AgentEvent::ReasoningSummaryDelta { .. }),
                 AgentEvent::ReasoningSummaryDelta { .. }
             )
-        ) || matches!((&self.pending, &event),
-                (Some(AgentEvent::AssistantDelta { refusal: a, .. }), AgentEvent::AssistantDelta { refusal: b, .. }) if a == b);
+        ) || matches!(
+            (&self.pending, &event),
+            (
+                Some(AgentEvent::AssistantDelta { refusal: a, .. }),
+                AgentEvent::AssistantDelta { refusal: b, .. }
+            ) if a == b
+        ) || matches!(
+            (&self.pending, &event),
+            (
+                Some(AgentEvent::ToolArgumentsDelta { tool: ta, index: ia, .. }),
+                AgentEvent::ToolArgumentsDelta { tool: tb, index: ib, .. }
+            ) if ia == ib && ta == tb
+        );
         if compatible {
             let pending = self
                 .pending
@@ -38,6 +60,10 @@ impl StreamBuffer {
                 | (
                     AgentEvent::AssistantDelta { text: a, .. },
                     AgentEvent::AssistantDelta { text: b, .. },
+                )
+                | (
+                    AgentEvent::ToolArgumentsDelta { text: a, .. },
+                    AgentEvent::ToolArgumentsDelta { text: b, .. },
                 ) => {
                     a.push_str(&b);
                     if a.len() >= LIMIT {
@@ -49,7 +75,13 @@ impl StreamBuffer {
             }
         }
         if self.pending.is_none()
-            && matches!(&event, AgentEvent::ThinkingDelta { text } | AgentEvent::ReasoningSummaryDelta { text } | AgentEvent::AssistantDelta { text, .. } if text.len() >= LIMIT)
+            && matches!(
+                &event,
+                AgentEvent::ThinkingDelta { text }
+                    | AgentEvent::ReasoningSummaryDelta { text }
+                    | AgentEvent::AssistantDelta { text, .. }
+                    | AgentEvent::ToolArgumentsDelta { text, .. }
+            if text.len() >= LIMIT)
         {
             return Some(event);
         }
@@ -62,6 +94,7 @@ mod tests {
     #[test]
     fn stream_buffer_preserves_types_refusals_unicode_and_limit() {
         let mut buffer = StreamBuffer::default();
+        assert!(buffer.is_empty());
         for text in ["中", "文🙂"] {
             assert!(
                 buffer
@@ -69,6 +102,7 @@ mod tests {
                     .is_none()
             );
         }
+        assert!(!buffer.is_empty());
         assert!(
             matches!(buffer.push(AgentEvent::AssistantDelta { text: "ok".into(), refusal: false }), Some(AgentEvent::ThinkingDelta { text }) if text == "中文🙂")
         );
@@ -78,10 +112,43 @@ mod tests {
         assert!(
             matches!(buffer.take(), Some(AgentEvent::AssistantDelta { text, refusal: true }) if text == "no")
         );
+        assert!(
+            buffer
+                .push(AgentEvent::ToolArgumentsDelta {
+                    tool: "write".into(),
+                    index: 0,
+                    text: "{\"path\":".into(),
+                })
+                .is_none()
+        );
+        assert!(
+            buffer
+                .push(AgentEvent::ToolArgumentsDelta {
+                    tool: "write".into(),
+                    index: 0,
+                    text: "\"a.rs\"}".into(),
+                })
+                .is_none()
+        );
+        assert!(matches!(
+            buffer.push(AgentEvent::ToolArgumentsDelta {
+                tool: "write".into(),
+                index: 1,
+                text: "{".into(),
+            }),
+            Some(AgentEvent::ToolArgumentsDelta { tool, index: 0, text })
+                if tool == "write" && text == "{\"path\":\"a.rs\"}"
+        ));
+        assert!(matches!(
+            buffer.take(),
+            Some(AgentEvent::ToolArgumentsDelta { tool, index: 1, text })
+                if tool == "write" && text == "{"
+        ));
         buffer.push(AgentEvent::ThinkingDelta { text: "a".into() });
         assert!(
             matches!(buffer.push(AgentEvent::ThinkingDelta { text: "x".repeat(LIMIT) }), Some(AgentEvent::ThinkingDelta { text }) if text.len() == LIMIT + 1)
         );
         assert!(buffer.take().is_none());
+        assert!(buffer.is_empty());
     }
 }

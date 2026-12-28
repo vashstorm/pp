@@ -28,7 +28,7 @@ pub(crate) use pp_tui_render::{
 pub(crate) use surface_loop::MainLayout;
 #[cfg(test)]
 use surface_loop::draw_frame;
-use surface_loop::{CaptureBackend, TerminalGuard, next_poll_timeout, paint_surface};
+use surface_loop::{CaptureBackend, PaintMode, TerminalGuard, next_poll_timeout, paint_surface};
 use worker_bridge::{
     ModelListing, ResumeState, WorkerCommand, WorkerEvent, publish_prepared,
     publish_transition_failure, push_runtime_snapshot, push_workflow_snapshot, request_ask,
@@ -197,15 +197,18 @@ pub fn run(
     }
     let mut workspace = WorkspaceStatus::new(cwd)?;
     app.renderer = Some(render_worker::Worker::start().context("starting layout worker")?);
-    let mut dirty = true;
+    let mut content_dirty = true;
+    let mut input_dirty = false;
+    let mut last_input_at: Option<Instant> = None;
     let mut generation = app.conversation.native_generation();
     let mut rebuilding_history = true;
     let mut clock = frame_clock::FrameClock::new(options.max_fps);
     let mut first_frame = false;
+    const TYPING_YIELD_WINDOW: Duration = Duration::from_millis(120);
     loop {
         // Adopt background results that already arrived first, then interpret the next
         // key batch against the newest state.
-        dirty |= app.receive();
+        content_dirty |= app.receive();
         if !app.auth_pending
             && !app.model_refresh_pending
             && model_refresh
@@ -219,11 +222,22 @@ pub fn run(
         }
         let mut quit = initial_quit;
         let mut processed_events = initial_events.len();
+        let mut input_changed = false;
+        let mut resized = false;
         for event in initial_events.drain(..) {
-            quit |= app.handle(event, &mut dirty);
+            if matches!(&event, Event::Key(_) | Event::Paste(_)) {
+                last_input_at = Some(Instant::now());
+            }
+            if matches!(&event, Event::Resize(_, _)) {
+                let mut resize_changed = false;
+                quit |= app.handle(event, &mut resize_changed);
+                resized = true;
+                content_dirty |= resize_changed || true;
+            } else {
+                quit |= app.handle(event, &mut input_changed);
+            }
         }
         let input_started = Instant::now();
-        let mut input_changed = false;
         for _ in 0..64 {
             if input_started.elapsed() >= Duration::from_millis(2)
                 || !event::poll(Duration::ZERO).context("polling terminal input")?
@@ -231,13 +245,23 @@ pub fn run(
                 break;
             }
             let event = event::read().context("reading terminal input")?;
+            if matches!(&event, Event::Key(_) | Event::Paste(_)) {
+                last_input_at = Some(Instant::now());
+            }
             processed_events += 1;
-            quit |= app.handle(event, &mut input_changed);
+            if matches!(&event, Event::Resize(_, _)) {
+                let mut resize_changed = false;
+                quit |= app.handle(event, &mut resize_changed);
+                resized = true;
+                content_dirty |= resize_changed || true;
+            } else {
+                quit |= app.handle(event, &mut input_changed);
+            }
             if quit {
                 break;
             }
         }
-        dirty |= input_changed;
+        input_dirty |= input_changed;
         if let Some(path) = app.pending_clipboard_path.take() {
             surface
                 .copy_path(&path)
@@ -248,17 +272,18 @@ pub fn run(
             let result =
                 external_editor::edit_file(&mut surface, app.external_editor.as_deref(), &path);
             app.finish_external_plan_edit(result);
-            dirty = true;
+            input_dirty = true;
             ran_external_edit = true;
         }
         if app.pending_draft_edit {
             app.pending_draft_edit = false;
             app.run_external_draft_edit(&mut surface);
-            dirty = true;
+            input_dirty = true;
             ran_external_edit = true;
         }
-        if processed_events > 0 || ran_external_edit {
-            dirty |= app.receive();
+        // When user input needs immediate echo, paint it before draining another worker batch.
+        if ran_external_edit || (processed_events > 0 && !input_dirty) {
+            content_dirty |= app.receive();
         }
         // Use the focus updated by this terminal input batch and drop conversations
         // closed within the same batch.
@@ -272,18 +297,19 @@ pub fn run(
         if let Some(fps) = app.pending_max_fps.take() {
             clock = frame_clock::FrameClock::new(fps);
         }
-        dirty |= app
+        content_dirty |= app
             .renderer
             .as_ref()
             .is_some_and(render_worker::Worker::changed);
-        dirty |= workspace.receive();
-        dirty |= app.conversation.tick(Instant::now());
-        dirty |= app.hub_tick();
-        dirty |= app.review_transcript_tick(Instant::now());
-        dirty |= app.token_speed.tick(Instant::now());
-        dirty |= app.retry_notice.tick(Instant::now());
-        dirty |= app.mcp_tip_tick();
-        dirty |= app.ux_tick(Instant::now());
+        content_dirty |= workspace.receive();
+        let tick_now = Instant::now();
+        content_dirty |= app.conversation.tick(tick_now);
+        content_dirty |= app.hub_tick();
+        content_dirty |= app.review_transcript_tick(tick_now);
+        content_dirty |= app.token_speed.tick(tick_now);
+        content_dirty |= app.retry_notice.tick(tick_now);
+        content_dirty |= app.mcp_tip_tick();
+        content_dirty |= app.ux_tick(tick_now);
         if quit {
             drop(desktop_notifier);
             app.flush_stream();
@@ -302,7 +328,7 @@ pub fn run(
                 &mut canvas,
                 &mut surface,
                 &mut rebuilding_history,
-                true,
+                PaintMode::Exiting,
             )
             .context("finishing terminal transcript")?;
             surface
@@ -312,8 +338,37 @@ pub fn run(
             crate::cli::write_resume_hint(&mut io::stderr(), app.session_id.as_deref())?;
             return cleanup;
         }
-        if dirty && clock.ready(Instant::now()) {
-            clock.started(Instant::now());
+        if input_dirty && !resized {
+            // Paint input changes immediately without waiting for FrameClock or flushing pending
+            // stream deltas, so stdout only emits the changed input-bar cells and cursor.
+            let generation_changed = generation != app.conversation.native_generation();
+            if generation_changed {
+                surface.reset_history();
+                generation = app.conversation.native_generation();
+                rebuilding_history = true;
+                app.history_browser = false;
+            }
+            let more_native = paint_surface(
+                &mut app,
+                &workspace.context,
+                &mut canvas,
+                &mut surface,
+                &mut rebuilding_history,
+                PaintMode::InputPriority {
+                    allow_native_commit: generation_changed,
+                },
+            )
+            .context("drawing terminal")?;
+            input_dirty = false;
+            content_dirty |= more_native || app.has_pending_stream();
+            if !first_frame {
+                first_frame = true;
+                pp_core::logging::perf::mark("first_frame");
+            }
+        } else if (resized || (content_dirty && clock.ready(Instant::now())))
+            && !event::poll(Duration::ZERO).context("polling terminal input")?
+        {
+            let paint_start = Instant::now();
             app.flush_stream();
             if generation != app.conversation.native_generation() {
                 surface.reset_history();
@@ -321,22 +376,36 @@ pub fn run(
                 rebuilding_history = true;
                 app.history_browser = false;
             }
-            dirty = paint_surface(
+            content_dirty = paint_surface(
                 &mut app,
                 &workspace.context,
                 &mut canvas,
                 &mut surface,
                 &mut rebuilding_history,
-                false,
+                PaintMode::Normal,
             )
             .context("drawing terminal")?;
+            input_dirty = false;
+            let paint_end = Instant::now();
+            let typing_active = matches!(app.state, State::Running | State::ReviewingPlan)
+                && !content_dirty
+                && last_input_at.is_some_and(|last| {
+                    paint_end.saturating_duration_since(last) < TYPING_YIELD_WINDOW
+                });
+            clock.complete(
+                paint_end,
+                paint_end.saturating_duration_since(paint_start),
+                typing_active,
+            );
             if !first_frame {
                 first_frame = true;
                 pp_core::logging::perf::mark("first_frame");
             }
         }
-        let wait = next_poll_timeout(&app, dirty, &clock, Instant::now());
-        let _ = event::poll(wait).context("polling terminal input")?;
+        let wait = next_poll_timeout(&app, input_dirty, content_dirty, &clock, Instant::now());
+        if !wait.is_zero() {
+            let _ = event::poll(wait).context("polling terminal input")?;
+        }
     }
 }
 
@@ -511,6 +580,7 @@ struct Toast {
 struct App {
     stream: stream_buffer::StreamBuffer,
     review_stream: stream_buffer::StreamBuffer,
+    receive_saturated: bool,
     renderer: Option<render_worker::Worker>,
     model_control: Option<pp_runtime::model_control::Service>,
     // Control reports and worker snapshots travel on different channels; an old

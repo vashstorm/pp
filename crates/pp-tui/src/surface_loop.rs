@@ -97,11 +97,15 @@ impl ratatui::backend::Backend for CaptureBackend {
 
 pub(crate) fn next_poll_timeout(
     app: &App,
-    dirty: bool,
+    input_dirty: bool,
+    content_dirty: bool,
     clock: &frame_clock::FrameClock,
     now: Instant,
 ) -> Duration {
-    if dirty {
+    if input_dirty || app.receive_saturated {
+        return Duration::ZERO;
+    }
+    if content_dirty {
         return clock.remaining(now);
     }
     if app
@@ -179,14 +183,33 @@ fn should_wait_pending_exit(
     exiting && native_prepared && render_pending && now < deadline
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaintMode {
+    Normal,
+    /// Immediate echo for user input: skips pending native scrollback commits and reuses cached
+    /// transcript layouts so only changed input-bar cells and the cursor are written to stdout.
+    InputPriority {
+        allow_native_commit: bool,
+    },
+    Exiting,
+}
+
 pub(crate) fn paint_surface(
     app: &mut App,
     context: &StatusContext,
     canvas: &mut ratatui::Terminal<CaptureBackend>,
     surface: &mut surface::Surface<impl io::Write>,
     rebuilding_history: &mut bool,
-    exiting: bool,
+    mode: PaintMode,
 ) -> Result<bool> {
+    let exiting = matches!(mode, PaintMode::Exiting);
+    let input_priority = matches!(mode, PaintMode::InputPriority { .. });
+    let allow_native_commit = match mode {
+        PaintMode::Normal | PaintMode::Exiting => true,
+        PaintMode::InputPriority {
+            allow_native_commit,
+        } => allow_native_commit,
+    };
     app.image_view.suspended = exiting;
     if exiting {
         app.image_view.close();
@@ -211,7 +234,7 @@ pub(crate) fn paint_surface(
     let images: Option<&[Image]> =
         (!alternate).then(|| active_images.as_deref().unwrap_or_default());
     let mut native_prepared = false;
-    if !alternate {
+    if !alternate && allow_native_commit {
         let conversation_height = layout.as_ref().expect("native layout").conversation.height;
         native_prepared = area.width > 0 && conversation_height > 0;
         let exit_wait_deadline = Instant::now() + EXIT_RENDER_WAIT_LIMIT;
@@ -247,6 +270,7 @@ pub(crate) fn paint_surface(
                     layout.as_ref(),
                     images,
                     true,
+                    false,
                     exiting,
                 )?;
                 let buffer = if exiting {
@@ -280,6 +304,7 @@ pub(crate) fn paint_surface(
         layout.as_ref(),
         images,
         native_prepared,
+        input_priority && !native_prepared,
         exiting,
     )?;
     let cursor = (canvas.backend().cursor_visible() && (alternate || !*rebuilding_history))
@@ -304,12 +329,21 @@ pub(crate) fn draw_frame(
     layout: Option<&MainLayout>,
     images: Option<&[Image]>,
     native_prepared: bool,
+    reuse_cached_transcript: bool,
     exiting: bool,
 ) -> Result<Option<std::sync::Arc<Buffer>>> {
     let mut rendered = None;
     let mut spare = (!exiting).then(|| surface.take_spare_buffer(canvas.backend().area));
     canvas.draw(|frame| {
-        app.draw_with_layout(frame, context, layout, images, native_prepared, exiting);
+        app.draw_with_layout(
+            frame,
+            context,
+            layout,
+            images,
+            native_prepared,
+            reuse_cached_transcript,
+            exiting,
+        );
         if !exiting && let Some(mut empty) = spare.take() {
             if empty.area != frame.area() {
                 empty.resize(frame.area());
@@ -335,5 +369,31 @@ mod exit_wait_tests {
         assert!(!should_wait_pending_exit(true, true, false, future, now));
         assert!(!should_wait_pending_exit(false, true, true, future, now));
         assert!(!should_wait_pending_exit(true, true, true, past, now));
+    }
+
+    #[test]
+    fn poll_timeout_wakes_immediately_for_input_or_saturated_channel() {
+        let mut app = App::new(Err(anyhow::anyhow!("fixture"))).unwrap();
+        let mut clock = frame_clock::FrameClock::new(60);
+        let now = Instant::now();
+        clock.started(now);
+
+        // Stream/content-only updates wait for the frame clock deadline.
+        let content_wait = next_poll_timeout(&app, false, true, &clock, now);
+        assert!(content_wait > Duration::ZERO);
+
+        // User input bypasses FrameClock immediately.
+        assert_eq!(
+            next_poll_timeout(&app, true, true, &clock, now),
+            Duration::ZERO
+        );
+
+        // Saturated worker channel wakes immediately to keep draining into StreamBuffer without
+        // blocking the LLM worker.
+        app.receive_saturated = true;
+        assert_eq!(
+            next_poll_timeout(&app, false, true, &clock, now),
+            Duration::ZERO
+        );
     }
 }
