@@ -50,7 +50,7 @@ cargo build --release --locked  # 发布版 -> ./target/release/pp
 ```
 
 - `dev`、`test` 与 `release` 均使用默认 LLVM 后端，不依赖 Cranelift 或 nightly 参数。
-- 开发和测试构建采用 Cargo 默认的增量编译和优化级别（`0`）。若希望开发版运行更快，可执行 `CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked`。
+- 工作区在 `dev` 配置中关闭增量编译和调试信息，并剥离符号。`test` 继承这些设置，两者默认优化级别均为 `0`。若希望开发版运行更快，可执行 `CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked`。
 - Cargo 根据可用 CPU 自动选择编译并发度。内存紧张时，可执行 `cargo build --locked -j 4` 或设置 `CARGO_BUILD_JOBS=4`。
 - 发布打包时设置 `PCRE2_SYS_STATIC=1`，静态链接 PCRE2。
 - 将 `~/.local/bin` 加入 `PATH` 并验证：
@@ -60,7 +60,7 @@ export PATH="$HOME/.local/bin:$PATH"
 pp --version
 ```
 
-每次启动都会在 `~/.pp/agent/` 自动补全缺失的 `settings.yml` 和 `models.yml`。仅当两个配置文件都不存在且没有已登录的服务商时，新建的 `settings.yml` 会写入 `tui.first_setting_pending`，随后首次普通 TUI 启动会打开全屏外观向导（`/setup`）；可以逐项预览并保存，或按 `Esc` 跳过，再通过 `/login` 或 `models.yml` 配置模型。
+启动 Agent 会话或运行 `pp init-config` 时会在 `~/.pp/agent/` 自动补全缺失的 `settings.yml` 和 `models.yml`。仅当两个配置文件都不存在且没有已登录的服务商时，新建的 `settings.yml` 会写入 `tui.first_setting_pending`，随后首次普通 TUI 启动会打开全屏外观向导（`/setup`）；可以逐项预览并保存，或按 `Esc` 跳过，再通过 `/login` 或 `models.yml` 配置模型。
 
 ### 启动参数与运行模式
 
@@ -72,10 +72,10 @@ pp --version
 | `pp "提示词"` | 启动后立即提交首条提示词 | 继续交互（行模式读到 stdin EOF 退出） |
 | `pp -p "提示词"` | 执行单次非交互任务（同时读取管道 stdin） | 按语义退出码退出 |
 | `pp -r` | 在 TUI 打开会话选择面板（非终端或与 `-p` 联用报错） | 选定会话后继续交互 |
-| `pp -r ID` | 精确恢复 `SESSION_ID`（不自动发送 HTTP） | 等待用户输入 |
+| `pp -r ID` | 恢复指定会话，暂不向模型发送请求 | 等待用户输入 |
 | `pp -p -r ID "文本"` | 精确恢复后非交互追加发送新提示词 | 退出 |
 | `pp -c [ID]` | 续跑最近修改（或指定 `ID`）的会话并发送历史 | 继续交互 |
-| `pp -p -c "文本"` | 非交互续跑最近会话 | 退出 |
+| `pp -p "文本" -c [ID]` | 在最近修改的会话或指定会话中发送新提示词 | 退出 |
 | `pp /COMMAND [参数]` | 启动后立即执行斜杠命令（命令后的参数归该命令所有） | TUI 保持交互；行模式待 EOF 退出 |
 | `pp -- stats` | 使用 `--` 将子命令名作为普通提示词发送 | 提交 `"stats"` 提示词 |
 
@@ -85,7 +85,7 @@ pp --version
 
 - `pp stats [--host IP] [--port PORT] [--no-open]` — 启动本地请求与耗时统计看板（默认 `127.0.0.1:3848`）。
 - `pp gc [天数]` — 清理超过指定天数（默认 `90`，范围 `1..=36500`）的过期会话、日志、统计和闲置锁，并重压多帧会话日志。
-- `pp doctor [--json]` — 执行离线只读的环境与配置自检（配置、认证、沙盒、运行时与工作区集成）；`--json` 输出机器可读报告。
+- `pp doctor [--json]` — 执行离线只读的环境与配置自检（配置、认证、沙盒、运行时与工作区集成）；`--json` 输出机器可读报告。两种格式在报告含有错误时都以退出码 `1` 结束。
 - `pp init-config` — 创建缺失的 `~/.pp/agent/settings.yml` 与 `models.yml`。
 - `pp plugins ...`（别名 `pp plugin ...`）— 从命令行管理插件与插件市场。
 
@@ -93,25 +93,25 @@ pp --version
 
 #### 启动选项与非交互自动化（`-p`）
 
-- `-C`、`--cd <DIR>`：在初始化 Agent 前切换工作目录。`-o` 与 `--output-schema` 的文件路径仍按调用方当前目录解析。
-- `--model <[provider/]model[:effort]>`：本次运行模糊指定模型及可选思考档位（不修改 `agent.db`）。
+- `-C`、`--cd <DIR>` 指定工作目录，恢复会话时优先于会话保存的目录。`-o` 和 `--output-schema` 的相对路径始终从启动 `pp` 的目录解析。
+- `--model <[provider/]model[:effort]>`：本次运行模糊指定模型及可选思考档位（不改动已保存的默认模型）。
 - `--effort <none|low|medium|high|xhigh|max>`：本次运行临时覆盖思考档位，不落盘。
 - `--permission-mode <plan|manual|acceptEdits|auto|fullAccess>`：指定本次运行的权限模式（`plan` 仅限 TUI；与 `--sandbox`、`--yolo` 互斥）。
 - `--yolo`：等价于 `--permission-mode fullAccess`（与 `--sandbox` 互斥）。
 - `--sandbox <auto|workspace-write|read-only|off>`：本次运行临时覆盖 `tools.sandbox.mode`。
-- `--allowed-tools`（别名 `--allowed_tools`）：逗号分隔的允许并预授权工具列表。`-p` 模式默认仅开放 `"Read, Grep, Glob"` 且禁用子 Agent。支持 `Task`（开启子 Agent）、`mcp__*`、`*`（别名 `all`）、`none`（禁用全部工具，不可与其他项混用），以及基于 AST 校验叶子命令的 `Bash(prefix:*)` / `Bash(exact)` 规则。两个工具选项均可重复传入。
+- `--allowed-tools`（别名 `--allowed_tools`）替换默认工具列表，并为本次运行预授权所列工具。`-p` 默认仅开放 `Read, Grep, Glob`。工具名用逗号分隔，也可重复传入该选项。`*`（别名 `all`）包含 MCP 工具，但不启用子 Agent。要派发子任务，需显式加入 `Task`，例如 `--allowed-tools 'Read,Grep,Glob,Task'`。`Task` 同时启用 `wait`。MCP 工具可用 `mcp__*` 或 `mcp__<server>__*` 匹配，Bash 命令可用 `Bash(prefix:*)` 或 `Bash(exact)` 按 AST 校验。单独传入 `none` 可禁用全部工具。
 - `--disallowed-tools`（别名 `--disallowed_tools`）：逗号分隔的禁用工具或 `Bash(...)` 规则（优先级高于 `--allowed-tools`）。
 - `--mode <text|json|stream-json>`：`-p` 模式输出格式。`text` 向 stdout 输出助手正文、错误与状态走 stderr；`json` 结束时向 stdout 输出单条终态 `result` JSON；`stream-json` 实时向 stdout 输出 JSONL 事件流（从 `init` 到 `result`，失败时写 `status: "error"`），日志与错误走 stderr。
-- `--ephemeral`（别名 `--no-session-persistence`）：仅内存运行，不写会话日志、不加锁（配合 `-r`/`-c` 时只读恢复）。
-- `--max-turns <N>`：限制单次运行的最大模型请求轮次。
+- `--ephemeral`（别名 `--no-session-persistence`）不写会话日志，也不获取会话锁。配合 `-r` 或 `-c` 时只读恢复已有会话。[请求统计](#请求统计)和常规诊断日志仍会记录。
+- `--max-turns <N>` 限制每个任务中主 Agent 的模型请求轮数。失败的轮次也计入上限，同一轮内的传输重试不另计轮次。
 - `--timeout <DURATION>`：为 `-p` 任务设定总墙钟超时（如 `30`、`500ms`、`30s`、`2m`）。
-- `--output-schema <JSON_OR_FILE>`：校验非交互最终助手输出是否符合 JSON Schema（最多自动纠错重试 2 次）。
-- `-o`、`--output-file <PATH>`：`-p` 成功结束后将最终助手正文原子写入 `PATH`。
+- `--output-schema <JSON_OR_FILE>` 按 JSON Schema 校验最终助手正文，最多自动纠错重试两次。可直接传入 JSON 对象，也可提供不超过 1 MiB 的文件。
+- `-o`、`--output-file <PATH>` 适用于 `-p` 的三种输出模式。任务成功后，`pp` 会将最终助手正文原子写入文件。使用 `json` 或 `stream-json` 时，文件保存 `result.text` 的正文，标准输出仍提供结构化结果。
 - `--no-hooks` / `--no-plugins`：本次运行禁用生命周期 Hooks 或已安装插件。
 - `--system-prompt`、`--system-prompt-template`、`--append-system-prompt`：覆盖或追加基础系统提示词（与 `-r`/`-c` 互斥）。
 - 短选项同时提供长形式：`-p`/`--print`（别名 `--prompt`）、`-r`/`--resume`、`-c`/`--continue`、`-v`/`-V`/`--version`。
 
-`--mode json|stream-json`、`--timeout`、`--output-schema` 与 `-o` 必须配合 `-p`（否则报用法错误），`--max-turns` 至少为 `1`；`--mode json|stream-json` 下不写 `-o`（正文由终态 `result` 事件承载）。
+`--mode json|stream-json`、`--timeout`、`--output-schema` 和 `-o` 必须配合 `-p` 使用。`--max-turns` 至少为 `1`。管道输入须为 UTF-8，最大 16 MiB。若同时提供提示词，`pp` 会在提示词后空一行，再附上管道内容。
 
 **退出码**：`0` 成功、`1` 运行期或配置错误、`2` CLI 用法错误、`3` 超出 `--max-turns`、`124` `--timeout` 超时、`130` `SIGINT`、`143` `SIGTERM`。
 
@@ -119,7 +119,9 @@ pp --version
 
 ## 配置
 
-所有用户级配置与运行状态统一存放在 `~/.pp/agent/`（不读取项目目录下的 `settings.yml`/`models.yml`，也不读取供应商环境变量；仅[系统提示词](#系统提示词)、[项目级 AGENTS.md](#项目级-agentsmd)、[生命周期 Hooks](#生命周期-hooks)与 [LSP](#lsp-语义导航与修改建议)读取项目 `.pp/` 目录）：
+`pp` 只从 `~/.pp/agent/` 读取 `settings.yml` 和 `models.yml`，也不会从环境变量读取模型供应商凭证。项目的 `.pp/` 目录可提供[系统提示词](#系统提示词)、[命令](#markdown-提示词命令)、[技能](#技能支持)、[子 Agent 角色](#子-agent)、[生命周期 Hooks](#生命周期-hooks) 和 [LSP 配置](#lsp-语义导航与修改建议)。[项目指令](#项目级-agentsmd)保存在目录树各级的 `AGENTS.md` 中。
+
+`~/.pp/agent/` 下的主要文件如下。
 
 - `settings.yml` — 声明式应用设置（可手动编辑或在 `/setting` 面板修改）。可省略；未知键静默忽略，YAML 格式、重复键与已知字段值严格校验。
 - `models.yml` — 手工维护的供应商与模型目录，以及 `provider_transport`。
@@ -153,7 +155,7 @@ pp --version
 | `opencode-zen` | OpenCode Zen API Key（遮蔽输入） | 按模型选择 `response` 或 `completion` |
 | `opencode-go` | OpenCode Go API Key（遮蔽输入） | `response` |
 
-- `/login` 会自动打开浏览器授权页（可按 `F2` 重开，`Esc` 取消）。凭证以明文保存在 `agent.db`（`0600`）中，不接入系统钥匙串，也不读取其他 CLI 工具的凭证文件。
+- 选择设备码授权时，`/login` 会自动打开浏览器授权页（可按 `F2` 重开，`Esc` 取消）。凭证以明文保存在 `agent.db`（`0600`）中，不接入系统钥匙串，也不读取其他 CLI 工具的凭证文件。
 - pp 运行期间会在后台逐个刷新已登录服务商的模型列表。每个服务商单独计时，距上次成功刷新超过 5 小时，或当前授权还没有缓存时，就会自动获取列表。每次成功后，`/model` 和 `/agents` 立即显示新列表，正在执行的请求不受影响。刷新失败时保留原列表，同一进程会等到超过 5 小时后再尝试，也可通过 `/login` 立即重试。
 - `/model` 每次打开都会重新加载 `models.yml` 和 `agent.db` 中的订阅模型（同名 `provider/model` 以 `models.yml` 为准）。
 - 也可以在 `models.yml` 中使用 `auth: <来源>` 手动绑定订阅认证（与 `api_key`、`base_url` 互斥）：
@@ -178,7 +180,7 @@ providers:
     models:
       primary: # 供应商内模型别名（允许含 '/'）
         model: gpt-5.4 # 实际发送给供应商的模型 ID
-        context_window: 200000 # 可选正整数；显式配置后才会启用 auto_compact
+        context_window: 200000 # 可选正整数，覆盖内置上下文窗口大小
         thinking:
           efforts: [low, medium, high, xhigh]
           defaultLevel: high
@@ -196,7 +198,8 @@ providers:
         model: vendor/model-name
 ```
 
-- `base_url` 为接口根地址：`pp` 去除末尾 `/` 后按协议追加 `/responses` 或 `/chat/completions`，不会自动补 `/v1`。仅支持 HTTP/HTTPS（拒绝 userinfo、query 和 fragment）。
+- 使用 API 密钥时，`base_url` 默认为 `https://api.openai.com/v1`。`pp` 去除接口根地址末尾的 `/` 后按协议追加 `/responses` 或 `/chat/completions`，不会自动补 `/v1`。仅支持 HTTP/HTTPS（拒绝 userinfo、query 和 fragment）。
+- `pp` 优先使用手动配置或订阅发现的 `context_window`。缺失时，取请求中模型名的最后一段，在内置表中忽略大小写做精确匹配。例如 `gpt-5.4` 的内置窗口为 400,000 个 Token。未匹配的模型保留未知状态。
 - `providers` 和 `models` 均为有序映射。启动默认模型依次取：已启用的 `DEFAULT` Role → `agent.db` 中保存的默认模型 → 目录中的第一个模型。
 - **安全提示**：`models.yml` 以明文保存 API Key，请务必设置 `chmod 600 ~/.pp/agent/models.yml`，切勿提交到版本库或交给工具读取。
 
@@ -213,7 +216,7 @@ provider_transport:
 ```
 
 - `websocket`（默认 `false`）：普通 Agent 的 Responses 请求改用与 HTTP 同源的 WebSocket 连接，首轮发送完整输入，后续在状态匹配时复用 `previous_response_id` 增量续传（仍保持 `store: false`）。握手明确不支持时回退 HTTP；Chat Completions、摘要、计划审阅、标题和保活请求继续走 HTTP。
-- `max_request_bytes`：可选正整数，按发送 JSON 字节计量。超限时从最早的完整交互开始批量省略图片降至约上限 80%，保留最近两轮完整交互与当前输入。未配置上限时若服务端返回 `413`，会省略较早图片重试一次。
+- `max_request_bytes`：可选正整数，按发送 JSON 字节计量。超限时从最早的完整交互开始批量省略图片降至约上限 80%，保留最近两轮完整交互与当前输入。若服务端返回 HTTP `413`，且仍有可省略的旧图片和剩余请求轮次，`pp` 会省略这些图片并重试一次。未配置上限时也适用。
 - 编码图片共享进程内缓存（最多 32 项 / 64 MiB）；传输细节与重同步原因记入诊断日志的 `model_transport` 与 `transport_reset`。
 
 ### 应用设置（`settings.yml`）
@@ -246,7 +249,7 @@ skill_sources: []                    # claude | codex
 disabled_skills: []
 disabled_hooks: []                   # 通过 /hooks 禁用的用户／项目 Hook ID
 
-auto_compact: true                   # 仅当前模型配置了 context_window 时启用
+auto_compact: true                   # 需要已知的上下文窗口大小
 auto_compact_threshold_percent: 80   # 1..=99
 auto_prune: true
 auto_prune_threshold_percent: 60     # 1..=99
@@ -304,7 +307,7 @@ task:
   # cost_budget_usd: 1.25
   # disabled_agents: ["reviewer"]   # 需要对 task 隐藏的自定义角色名
   # agent_models:                   # 自定义角色 -> 模型引用覆盖
-  #   reviewer: openai/gpt-5.4
+  #   reviewer: openai/primary
 
 tools:
   ast:
@@ -345,16 +348,16 @@ tools:
 | `EXPLORER` | 快速只读探索角色（`role: "explorer"`，仅可用 `read`、`rg`、`glob`、`ast_grep`、`find`、`lsp`、`web_search` 与只读 MCP） |
 
 - 每个角色可配置主模型＋effort 以及可选的备用（fallback）模型＋effort（主备可使用同一模型）。
-- 在 `/agents` 面板中：`Space` 切换启用状态、`Enter` 选模、`f` 设置备用模型、`t`/`e` 调整 effort、`x` 清除当前行、`Delete` 删除整项配置、`Backspace` 清除主会话的手动模型覆盖。
+- 在 `/agents` 中按 `Tab` 或 `Enter` 从侧栏进入角色列表。`Space` 切换启用状态、`Enter` 选模、`f` 设置备用模型、`t`/`e` 调整 effort、`x` 清除当前行、`Delete` 删除整项配置、`Backspace` 清除主会话的手动模型覆盖。
 - 修改在空闲时立即生效，运行中则在下一安全工具批次／请求边界生效（覆盖当前 `pp` 进程）。
 - **有界重试与 Fallback**：可重试错误从安全消息边界重发，不重跑已完成工具。退避时间从 `2s` 翻倍至 `512s`，受 `rate_limit_retry_budget_seconds`（默认 `1022s`）限制；`Retry-After` 仅能缩短当前等待。配置了 fallback 的角色，非最后一个模型最多尝试 4 次（含首次）后切到 fallback，fallback 拥有独立的 10 次尝试与等待预算。fallback 在本次任务剩余轮次保持激活，下一独立任务自动恢复主模型。
 
 ### 校验与模型选择
 
 - `thinking.efforts` 是严格白名单（仅允许 `low`、`medium`、`high`、`xhigh`、`max`，非空时不隐式包含 `none`）。`thinking.defaultLevel` 支持全部六档（`default` 作为 `none` 别名），白名单非空时必须位于其中。
-- 启动默认 effort 优先级：模型 `defaultLevel` → `agent.db` 全局默认 effort → 规范顺序中最低允许档（`none < low < medium < high < xhigh < max`）。
+- 新建 Execute 会话且未指定覆盖选项时，优先使用已启用的 `DEFAULT` 角色中模型支持的 effort。其余情况依次取模型的 `defaultLevel`、模型支持的 `agent.db` 全局默认值、允许的最低档位（`none < low < medium < high < xhigh < max`）。使用 `--model` 且省略档位时，从模型的 `defaultLevel` 开始选择。显式指定的 `--effort` 在 `--model` 之后生效。
 - `--model [provider/]model[:effort]` 忽略大小写按「精确 → 前缀 → 子串 → 子序列」顺序匹配，同档位内 `agent.db` 收藏模型优先，再按目录顺序。
-- 若启动时 `models.yml` 或 `agent.db` 存在问题，交互模式仍会进入界面以便查看错误并运行 `/login`、`/model` 或 `/help`（切勿通过删除 `agent.db`“修复”错误）；`pp -p` 则直接以非零状态退出。
+- 新建交互会话时，即使模型配置有误，仍可进入界面查看错误并使用 `/login`、`/model` 或 `/help`。配置错误会导致 `pp -p` 失败，也可能阻止已保存的会话恢复。排查时请保留 `agent.db`。
 
 ---
 
@@ -366,7 +369,7 @@ tools:
 
 #### 斜杠命令
 
-斜杠命令可在 TUI 与行模式中使用（`-p` 会拒绝内置斜杠命令并报用法错误，非内置斜杠文本仍作为普通提示词处理）：
+下表列出内置命令适用的交互模式。`-p` 模式会拒绝内置斜杠命令并报用法错误，自动展开匹配的 [Markdown 命令](#markdown-提示词命令)和[可直接调用的技能](#技能支持)，将未匹配的斜杠文本作为普通提示词发送。
 
 | 命令 | 用途 | 模式 |
 | --- | --- | --- |
@@ -376,7 +379,7 @@ tools:
 | `/setup` | 打开全屏外观向导（图标风格、配色主题、工具卡片） | 仅 TUI |
 | `/themes [icon] [theme] [tool_style]` | 选择或直接保存图标、20 套配色主题与 7 种卡片样式（别名 `/theme`） | TUI / 行模式 |
 | `/agents`、`/tasks` | 打开 Roles 配置页，或打开 Agent Hub（`⌥/Alt + A`）；行模式下 `/agents` 仅打印提示，`/tasks` 输出任务摘要表格 | TUI / 行模式 |
-| `/model [provider/model]`、`/models` | 打开模型选择器或直接切换模型并保留历史 | TUI / 行模式 |
+| `/model [provider/model]`、`/models` | 在 TUI 打开选择器，在行模式列出模型。指定模型引用可切换模型并保留历史。 | TUI / 行模式 |
 | `/effort [none\|low\|medium\|high\|xhigh\|max]` | 查看或切换思考档位（别名 `/think`） | TUI / 行模式 |
 | `/login`、`/logout` | 管理订阅服务商授权 | 仅 TUI |
 | `/new`、`/clear` | 开启新会话，保留当前模型和思考档位 | TUI / 行模式 |
@@ -397,7 +400,7 @@ tools:
 | `/mcp [list\|enable\|disable\|reconnect\|reload\|help]` | 在 TUI 打开交互式 MCP 管理面板或无需重启动态管理服务 | TUI / 行模式 |
 | `/hooks [list\|enable ID\|disable ID]` | 查看并逐条启停用户／项目级生命周期 Hooks | TUI / 行模式 |
 | `/skills [sources\|enable\|disable]` | 管理技能目录、Claude/Codex 来源与逐项启停 | TUI / 行模式 |
-| `/plugins [...]` | 管理插件与市场（`discover\|installed\|marketplaces\|errors\|install\|uninstall\|enable\|disable\|update\|reload\|marketplace`） | TUI / 行模式 |
+| `/plugins [...]` | 管理插件与市场（`list\|discover\|installed\|marketplaces\|errors\|install\|uninstall\|enable\|disable\|update\|reload\|marketplace`） | TUI / 行模式 |
 | `/stats [--host IP] [--port PORT] [--no-open]` | 后台启动并打开本地统计看板 | TUI / 行模式 |
 | `/quit`、`/exit` | 停止受管理后台进程并正常退出 | TUI / 行模式 |
 
@@ -454,7 +457,7 @@ tools:
 - 普通对话在主屏幕流式渲染，已完成条目随运行逐步提交到终端原生滚动历史。向上翻页（`PgUp`/`PgDn` 或滚轮）进入临时备用屏幕并显示带 `Esc` 提示与新行数计数的 `Jump to bottom` 浮标，按 `Esc` 返回实时输出。
 - 空闲且输入框为空、无更高优先级提示时，输入框光标右侧会显示内联占位提示（`/` 命令 · `@` 文件 · `!` Shell，窄终端下收窄为 `F1` 帮助）。输入斜杠命令时会显示内联参数提示，并与提示符左对齐展开补全菜单。
 - 输入框底部状态栏显示：当前 `provider/model`、思考档位（`off`、`low`、`med`、`hig`、`xhi`、`max`）、权限盾牌与模式、Plan 模式标识、工作目录以及每两秒刷新的 Git 分支／变更统计。
-- 输入框上沿右侧显示实时遥测指标：输出速度（`tok/s`，超过 `180 tok/s` 亮起火焰图标）、任务短标题、上下文用量（`81.6%/500K`；模型未配置 `context_window` 时显示 `<tokens>/?`）、最近输入／累计输出 Token、缓存读写、会话费用、耗时计时器、运行中／已完成子 Agent 计数，以及模型或档位待切换时的 `→ model · pending next request` 提示。待处理的 Steering／FollowUp 显示为 `Steering: N · Queued: M`（暂停时追加 `Paused · ⌥ + R resume`）。
+- 输入框上沿右侧显示实时遥测指标：输出速度（`tok/s`，超过 `180 tok/s` 亮起火焰图标）、任务短标题、上下文用量（`81.6%/500K`；上下文窗口大小未知时显示 `<tokens>/?`）、最近输入／累计输出 Token、缓存读写、会话费用、耗时计时器、运行中／已完成子 Agent 计数，以及模型或档位待切换时的 `→ model · pending next request` 提示。待处理的 Steering／FollowUp 显示为 `Steering: N · Queued: M`（暂停时追加 `Paused · ⌥ + R resume`）。
 - **模型选择浮层（`/model` 或 `⌥/Ctrl + P`）**：紧贴输入框向上展开（最多 15 行），支持实时不区分大小写筛选、收藏优先（`Ctrl + F`）并按 `agent.db` 请求次数降序排列、保存默认（`Ctrl + S`），多档位模型原地切换 effort 选择。
 - **运行中补充与排队**：忙碌时 `Enter` 提交的 **Steering** 会在下一安全工具批次／请求边界生效；`⌥/Alt + Enter` 将消息排入独立 **FollowUp** 队列。通过 `⌥/Ctrl + Q` 查看或取回，取消／失败后通过 `⌥/Alt + R` 恢复队列。
 
@@ -466,7 +469,7 @@ tools:
 
 #### 工具输出折叠（`Ctrl + O`）
 
-`Ctrl + O` 全局切换已有及后续工具卡片的折叠／展开状态（`read` 始终隐藏正文、`ask` 不折叠）。模型始终接收完整的工具结果，折叠仅作用于终端展示。
+`Ctrl + O` 全局切换已有及后续工具卡片的折叠／展开状态（`read` 始终隐藏正文、`ask` 不折叠）。折叠仅影响终端展示。发送给模型的结果仍受工具自身的输出限制和 [artifact 预览规则](#bash-输出与-artifact-资源)约束。
 
 | 工具 | 折叠预览 | 展开（`Ctrl + O`） |
 | --- | --- | --- |
@@ -474,7 +477,7 @@ tools:
 | `rg` | 命中与上下文（每卡片 6 行预算） | 全部返回文本（按列宽截断） |
 | `glob` / `find` / `web_search` | 前 8 行与剩余计数 | 全部返回行（按列宽截断） |
 | `bash` / `bash_task` | 最新 `min(10, max(6, H - 20))` 屏幕行 | 全部已保留输出 |
-| `eval` | 输出末尾 10 屏幕行 | 全部已保留输出 |
+| `eval` | 最新 `min(10, max(6, H - 20))` 屏幕行，`H` 为终端高度 | 全部已保留输出 |
 | `task` | 派发状态、数量及前 4 个子 Agent 摘要 | 全部子 Agent 详情与结果 URI |
 | `edit` | 最多 16 屏幕行（实时参数预览或最多 8 个 hunk） | 完整预览或完整提交 diff |
 | `ast_edit`（预览） | 前 16 行与剩余计数 | 完整差异预览（按列宽截断） |
@@ -489,8 +492,8 @@ tools:
 
 #### Plan 模式
 
-默认处于 **EXEC** 模式。在 TUI 输入 `/plan`（或 `/plan <提示词>`）切换至 **PLAN** 模式：
-- **可用工具**：`read`、`rg`、`glob`、`ast_grep`、仅预览的 `ast_edit`、`find`、`checkpoint`、`rewind`、`web_search`、`ask`、`write`（仅限写入 `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`）、`plan_submit`、只读 `lsp`、子 Agent 与已连接 MCP 服务（`read_only_tools` 按 Read 审批，其余按 Write 审批）。禁止 `bash`、`edit`、`eval` 与 `todo`。
+新会话默认使用 **EXEC** 模式。在 TUI 中用 `/plan` 切换 **PLAN** 模式，或用 `/plan <提示词>` 开始规划。也可在交互终端运行 `pp --permission-mode plan` 直接进入规划模式。
+- **可用工具**：`read`、`rg`、`glob`、`ast_grep`、仅预览的 `ast_edit`、`find`、`checkpoint`、`rewind`、`web_search`、`ask`、`write`（仅限写入 `~/.pp/plans/<hash_id>/drafts/<kebab-case>.md`）、`plan_submit`、只读 `lsp`、用于派发和等待只读子 Agent 的 `task` 与 `wait` 与已连接 MCP 服务（`read_only_tools` 按 Read 审批，其余按 Write 审批）。禁止 `bash`、`edit`、`eval` 与 `todo`。
 - **审阅界面**：模型调用 `plan_submit` 后打开分栏视图（左侧 **TOC** 目录、右侧可滚动 **Markdown 正文**与下方 5 项 **Actions**）：
   1. **Execute in a new session** — 仅带批准计划与执行规则开启全新会话。
   2. **Execute with context** — 保留当前对话历史并追加批准计划执行。
@@ -516,23 +519,23 @@ tools:
 
 #### 权限模式
 
-启动默认使用 **Manual**（`manual`）。可通过 `--permission-mode <模式>` 或 `--yolo` 覆盖，或在进程中按 `Shift + Tab`、执行 `/permissions <模式>` 切换：
+启动时默认使用 **Manual**（`manual`），沙盒模式取自 `tools.sandbox.mode` 或 `--sandbox`。通过 `--permission-mode`、`--yolo`、`Shift + Tab` 或 `/permissions <模式>` 显式选择权限预设时，会应用下表的沙盒预设，实际模式还取决于[沙盒覆盖选项](#操作系统沙盒toolssandbox)。切换到其他权限模式会清除会话级授权。
 
 | 模式（底栏标签） | 权限与沙盒行为 |
 | --- | --- |
 | `plan`（琥珀色） | 只读工作区沙盒＋Plan 工作流（仅 TUI），仅允许通过 Plan 工作流写入 `~/.pp/plans/`。 |
-| `manual`（蓝色） | 工作区沙盒（默认 `network = false`）。工作区读取自动放行；所有写入、编辑、工作区外读取与非纯只读 Shell 命令均需审批。 |
-| `acceptEdits`（`accept edits`，绿色） | 工作区沙盒（默认 `network = false`）。自动放行工作区常规读写与沙盒内执行；修改受保护目录（`.git`、`.agents`、`.pp`）、越界路径或出站网络需人工审批。 |
-| `auto`（琥珀色） | 同一工作区沙盒（`network = false`），并在越界或高影响操作时交由无工具的 `REVIEW` 角色模型自动判定 `pass` / `deny`（`deny` 或失败回落人工弹窗；极高危命令与 Hook `ask` 强制人工确认）。 |
+| `manual`（蓝色） | 显式选择时使用 `workspace-write`。普通工作区读取自动放行。写入、编辑、只读范围外的命令及受限读取在未获授权时需要审批。 |
+| `acceptEdits`（`accept edits`，绿色） | `workspace-write`（默认 `network = false`）。自动放行工作区常规读写与沙盒内执行；修改受保护目录（`.git`、`.agents`、`.pp`）、越界路径或出站网络需人工审批。 |
+| `auto`（琥珀色） | `workspace-write`（默认 `network = false`），并在越界或高影响操作时交由无工具的 `REVIEW` 角色模型自动判定 `pass` / `deny`（`deny` 或失败转人工确认，无法确认则拒绝；极高危命令与 Hook `ask` 强制人工确认）。 |
 | `fullAccess`（`full access`，红色） | **仅**在启动时传入 `--yolo` 或 `--permission-mode fullAccess` 时解锁。关闭 `pp` 沙盒、路径拦截与常规工具审批，仅受系统用户权限与强制 Hook `ask` 约束。 |
 
 - **持久规则（`~/.pp/agent/permission.toml`）**：采用 Codex 风格 TOML 存储 `[default.filesystem]`、`[default.network]`、`[default.tools]`、`[[rules]]`（Bash 默认精确匹配完整命令，加 `--prefix` 可保存前缀规则）与 `[[sandbox]]`。可在审批弹窗选择「仅本次」「本会话」「全局始终允许」「拒绝」，或通过 `/permissions [rules|allow|prompt|deny|revoke]` 管理。脚本解释器（`python*`、`node*`、`ruby`、`perl`、`bun`、`deno`、`uv` 等）与路径可执行文件禁止自动记住为持久规则；超 2048 字符的命令截断展示且禁止记住；超 4096 字符强制人工确认。
 
 #### 操作系统沙盒（`tools.sandbox`）
 
-在 `settings.yml` 的 `tools.sandbox` 配置，或通过 `--sandbox` / `/sandbox` 临时覆盖：
+`settings.yml` 中的 `tools.sandbox` 提供默认设置。用 `/sandbox` 查看实际生效的模式，或用 `/sandbox <模式>` 临时覆盖。切换权限模式会清除会话内的覆盖，但保留启动参数 `--sandbox`。进入 Plan 时，命令行指定的 `auto` 和 `workspace-write` 会收紧为 `read-only`，显式指定的 `--sandbox off` 仍保持关闭。Plan 的工具限制始终生效。
 - `mode`：`auto`（macOS/Linux 支持时自动启用 `workspace-write`，否则降级并提示）、`workspace-write`（不可用时 fail-closed 拒绝）、`read-only`（fail-closed）或 `off`。
-- `readScope`：`workspace`（默认，工作区与缓存/技能之外的 `$HOME` 读取走审批）或 `unrestricted`（仍强制拦截凭据与 `~/.pp/agent/sessions/`）。
+- `readScope` 默认为 `workspace`，限制读取 `$HOME` 中工作区和已放行路径以外的内容。`unrestricted` 放宽这项限制。两种设置都会保护凭据，读取 `~/.pp/agent/sessions/` 下的具体路径仍需单独授权。
 - `network`：`false`（默认）或 `true`。
 - `writable`、`protect`、`denyRead`、`allowRead`：自定义可写、保护、拒读与例外放行路径列表。
 
@@ -547,16 +550,16 @@ tools:
 | `read` | 全部 | 仅接收 `path`。支持内联范围（`src/main.rs:20-60`、`:20+40`、`:-30`、`:5-10,20-30`、`:raw`）、静态 HTTP/HTTPS 网页（正文提取与单会话最多 4 项/8 MiB 缓存）、PNG/JPEG/WebP/GIF 图片（真实视觉输入）、`skill://` 与 `artifact://`，以及启用子 Agent 时的 `agent://<id>[/<run_id>]`、`history://[<id>]`、`proc://<run_id>`。分页截断返回 `next_path`。 |
 | `edit` | Execute | `replace` 模式（默认）：`{path, oldText, newText, replaceAll?}` 或 `{path, edits: [...]}`，依次尝试精确 LF、Unicode/行尾归一化与统一缩进重对齐。`hashline` 模式（`edit: hashline`）：`{input: "[path#TAG]\nPUT N.=M:\n+..."}` 基于 `read`/`rg` 签发的版本头与行号精确 `PUT`/`CUT`。临时文件原子替换，拒绝符号链接。 |
 | `write` | Execute / Plan（`~/.pp/plans/`） | `{path, content}`。自动创建缺失父目录并原子写入 UTF-8 文件（工作区、`/tmp` 或受批绝对路径），拒绝符号链接。启用子 Agent 时还接受 `agent://<id>`（追问消息）与 `proc://<run_id>/kill`（取消运行中的子 Agent）。 |
-| `rg` | Execute / Plan / Review | 进程内正则／字面搜索（`pattern`、`path`、`case`、`-i`、`-F`、`-w`、`-t`、`-g`/`glob`、`context`/`-C`/`-A`/`-B`、`output_mode`: `content`\|`files_with_matches`\|`count`、`skip`、`head_limit`、`max_output_tokens`、`max_count`、`gitignore`）。默认上下文为 `rg: {contextBefore: 1, contextAfter: 3}`。 |
-| `glob` | Execute / Plan / Review | `{pattern, path?, hidden?, gitignore?, limit?}`。`path` 仅接受单个字面目录，按修改时间排序，上限 200 项 / 50 KiB / 5 秒扫描。 |
+| `rg` | Execute / Plan / Review / Explorer | 进程内正则／字面搜索（`pattern`、`path`、`case`、`-i`、`-F`、`-w`、`-t`、`-g`/`glob`、`context`/`-C`/`-A`/`-B`、`output_mode`: `content`\|`files_with_matches`\|`count`、`skip`、`head_limit`、`max_output_tokens`、`max_count`、`gitignore`）。默认上下文为 `rg: {contextBefore: 1, contextAfter: 3}`。 |
+| `glob` | Execute / Plan / Review / Explorer | `{pattern, path?, hidden?, gitignore?, limit?}`。`path` 仅接受单个字面目录，按修改时间排序，上限 200 项 / 50 KiB / 5 秒扫描。 |
 | `ast_grep` | Execute / Plan / Review / Explorer | 基于 Tree-sitter 的结构化语法搜索（`pattern`、`language?`、`paths?`、`skip?`、`limit?`），支持 `$NAME` / `$$$ARGS` 捕获与 9 种语言。详见[代码搜索、结构化改写与探索快照](#代码搜索结构化改写与探索快照)。 |
 | `ast_edit` | Execute（预览＋应用）/ Plan（仅预览） | 两阶段结构化改写（`action: "preview"\|"apply"`，单次最多 16 条 `ops` 规则，`apply` 按需整批审批并逐文件原子保存）。 |
 | `find` | Execute / Plan / Review / Explorer | 工作区字面匹配排序搜索（`query`、`keywords?`、`paths?`），可选启用 `FAST` 角色重排（`tools.find.rerank: true`）。 |
 | `checkpoint` & `rewind` | Execute / Plan（仅主 Agent） | 单任务内存探索快照（`checkpoint({goal})`）与上下文回退（`rewind({report})`），保留总结报告、已生效的补充指令和已知文件变更。 |
-| `bash` & `bash_task` | Execute | 前台 `bash({command, timeout_seconds?})` 默认超时 `bash_timeout_seconds`（60s，硬上限 600s）。后台 `bash({command, mode: "background"})` 返回 `task_id`（`bg-1`），用 `bash_task({task_id, action: "status"\|"stop"})` 管理并在当前用户任务结束时自动回收。自动为每条命令分配 `.pp-tmp-*` 作为 `TMPDIR`，`XDG_CACHE_HOME` 指向 `~/.pp/cache`。可选 `sandbox_permissions: {writable, read, network}`，在一次审批弹窗中申请额外可写目录、工作区外读取路径或出站网络。 |
-| `wait` | Execute | `wait({task_ids?, run_ids?})`。阻塞等待冻结目标集合（后台 Bash 与子 Agent）全部进入终态并在同一 TUI 卡片实时刷新；固定上限 120 分钟（超时先终止并回收未完成工作）。 |
+| `bash` & `bash_task` | Execute | 前台 `bash({command, timeout_seconds?})` 超时由 `bash_timeout_seconds` 控制（默认 60 秒），上限由 `bash_max_timeout_seconds` 控制（默认 600 秒）。后台 `bash({command, mode: "background"})` 返回 `task_id`（`bg-1`），用 `bash_task({task_id, action: "status"\|"stop"})` 管理并在当前用户任务结束时自动回收。自动为每条命令分配 `.pp-tmp-*` 作为 `TMPDIR`，`XDG_CACHE_HOME` 指向 `~/.pp/cache`。可选 `sandbox_permissions: {writable, read, network}`，在一次审批弹窗中申请额外可写目录、工作区外读取路径或出站网络。 |
+| `wait` | Execute / Plan | `run_ids` 指定子 Agent 运行，`task_ids` 指定后台 Bash 任务（仅 Execute）。`wait({})` 等待当前 Agent 所有尚未交付结果的任务。Plan 仅在启用子 Agent 时提供 `wait`。固定超时为 120 分钟，到期终止并回收未完成的目标。 |
 | `eval` | Execute | 跨轮次保留状态的 Python 3.9+（`language: "py"`）与 JavaScript（`language: "js"`，优先 Bun、回退 Node.js >= 18）持久内核。支持顶层 `await`、末尾表达式回显、图片自动捕获（`matplotlib`/`PIL` 与 JS `{type:"image", mimeType, data}`）、Python 魔术命令（`%load`/`%pip`/`%cd`/`%env`/`!cmd`/`%%bash`）、`reset: true`，以及经双工 NDJSON 回调桥调用宿主工具（`tool.<name>(...)` 与 `read`/`write`/`rg`/`glob`/`sh`/`env`），完整受权限、`AGENTS.md` 与 Hooks 门禁约束。 |
-| `web_search` | Execute / Plan / Review / 只读子 Agent | 无密钥纯 HTTP 公网检索（`query`、`recency?`、`limit?` 1–30、`provider?`）。`auto` 模式下 `site:news.ycombinator.com` 走 Hacker News（Algolia），配置了 `webSearch.searxng` 则走自建 SearXNG，默认兜底 `public` 并发聚合 Startpage 与 DuckDuckGo。支持 `site:`、`after:`、`before:`、`inurl:`、`intitle:`、`filetype:`、引号、`-term`、`OR`。 |
+| `web_search` | Execute / Plan / Review / 只读子 Agent | 受沙盒网络权限约束的 HTTP 检索（`query`、`recency?`（`day`、`week`、`month`、`year`）、`limit?` 1–30、`provider?`）。`auto` 模式下 `site:news.ycombinator.com` 走 Hacker News（Algolia），配置了 `webSearch.searxng` 则走自建 SearXNG，默认兜底 `public` 并发聚合 Startpage 与 DuckDuckGo。支持 `site:`、`after:`、`before:`、`inurl:`、`intitle:`、`filetype:`、引号、`-term`、`OR`。 |
 | `lsp` | 只读查询：全部；`reload`：Execute | 语义跳转、引用、诊断与虚拟修改建议；只读会话还会拒绝工作区级 `diagnostics`（`file: "*"`）。见 [LSP 语义导航与修改建议](#lsp-语义导航与修改建议)。 |
 | `todo` | Execute（完整）/ 已批准计划执行（仅限锁定的计划任务） | 管理结构化任务清单（`init`、`start`、`done`、`rm`、`drop`、`block`、`unblock`、`append`、`view`）。 |
 | `ask` | Execute / Plan（仅 TUI） | 向用户发起结构化交互选择。 |
@@ -599,7 +602,7 @@ rewind({"report":"Migrated the cleanup calls. Tests are pending."})
 
 - 使用内置 `read`（如 `artifact://3:raw:100-160`、`artifact://3:-30`）或内置 `rg`（`rg({path: "artifact://3", pattern: "FAILED"})`）检索资源，切勿将 `artifact://` 传给系统 Shell 命令（`cat`、`grep`）。
 - 后台任务运行中读取按每次调用冻结 `snapshot_version`；资源由根会话与子 Agent 共享，并随会话删除或 `pp gc` 一并清理。
-- 无内置分页的工具（`mcp__*`、`lsp`、`web_search`）复用同一溢出机制：输出超过 `min(artifactSpillThreshold, 32 KiB)` 时写入 `artifact://` 资源，模型只收到有界的头尾预览。
+- `mcp__*`、`mcp_call`、`lsp`、`web_search`、`find`、`ast_grep` 和 `ast_edit` 的非图片结果超过 `min(tools.artifactSpillThreshold, 32 KiB)` 时也会写入 `artifact://`。模型收到头尾预览，若结果含有 `preview_id`，该字段会保留。
 
 ### 子 Agent
 
@@ -653,7 +656,7 @@ rewind({"report":"Migrated the cleanup calls. Tests are pending."})
 
 - 首个请求前，自动加载从最近 Git 工作树根到 `cwd` 链路上所有 UTF-8 `AGENTS.md`（非 Git 项目以 `cwd` 为根）。
 - 本地 `read`、`edit`、`write` 访问其他目录时按需加载对应目录的 `AGENTS.md`（即使位于 `.gitignore` 中也生效）。
-- **本地修改前置门禁**：Execute 模式下，若目标路径适用的最新 `AGENTS.md` 尚未包含在生成本次工具调用的模型请求中，整批 `edit`/`write` 会被拦截；新规则注入下一轮请求后，由模型重新决策。
+- **本地修改前置门禁**：Execute 模式下，若目标路径适用的最新 `AGENTS.md` 尚未包含在生成本次工具调用的模型请求中，`edit`、本地 `write` 和 `ast_edit` 的 `apply` 操作会在写入前被拦截；新规则注入下一轮请求后，由模型重新决策。
 - 在交互模式运行 `/init` 可让当前模型创建或更新项目的 `AGENTS.md`。
 
 ### Markdown 提示词命令
@@ -670,11 +673,11 @@ Review $1. Focus: $@[2:].
 - **占位符**：`$1`、`$2`…（1 起位置参数）、`$@`／`$ARGUMENTS`（单空格拼接全部参数）、`$@[start]`、`$@[start:]`、`$@[start:length]`。若正文无占位符且传入了参数，参数会空一行追加在末尾。
 - 参数按空格与 tab 切分，支持单／双引号分组。
 - 已启用插件可自带 `commands/*.md`；插件命令正文中的 `${PP_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_ROOT}` 会展开为插件目录。
-- 解析顺序为内置命令 > 文件命令 > 可调用技能；不能覆盖内置命令名。文件命令在交互启动时加载，并在 `/plugins` 变更已安装插件后重新加载（命令行 `pp /命令 参数` 同样支持）。
+- 解析顺序为内置命令、文件命令、可调用技能。`pp` 启动时加载文件命令，在插件变更后重新加载。可用 `pp /命令 参数` 启动交互会话，或用 `pp -p '/命令 参数'` 执行单次任务。
 
 ### 技能支持
 
-`pp` 递归扫描 `skill_dirs`（默认 `~/.pp/agent/skills`、`~/.pp/skills`）、`<cwd>/.pp/skills/`，以及可选的 `skill_sources`（`claude`: `~/.claude/skills`；`codex`: `~/.agents/skills`、`~/.codex/skills`）中含 `SKILL.md` 的目录：
+`pp` 递归扫描 `skill_dirs`（默认 `~/.pp/agent/skills`、`~/.pp/skills`）、`<cwd>/.pp/skills/`、已启用插件以及可选的 `skill_sources`（`claude`: `~/.claude/skills`；`codex`: `~/.agents/skills`、`~/.codex/skills`）中含 `SKILL.md` 的目录。显式设置 `skill_dirs` 会替换默认列表，相对路径从 `~/.pp/agent/` 解析。
 
 ```markdown
 ---
@@ -773,10 +776,10 @@ Stop:
 }
 ```
 
-- **内置服务**：默认内置 53 个语言服务器（Rust、TypeScript、Python、Go、Java 等），`lsp.json` 可省略，仅用于覆盖或禁用条目（`内置 → 用户 → 项目`）。服务条目还支持 `disabled`、`isLinter`、`initOptions`、`settings`、`warmupTimeoutMs`、`workspaceReadyTimings`，顶层支持 `idleTimeoutMs`；服务条目内的未知字段会被忽略。
+- **服务发现** — `pp` 内置 53 项服务定义，语言服务器程序需另行安装。发现服务时会检查项目标记和可执行程序。可通过 `lsp.json` 新增、覆盖或禁用服务，项目配置优先于用户配置，用户配置优先于内置默认值。服务条目支持 `disabled`、`isLinter`、`initOptions`、`settings`、`capabilities`、`warmupTimeoutMs` 和 `workspaceReadyTimings`，并忽略未知字段。顶层支持 `idleTimeoutMs`。
 - **支持动作**：`symbols`（单文件大纲或 `file: "*"` 工作区搜索）、`definition`、`type_definition`、`implementation`、`references`、`hover`、`diagnostics`（单文件或最多 20 个文件的 glob）、`rename`、`rename_file`、`code_actions`、`format`、`status`、`capabilities`、`reload`。
 - **只读建议原则**：`rename`、`rename_file`、`code_actions` 与 `format` 仅返回虚拟编辑建议与 diff，不直接改写磁盘；AI 获取建议后重新 `read` 并使用 `edit`/`write`/`bash` 实施。
-- **保存后诊断**：`write`（以及开启 `diagnosticsOnEdit` 时的 `edit`）提交后最多等待 500ms 内联诊断，超时未完的在下一轮普通请求前注入 `LSP diagnostics (late)`。
+- **保存后诊断** — `diagnosticsOnWrite` 控制 `write`，默认开启。`diagnosticsOnEdit` 控制 `edit` 和实际写入的 `ast_edit`，默认关闭。开启后，`pp` 最多等待 500 毫秒获取内联诊断，迟到的报告会在下一轮普通请求前以 `LSP diagnostics (late)` 注入。
 
 ---
 
@@ -787,7 +790,7 @@ Stop:
 ### 上下文用量与压缩
 
 - **用量估算**：空会话为 0；有历史后按 `ceil(utf8_json_bytes / 3) + 4096 * 图片数` 估算（含系统指令、工具 schema、消息与原生推理项）。
-- **自动裁剪与压缩**：模型配置了 `context_window` 时，在普通请求前自动检查：`auto_prune`（默认 60%）先裁剪较旧的大块工具输出；`auto_compact`（默认 80%）对旧前缀生成摘要，同时原生保留最近完整交互（至少保留最后一轮完整 exchange 与 `min(16384, context_window / 5)` 后缀预算）。
+- **自动裁剪与压缩** — 上下文窗口大小已知时，`pp` 会在普通请求前检查用量。上次请求返回的输入 Token 数可信时，会用它校准估算值。达到 `auto_prune` 阈值（默认 60%）时，`pp` 裁剪较早的大段工具输出。达到 `auto_compact` 阈值（默认 80%）时，`pp` 为较早的历史生成摘要，保留最近的完整交互。同时达到两个阈值时优先压缩。原样保留的近期内容预算为 `min(16384, context_window / 5)`，至少保留最后一轮完整交互。
 - **手动压缩**：使用 `/compact [focus]`（TUI 与行模式均支持）按可选焦点说明手动摘要。
 - **旁路提问与导出**：`/btw <问题>` 基于当前上下文只读回答（不写入主会话历史与会话日志，但该请求仍会记入诊断日志与 `stats.db`）；`/dump all` 将主会话 JSONL、LLM 请求 JSON 与每个子 Agent 的 JSONL 导出到 `/tmp`，`/dump result` 导出最新结论 Markdown。
 
@@ -801,6 +804,7 @@ Stop:
 
 - 会话自动以 Zstandard 流保存在 `~/.pp/agent/sessions/<ID>.zst`（`0600`），运行期按记录逐帧追加，经 `pp gc` 可合并为整体单帧。活跃会话持有 `~/.pp/run/sessions/<ID>.lock` 排他锁。
 - **恢复面板（`/resume` 或 `pp -r`）**：后台增量同步至 `history.db`，支持对标题、预览、ID、路径与所有历史分支 user prompt 的字面子串实时检索。`Ctrl + P` 置顶／取消置顶，`Tab`/`←/→` 切换当前目录与全部项目，`Delete` 删除非活跃会话。
+- **命令行恢复** — `-r ID` 和 `-c [ID]` 默认恢复会话保存的工作目录，传入 `-C` 可覆盖该目录。保存时处于 Plan 模式的会话只能在 TUI 恢复。即使在交互模式下，恢复失败也会终止启动。
 - **多次压缩保留范围**：首次压缩仅追加 checkpoint；此后每次成功压缩都会重写会话日志，仅保留上次压缩之后的新对话与最新摘要。
 - **跨模型／跨协议切换**：切换模型保留兼容历史；跨供应商切换 Responses 会话时将可读正文与调用转换保留，剥离不可移植的加密推理项。
 
@@ -816,7 +820,7 @@ Stop:
 - **`response`（默认）**：`POST /responses`，携带 `instructions`、`input`、`tools`、`stream: true`、`store: false` 与 `include: ["reasoning.encrypted_content"]`。
 - **`completion`**：`POST /chat/completions`，携带 `messages`、`tools`、`stream: true` 与 `stream_options.include_usage: true`。
 
-两种协议均在整批调用校验通过后才执行工具或提交助手历史。流中断、HTTP 错误与超时遵循 `request_timeout_seconds`（300s 建连／闲置）与 `rate_limit_retry_budget_seconds`（1022s 累计退避）。
+两种协议都在整批调用校验通过后才执行工具或提交助手历史。`request_timeout_seconds` 控制建连与连续空闲超时（默认 300 秒），`rate_limit_retry_budget_seconds` 限制可重试错误的累计退避时间（默认 1,022 秒）。若供应商报告上下文超限，`pp` 会跳过指数退避，先尝试紧急裁剪，必要时再压缩上下文。
 
 #### Responses 故障排查
 
@@ -838,7 +842,7 @@ pp stats --host 192.168.1.20 --port 4000 --no-open
 
 **统计服务无认证机制**。请仅在可信网络中使用第二条命令绑定局域网地址。
 
-- **请求数据**自动写入 `~/.pp/stats/stats.db`（权限 `0600`）。每次模型请求仅记录 Token、缓存命中、TTFT、吞吐、费用、工具调用数、Hook 执行与首请求上下文快照，不存储助手回复正文或原始工具参数。
+- **记录内容** — `pp` 将 Token 用量、缓存命中、首个 Token 延迟（TTFT）、吞吐、费用、工具调用与 Hook 执行情况写入 `~/.pp/stats/stats.db`（`0600`）。新会话的首请求快照可能包含提示词、工具定义和技能元数据，请妥善保护数据库和看板。活动记录不保存助手回复正文或原始工具参数。
 - **看板页面**包括 Overview、Models、Providers、Costs、Requests、Errors、Traces、Tools、Hooks 和 Projects。Frustration 暂为占位页。
 - **显示风格**可选 `default`、`modern`、`folio` 和 `cyberpunk`，与浅色或深色主题相互独立。选择会自动保存到 `settings.yml` 的 `stats.style`。
 
@@ -847,7 +851,7 @@ pp stats --host 192.168.1.20 --port 4000 --no-open
 - 除 `pp gc`、`pp init-config` 与 `pp doctor` 外，其余运行模式自动向 `~/.pp/logs/pp.yyyy-mm-dd.number.log` 追加 JSON Lines（单卷 10 MiB、`0600`、跨进程 flock 协调）。
 - 启动、跨自然日写入或修改 `log_retention_days`（默认 7 天）时自动按文件名日期清理过期日志。
 - 自动遮蔽密钥与 Bearer 令牌；模型请求失败时会截取有界脱敏分片（最多 64 KiB）以便排查协议兼容性。
-- **Debug 日志（`settings.yml` 设置 `debug: true`）**：额外记录首次请求完整组装 prompt（`~/.pp/logs/prompt-debug.<SESSION_ID>`）与每轮请求状态快照（`~/.pp/logs/debug.yyyy-mm-dd.xxxx`）。`prompt-debug.*` 含源码与提示词，请妥善保管。
+- **Debug 日志（`settings.yml` 设置 `debug: true`）**：启用会话持久化时，额外记录首次请求完整组装 prompt（`~/.pp/logs/prompt-debug.<SESSION_ID>`）与每轮请求状态快照（`~/.pp/logs/debug.yyyy-mm-dd.xxxx`）。`prompt-debug.*` 含源码与提示词，请妥善保管。
 
 ### 清理过期数据
 
@@ -856,7 +860,7 @@ pp gc           # 清理超过 90 天（默认）的过期数据
 pp gc 7         # 清理超过 7 天的过期数据（1..=36500）
 ```
 
-`pp gc` 会清理过期会话（自动跳过持锁活跃会话）及其子 Agent 日志、`artifact://` 文件、`history.db` 对应索引（保留 200 条输入召回历史！）、过期 `stats.db` 记录（并 `VACUUM` 回收空间）、过期日志文件与闲置会话锁，并将未过期且未持锁的多帧 `.zst` 会话及子 Agent 日志重压为整体单帧格式（保持原修改时间不变）。日志已不存在的会话 ID 所残留的数据（关联的统计快照、索引行、artifact、锁）会作为孤儿一并清扫；非交互运行会输出各类别总数以及 `Orphans:` / `Recompressed:` 计数。
+`pp gc` 会清理过期会话（自动跳过持锁活跃会话）及其子 Agent 日志、`artifact://` 文件、`history.db` 对应索引（保留 200 条输入召回历史！）、过期 `stats.db` 记录（并 `VACUUM` 回收空间）、过期日志文件与闲置会话锁，并将未过期且未持锁的多帧 `.zst` 会话及子 Agent 日志重压为整体单帧格式（保持原修改时间不变）。日志已不存在的会话 ID 所残留的数据（关联的统计快照、索引行、artifact、锁）会作为孤儿一并清扫；当标准输出或标准错误重定向时，`pp gc` 会输出各类别总数。`Orphans:` 和 `Recompressed:` 仅在对应计数非零时显示。
 
 ---
 
