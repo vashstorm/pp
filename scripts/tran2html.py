@@ -8,8 +8,8 @@
 Usage:
     scripts/tran2html.py -t [-o dist/index.html]
 
-Both languages, the stylesheet, script, and logo are embedded in each page.
-Keep the generated files together when moving or serving the guide. A custom
+Each page embeds both languages and the logo. All pages share guide.css
+and guide.js in the output directory. Keep these files together. A custom
 entry name such as book.html prefixes the chapters (book-getting-started.html).
 """
 
@@ -33,8 +33,8 @@ SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
 CARGO_TOML = ROOT / "Cargo.toml"
 DEFAULT_OUTPUT = ROOT / "dist" / "index.html"
-CSS_FILE = SCRIPTS / "tran2html.css"
-JS_FILE = SCRIPTS / "tran2html.js"
+CSS_FILE = SCRIPTS / "guide.css"
+JS_FILE = SCRIPTS / "guide.js"
 LOGO_FILE = ROOT / "docs" / "assets" / "logo.svg"
 # Project home for guide links to repo files (e.g. README, subagents.md, scripts)
 # that do not exist under the nginx root.
@@ -453,8 +453,9 @@ def render_doc(
 
 
 def convert(output: Path) -> dict[str, str]:
-    css = CSS_FILE.read_text(encoding="utf-8")
-    js = JS_FILE.read_text(encoding="utf-8")
+    files = {
+        asset.name: asset.read_text(encoding="utf-8") for asset in (CSS_FILE, JS_FILE)
+    }
     logo = svg_data_uri(LOGO_FILE)
     version = read_version()
     md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
@@ -468,7 +469,7 @@ def convert(output: Path) -> dict[str, str]:
     if len(guides[0]) != len(guides[1]):
         raise ValueError("Both guides must have the same number of chapters")
     prefix = "" if output.stem == "index" else output.stem + "-"
-    names = set()
+    names = {name.casefold() for name in files}
     for index, pair in enumerate(zip(*guides)):
         english, chinese = pair
         if [h[0] for h in english.headings] != [h[0] for h in chinese.headings]:
@@ -478,15 +479,14 @@ def convert(output: Path) -> dict[str, str]:
             )
         key = re.sub("-+", "-", english.slug.removeprefix("en-"))
         name = f"{prefix}{key}.html" if index else output.name
-        if name in names:
+        if name.casefold() in names:
             raise ValueError(f"Duplicate output name: {name}")
-        names.add(name)
+        names.add(name.casefold())
         for page in pair:
             page.name = name
             if index:
                 page.icon_name = key if f'id="i-{key}"' in ICONS else "book"
 
-    files = {}
     for index, page in enumerate(guides[0]):
         docs = "".join(
             render_doc(md, lang, pages, index, logo, version)
@@ -501,10 +501,8 @@ def convert(output: Path) -> dict[str, str]:
 <title>{escape(title)}</title>
 <meta name="description" content="User guide for pp, a Pi-style terminal coding agent written in Rust.">
 <link rel="icon" href="{logo}">
-<style>
-{css}</style>
-<script>
-{js}</script>
+<link rel="stylesheet" href="{CSS_FILE.name}">
+<script src="{JS_FILE.name}"></script>
 </head>
 <body>
 {ICONS}
@@ -531,7 +529,7 @@ def main() -> int:
         "--output",
         type=Path,
         default=DEFAULT_OUTPUT,
-        help="index file (default: dist/index.html), with chapters alongside it",
+        help="index file (default: dist/index.html), with chapters, CSS, and JS alongside it",
     )
     args = parser.parse_args()
     if not args.transform:
@@ -553,9 +551,9 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    for name, html in files.items():
+    for name, content in files.items():
         path = args.output.with_name(name)
-        path.write_text(html, encoding="utf-8")
+        path.write_text(content, encoding="utf-8")
         print(f"tran2html: wrote {path} ({path.stat().st_size} bytes)")
     return 0
 

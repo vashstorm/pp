@@ -35,7 +35,7 @@
 
 #### 源码构建安装
 
-需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒）。两个 `make install*` 目标都会在安装前使用 `uv`，从 `docs/guide.md` 和 `docs/guide.zh-CN.md` 重新生成指南首页 `dist/index.html` 和同目录下的各章 HTML 文件。`make install-dev` 另需 `jq`。
+需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒）。两个 `make install*` 目标都会在安装前使用 `uv`，从 `docs/guide.md` 和 `docs/guide.zh-CN.md` 重新生成指南首页 `dist/index.html` 和各章 HTML 文件。部署指南时，请将共享的 `guide.css` 和 `guide.js` 与 HTML 文件放在同一目录。`make install-dev` 另需 `jq`。
 
 ```sh
 make install            # 发布版构建并安装到 ~/.local/bin/pp（等价于 make install-release）
@@ -820,19 +820,27 @@ Stop:
 
 #### Responses 故障排查
 
-- 若模型始终要求思考并拒绝 `reasoning.effort: "none"`，请在 `models.yml` 的 `thinking.efforts` 中排除 `none` 并配置 `thinking.defaultLevel`，或在当前会话运行 `/effort low`。
-- 流式错误会将 `response.failed` 与 `error` 的错误码（`invalid_request`、`invalid_request_error`、`server_error`、`rate_limit_exceeded`、`invalid_prompt`、`context_length_exceeded`）以及 `response.incomplete` 的原因（`max_output_tokens`、`content_filter`）映射为脱敏提示，不泄露原始载荷或密钥；未识别的错误码与原因统一折叠为通用提示。
+若模型始终要求思考并拒绝 `reasoning.effort: "none"`，请在 `models.yml` 的 `thinking.efforts` 中排除 `none` 并配置 `thinking.defaultLevel`，或在当前会话运行 `/effort low`。
+
+流式请求出错时，pp 根据以下错误码或原因显示脱敏提示。无法识别时只显示通用提示，不泄露原始载荷或密钥。
+
+- `response.failed` 和 `error` 的错误码包括 `invalid_request`、`invalid_request_error`、`server_error`、`rate_limit_exceeded`、`invalid_prompt`、`context_length_exceeded`。
+- `response.incomplete` 的原因包括 `max_output_tokens` 和 `content_filter`。
 
 ### 请求统计
 
-所有模型请求自动记录到 `~/.pp/stats/stats.db`（`0600`），仅采集 Token、缓存命中、TTFT、吞吐、费用、工具调用数、Hook 执行与首请求上下文快照（不存储助手回复正文或原始工具参数）。
+运行 `pp stats` 启动统计服务，浏览器会自动打开 `http://127.0.0.1:3848`。在交互模式下，输入 `/stats` 即可在后台启动同一服务。
 
 ```sh
-pp stats                          # 启动服务并在浏览器打开 http://127.0.0.1:3848
+pp stats
 pp stats --host 192.168.1.20 --port 4000 --no-open
 ```
 
-交互模式可通过 `/stats` 后台启动同一服务。看板包含 **Overview**、**Models**、**Providers**、**Costs**、**Requests**、**Errors**、**Traces**、**Tools**、**Hooks**、**Projects** 以及占位的 **Frustration** 页面，支持 `default`、`modern`、`folio`、`cyberpunk` 四套风格（与浅色／深色主题相互独立），并以 `stats.style` 自动保存至 `settings.yml`。统计服务无认证机制，局域网绑定请仅在可信网络中使用。
+**统计服务无认证机制**。请仅在可信网络中使用第二条命令绑定局域网地址。
+
+- **请求数据**自动写入 `~/.pp/stats/stats.db`（权限 `0600`）。每次模型请求仅记录 Token、缓存命中、TTFT、吞吐、费用、工具调用数、Hook 执行与首请求上下文快照，不存储助手回复正文或原始工具参数。
+- **看板页面**包括 Overview、Models、Providers、Costs、Requests、Errors、Traces、Tools、Hooks 和 Projects。Frustration 暂为占位页。
+- **显示风格**可选 `default`、`modern`、`folio` 和 `cyberpunk`，与浅色或深色主题相互独立。选择会自动保存到 `settings.yml` 的 `stats.style`。
 
 ### 运行诊断日志
 

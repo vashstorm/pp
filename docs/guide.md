@@ -35,7 +35,7 @@ Install `pp` and learn how each invocation starts and exits.
 
 #### Building from Source
 
-Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets use `uv` to regenerate `dist/index.html` and the chapter pages alongside it from `docs/guide.md` and `docs/guide.zh-CN.md` before installation. `make install-dev` also requires `jq`.
+Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets use `uv` to regenerate `dist/index.html` and the chapter pages from `docs/guide.md` and `docs/guide.zh-CN.md` before installation. Keep the shared `guide.css` and `guide.js` files alongside the HTML pages when deploying the guide. `make install-dev` also requires `jq`.
 
 ```sh
 make install            # Build release binary and install to ~/.local/bin/pp (same as make install-release)
@@ -820,19 +820,27 @@ Both protocols validate the entire tool call batch before executing any tool or 
 
 #### Responses Troubleshooting
 
-- Models that always require reasoning reject `reasoning.effort: "none"`. Exclude `none` in `thinking.efforts` and set `thinking.defaultLevel` in `models.yml`, or run `/effort low` in the active session.
-- Stream errors map `response.failed` and `error` codes (`invalid_request`, `invalid_request_error`, `server_error`, `rate_limit_exceeded`, `invalid_prompt`, `context_length_exceeded`) and `response.incomplete` reasons (`max_output_tokens`, `content_filter`) to sanitized diagnostics without leaking raw payloads or secrets; unrecognized codes and reasons collapse to a generic message.
+Models that always require reasoning reject `reasoning.effort: "none"`. Exclude `none` in `thinking.efforts` and set `thinking.defaultLevel` in `models.yml`, or run `/effort low` in the active session.
+
+For streaming errors, pp shows sanitized diagnostics for the codes and reasons below. Unrecognized values produce a generic message. Neither case exposes raw payloads or secrets.
+
+- `response.failed` and `error` codes include `invalid_request`, `invalid_request_error`, `server_error`, `rate_limit_exceeded`, `invalid_prompt`, and `context_length_exceeded`.
+- `response.incomplete` reasons include `max_output_tokens` and `content_filter`.
 
 ### Request Statistics
 
-All model calls automatically record metrics (tokens, cache hits, TTFT, throughput, cost, tool call counts, hook executions, and first-request context snapshots—never storing assistant prose or raw tool arguments) to `~/.pp/stats/stats.db` (`0600`).
+Run `pp stats` to start the server and open `http://127.0.0.1:3848` in your browser. In an interactive session, use `/stats` to start the same server in the background.
 
 ```sh
-pp stats                          # Start server & open browser at http://127.0.0.1:3848
+pp stats
 pp stats --host 192.168.1.20 --port 4000 --no-open
 ```
 
-Or run `/stats` inside an interactive session. The web UI includes **Overview**, **Models**, **Providers**, **Costs**, **Requests**, **Errors**, **Traces**, **Tools**, **Hooks**, **Projects**, and a placeholder **Frustration** view, plus 4 switchable styles (`default`, `modern`, `folio`, `cyberpunk`; independent of the light/dark theme) persisted to `settings.yml` as `stats.style`. The server has no authentication—bind to LAN IPs only on trusted networks.
+**The server has no authentication.** Use the second command to bind to a LAN address only on a trusted network.
+
+- **Recorded data.** For every model call, pp automatically saves tokens, cache hits, TTFT, throughput, cost, tool call counts, hook executions, and first-request context snapshots to `~/.pp/stats/stats.db` (permissions `0600`). It never stores assistant prose or raw tool arguments.
+- **Dashboard pages.** The dashboard includes Overview, Models, Providers, Costs, Requests, Errors, Traces, Tools, Hooks, and Projects. Frustration is a placeholder.
+- **Display style.** Choose `default`, `modern`, `folio`, or `cyberpunk` independently of the light or dark theme. The dashboard saves your choice as `stats.style` in `settings.yml`.
 
 ### Diagnostic Logs
 
