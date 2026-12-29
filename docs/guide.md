@@ -35,9 +35,10 @@ Install `pp` and learn how each invocation starts and exits.
 
 #### Building from Source
 
-Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets use `uv` to regenerate `dist/index.html` and the chapter pages from `docs/guide.md` and `docs/guide.zh-CN.md` before installation. Keep the shared `guide.css` and `guide.js` files alongside the HTML pages when deploying the guide. `make install-dev` also requires `jq`.
+Building from source requires a stable Rust toolchain supporting **Edition 2024**, GNU Make, `bash`, and a C toolchain (`Xcode Command Line Tools` on macOS; `gcc`/glibc toolchain on Linux, plus `bubblewrap` for Linux sandboxing). Both `make install*` targets use `uv` to regenerate `dist/index.html` and the chapter pages from `docs/guide.md` and `docs/guide.zh-CN.md` before installation. Keep the shared `guide.css` and `guide.js` files alongside the HTML pages when deploying the guide. `make` (default `install-dev`) and `make install-dev` also require `jq`.
 
 ```sh
+make                    # Default: same as make install-dev
 make install            # Build release binary and install to ~/.local/bin/pp (same as make install-release)
 make install-dev        # Build dev binary and install to ~/.local/bin/pp (cargo build, no release packaging)
 ```

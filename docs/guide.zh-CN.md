@@ -35,9 +35,10 @@
 
 #### 源码构建安装
 
-需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒）。两个 `make install*` 目标都会在安装前使用 `uv`，从 `docs/guide.md` 和 `docs/guide.zh-CN.md` 重新生成指南首页 `dist/index.html` 和各章 HTML 文件。部署指南时，请将共享的 `guide.css` 和 `guide.js` 与 HTML 文件放在同一目录。`make install-dev` 另需 `jq`。
+需要支持 **Rust Edition 2024** 的稳定版工具链、GNU Make、`bash` 与 C 工具链（macOS 需安装 Xcode Command Line Tools；Linux 推荐安装 `bubblewrap` 以支持命令行沙盒）。两个 `make install*` 目标都会在安装前使用 `uv`，从 `docs/guide.md` 和 `docs/guide.zh-CN.md` 重新生成指南首页 `dist/index.html` 和各章 HTML 文件。部署指南时，请将共享的 `guide.css` 和 `guide.js` 与 HTML 文件放在同一目录。默认 `make`（即 `make install-dev`）另需 `jq`。
 
 ```sh
+make                    # 默认目标，等价于 make install-dev
 make install            # 发布版构建并安装到 ~/.local/bin/pp（等价于 make install-release）
 make install-dev        # 开发版构建并安装到 ~/.local/bin/pp（cargo build，不走发布打包）
 ```

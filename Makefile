@@ -1,4 +1,4 @@
-.DEFAULT_GOAL := release
+.DEFAULT_GOAL := install-dev
 
 override host_os := $(shell uname -s)
 ifeq ($(host_os),Darwin)
