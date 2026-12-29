@@ -16,14 +16,18 @@ use tokio::sync::mpsc as async_mpsc;
 pub(super) struct Worker {
     shutdown: CancellationToken,
     thread: Option<thread::JoinHandle<()>>,
+    failed: bool,
 }
 impl Worker {
     pub(super) fn stop(&mut self) -> Result<()> {
         self.shutdown.cancel();
-        if let Some(thread) = self.thread.take() {
-            thread
-                .join()
-                .map_err(|_| anyhow::anyhow!("MCP network worker failed"))?;
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            self.failed = true;
+        }
+        if self.failed {
+            bail!("MCP network worker failed");
         }
         Ok(())
     }
@@ -98,6 +102,7 @@ impl RemoteClient {
             Worker {
                 shutdown,
                 thread: Some(thread),
+                failed: false,
             },
         ))
     }

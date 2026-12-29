@@ -91,7 +91,9 @@ impl Client {
         ensure!(!self.stopped, "MCP connection is closed");
         self.next_id += 1;
         let id = self.next_id;
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .context("invalid MCP timeout_seconds")?;
         let response = (|| {
             self.send(
                 json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
@@ -163,9 +165,12 @@ impl Client {
         params: Value,
         cancellation: &CancellationToken,
     ) -> Result<()> {
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .context("invalid MCP timeout_seconds")?;
         self.send(
             json!({"jsonrpc":"2.0","method":method,"params":params}),
-            Instant::now() + self.timeout,
+            deadline,
             cancellation,
         )
     }
@@ -390,8 +395,12 @@ pub(super) fn stop_connection(process: &SharedConnection) -> Result<()> {
 
 // Only call while already holding the slot lock; inside the lock, never call stop_connection, which re-takes it.
 pub(super) fn stop_locked(slot: &mut ConnectionSlot) -> Result<()> {
-    if let Some(mut remote) = slot.remote.take() {
-        remote.stop()?;
+    if let Some(mut remote) = slot.remote.take()
+        && let Err(error) = remote.stop()
+    {
+        // Preserve the handle so subsequent retries do not report spurious success.
+        slot.remote = Some(remote);
+        return Err(error);
     }
     let Some(mut child) = slot.child.take() else {
         return Ok(());
