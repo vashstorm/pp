@@ -11,7 +11,7 @@ use pp_core::process_group::{TerminateOptions, set_nonblocking, terminate_child_
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// stdout cap: exceeding it aborts as an execution failure and never reads unbounded output into memory.
@@ -166,7 +166,7 @@ fn pump(
     let mut err = Vec::new();
     let mut out_eof = false;
     let mut err_eof = false;
-    let mut status: Option<ExitStatus> = None;
+    let mut code: Option<i32> = None;
     let mut drain_until: Option<Instant> = None;
     let mut buffer = [0_u8; READ_CHUNK];
     loop {
@@ -235,13 +235,18 @@ fn pump(
                 Err(error) => return Err(error).context("reading hook command stderr"),
             }
         }
-        if status.is_none()
-            && let Some(exit) = child.try_wait().context("checking hook command")?
+        let child_pid = pp_core::process_group::Pid::from_raw(child.id() as i32);
+        if drain_until.is_none()
+            && let Some(pid) = child_pid
+            && let Some(exit_code) = pp_core::process_group::peek_leader_exit_code(pid)
+                .context("checking hook command")?
         {
-            status = Some(exit);
+            // Keep the leader unreaped (WNOWAIT) until the entire process group settles to avoid
+            // PID/PGID recycling before group cleanup, while still capturing the real exit code.
+            code = exit_code;
             drain_until = Some(Instant::now() + DRAIN_GRACE);
         }
-        if status.is_some() && out_eof && err_eof && stdin.is_none() {
+        if drain_until.is_some() && out_eof && err_eof && stdin.is_none() {
             break;
         }
         if !progressed {
@@ -250,7 +255,7 @@ fn pump(
         }
     }
     Ok(Outcome {
-        code: status.and_then(|status| status.code()),
+        code,
         stdout: out,
         stderr: err,
     })

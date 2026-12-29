@@ -298,6 +298,10 @@ impl WriterState {
     }
 }
 
+thread_local! {
+    static IN_LOG_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone)]
 struct EventMakeWriter(Arc<Mutex<WriterState>>);
 
@@ -305,25 +309,37 @@ impl<'a> MakeWriter<'a> for EventMakeWriter {
     type Writer = EventWriter<'a>;
 
     fn make_writer(&'a self) -> Self::Writer {
+        if IN_LOG_WRITER.with(std::cell::Cell::get) {
+            // Re-entrant logging (e.g. panic hook firing while this thread holds the log mutex)
+            // must not deadlock on the same non-reentrant Mutex.
+            return EventWriter {
+                state: None,
+                failed: true,
+            };
+        }
+        IN_LOG_WRITER.with(|flag| flag.set(true));
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         state.buffer.clear();
         EventWriter {
-            state,
+            state: Some(state),
             failed: false,
         }
     }
 }
 
 struct EventWriter<'a> {
-    state: MutexGuard<'a, WriterState>,
+    state: Option<MutexGuard<'a, WriterState>>,
     failed: bool,
 }
 
 impl Write for EventWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.failed || bytes.len() > MAX_LOG_BYTES as usize - self.state.buffer.len() {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(bytes.len());
+        };
+        if self.failed || bytes.len() > MAX_LOG_BYTES as usize - state.buffer.len() {
             self.failed = true;
-            self.state.remember(io::Error::new(
+            state.remember(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "log event too large",
             ));
@@ -332,7 +348,7 @@ impl Write for EventWriter<'_> {
                 "log event too large",
             ));
         }
-        self.state.buffer.extend_from_slice(bytes);
+        state.buffer.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -343,12 +359,16 @@ impl Write for EventWriter<'_> {
 
 impl Drop for EventWriter<'_> {
     fn drop(&mut self) {
-        if !self.failed {
-            let WriterState { file, buffer, .. } = &mut *self.state;
-            let result = file.append_record(buffer);
-            if let Err(error) = result {
-                self.state.remember(error);
+        if let Some(mut state) = self.state.take() {
+            if !self.failed {
+                let WriterState { file, buffer, .. } = &mut *state;
+                let result = file.append_record(buffer);
+                if let Err(error) = result {
+                    state.remember(error);
+                }
             }
+            drop(state);
+            IN_LOG_WRITER.with(|flag| flag.set(false));
         }
     }
 }

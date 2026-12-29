@@ -56,6 +56,25 @@ pub fn leader_exited(pid: Pid) -> io::Result<bool> {
     }
 }
 
+/// Non-destructive peek (`WNOWAIT`) at an exited leader's status without reaping its zombie.
+///
+/// Returns `Ok(Some(Some(code)))` if the leader exited normally with `code`,
+/// `Ok(Some(None))` if it exited via signal, or `Ok(None)` if still running or already reaped.
+pub fn peek_leader_exit_code(pid: Pid) -> io::Result<Option<Option<i32>>> {
+    loop {
+        match waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(Some(status)) => return Ok(Some(status.exit_status())),
+            Ok(None) => return Ok(None),
+            Err(Errno::INTR) => continue,
+            Err(Errno::CHILD) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// Whether the process group still exists (`EPERM` on macOS counts as present because live descendants
 /// may coexist with a zombie leader).
 pub fn group_present(group: Pid) -> io::Result<bool> {
@@ -67,13 +86,16 @@ pub fn group_present(group: Pid) -> io::Result<bool> {
     }
 }
 
-/// Whether the process group has no runnable members left (`ESRCH`, or macOS `EPERM` when only
-/// zombies remain). Callers must still reap the root child before considering cleanup complete.
+/// Whether the process group has no runnable members left (`ESRCH`, or macOS `EPERM` once the
+/// leader has exited and only zombies remain). Callers must still reap the root child before
+/// considering cleanup complete.
 pub fn group_settled(group: Pid) -> io::Result<bool> {
     match test_kill_process_group(group) {
         Ok(()) => Ok(false),
         Err(Errno::SRCH) => Ok(true),
-        Err(Errno::PERM) if cfg!(target_os = "macos") => Ok(true),
+        // Only treat macOS EPERM as settled when the leader has actually exited;
+        // otherwise live members may still be running.
+        Err(Errno::PERM) if cfg!(target_os = "macos") => leader_exited(group),
         Err(error) => Err(error.into()),
     }
 }
@@ -132,16 +154,16 @@ pub fn wait_child(child: &mut Child, window: Duration, poll: Duration) -> io::Re
     }
 }
 
-/// Wait for the entire process group to settle within `window` while polling `try_wait` on the root.
+/// Wait for the entire process group to settle within `window` without reaping the leader early
+/// (keeping the zombie unreaped prevents PID/PGID recycling before group signals finish).
 pub fn wait_group(
-    child: &mut Child,
+    _child: &mut Child,
     group: Pid,
     window: Duration,
     poll: Duration,
 ) -> io::Result<bool> {
     let deadline = Instant::now() + window;
     loop {
-        let _ = child.try_wait()?;
         if group_settled(group)? {
             return Ok(true);
         }
@@ -155,13 +177,14 @@ pub fn wait_group(
 /// Reap a single child and its dedicated process group (`process_group(0)`), escalating through
 /// optional initial grace, optional `SIGTERM`, and mandatory `SIGKILL`.
 ///
-/// The root child is only considered cleanly reaped once the entire process group has settled.
+/// The root child is kept unreaped until the entire process group has settled to avoid PID/PGID
+/// recycling races during signal escalation.
 pub fn terminate_child_group(child: &mut Child, opts: TerminateOptions<'_>) -> Result<()> {
     let raw_id = child.id();
-    let _ = wait_child(child, opts.grace, opts.poll)
-        .with_context(|| format!("checking {} process", opts.label))?;
-
     if let Some(group) = Pid::from_raw(raw_id as i32) {
+        let _ = wait_leader_exited(group, opts.grace, opts.poll)
+            .with_context(|| format!("checking {} process", opts.label))?;
+
         if let Some(term_grace) = opts.term_grace
             && group_present(group)
                 .with_context(|| format!("checking {} process group", opts.label))?

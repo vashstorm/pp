@@ -9,6 +9,8 @@ use std::{
     io::{self, BufRead},
 };
 
+const MAX_EXPANDED_NODES: usize = 1_000_000;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 enum Node {
     #[serde(rename = "s")]
@@ -66,66 +68,96 @@ impl Storage {
         id
     }
 
-    fn intern(&mut self, value: &Value) -> usize {
+    fn intern(&mut self, value: &Value, depth: usize, remaining: &mut usize) -> io::Result<usize> {
+        if depth > 128 || *remaining == 0 {
+            return Err(invalid());
+        }
+        *remaining -= 1;
         let node = match value {
-            Value::Array(values) => Node::Array(values.iter().map(|v| self.intern(v)).collect()),
+            Value::Array(values) => Node::Array(
+                values
+                    .iter()
+                    .map(|v| self.intern(v, depth + 1, remaining))
+                    .collect::<io::Result<_>>()?,
+            ),
             Value::Object(values) => Node::Object(
                 values
                     .iter()
-                    .map(|(k, v)| (k.clone(), self.intern(v)))
-                    .collect(),
+                    .map(|(k, v)| Ok((k.clone(), self.intern(v, depth + 1, remaining)?)))
+                    .collect::<io::Result<_>>()?,
             ),
             scalar => Node::Scalar(scalar.clone()),
         };
-        self.insert(node)
+        Ok(self.insert(node))
     }
 
     /// Sole write entry point: interns the value already built and returns this record (without the
     /// trailing newline).
     pub fn encode(&mut self, value: &Value) -> io::Result<Vec<u8>> {
         let first = self.nodes.len();
-        let root = self.intern(value);
-        serde_json::to_vec(&RecordRef {
+        let mut remaining = MAX_EXPANDED_NODES;
+        let root = match self.intern(value, 0, &mut remaining) {
+            Ok(root) => root,
+            Err(err) => {
+                self.truncate(first);
+                return Err(err);
+            }
+        };
+        match serde_json::to_vec(&RecordRef {
             values: &self.nodes[first..],
             root,
-        })
-        .map_err(io::Error::other)
+        }) {
+            Ok(bytes) => Ok(bytes),
+            Err(err) => {
+                self.truncate(first);
+                Err(io::Error::other(err))
+            }
+        }
     }
 
-    fn expand(&self, id: usize, depth: usize) -> io::Result<Value> {
-        if depth > 128 {
+    fn expand(&self, id: usize, depth: usize, remaining: &mut usize) -> io::Result<Value> {
+        if depth > 128 || *remaining == 0 {
             return Err(invalid());
         }
+        *remaining -= 1;
         Ok(match self.nodes.get(id).ok_or_else(invalid)? {
             Node::Scalar(value) => value.clone(),
             Node::Array(ids) => Value::Array(
                 ids.iter()
-                    .map(|&id| self.expand(id, depth + 1))
+                    .map(|&id| self.expand(id, depth + 1, remaining))
                     .collect::<io::Result<_>>()?,
             ),
             Node::Object(ids) => Value::Object(
                 ids.iter()
-                    .map(|(key, &id)| Ok((key.clone(), self.expand(id, depth + 1)?)))
+                    .map(|(key, &id)| Ok((key.clone(), self.expand(id, depth + 1, remaining)?)))
                     .collect::<io::Result<Map<_, _>>>()?,
             ),
         })
     }
 
-    fn validate_tree(&self, id: usize, depth: usize) -> io::Result<()> {
+    fn validate_tree(
+        &self,
+        id: usize,
+        depth: usize,
+        visited: &mut std::collections::HashSet<usize>,
+    ) -> io::Result<()> {
         if depth > 128 {
             return Err(invalid());
+        }
+        if !visited.insert(id) {
+            return Ok(());
         }
         match self.nodes.get(id).ok_or_else(invalid)? {
             Node::Scalar(_) => Ok(()),
             Node::Array(ids) => {
                 for &child in ids {
-                    self.validate_tree(child, depth + 1)?;
+                    self.validate_tree(child, depth + 1, visited)?;
                 }
                 Ok(())
             }
             Node::Object(ids) => {
                 for &child in ids.values() {
-                    self.validate_tree(child, depth + 1)?;
+                    self.validate_tree(child, depth + 1, visited)?;
                 }
                 Ok(())
             }
@@ -187,7 +219,10 @@ impl Storage {
     }
 
     pub fn decode(&mut self, line: &[u8]) -> io::Result<Value> {
-        self.decode_with(line, |storage, root| storage.expand(root, 0))
+        self.decode_with(line, |storage, root| {
+            let mut remaining = MAX_EXPANDED_NODES;
+            storage.expand(root, 0, &mut remaining)
+        })
     }
 
     fn truncate(&mut self, count: usize) {
@@ -262,9 +297,11 @@ impl<R: BufRead> Reader<R> {
         } else {
             let value = self.storage.decode_with(line, |storage, root| {
                 if should_expand(storage, root) {
-                    storage.expand(root, 0).map(Some)
+                    let mut remaining = MAX_EXPANDED_NODES;
+                    storage.expand(root, 0, &mut remaining).map(Some)
                 } else {
-                    storage.validate_tree(root, 0).map(|()| None)
+                    let mut visited = std::collections::HashSet::new();
+                    storage.validate_tree(root, 0, &mut visited).map(|()| None)
                 }
             })?;
             Ok(DecodedRecord::Entry {
@@ -495,9 +532,61 @@ mod tests {
         let bad = br#"{"values":[{"s":"ok"}],"root":99}"#;
         assert!(
             storage
-                .decode_with(bad, |s, r| s.validate_tree(r, 0))
+                .decode_with(bad, |s, r| {
+                    let mut visited = std::collections::HashSet::new();
+                    s.validate_tree(r, 0, &mut visited)
+                })
                 .is_err()
         );
         assert_eq!(storage.nodes.len(), 0);
+
+        // Exponential-shaped DAG within depth limit must validate linearly without hanging.
+        let mut values = Vec::new();
+        values.push(serde_json::json!({"s": "x"}));
+        for i in 0..40usize {
+            values.push(serde_json::json!({"a": [i, i]}));
+        }
+        let dag_json = serde_json::to_vec(&serde_json::json!({
+            "values": values,
+            "root": 40
+        }))
+        .unwrap();
+        let mut storage = Storage::default();
+        assert!(
+            storage
+                .decode_with(&dag_json, |s, r| {
+                    let mut visited = std::collections::HashSet::new();
+                    s.validate_tree(r, 0, &mut visited)
+                })
+                .is_ok()
+        );
+        // Full expansion of the same DAG must hit the node cap cleanly instead of OOMing.
+        let mut storage = Storage::default();
+        assert!(storage.decode(&dag_json).is_err());
+        assert_eq!(storage.nodes.len(), 0);
+
+        // Over-deep encode must fail and roll back newly interned nodes.
+        let mut deep = json!("leaf");
+        for _ in 0..140 {
+            deep = json!([deep]);
+        }
+        let mut storage = Storage::default();
+        let before = storage.nodes.len();
+        assert!(storage.encode(&deep).is_err());
+        assert_eq!(storage.nodes.len(), before);
+
+        // Encoding enforces the same expanded-node budget as decoding and rolls back on overflow.
+        let mut storage = Storage::default();
+        let seed = json!({"seed": "kept"});
+        let _ = storage.encode(&seed).unwrap();
+        let before_nodes = storage.nodes.len();
+        let before_index: usize = storage.index.values().map(Vec::len).sum();
+        let oversized = Value::Array(vec![Value::Bool(true); MAX_EXPANDED_NODES]);
+        assert!(storage.encode(&oversized).is_err());
+        assert_eq!(storage.nodes.len(), before_nodes);
+        assert_eq!(
+            storage.index.values().map(Vec::len).sum::<usize>(),
+            before_index
+        );
     }
 }
