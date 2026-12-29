@@ -101,6 +101,15 @@ fn rebuild_table(
     .map_err(unavailable)
 }
 
+fn set_migration_pragmas(conn: &Connection, enabled: bool) -> Result<()> {
+    let foreign_keys = if enabled { "OFF" } else { "ON" };
+    let legacy_alter = if enabled { "ON" } else { "OFF" };
+    conn.pragma_update(None, "legacy_alter_table", legacy_alter)
+        .map_err(unavailable)?;
+    conn.pragma_update(None, "foreign_keys", foreign_keys)
+        .map_err(unavailable)
+}
+
 impl AgentStore {
     pub fn open(path: &Path) -> Result<Self> {
         let mut conn = pp_core::sqlite::open(path).map_err(unavailable)?;
@@ -109,51 +118,69 @@ impl AgentStore {
             .map_err(unavailable)?;
         ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
         if version < SCHEMA_VERSION {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(unavailable)?;
-            // Re-read the version under the write lock to avoid racing concurrent initialization.
-            let version: i64 = tx
-                .pragma_query_value(None, "user_version", |row| row.get(0))
-                .map_err(unavailable)?;
-            ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
-            if version == 0 {
-                tx.execute_batch(SCHEMA).map_err(unavailable)?;
-                tx.execute_batch(AUTH_SCHEMA).map_err(unavailable)?;
-            } else if (1..SCHEMA_VERSION).contains(&version) {
-                // SQLite cannot extend a CHECK constraint directly; rebuild the authorization table in the same transaction and keep every credential.
-                rebuild_table(
-                    &tx,
-                    "auth_credentials",
-                    "auth_credentials_legacy",
-                    AUTH_SCHEMA,
-                    "provider, generation, access_token, refresh_token, expires_at, account_id, api_endpoint, device_id",
-                )?;
-            }
-            if version == 1 || version == 2 {
-                rebuild_table(
-                    &tx,
-                    "model_roles",
-                    "model_roles_v2",
-                    SCHEMA,
-                    "role,enabled,model_reference,effort",
-                )?;
-            }
-            if version == 3 {
-                // SQLite cannot extend a CHECK constraint directly; rebuild the roles table and keep the primary/fallback configuration intact.
-                rebuild_table(
-                    &tx,
-                    "model_roles",
-                    "model_roles_v3",
-                    SCHEMA,
-                    "role,enabled,model_reference,effort,fallback_reference,fallback_effort",
-                )?;
-            }
-            if version < SCHEMA_VERSION {
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+            // SQLite 3.26+ rewrites referencing foreign keys during ALTER TABLE RENAME unless
+            // legacy_alter_table is enabled, and DROP TABLE would then cascade-delete rows from
+            // subscription_catalogs/subscription_models when foreign_keys is ON. Toggle both at the
+            // connection level outside the transaction and always restore them afterward.
+            set_migration_pragmas(&conn, true)?;
+            let migrate_result = (|| -> Result<()> {
+                let tx = conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(unavailable)?;
-            }
-            tx.commit().map_err(unavailable)?;
+                // Re-read the version under the write lock to avoid racing concurrent initialization.
+                let version: i64 = tx
+                    .pragma_query_value(None, "user_version", |row| row.get(0))
+                    .map_err(unavailable)?;
+                ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
+                if version == 0 {
+                    tx.execute_batch(SCHEMA).map_err(unavailable)?;
+                    tx.execute_batch(AUTH_SCHEMA).map_err(unavailable)?;
+                } else if (1..SCHEMA_VERSION).contains(&version) {
+                    // SQLite cannot extend a CHECK constraint directly; rebuild the authorization table in the same transaction and keep every credential.
+                    rebuild_table(
+                        &tx,
+                        "auth_credentials",
+                        "auth_credentials_legacy",
+                        AUTH_SCHEMA,
+                        "provider, generation, access_token, refresh_token, expires_at, account_id, api_endpoint, device_id",
+                    )?;
+                }
+                if version == 1 || version == 2 {
+                    rebuild_table(
+                        &tx,
+                        "model_roles",
+                        "model_roles_v2",
+                        SCHEMA,
+                        "role,enabled,model_reference,effort",
+                    )?;
+                }
+                if version == 3 {
+                    // SQLite cannot extend a CHECK constraint directly; rebuild the roles table and keep the primary/fallback configuration intact.
+                    rebuild_table(
+                        &tx,
+                        "model_roles",
+                        "model_roles_v3",
+                        SCHEMA,
+                        "role,enabled,model_reference,effort,fallback_reference,fallback_effort",
+                    )?;
+                }
+                if version < SCHEMA_VERSION {
+                    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+                        .map_err(unavailable)?;
+                }
+                // Run foreign_key_check inside the transaction before commit so any violation
+                // rolls back the schema and user_version changes cleanly.
+                let fk_violation: Option<String> = tx
+                    .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+                    .optional()
+                    .map_err(unavailable)?;
+                ensure!(fk_violation.is_none(), UNAVAILABLE);
+                tx.commit().map_err(unavailable)?;
+                Ok(())
+            })();
+            let restore_result = set_migration_pragmas(&conn, false);
+            migrate_result?;
+            restore_result?;
         }
         Ok(Self { conn })
     }

@@ -455,4 +455,96 @@ fn sqlite_v3_and_v4_migrations_preserve_roles_and_credentials() {
         drop(store);
         assert!(AgentStore::open(&path).unwrap().load_auth().unwrap() == auth);
     }
+
+    // Regression: upgrading v4 -> v5 when subscription_catalogs/subscription_models exist must
+    // not let SQLite rewrite the FK to auth_credentials_legacy and cascade-delete catalogs.
+    {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("agent.db");
+        {
+            let conn = pp_core::sqlite::open(&path).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.execute_batch(&AUTH_SCHEMA.replace(",'opencode-zen','opencode-go'", ""))
+                .unwrap();
+            conn.execute_batch(
+                "CREATE TABLE subscription_catalogs (
+                    provider TEXT PRIMARY KEY REFERENCES auth_credentials(provider) ON DELETE CASCADE,
+                    generation TEXT NOT NULL CHECK(length(generation)>0),
+                    refreshed_at INTEGER NOT NULL CHECK(refreshed_at>=0)
+                );
+                CREATE TABLE subscription_models (
+                    provider TEXT NOT NULL REFERENCES subscription_catalogs(provider) ON DELETE CASCADE,
+                    model_id TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    protocol TEXT CHECK(protocol IN ('completion','response')),
+                    context_window INTEGER CHECK(context_window>0),
+                    efforts TEXT,
+                    PRIMARY KEY(provider, model_id)
+                ) WITHOUT ROWID;
+                INSERT INTO auth_credentials(provider,generation,access_token) VALUES ('openai-codex','gen-1','tok-1');
+                INSERT INTO subscription_catalogs VALUES ('openai-codex','gen-1',100);
+                INSERT INTO subscription_models VALUES ('openai-codex','gpt-5','gpt-5','response',200000,NULL);",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+        let store = AgentStore::open(&path).unwrap();
+        let catalog_count: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM subscription_catalogs", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let model_count: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM subscription_models", [], |r| r.get(0))
+            .unwrap();
+        let ddl: String = store
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='subscription_catalogs'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(catalog_count, 1);
+        assert_eq!(model_count, 1);
+        assert!(!ddl.contains("auth_credentials_legacy"), "ddl={ddl}");
+        assert!(
+            ddl.contains("REFERENCES auth_credentials(provider)"),
+            "ddl={ddl}"
+        );
+    }
+
+    // Regression: foreign key violations detected during migration must roll back the schema and
+    // user_version so original data stays untouched and subsequent opens still fail.
+    {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("agent.db");
+        {
+            let conn = pp_core::sqlite::open(&path).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.execute_batch(&AUTH_SCHEMA.replace(",'opencode-zen','opencode-go'", ""))
+                .unwrap();
+            conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+            conn.execute_batch(
+                "CREATE TABLE subscription_catalogs (
+                    provider TEXT PRIMARY KEY REFERENCES auth_credentials(provider) ON DELETE CASCADE,
+                    generation TEXT NOT NULL CHECK(length(generation)>0),
+                    refreshed_at INTEGER NOT NULL CHECK(refreshed_at>=0)
+                );
+                INSERT INTO subscription_catalogs VALUES ('openai-codex','gen-orphan',100);",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+        assert!(AgentStore::open(&path).is_err());
+        let conn = pp_core::sqlite::open(&path).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 4);
+        drop(conn);
+        assert!(AgentStore::open(&path).is_err());
+    }
 }
