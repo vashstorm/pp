@@ -15,6 +15,7 @@ use pp_core::process_group::{
 use protocol::KernelFrame;
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     fs::File,
     io::Write,
     process::Child,
@@ -29,6 +30,96 @@ use std::{
 
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(800);
 const READER_DRAIN_GRACE: Duration = Duration::from_millis(500);
+const MAX_RAW_QUEUE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Default)]
+struct RawQueue {
+    items: VecDeque<KernelFrame>,
+    bytes: usize,
+    dropped_bytes: u64,
+}
+
+impl RawQueue {
+    fn push(&mut self, frame: KernelFrame) {
+        self.push_with_limit(frame, MAX_RAW_QUEUE_BYTES);
+    }
+
+    fn push_with_limit(&mut self, frame: KernelFrame, limit: usize) {
+        let size = match &frame {
+            KernelFrame::RawStdout(b) | KernelFrame::RawStderr(b) => b.len(),
+            KernelFrame::Stdout { data, .. } | KernelFrame::Stderr { data, .. } => data.len(),
+            _ => 0,
+        };
+        if self.dropped_bytes > 0 {
+            self.dropped_bytes = self.dropped_bytes.saturating_add(size as u64);
+            return;
+        }
+        let avail = limit.saturating_sub(self.bytes);
+        if size <= avail {
+            self.bytes += size;
+            self.items.push_back(frame);
+            return;
+        }
+        // Keep draining pipes without blocking the control channel reader, retain whatever
+        // prefix fits in the remaining budget, and account for every dropped byte so OutputSink
+        // can mark the result truncated and the artifact incomplete.
+        if avail > 0 {
+            match frame {
+                KernelFrame::RawStdout(mut b) => {
+                    let dropped = (b.len() - avail) as u64;
+                    b.truncate(avail);
+                    self.bytes += avail;
+                    self.dropped_bytes = self.dropped_bytes.saturating_add(dropped);
+                    self.items.push_back(KernelFrame::RawStdout(b));
+                }
+                KernelFrame::RawStderr(mut b) => {
+                    let dropped = (b.len() - avail) as u64;
+                    b.truncate(avail);
+                    self.bytes += avail;
+                    self.dropped_bytes = self.dropped_bytes.saturating_add(dropped);
+                    self.items.push_back(KernelFrame::RawStderr(b));
+                }
+                KernelFrame::Stdout { id, mut data } => {
+                    let mut keep = avail.min(data.len());
+                    while keep > 0 && !data.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    let dropped = (data.len() - keep) as u64;
+                    self.dropped_bytes = self.dropped_bytes.saturating_add(dropped);
+                    if keep > 0 {
+                        data.truncate(keep);
+                        self.bytes += keep;
+                        self.items.push_back(KernelFrame::Stdout { id, data });
+                    }
+                }
+                KernelFrame::Stderr { id, mut data } => {
+                    let mut keep = avail.min(data.len());
+                    while keep > 0 && !data.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    let dropped = (data.len() - keep) as u64;
+                    self.dropped_bytes = self.dropped_bytes.saturating_add(dropped);
+                    if keep > 0 {
+                        data.truncate(keep);
+                        self.bytes += keep;
+                        self.items.push_back(KernelFrame::Stderr { id, data });
+                    }
+                }
+                other => {
+                    self.items.push_back(other);
+                }
+            }
+        } else {
+            self.dropped_bytes = self.dropped_bytes.saturating_add(size as u64);
+        }
+    }
+
+    fn drain(&mut self) -> (VecDeque<KernelFrame>, u64) {
+        self.bytes = 0;
+        let dropped = std::mem::take(&mut self.dropped_bytes);
+        (std::mem::take(&mut self.items), dropped)
+    }
+}
 
 pub(crate) struct RunningKernel {
     language: Language,
@@ -36,6 +127,7 @@ pub(crate) struct RunningKernel {
     child: Child,
     ctrl_in: Option<File>,
     frames: Option<Receiver<KernelFrame>>,
+    raw_queue: Arc<Mutex<RawQueue>>,
     cell_active: Arc<AtomicBool>,
     stderr_tail: Arc<Mutex<Vec<u8>>>,
     reader_handle: Option<JoinHandle<()>>,
@@ -149,5 +241,37 @@ impl KernelState {
     #[cfg(test)]
     pub(crate) fn fail_next_shutdown_for_test(&mut self) {
         self.fail_next_shutdown = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_queue_retains_prefix_and_counts_dropped_bytes_on_overflow() {
+        let mut queue = RawQueue::default();
+        // UTF-8 multi-byte character ('中' = 3 bytes) tests char-boundary truncation when the
+        // remaining budget cuts through a multibyte sequence.
+        queue.push_with_limit(
+            KernelFrame::Stdout {
+                id: "eval-1".to_owned(),
+                data: "a中b".to_owned(),
+            },
+            3,
+        );
+        queue.push_with_limit(KernelFrame::RawStdout(b"extra".to_vec()), 3);
+
+        let (items, dropped) = queue.drain();
+        assert_eq!(items.len(), 1);
+        match &items[0] {
+            KernelFrame::Stdout { id, data } => {
+                assert_eq!(id, "eval-1");
+                assert_eq!(data, "a");
+            }
+            other => panic!("unexpected frame: {other:?}"),
+        }
+        // "a中b" is 5 bytes (1 kept, 4 dropped) + "extra" (5 bytes dropped) = 9 bytes dropped.
+        assert_eq!(dropped, 9);
     }
 }

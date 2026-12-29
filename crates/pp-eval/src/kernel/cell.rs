@@ -16,6 +16,47 @@ const PREVIEW_INTERVAL: Duration = Duration::from_millis(50);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
+fn drain_queued_output(
+    kernel: Option<&RunningKernel>,
+    rid: &str,
+    sink: &mut OutputSink,
+    dirty: &mut bool,
+) {
+    let Some(kernel) = kernel else {
+        return;
+    };
+    let Ok(mut queue) = kernel.raw_queue.lock() else {
+        return;
+    };
+    let (items, dropped) = queue.drain();
+    drop(queue);
+    for raw in items {
+        match raw {
+            KernelFrame::Stdout { id, data } if id == rid => {
+                sink.append(OutputStream::Stdout, data.as_bytes());
+                *dirty = true;
+            }
+            KernelFrame::Stderr { id, data } if id == rid => {
+                sink.append(OutputStream::Stderr, data.as_bytes());
+                *dirty = true;
+            }
+            KernelFrame::RawStdout(bytes) => {
+                sink.append(OutputStream::Stdout, &bytes);
+                *dirty = true;
+            }
+            KernelFrame::RawStderr(bytes) => {
+                sink.append(OutputStream::Stderr, &bytes);
+                *dirty = true;
+            }
+            _ => {}
+        }
+    }
+    if dropped > 0 {
+        sink.record_dropped(dropped);
+        *dirty = true;
+    }
+}
+
 pub(crate) fn run_cell(
     state: &mut KernelState,
     req: CellRequest<'_>,
@@ -93,6 +134,9 @@ pub(crate) fn run_cell(
     let cwd_str = req.cwd.to_string_lossy().into_owned();
 
     if let Some(kernel) = state.running.as_ref() {
+        if let Ok(mut queue) = kernel.raw_queue.lock() {
+            let _ = queue.drain();
+        }
         kernel.cell_active.store(true, Ordering::Release);
     }
 
@@ -196,6 +240,10 @@ pub(crate) fn run_cell(
                 };
                 frames.recv_timeout(POLL_INTERVAL)
             };
+
+            // Always drain queued stdout/stderr before dispatching any control frame so output
+            // stays strictly ordered relative to ToolCall/Done/Error without blocking the reader.
+            drain_queued_output(state.running.as_ref(), &rid, &mut sink, &mut dirty);
 
             match frame {
                 Ok(KernelFrame::Started) => {}
@@ -351,6 +399,7 @@ pub(crate) fn run_cell(
     if let Some(kernel) = state.running.as_ref() {
         kernel.cell_active.store(false, Ordering::Release);
     }
+    drain_queued_output(state.running.as_ref(), &rid, &mut sink, &mut dirty);
 
     // Regardless of whether the in-loop shutdown succeeded, do one idempotent teardown first: seal the capture and publish metadata,
     // and only surface errors (including CleanupError) after teardown completes, without faking cell success.

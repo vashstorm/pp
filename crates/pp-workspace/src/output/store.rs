@@ -40,6 +40,7 @@ pub(super) struct Capture {
     file: File,
     window: Option<Window>,
     metadata: Metadata,
+    dropped_bytes: u64,
     error: bool,
     sealed: bool,
 }
@@ -93,8 +94,20 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn validate_session_id(id: &str) -> Result<()> {
+    let mut comps = Path::new(id).components();
+    ensure!(
+        !id.is_empty()
+            && matches!(comps.next(), Some(std::path::Component::Normal(_)))
+            && comps.next().is_none(),
+        "invalid session id"
+    );
+    Ok(())
+}
+
 impl Store {
     pub fn bind(&self, sessions: &Path, id: &str) -> Result<()> {
+        validate_session_id(id)?;
         let path = sessions.canonicalize()?.join(id);
         let mut state = lock(&self.0);
         if state.directory.as_ref() == Some(&path) {
@@ -148,6 +161,7 @@ impl Store {
             file,
             window: (max != 0).then(|| Window::new(max, 3 * 1024 * 1024)),
             metadata: Metadata::default(),
+            dropped_bytes: 0,
             error: false,
             sealed: false,
         }));
@@ -190,7 +204,7 @@ impl Store {
             );
         }
         if let Some(live) = live {
-            let (window, mut metadata, file, error) = {
+            let (window, mut metadata, dropped_bytes, file, error) = {
                 let capture = lock(&live);
                 if capture.sealed {
                     drop(capture);
@@ -199,6 +213,7 @@ impl Store {
                 (
                     capture.window.clone(),
                     capture.metadata.clone(),
+                    capture.dropped_bytes,
                     if capture.window.is_none() {
                         Some(regular(&capture.path)?)
                     } else {
@@ -210,7 +225,7 @@ impl Store {
             let mut temporary = tempfile::NamedTempFile::new()?;
             if let Some(window) = window {
                 let (text, omitted) = window.render(true);
-                metadata.elided_bytes = omitted;
+                metadata.elided_bytes = omitted.saturating_add(dropped_bytes);
                 temporary.write_all(text.as_bytes())?;
             } else {
                 let mut reader = file
@@ -243,6 +258,7 @@ impl Store {
     }
 
     pub fn remove(sessions: &Path, id: &str) -> Result<()> {
+        validate_session_id(id)?;
         let path = sessions.canonicalize()?.join(id);
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -306,9 +322,20 @@ impl Capture {
             window.append(bytes);
             self.metadata.elided_bytes = window
                 .total
-                .saturating_sub((window.head.len() + window.tail.len()) as u64);
+                .saturating_sub((window.head.len() + window.tail.len()) as u64)
+                .saturating_add(self.dropped_bytes);
         }
         self.metadata.total_bytes = self.metadata.total_bytes.saturating_add(bytes.len() as u64);
+        self.metadata.version = self.metadata.version.saturating_add(1);
+    }
+
+    pub(super) fn record_dropped(&mut self, bytes: u64) {
+        if bytes == 0 || self.error {
+            return;
+        }
+        self.dropped_bytes = self.dropped_bytes.saturating_add(bytes);
+        self.metadata.total_bytes = self.metadata.total_bytes.saturating_add(bytes);
+        self.metadata.elided_bytes = self.metadata.elided_bytes.saturating_add(bytes);
         self.metadata.version = self.metadata.version.saturating_add(1);
     }
 
@@ -319,12 +346,14 @@ impl Capture {
             && self.metadata.elided_bytes > 0
         {
             let (content, omitted) = window.render(true);
-            self.metadata.elided_bytes = omitted;
-            // Past the save budget, write the head/tail window back into the original file;
-            // the completed metadata is published only after the full content is durable.
-            self.file.seek(SeekFrom::Start(0))?;
-            self.file.write_all(content.as_bytes())?;
-            self.file.set_len(content.len() as u64)?;
+            self.metadata.elided_bytes = omitted.saturating_add(self.dropped_bytes);
+            if omitted > 0 {
+                // Past the save budget, write the head/tail window back into the original file;
+                // the completed metadata is published only after the full content is durable.
+                self.file.seek(SeekFrom::Start(0))?;
+                self.file.write_all(content.as_bytes())?;
+                self.file.set_len(content.len() as u64)?;
+            }
         }
         self.file.sync_data()?;
         self.metadata.complete = self.metadata.elided_bytes == 0;
@@ -364,7 +393,7 @@ impl Capture {
         self.window
             .as_ref()
             .map_or(self.metadata.elided_bytes, |window| {
-                window.elided_bytes(true)
+                window.elided_bytes(true).saturating_add(self.dropped_bytes)
             })
     }
 
@@ -524,6 +553,11 @@ mod tests {
             assert_eq!(logs, 12);
             Store::remove(dir.path(), "session").unwrap();
             assert!(!dir.path().join("session").exists());
+            for bad_id in ["", ".", "..", "../escape", "a/b", "/abs"] {
+                assert!(Store::remove(dir.path(), bad_id).is_err(), "id={bad_id}");
+                let s = Store::default();
+                assert!(s.bind(dir.path(), bad_id).is_err(), "id={bad_id}");
+            }
         }
     }
 }

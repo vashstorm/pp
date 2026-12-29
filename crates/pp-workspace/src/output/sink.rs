@@ -19,6 +19,7 @@ pub struct OutputSink {
     normalizers: [Normalizer; 2],
     columns: usize,
     column_dropped: bool,
+    dropped_bytes: u64,
     total_bytes: u64,
     newlines: u64,
     ends_newline: bool,
@@ -40,6 +41,7 @@ impl OutputSink {
             normalizers: Default::default(),
             columns: 0,
             column_dropped: false,
+            dropped_bytes: 0,
             total_bytes: 0,
             newlines: 0,
             ends_newline: false,
@@ -55,6 +57,32 @@ impl OutputSink {
         };
         let text = self.normalizers[index].feed(bytes, false);
         self.text(&text);
+    }
+
+    /// Record output bytes dropped upstream (for example, by a bounded transport queue)
+    /// so total byte accounting, truncation flags, and artifact completeness reflect the loss.
+    pub fn record_dropped(&mut self, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        self.dropped_bytes = self.dropped_bytes.saturating_add(bytes);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        if self.capture.is_none() && !self.capture_error {
+            match self.store.allocate(self.settings.artifact_max_bytes) {
+                Ok(capture) => {
+                    lock(&capture).append(&self.pending);
+                    self.pending.clear();
+                    self.capture = Some(capture);
+                }
+                Err(_) => {
+                    self.capture_error = true;
+                    self.pending.clear();
+                }
+            }
+        }
+        if let Some(capture) = &self.capture {
+            lock(capture).record_dropped(bytes);
+        }
     }
 
     fn text(&mut self, text: &str) {
@@ -157,7 +185,15 @@ impl OutputSink {
 
     pub fn value(&self) -> Value {
         let (output, omitted) = self.inline.render(false);
-        let mut value = json!({"output":output,"truncated":omitted > 0 || self.column_dropped,"total_bytes":self.total_bytes,"total_lines":self.lines()});
+        let mut value = json!({
+            "output": output,
+            "truncated": omitted > 0 || self.column_dropped || self.dropped_bytes > 0,
+            "total_bytes": self.total_bytes,
+            "total_lines": self.lines(),
+        });
+        if self.dropped_bytes > 0 {
+            value["dropped_bytes"] = json!(self.dropped_bytes);
+        }
         if let Some(capture) = &self.capture {
             let capture = lock(capture);
             if !capture.failed() && !self.capture_error {
@@ -286,5 +322,35 @@ mod tests {
             assert!(sink.value().get("artifact").is_none());
             assert!(store.live_is_empty_for_test());
         }
+    }
+
+    #[test]
+    fn record_dropped_marks_truncation_and_incomplete_artifact() {
+        let (_dir, store, mut sink) = fixture(OutputSettings {
+            artifact_spill_threshold: 64,
+            artifact_head_bytes: 16,
+            output_max_columns: 0,
+            artifact_max_bytes: 256,
+        });
+        sink.append(OutputStream::Stdout, b"head");
+        sink.record_dropped(1024);
+        sink.finish();
+        let value = sink.value();
+        assert_eq!(value["truncated"], true);
+        assert_eq!(value["dropped_bytes"], 1024);
+        assert_eq!(value["total_bytes"], 1028);
+        assert_eq!(value["artifact"]["uri"], "artifact://0");
+        assert_eq!(value["artifact"]["complete"], false);
+        assert_eq!(value["artifact"]["elided_bytes"], 1024);
+        assert!(
+            value["notice"]
+                .as_str()
+                .is_some_and(|n| n.contains("incomplete") && n.contains("1024"))
+        );
+        let snap = store
+            .snapshot("artifact://0", &CancellationToken::new())
+            .unwrap();
+        assert_eq!(snap.metadata["complete"], false);
+        assert_eq!(snap.metadata["elided_bytes"], 1024);
     }
 }

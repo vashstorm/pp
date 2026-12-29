@@ -75,6 +75,10 @@ impl Tools {
         let mut nested_hook_context: Vec<String> = Vec::new();
         let mut nested_hook_halt: Option<HookHalt> = None;
 
+        /// Maximum images attached to the model per eval cell, so repeated plotting cannot blow up the request and vision tokens.
+        const MAX_EVAL_IMAGES: usize = 4;
+        let mut omitted_images = 0usize;
+
         let outcome = {
             let emit = RefCell::new(&mut *call.emit);
             let web = &mut *call.web;
@@ -110,6 +114,7 @@ impl Tools {
                         &mut bridge_emit,
                         web,
                         images,
+                        &mut omitted_images,
                         &mut todo_change,
                         &mut nested_hook_context,
                         &mut nested_hook_halt,
@@ -123,11 +128,7 @@ impl Tools {
             call.nested_hook_halt = nested_hook_halt;
         }
 
-        /// Maximum images attached to the model per eval cell, so repeated plotting cannot blow up the request and vision tokens.
-        const MAX_EVAL_IMAGES: usize = 4;
-
         let mut value = outcome.value;
-        let mut omitted_images = 0usize;
         if images.len() > MAX_EVAL_IMAGES {
             omitted_images += images.len() - MAX_EVAL_IMAGES;
             images.truncate(MAX_EVAL_IMAGES);
@@ -180,6 +181,7 @@ impl Tools {
         emit: &mut dyn FnMut(AgentEvent),
         web: &mut web_search::WebHandler<'_>,
         images: &mut Vec<read::ToolImage>,
+        omitted_images: &mut usize,
         todo_change: &mut Option<todo::TodoChange>,
         hook_context: &mut Vec<String>,
         hook_halt: &mut Option<HookHalt>,
@@ -263,7 +265,12 @@ impl Tools {
                 if name == "task" {
                     self.reserve_task_results(&value);
                 }
-                images.extend(nested_images);
+                const MAX_EVAL_IMAGES: usize = 4;
+                let remaining = MAX_EVAL_IMAGES.saturating_sub(images.len());
+                if nested_images.len() > remaining {
+                    *omitted_images += nested_images.len() - remaining;
+                }
+                images.extend(nested_images.into_iter().take(remaining));
                 if let Some(mut change) = todo {
                     if let Some(wf) = active_workflow.as_mut() {
                         wf.todos = change.phases.clone();

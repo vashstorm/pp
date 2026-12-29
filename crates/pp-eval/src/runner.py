@@ -97,6 +97,17 @@ def _emit(frame: dict[str, Any]) -> None:
         _FRAME_OUT.flush()
 
 
+_MAX_EMIT_CHUNK = 65536
+
+
+def _emit_stream(kind: str, rid: str, text: str) -> None:
+    if len(text) <= _MAX_EMIT_CHUNK:
+        _emit({"type": kind, "id": rid, "data": text})
+        return
+    for i in range(0, len(text), _MAX_EMIT_CHUNK):
+        _emit({"type": kind, "id": rid, "data": text[i : i + _MAX_EMIT_CHUNK]})
+
+
 class _StreamProxy(io.TextIOBase):
     """Buffered per-request stdout/stderr frame emitter."""
 
@@ -138,7 +149,7 @@ class _StreamProxy(io.TextIOBase):
                 self._buffers[rid] = buf
                 emit_part = ""
         if emit_part:
-            _emit({"type": self._kind, "id": rid, "data": emit_part})
+            _emit_stream(self._kind, rid, emit_part)
         return len(data)
 
     def flush(self) -> None:
@@ -150,7 +161,7 @@ class _StreamProxy(io.TextIOBase):
         with self._lock:
             pending = self._buffers.pop(rid, "")
         if pending:
-            _emit({"type": self._kind, "id": rid, "data": pending})
+            _emit_stream(self._kind, rid, pending)
 
 
 _CAP_DRAIN_LOCK = threading.Lock()
@@ -1173,8 +1184,13 @@ def _exec_sigint_handler(_signum: int, _frame: Any) -> None:
         raise KeyboardInterrupt("Execution interrupted")
     if _STATE.active_rid is not None:
         _STATE.interrupted_rids.add(_STATE.active_rid)
-    _abort_pending_tools("Execution interrupted")
-    loop.call_soon_threadsafe(active.cancel)
+    # Defer _abort_pending_tools off signal context so it never acquires _PENDING_LOCK
+    # inside a POSIX signal handler.
+    def _deferred_abort() -> None:
+        _abort_pending_tools("Execution interrupted")
+        active.cancel()
+
+    loop.call_soon_threadsafe(_deferred_abort)
 
 
 def _install_exec_sigint() -> None:

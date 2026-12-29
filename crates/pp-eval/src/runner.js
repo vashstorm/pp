@@ -134,6 +134,29 @@ const _origStderrWrite = process.stderr.write.bind(process.stderr);
 
 const _streamBuffers = { stdout: "", stderr: "" };
 const _MAX_STREAM_BUFFER = 8192;
+const _MAX_EMIT_CHUNK = 65536;
+
+function _emitStream(kind, rid, text) {
+  if (text.length <= _MAX_EMIT_CHUNK) {
+    _emit({ type: kind, id: rid, data: text });
+    return;
+  }
+  let offset = 0;
+  while (offset < text.length) {
+    let end = Math.min(offset + _MAX_EMIT_CHUNK, text.length);
+    if (end < text.length) {
+      const code = text.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        end -= 1;
+      }
+    }
+    if (end <= offset) {
+      end = Math.min(offset + 2, text.length);
+    }
+    _emit({ type: kind, id: rid, data: text.slice(offset, end) });
+    offset = end;
+  }
+}
 
 function _appendStream(kind, chunk, encoding) {
   const text = Buffer.isBuffer(chunk)
@@ -155,10 +178,10 @@ function _appendStream(kind, chunk, encoding) {
   if (nl >= 0) {
     const emitPart = combined.slice(0, nl + 1);
     _streamBuffers[kind] = combined.slice(nl + 1);
-    _emit({ type: kind, id: _activeRid, data: emitPart });
+    _emitStream(kind, _activeRid, emitPart);
   } else if (combined.length >= _MAX_STREAM_BUFFER) {
     _streamBuffers[kind] = "";
-    _emit({ type: kind, id: _activeRid, data: combined });
+    _emitStream(kind, _activeRid, combined);
   } else {
     _streamBuffers[kind] = combined;
   }
@@ -170,7 +193,7 @@ function _flushStreams(rid) {
     const pending = _streamBuffers[kind];
     _streamBuffers[kind] = "";
     if (pending && targetRid !== null) {
-      _emit({ type: kind, id: targetRid, data: pending });
+      _emitStream(kind, targetRid, pending);
     }
   }
 }
