@@ -574,13 +574,13 @@ fn cancelling_review_reveals_the_pending_tail_without_waiting_for_completion() {
         .unwrap();
     app.receive();
     let now = Instant::now();
-    let step = Duration::from_millis(16);
-    app.advance_stream(now, step);
+    let clock = frame_clock::FrameClock::new(60);
+    app.advance_stream(now, &clock);
     let first = draw(&mut app, 100, 30);
     assert!(first.contains("Audit") && !first.contains(reply));
 
     app.handle(key(KeyCode::Esc), &mut false);
-    app.advance_stream(now + step, step);
+    app.advance_stream(now + clock.interval(), &clock);
     assert!(draw(&mut app, 100, 30).contains(reply));
     assert!(!app.has_pending_stream());
 }

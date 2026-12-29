@@ -675,14 +675,16 @@ fn settings_context_window_auto_compact_tui_and_budgets() {
     {
         let settings: Settings = yaml::parse("{}", "settings").unwrap();
         assert_eq!(settings.tui.max_fps, 60);
-        for fps in [1, 30, 60, 120] {
+        for fps in [60, 75, 90, 120] {
             let settings: Settings =
                 yaml::parse(&format!("tui: {{max_fps: {fps}}}"), "settings").unwrap();
             settings.validate().unwrap();
         }
-        for text in ["tui: {max_fps: 0}", "tui: {max_fps: 121}"] {
-            let settings: Settings = yaml::parse(text, "settings").unwrap();
-            assert!(settings.validate().is_err());
+        for fps in [0, 1, 30, 59, 121] {
+            let settings: Settings =
+                yaml::parse(&format!("tui: {{max_fps: {fps}}}"), "settings").unwrap();
+            let error = settings.validate().unwrap_err().to_string();
+            assert!(error.contains("tui.max_fps") && error.contains("60") && error.contains("120"));
         }
         for text in ["tui: null", "tui: {max_fps: 1.5}", "tui: {max_fps: '60'}"] {
             assert!(yaml::parse::<Settings>(text, "settings").is_err());

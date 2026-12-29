@@ -115,7 +115,7 @@ fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_set
     let _guard = ThemeGuard::reset_default();
     let dir = tempfile::tempdir().unwrap();
     let settings_path = dir.path().join("settings.yml");
-    std::fs::write(&settings_path, "tui:\n  max_fps: 30\n").unwrap();
+    std::fs::write(&settings_path, "tui:\n  max_fps: 90\n").unwrap();
 
     let mut app = app();
     app.settings_path = Some(settings_path.clone());
@@ -178,7 +178,7 @@ fn scenario_slash_themes_confirm_persists_appearance_and_preserves_other_tui_set
     let saved = read_settings(&settings_path).unwrap();
     assert_eq!(saved.tui.theme, Theme::Catppuccin);
     assert_eq!(saved.tui.icons, IconMode::Ascii);
-    assert_eq!(saved.tui.max_fps, 30);
+    assert_eq!(saved.tui.max_fps, 90);
 
     let main_screen = draw(&mut app, 100, 30);
     assert!(main_screen.contains("RRead ·"), "{main_screen}");

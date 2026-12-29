@@ -493,7 +493,7 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
         flush_settings(&mut app);
         assert_eq!(read_settings(&settings_path).unwrap().read_max_lines, 234);
 
-        // 3. Switch to `Display & System` to change `tui.maxFps` and `cost.currency` and verify they take effect at runtime.
+        // 3. Switch to `Display & System` to change `tui.max_fps` and `cost.currency` and verify they take effect at runtime.
         app.handle(key(KeyCode::Tab), &mut false);
         for _ in 0..4 {
             app.handle(key(KeyCode::Down), &mut false);
@@ -503,12 +503,13 @@ fn scenario_setting_aliases_and_general_tab_persist_and_complete() {
         for _ in 0..3 {
             app.handle(key(KeyCode::Backspace), &mut false);
         }
-        for ch in ['4', '5'] {
+        for ch in ['7', '5'] {
             app.handle(key(KeyCode::Char(ch)), &mut false);
         }
         app.handle(key(KeyCode::Enter), &mut false);
         flush_settings(&mut app);
-        assert_eq!(app.pending_max_fps, Some(45));
+        assert_eq!(app.pending_max_fps, Some(75));
+        assert_eq!(read_settings(&settings_path).unwrap().tui.max_fps, 75);
 
         app.handle(key(KeyCode::Down), &mut false);
         app.handle(key(KeyCode::Char('+')), &mut false);

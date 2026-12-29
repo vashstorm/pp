@@ -232,7 +232,7 @@ stats:
   style: default                     # default | modern | folio | cyberpunk
 
 tui:
-  max_fps: 60                        # 1..=120 (restart to apply)
+  max_fps: 60                        # 60..=120, applies immediately via /setting
   theme: default                     # 20 built-in themes (see /themes)
   icons: nerd                        # nerd | unicode | ascii
   tool_style: classic                # classic | classic2 | rail | slab | badge | hanging | ledger

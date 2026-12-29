@@ -270,7 +270,7 @@ pub struct TuiSettings {
 impl Default for TuiSettings {
     fn default() -> Self {
         Self {
-            max_fps: 60,
+            max_fps: Self::MIN_FPS,
             theme: Theme::Default,
             icons: IconMode::Nerd,
             tool_style: ToolStyle::Classic,
@@ -282,6 +282,9 @@ impl Default for TuiSettings {
 }
 
 impl TuiSettings {
+    pub const MIN_FPS: u16 = 60;
+    pub const MAX_FPS: u16 = 120;
+
     /// Reuses the configuration's strict validation and atomic update, saving the TUI theme, icon mode and tool card style preferences together.
     pub fn save_appearance(
         path: &Path,

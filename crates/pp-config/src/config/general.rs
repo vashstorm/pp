@@ -227,6 +227,7 @@ mod tests {
         std::fs::write(&path, "debug: false\n").unwrap();
         for patch in [
             SettingPatch::TuiMaxFps(0),
+            SettingPatch::TuiMaxFps(59),
             SettingPatch::TuiMaxFps(121),
             SettingPatch::TuiEditor(Some("   ".into())),
             SettingPatch::TuiEditor(Some("vim\0".into())),

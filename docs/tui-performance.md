@@ -9,9 +9,11 @@ tui:
   max_fps: 60
 ```
 
-`max_fps` 默认为 60，接受 1 到 120 的整数。输入回显优先，取消信号不等待绘制。流式输出、通知和历史提交共用帧时钟，连续键入或终端绘制较慢时会降低刷新频率。退出时立即收尾，空闲且没有变化时不绘制。
+`max_fps` 默认为 60，接受 60 到 120 的整数。已有配置若低于 60，请将其改为 60 或删除该项。通过 `/setting` 调整会立即生效。帧间隔包含绘制耗时，连续键入或终端绘制较慢时会降低刷新频率。输入回显优先，取消信号不等待绘制。退出时立即收尾，空闲且没有变化时不绘制。
 
-TUI 合并同一目标、类型和轮次的相邻文本分片。助手正文、思考和推理摘要从下一个正常帧开始按字素显示。每批文字以约 80 毫秒为目标，根据积压量和实际帧间隔调整每帧显示的字数。即使后续没有新分片，剩余文字也会继续显示。待显示内容超过 4 KiB、帧间隔达到 80 毫秒或正在取消时，当帧显示全部余文。工具参数预览不分帧拆字。
+TUI 合并同一目标、类型和轮次的相邻文本分片。助手正文、思考和推理摘要从下一个正常帧开始按字素显示。单批文字均匀分到最多 `ceil(max_fps / 10)` 帧，各帧字素数最多相差一个。例如一次收到 36 个字素时，60 FPS 分 6 帧，每帧 6 个，120 FPS 分 12 帧，每帧 3 个。较短的分片每帧显示一个字素。
+
+后续分片到达时，优先把新增文字分配到字数较少的帧，保持原文顺序和已有文字的显示进度。遇到慢帧时只补上之前已到期的文字。即使没有新数据，剩余文字也会继续显示。待显示内容超过 4 KiB 或正在取消时，当帧显示全部余文。工具参数预览不分帧拆字。
 
 缓冲达到 64 KiB 或遇到完成等控制事件时立即提交。原生事件、会话日志和 CLI 输出不经过此显示缓冲。Markdown 内容变化时先尝试“仅重解析最后一个顶层块”的增量路径（见下文“流式 Markdown 增量解析”），只有无法证明前缀稳定的快照才整篇重解析，随后按语义块和宽度复用排版结果。
 
@@ -143,7 +145,7 @@ cargo fmt --all --check
 
 完整回归运行工作区默认档。`--profile quick` 只保留少量真实 PTY 冒烟用例，性能回归使用上面的定向命令。
 
-上面每条筛选在运行前先以 `cargo nextest list --locked --workspace` 确认命中；零匹配不算通过。早期版本的 `streaming_frame_batches`、`tui_max_fps` 与 `context_field` 筛选已随测试重组失效，当前由
+上面每条筛选在运行前先以 `cargo nextest list --locked --workspace` 确认命中；零匹配不算通过。早期版本的 `streaming_frame_batches` 与 `context_field` 筛选已随测试重组失效，当前由
 `tui::native_tui_resume_hides_cursor_until_history_rebuild_finishes_both_protocols`、
 `tui::tui_scrolled_stream_assistant_keeps_history_and_input_both_protocols`、
 `tui::streaming_cases::streaming_tui_both_protocols_live_colors_scroll_resize_and_bash` 与

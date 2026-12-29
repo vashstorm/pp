@@ -232,7 +232,7 @@ stats:
   style: default                     # default | modern | folio | cyberpunk
 
 tui:
-  max_fps: 60                        # 1..=120（修改后重启生效）
+  max_fps: 60                        # 60..=120（通过 /setting 修改立即生效）
   theme: default                     # 20 套内置主题（详见 /themes）
   icons: nerd                        # nerd | unicode | ascii
   tool_style: classic                # classic | classic2 | rail | slab | badge | hanging | ledger

@@ -278,8 +278,10 @@ impl Settings {
             "cost.exchange_rate must be positive and finite"
         );
         ensure!(
-            (1..=120).contains(&self.tui.max_fps),
-            "tui.max_fps must be between 1 and 120"
+            (TuiSettings::MIN_FPS..=TuiSettings::MAX_FPS).contains(&self.tui.max_fps),
+            "tui.max_fps must be between {} and {}",
+            TuiSettings::MIN_FPS,
+            TuiSettings::MAX_FPS
         );
         if let Some(editor) = &self.tui.editor {
             ensure!(!editor.trim().is_empty(), "tui.editor must not be blank");

@@ -6,8 +6,8 @@ mod progress;
 mod run;
 
 use crate::{
-    AgentEvent, App, Duration, Instant, Level, Receiver, State, TryRecvError, WorkerEvent, skills,
-    stream_buffer::StreamBuffer,
+    AgentEvent, App, Instant, Level, Receiver, State, TryRecvError, WorkerEvent,
+    frame_clock::FrameClock, skills, stream_buffer::StreamBuffer,
 };
 
 impl App {
@@ -19,7 +19,7 @@ impl App {
         self.drain_streams(StreamBuffer::take);
     }
 
-    pub(crate) fn advance_stream(&mut self, now: Instant, interval: Duration) {
+    pub(crate) fn advance_stream(&mut self, now: Instant, clock: &FrameClock) {
         if self
             .active_cancellation
             .as_ref()
@@ -28,7 +28,7 @@ impl App {
             self.flush_stream();
             return;
         }
-        self.drain_streams(|stream| stream.take_frame(now, interval));
+        self.drain_streams(|stream| stream.take_frame(now, clock));
     }
 
     fn drain_streams(&mut self, take: impl Fn(&mut StreamBuffer) -> Option<AgentEvent>) {

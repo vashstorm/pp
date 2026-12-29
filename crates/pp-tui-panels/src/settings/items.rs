@@ -1,7 +1,8 @@
 //! Single-source definition of the `General` settings page categories, field metadata and validation/step rules.
 use anyhow::{Context, Result, ensure};
 use pp_config::config::{
-    CostDisplay, EditMode, SandboxMode, SettingPatch, Settings, StatsStyle, WebSearchProvider,
+    CostDisplay, EditMode, SandboxMode, SettingPatch, Settings, StatsStyle, TuiSettings,
+    WebSearchProvider,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -719,11 +720,11 @@ pub(super) const ITEMS: &[SettingItem] = &[
         category: Category::DisplaySystem,
         key: "tui.max_fps",
         label: "TUI max FPS",
-        description: "Target TUI render frame cap (1..=120); applies immediately",
+        description: "Frame cap for rendering and streaming text (60..=120), applies immediately",
         kind: ValueKind::Int {
             step: 15,
-            min: 1,
-            max: Some(120),
+            min: TuiSettings::MIN_FPS as i128,
+            max: Some(TuiSettings::MAX_FPS as i128),
         },
     },
     SettingItem {
@@ -783,6 +784,26 @@ pub(super) const ITEMS: &[SettingItem] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tui_max_fps_rejects_out_of_range_input_and_clamps_steps() {
+        let item = ITEMS
+            .iter()
+            .find(|item| item.id == SettingId::TuiMaxFps)
+            .unwrap();
+        let mut settings = Settings::default();
+        for (current, forward, expected) in [(65, false, 60), (60, true, 75), (110, true, 120)] {
+            settings.tui.max_fps = current;
+            assert_eq!(
+                item.step_or_cycle(&settings, forward).unwrap(),
+                SettingPatch::TuiMaxFps(expected)
+            );
+        }
+        for fps in ["59", "121"] {
+            assert!(item.parse_input(fps).is_err());
+        }
+        assert_eq!(item.parse_input("61").unwrap(), SettingPatch::TuiMaxFps(61));
+    }
 
     #[test]
     fn stats_style_cycles_in_both_directions() {

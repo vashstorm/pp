@@ -1,4 +1,5 @@
 //! Every normal frame shares a frame deadline; input handling never waits for drawing.
+use pp_config::config::TuiSettings;
 use std::time::{Duration, Instant};
 
 /// Stream frame ceiling while the user is actively typing so stdout stays clear for instant keystroke echo.
@@ -8,12 +9,16 @@ const MAX_BACKPRESSURE_INTERVAL: Duration = Duration::from_millis(100);
 
 pub struct FrameClock {
     interval: Duration,
+    pub(crate) reveal_frames: usize,
     next: Option<Instant>,
 }
 impl FrameClock {
     pub fn new(fps: u16) -> Self {
+        let fps = fps.clamp(TuiSettings::MIN_FPS, TuiSettings::MAX_FPS);
         Self {
             interval: Duration::from_secs_f64(1.0 / f64::from(fps)),
+            // With the first frame visible immediately, the last is less than 0.1 s away.
+            reveal_frames: usize::from(fps).div_ceil(10),
             next: None,
         }
     }
@@ -30,7 +35,8 @@ impl FrameClock {
     /// idle on a fast terminal, yields while the user is actively typing, and backs off if the
     /// terminal write itself was slow.
     pub fn complete(&mut self, now: Instant, paint_duration: Duration, typing_active: bool) {
-        let mut delay = self.interval;
+        // Count paint time toward the frame period, without accumulating missed deadlines.
+        let mut delay = self.interval.saturating_sub(paint_duration);
         if typing_active {
             delay = delay.max(TYPING_STREAM_INTERVAL);
         }
@@ -50,7 +56,7 @@ mod tests {
     use super::*;
     #[test]
     fn frame_clock_caps_all_dirty_sources_without_catchup() {
-        for fps in [30, 60, 120] {
+        for fps in [60, 90, 120] {
             let mut clock = FrameClock::new(fps);
             let mut now = Instant::now();
             assert!(clock.ready(now));
@@ -76,7 +82,10 @@ mod tests {
 
         // Fast paint while idle stays at configured max_fps.
         clock.complete(now, Duration::from_millis(1), false);
-        assert_eq!(clock.remaining(now), clock.interval);
+        assert_eq!(
+            clock.remaining(now) + Duration::from_millis(1),
+            clock.interval
+        );
 
         // Active typing yields stream cadence to keep input echo unobstructed.
         clock.complete(now, Duration::from_millis(1), true);
@@ -88,9 +97,14 @@ mod tests {
         clock.complete(now, Duration::from_millis(80), true);
         assert_eq!(clock.remaining(now), MAX_BACKPRESSURE_INTERVAL);
 
-        // Lower configured fps (e.g. 10 fps = 100ms) is never accelerated by typing yield.
-        let mut slow_clock = FrameClock::new(10);
-        slow_clock.complete(now, Duration::from_millis(1), true);
-        assert_eq!(slow_clock.remaining(now), Duration::from_millis(100));
+        // The fastest supported clock still reserves time for input and slow terminals.
+        let mut fast_clock = FrameClock::new(120);
+        fast_clock.complete(now, Duration::from_millis(1), true);
+        assert_eq!(fast_clock.remaining(now), TYPING_STREAM_INTERVAL);
+        fast_clock.complete(now, Duration::from_millis(1), false);
+        assert_eq!(
+            fast_clock.remaining(now) + Duration::from_millis(1),
+            Duration::from_nanos(8_333_333)
+        );
     }
 }

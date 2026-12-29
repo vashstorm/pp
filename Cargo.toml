@@ -132,7 +132,7 @@ vt100 = { workspace = true }
 
 [profile.dev]
 # Keep TUI frame rendering responsive in debug binaries.
-opt-level = 1
+opt-level = "s"
 # Speed up local crate rebuilds; Cargo still disables incremental compilation for registry dependencies.
 incremental = true
 strip = true

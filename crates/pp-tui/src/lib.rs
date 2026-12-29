@@ -373,7 +373,7 @@ pub fn run(
             && !event::poll(Duration::ZERO).context("polling terminal input")?
         {
             let paint_start = Instant::now();
-            app.advance_stream(paint_start, clock.interval());
+            app.advance_stream(paint_start, &clock);
             if generation != app.conversation.native_generation() {
                 surface.reset_history();
                 generation = app.conversation.native_generation();

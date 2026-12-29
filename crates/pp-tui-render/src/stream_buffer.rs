@@ -1,19 +1,19 @@
 //! Coalesce adjacent deltas and pace visible text between control events.
+use crate::frame_clock::FrameClock;
 use pp_core::events::AgentEvent;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
 const LIMIT: usize = 64 * 1024;
-// Spread a typical burst over about five frames at 60 FPS. Bound Unicode work
-// on the UI thread even when the provider sends a whole document in one go.
-const REVEAL_WINDOW: Duration = Duration::from_millis(80);
+// Bound Unicode work when the provider sends a whole document in one go.
 const REVEAL_LIMIT: usize = 4096;
 
 #[derive(Default)]
 pub struct StreamBuffer {
     pending: Option<AgentEvent>,
     last_frame: Option<Instant>,
-    peak_graphemes: usize,
+    // Remaining grapheme counts per frame, nearest frame first.
+    schedule: Vec<usize>,
 }
 impl StreamBuffer {
     pub fn is_empty(&self) -> bool {
@@ -32,12 +32,12 @@ impl StreamBuffer {
     }
     pub fn take(&mut self) -> Option<AgentEvent> {
         self.last_frame = None;
-        self.peak_graphemes = 0;
+        self.schedule.clear();
         self.pending.take()
     }
 
     /// Start immediately, then compensate for slow paints and input-priority frames.
-    pub fn take_frame(&mut self, now: Instant, interval: Duration) -> Option<AgentEvent> {
+    pub fn take_frame(&mut self, now: Instant, clock: &FrameClock) -> Option<AgentEvent> {
         let event = self.pending.as_mut()?;
         let text = match event {
             AgentEvent::ThinkingDelta { text }
@@ -45,19 +45,34 @@ impl StreamBuffer {
             | AgentEvent::AssistantDelta { text, .. } => text,
             _ => return self.take(),
         };
-        let elapsed = self
-            .last_frame
-            .map_or(interval, |last| now.saturating_duration_since(last));
-        if elapsed >= REVEAL_WINDOW || text.len() > REVEAL_LIMIT {
+        if text.len() > REVEAL_LIMIT {
             return self.take();
         }
 
-        // Keep the pace steady as a burst drains, but speed up when more text arrives.
         let pending = text.graphemes(true).count();
-        self.peak_graphemes = self.peak_graphemes.max(pending);
-        let budget = (self.peak_graphemes as f64 * elapsed.div_duration_f64(REVEAL_WINDOW))
-            .round()
-            .max(1.0) as usize;
+        let frames = clock.reveal_frames;
+        if self.schedule.len() != frames - 1 {
+            // A live FPS change redistributes only the still-hidden suffix.
+            self.schedule.clear();
+        }
+        // Missed frames apply only to text already queued before the delay.
+        let elapsed = self.last_frame.map_or(1, |last| {
+            now.saturating_duration_since(last)
+                .div_duration_f64(clock.interval())
+                .round() as usize
+        });
+        let skipped = elapsed.saturating_sub(1).min(self.schedule.len());
+        let overdue = self.schedule.drain(..skipped).sum::<usize>();
+        self.schedule.resize(frames, 0);
+
+        // Keep earlier commitments and fill the least busy frames first. The schedule
+        // stays non-increasing, so a new chunk never delays an already queued glyph.
+        let mut remaining = pending - overdue;
+        for (i, slot) in self.schedule.iter_mut().enumerate() {
+            *slot = (*slot).max(remaining.div_ceil(frames - i));
+            remaining -= *slot;
+        }
+        let budget = overdue + self.schedule.remove(0);
         if budget >= pending {
             return self.take();
         }
@@ -145,12 +160,77 @@ impl StreamBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn paced_frames_distribute_a_burst_evenly_at_the_configured_fps() {
+        for (fps, frames) in [(60, 6), (75, 8), (90, 9), (120, 12)] {
+            let clock = FrameClock::new(fps);
+            let mut buffer = StreamBuffer::default();
+            let start = Instant::now();
+            let body = "0123456789".repeat(10);
+            buffer.push(AgentEvent::ReasoningSummaryDelta { text: body.clone() });
+            let mut output = String::new();
+            let mut sizes = Vec::new();
+            for i in 0..frames {
+                let Some(AgentEvent::ReasoningSummaryDelta { text }) =
+                    buffer.take_frame(start + clock.interval() * i, &clock)
+                else {
+                    panic!("missing frame {i} at {fps} FPS");
+                };
+                sizes.push(text.len());
+                output.push_str(&text);
+            }
+            assert_eq!(output, body);
+            assert!(sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1);
+            assert!(buffer.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_late_frame_catches_up_old_text_without_rushing_the_next_burst() {
+        let clock = FrameClock::new(60);
+        let start = Instant::now();
+        let mut buffer = StreamBuffer::default();
+        buffer.push(AgentEvent::ThinkingDelta {
+            text: "x".repeat(120),
+        });
+        assert!(matches!(buffer.take_frame(start, &clock),
+            Some(AgentEvent::ThinkingDelta { text }) if text == "x".repeat(20)));
+        buffer.push(AgentEvent::ThinkingDelta {
+            text: "tail".into(),
+        });
+        let late = start + Duration::from_millis(150);
+        assert!(matches!(buffer.take_frame(late, &clock),
+            Some(AgentEvent::ThinkingDelta { text }) if text == format!("{}t", "x".repeat(100))));
+        assert!(matches!(buffer.take_frame(late + clock.interval(), &clock),
+            Some(AgentEvent::ThinkingDelta { text }) if text == "a"));
+        assert!(matches!(buffer.take(), Some(AgentEvent::ThinkingDelta { text }) if text == "il"));
+    }
+
+    #[test]
+    fn changing_fps_redistributes_the_unshown_suffix() {
+        let mut buffer = StreamBuffer::default();
+        let start = Instant::now();
+        buffer.push(AgentEvent::ThinkingDelta {
+            text: "x".repeat(144),
+        });
+        assert!(matches!(buffer.take_frame(start, &FrameClock::new(60)),
+            Some(AgentEvent::ThinkingDelta { text }) if text.len() == 24));
+        let fast = FrameClock::new(120);
+        assert!(matches!(buffer.take_frame(start + fast.interval(), &fast),
+            Some(AgentEvent::ThinkingDelta { text }) if text.len() == 10));
+        assert!(
+            matches!(buffer.take(), Some(AgentEvent::ThinkingDelta { text }) if text.len() == 110)
+        );
+    }
 
     #[test]
     fn paced_frames_keep_graphemes_intact_across_appends_and_refusal_changes() {
         let mut buffer = StreamBuffer::default();
         let start = Instant::now();
-        let step = Duration::from_millis(16);
+        let clock = FrameClock::new(60);
+        let step = clock.interval();
         let reply = |text: &str, refusal| AgentEvent::AssistantDelta {
             text: text.into(),
             refusal,
@@ -162,7 +242,7 @@ mod tests {
                 buffer.push(reply("\u{301}nd", true));
             }
             assert!(matches!(
-                buffer.take_frame(start + step * i as u32, step),
+                buffer.take_frame(start + step * i as u32, &clock),
                 Some(AgentEvent::AssistantDelta { text, refusal: true }) if text == expected
             ));
         }
@@ -171,7 +251,7 @@ mod tests {
             Some(AgentEvent::AssistantDelta { text, refusal: true }) if text == "nd"
         ));
         assert!(matches!(
-            buffer.take_frame(start + Duration::from_secs(1), step),
+            buffer.take_frame(start + Duration::from_secs(1), &clock),
             Some(AgentEvent::AssistantDelta { text, refusal: false }) if text == "o"
         ));
         assert!(
@@ -183,7 +263,8 @@ mod tests {
     fn paced_frames_accelerate_for_backlog_and_catch_up_after_a_stall() {
         let mut buffer = StreamBuffer::default();
         let start = Instant::now();
-        let step = Duration::from_millis(16);
+        let clock = FrameClock::new(60);
+        let step = clock.interval();
         let thinking = |text: String| AgentEvent::ThinkingDelta { text };
         buffer.push(thinking("begin".into()));
         let mut visible = String::new();
@@ -192,7 +273,7 @@ mod tests {
                 buffer.push(thinking("x".repeat(96)));
             }
             let Some(AgentEvent::ThinkingDelta { text }) =
-                buffer.take_frame(start + step * i, step)
+                buffer.take_frame(start + step * i, &clock)
             else {
                 panic!("missing thinking frame");
             };
@@ -204,7 +285,7 @@ mod tests {
             visible.push_str(&text);
         }
         let Some(AgentEvent::ThinkingDelta { text }) =
-            buffer.take_frame(start + Duration::from_millis(200), step)
+            buffer.take_frame(start + Duration::from_millis(200), &clock)
         else {
             panic!("missing thinking tail");
         };
@@ -214,15 +295,15 @@ mod tests {
     }
 
     #[test]
-    fn low_fps_large_bursts_and_tool_arguments_skip_pacing() {
+    fn large_bursts_and_tool_arguments_skip_pacing() {
         let mut buffer = StreamBuffer::default();
-        for (text, interval) in [("summary".to_owned(), 100), ("s".repeat(8192), 16)] {
-            buffer.push(AgentEvent::ReasoningSummaryDelta { text: text.clone() });
-            assert!(matches!(
-                buffer.take_frame(Instant::now(), Duration::from_millis(interval)),
-                Some(AgentEvent::ReasoningSummaryDelta { text: actual }) if actual == text
-            ));
-        }
+        let clock = FrameClock::new(120);
+        let text = "s".repeat(8192);
+        buffer.push(AgentEvent::ReasoningSummaryDelta { text: text.clone() });
+        assert!(matches!(
+            buffer.take_frame(Instant::now(), &clock),
+            Some(AgentEvent::ReasoningSummaryDelta { text: actual }) if actual == text
+        ));
         let json = r#"{"path":"demo.rs"}"#;
         buffer.push(AgentEvent::ToolArgumentsDelta {
             tool: "write".into(),
@@ -230,7 +311,7 @@ mod tests {
             text: json.into(),
         });
         assert!(matches!(
-            buffer.take_frame(Instant::now(), Duration::from_millis(16)),
+            buffer.take_frame(Instant::now(), &clock),
             Some(AgentEvent::ToolArgumentsDelta { index: 1, text, .. }) if text == json
         ));
     }
