@@ -62,7 +62,14 @@ fn scenario_tree_double_escape_deadline_and_empty_scan_keep_main_screen() {
         };
         assert_eq!(prompt.trim_end(), expected);
         assert_eq!(app.input_text(), "");
-        for y in 28..30 {
+        if !failed {
+            let notice: String = (0..100).map(|x| after[(x, 28)].symbol()).collect();
+            assert!(notice.starts_with('─') && notice.ends_with("session tree. "));
+        }
+        for y in [26, 28, 29] {
+            if y == 28 && !failed {
+                continue;
+            }
             for x in 0..100 {
                 assert_eq!(after[(x, y)], before[(x, y)]);
             }

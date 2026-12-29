@@ -420,7 +420,7 @@ impl App {
         self.retry_notice.draw(frame, retry);
         let slash_hint = self.slash_argument_hint();
         let (editor_area, show_idle_hint) = if bordered {
-            let block = Block::default()
+            let mut block = Block::default()
                 .borders(Borders::TOP | Borders::BOTTOM)
                 .border_style(
                     Style::default().fg(
@@ -441,6 +441,11 @@ impl App {
                         },
                     ),
                 );
+            let notice = self.input_notice(input.width);
+            let has_notice = notice.is_some();
+            if let Some(line) = notice {
+                block = block.title_bottom(line);
+            }
             let inner = block.inner(input);
             frame.render_widget(block, input);
             let show_idle_hint = self.draw_input_status_with_hint(
@@ -448,7 +453,7 @@ impl App {
                 Rect::new(input.x, input.y, input.width, 1),
                 slash_hint.as_ref(),
             );
-            (inner, show_idle_hint)
+            (inner, show_idle_hint && !has_notice)
         } else {
             (input, false)
         };
@@ -686,6 +691,63 @@ impl App {
         );
     }
 
+    fn input_notice(&self, width: u16) -> Option<Line<'_>> {
+        use crate::Level;
+        use pp_config::config::IconMode;
+
+        if width < 8 {
+            return None;
+        }
+        let now = crate::Instant::now();
+        let (level, message) =
+            if let Some(toast) = self.toast.as_ref().filter(|t| now < t.expires_at) {
+                (toast.level, toast.message.as_str())
+            } else if self.escape_tap.is_armed(now) {
+                (Level::Normal, "Press Esc again for session tree")
+            } else {
+                return None;
+            };
+        let (icon, color) = match level {
+            Level::Normal => {
+                let icon = match self.icons {
+                    IconMode::Nerd => "\u{f05a}",
+                    IconMode::Unicode => "ⓘ",
+                    IconMode::Ascii => "i",
+                };
+                (icon, transcript_style::link())
+            }
+            Level::Success => (
+                transcript_style::done_icon(self.icons),
+                transcript_style::added(),
+            ),
+            Level::Warning => {
+                let icon = match self.icons {
+                    IconMode::Nerd => "\u{f071}",
+                    IconMode::Unicode => "⚠",
+                    IconMode::Ascii => "!",
+                };
+                (icon, transcript_style::accent())
+            }
+            Level::Error => (
+                transcript_style::fail_icon(self.icons),
+                transcript_style::error_border(),
+            ),
+        };
+        let line = Line::from(vec![
+            Span::styled(format!(" {icon} "), Style::default().fg(color)),
+            Span::raw(message),
+        ]);
+        let mut line = key_hint::fit(line, width - 1);
+        line.spans.push(Span::raw(" "));
+        Some(
+            line.alignment(Alignment::Right).style(
+                Style::default()
+                    .fg(transcript_style::text())
+                    .bg(statusline::input_status_bg()),
+            ),
+        )
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn draw_input_status(&self, frame: &mut Frame, area: Rect) {
         let hint = self.slash_argument_hint();
@@ -753,7 +815,7 @@ impl App {
                     .min(area.width / 2),
             )
         });
-        // Render right-aligned status & metric cluster first so transient toasts never hide live metrics.
+        // Reserve the right side for live metrics before fitting the input mode and queue.
         if let Some(extra) = extra {
             right -= extra_width;
             frame.render_widget(extra, Rect::new(right, area.y, extra_width, 1));
@@ -785,38 +847,10 @@ impl App {
         }
         let left = area.x;
         let avail_left = right - left;
-        let now = crate::Instant::now();
         let scroll_info = || {
             pp_tui_render::input::input_scroll_metrics(&self.input, area.width.saturating_sub(4), 6)
         };
-        if let Some(toast) = self.toast.as_ref().filter(|t| now < t.expires_at) {
-            let fg = match toast.level {
-                crate::Level::Success => transcript_style::added(),
-                crate::Level::Warning => statusline::shell_mode(),
-                crate::Level::Error => transcript_style::error_border(),
-                crate::Level::Normal => transcript_style::accent(),
-            };
-            if avail_left >= 8 {
-                let line = Line::styled(format!(" {} ", toast.message), Style::default().fg(fg));
-                let fitted = key_hint::fit(line, avail_left);
-                let width = u16::try_from(fitted.width())
-                    .unwrap_or(u16::MAX)
-                    .min(avail_left);
-                frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
-            }
-        } else if self.escape_tap.is_armed(now) {
-            if avail_left >= 8 {
-                let line = Line::styled(
-                    " Press Esc again for session tree ",
-                    Style::default().fg(transcript_style::accent()),
-                );
-                let fitted = key_hint::fit(line, avail_left);
-                let width = u16::try_from(fitted.width())
-                    .unwrap_or(u16::MAX)
-                    .min(avail_left);
-                frame.render_widget(fitted, Rect::new(left, area.y, width, 1));
-            }
-        } else if let Some(snapshot) = &self.queue_snapshot
+        if let Some(snapshot) = &self.queue_snapshot
             && !snapshot.items.is_empty()
         {
             let paused = if self.queue_paused {

@@ -281,6 +281,54 @@ fn idle_placeholder_fits_whole_hints_and_yields_to_notices() {
 }
 
 #[test]
+fn input_notices_share_the_bottom_border_without_displacing_status() {
+    let mut app = app();
+    app.state = State::Ready;
+    app.show_welcome = false;
+    app.secondary_status = Some("live metrics".into());
+    app.input.insert_str("draft\nsecond line");
+    let baseline = draw(&mut app, 80, 12);
+    app.show_toast(Level::Success, "Saved");
+    let screen = draw(&mut app, 80, 12);
+    let rows: Vec<_> = screen.lines().collect();
+    assert!(rows[7].ends_with(" live metrics "));
+    assert!(rows[10].starts_with('─') && rows[10].ends_with(" Saved "));
+    for (y, before) in baseline.lines().enumerate() {
+        if y != 10 {
+            assert_eq!(rows[y], before, "row {y}");
+        }
+    }
+    app.ux_tick(Instant::now() + Duration::from_secs(3));
+    assert_eq!(draw(&mut app, 80, 12), baseline);
+
+    app.input = editor();
+    app.handle(key(KeyCode::Esc), &mut false);
+    let screen = draw(&mut app, 80, 12);
+    assert!(
+        screen.lines().nth(10).unwrap().ends_with("session tree "),
+        "{screen}"
+    );
+}
+
+#[test]
+fn narrow_input_notice_clips_wide_characters_and_keeps_right_padding() {
+    let mut app = app();
+    app.state = State::Ready;
+    app.show_welcome = false;
+    // A double-width glyph straddles the clipping boundary at ten columns.
+    app.show_toast(Level::Warning, "中文字符");
+    let buffer = draw_buffer(&mut app, 10, 6);
+    assert_eq!(buffer[(0, 4)].symbol(), "─");
+    assert_eq!(buffer[(4, 4)].symbol(), "中");
+    assert_eq!(buffer[(6, 4)].symbol(), "文");
+    assert_eq!(buffer[(8, 4)].symbol(), "…");
+    assert_eq!(buffer[(9, 4)].symbol(), " ");
+    assert_eq!(buffer[(9, 4)].bg, statusline::input_status_bg());
+    assert_eq!(buffer[(4, 4)].fg, transcript_style::text());
+    assert_eq!(buffer[(2, 4)].fg, transcript_style::accent());
+}
+
+#[test]
 fn input_scheduler_wrapping_and_control_keys() {
     scenario_runtime_input_scheduler_steering_and_command_guards();
     scenario_input_wrapping_height_and_native_cursor();
