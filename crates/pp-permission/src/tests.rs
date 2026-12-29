@@ -810,3 +810,27 @@ fn readonly_sandbox_write_requires_approval_and_protects_permission_file_case() 
     assert_eq!(gate.protects_path(&perm_upper), cfg!(target_os = "macos"));
     assert!(gate.protects_path(&agent.join("permission.toml")));
 }
+
+#[test]
+fn enforce_denies_critical_bash_before_prompting_when_policy_is_deny() {
+    let prompts = Arc::new(Mutex::new(0usize));
+    let count = Arc::clone(&prompts);
+    let mut denied_gate = gate(PermissionMode::Manual, &[("bash", PermissionPolicy::Deny)]);
+    denied_gate.set_handler(Box::new(move |_req, _cancel| {
+        *count.lock().unwrap() += 1;
+        Ok(PermissionDecision::Approve)
+    }));
+    let err = enforce(&denied_gate, "bash", &bash("rm -rf /")).unwrap_err();
+    assert!(err.to_string().contains("blocked by permission policy"));
+    assert_eq!(*prompts.lock().unwrap(), 0);
+
+    let prompts = Arc::new(Mutex::new(0usize));
+    let count = Arc::clone(&prompts);
+    let mut allowed_gate = gate(PermissionMode::Manual, &[("bash", PermissionPolicy::Allow)]);
+    allowed_gate.set_handler(Box::new(move |_req, _cancel| {
+        *count.lock().unwrap() += 1;
+        Ok(PermissionDecision::Approve)
+    }));
+    enforce(&allowed_gate, "bash", &bash("rm -rf /")).unwrap();
+    assert_eq!(*prompts.lock().unwrap(), 1);
+}

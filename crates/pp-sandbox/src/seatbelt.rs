@@ -188,22 +188,36 @@ pub(crate) fn compile_profile(
         )?;
     }
 
-    if !spec.deny_read.is_empty() {
-        sb.push_str("(deny file-read*\n");
-        for idx in 0..spec.deny_read.len() {
-            let _ = writeln!(sb, "  (subpath (param \"R{idx}\"))");
-        }
-        sb.push_str(")\n");
+    // Emit allow_read and deny_read sorted from shallowest to deepest so Seatbelt's
+    // last-match-wins semantics implement longest-prefix precedence. Equal depth
+    // places allow before deny so ties fail closed.
+    let mut read_rules: Vec<(usize, u8, String)> = Vec::new();
+    for (idx, path) in spec.allow_read.iter().enumerate() {
+        ensure_valid_param_path(path)?;
+        let key = format!("A{idx}");
+        params.push((key.clone(), path.as_os_str().to_os_string()));
+        read_rules.push((path.components().count(), 0, key));
     }
-
-    push_path_block(
-        &mut sb,
-        &mut params,
-        "allow file-read* file-read-data",
-        "subpath",
-        "A",
-        spec.allow_read,
-    )?;
+    for (idx, path) in spec.deny_read.iter().enumerate() {
+        ensure_valid_param_path(path)?;
+        let key = format!("R{idx}");
+        // R params are already pushed above; reuse them here without duplicating entries.
+        if !params.iter().any(|(k, _)| k == &key) {
+            params.push((key.clone(), path.as_os_str().to_os_string()));
+        }
+        read_rules.push((path.components().count(), 1, key));
+    }
+    read_rules.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    for (_, is_deny, key) in read_rules {
+        if is_deny == 1 {
+            let _ = writeln!(sb, "(deny file-read* (subpath (param \"{key}\")))");
+        } else {
+            let _ = writeln!(
+                sb,
+                "(allow file-read* file-read-data (subpath (param \"{key}\")))"
+            );
+        }
+    }
 
     // `ls -la` queries `..`, so expose only the parent directory's own metadata and keep the deny rule for its contents.
     push_path_block(

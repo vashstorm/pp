@@ -262,12 +262,11 @@ pub(crate) fn compile_args(spec: &BwrapSpec<'_>) -> Result<(Vec<OsString>, Vec<S
             && !meta.file_type().is_symlink()
         {
             push_bind_try(&mut args, &path);
-        } else if let Some(parent) = path.parent()
-            && let Ok(meta) = std::fs::symlink_metadata(parent)
-            && !meta.file_type().is_symlink()
-            && meta.is_dir()
-        {
-            push_bind_try(&mut args, parent);
+        } else {
+            notes.push(format!(
+                "skipped allow_write_files path (must exist and not be a symlink): {}",
+                path.display()
+            ));
         }
     }
 
@@ -284,9 +283,8 @@ pub(crate) fn compile_args(spec: &BwrapSpec<'_>) -> Result<(Vec<OsString>, Vec<S
 
     let mut active_denies: Vec<(PathBuf, bool)> = Vec::new();
     for d in &denies_sorted {
-        if allows_sorted.iter().any(|a| d.starts_with(a)) {
-            continue;
-        }
+        // Never skip a deny_read entry solely because a broader allow_read ancestor exists;
+        // longest-prefix precedence requires more specific denies to override wider allows.
         if spec.cwd.starts_with(d) {
             notes.push(format!(
                 "skipped denyRead ancestor of working directory: {}",
@@ -348,10 +346,13 @@ pub(crate) fn compile_args(spec: &BwrapSpec<'_>) -> Result<(Vec<OsString>, Vec<S
         )
         .collect();
     events.sort_by(|a, b| {
+        let a_rank = matches!(a, MaskEvent::Deny { .. }) as u8;
+        let b_rank = matches!(b, MaskEvent::Deny { .. }) as u8;
         a.path()
             .components()
             .count()
             .cmp(&b.path().components().count())
+            .then(a_rank.cmp(&b_rank))
             .then_with(|| a.path().cmp(b.path()))
     });
 
@@ -378,6 +379,7 @@ pub(crate) fn compile_args(spec: &BwrapSpec<'_>) -> Result<(Vec<OsString>, Vec<S
             MaskEvent::Allow { path } => {
                 let keep_writable = spec.mode == EffectiveMode::WorkspaceWrite
                     && writable_sorted.iter().any(|w| path.starts_with(w))
+                    && !denies_sorted.iter().any(|d| path.starts_with(d))
                     && !protect_sorted
                         .iter()
                         .chain(spec.immutable_protect)

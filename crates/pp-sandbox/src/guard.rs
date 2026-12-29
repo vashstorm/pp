@@ -29,13 +29,13 @@ pub(crate) fn reset_canonicalize_calls() {
 
 /// Normalizes a path: collapses symlinks through `canonicalize` where possible (e.g. `/tmp` → `/private/tmp`),
 /// folds the not-yet-existing tail lexically, and follows a dangling symlink's target to prevent bypass.
-pub(crate) fn normalize_path(path: &Path) -> PathBuf {
+pub fn normalize_path(path: &Path) -> PathBuf {
     normalize_with_depth(path, 0)
 }
 
 /// Compares path prefixes under platform case semantics: on macOS's default case-insensitive APFS each
 /// normal component is case-folded so case variants cannot bypass `protect`, the lexical fast path or `deny_read`.
-pub(crate) fn path_starts_with(path: &Path, base: &Path) -> bool {
+pub fn path_starts_with(path: &Path, base: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
         let mut p_comps = path.components();
@@ -237,17 +237,24 @@ pub(crate) fn eval_read_path(
     home_deny_root: Option<&Path>,
     home_allow_read: &[PathBuf],
 ) -> ReadVerdict {
-    if allow_read
+    // Longest matching prefix wins; ties fail closed to `deny_read`.
+    let best_allow = allow_read
         .iter()
-        .any(|allowed| path_starts_with(target, allowed))
-    {
-        return ReadVerdict::Allowed;
-    }
-    if deny_read
+        .filter(|allowed| path_starts_with(target, allowed))
+        .map(|allowed| allowed.components().count())
+        .max();
+    let best_deny = deny_read
         .iter()
-        .any(|denied| path_starts_with(target, denied))
+        .filter(|denied| path_starts_with(target, denied))
+        .map(|denied| denied.components().count())
+        .max();
+    if let Some(deny_depth) = best_deny
+        && best_allow.is_none_or(|allow_depth| deny_depth >= allow_depth)
     {
         return ReadVerdict::DeniedCredential;
+    }
+    if best_allow.is_some() {
+        return ReadVerdict::Allowed;
     }
     if let Some(home) = home_deny_root
         && path_starts_with(target, home)
@@ -565,6 +572,40 @@ mod tests {
                 )
                 .is_ok()
             );
+
+            // Longest-prefix read precedence: a more specific deny_read overrides a broader allow_read,
+            // and equal depth fails closed to deny_read.
+            let deny_sub = allowed.join("private");
+            assert!(matches!(
+                eval_read_path(
+                    &deny_sub.join("token"),
+                    std::slice::from_ref(&deny_sub),
+                    std::slice::from_ref(&allowed),
+                    None,
+                    &[],
+                ),
+                ReadVerdict::DeniedCredential
+            ));
+            assert!(matches!(
+                eval_read_path(
+                    &allowed.join("public.md"),
+                    std::slice::from_ref(&secret),
+                    std::slice::from_ref(&allowed),
+                    None,
+                    &[],
+                ),
+                ReadVerdict::Allowed
+            ));
+            assert!(matches!(
+                eval_read_path(
+                    &allowed.join("same"),
+                    std::slice::from_ref(&allowed),
+                    std::slice::from_ref(&allowed),
+                    None,
+                    &[],
+                ),
+                ReadVerdict::DeniedCredential
+            ));
         }
     }
 }

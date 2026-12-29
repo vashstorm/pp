@@ -311,18 +311,17 @@ impl crate::Gate {
         if mode == PermissionMode::FullAccess {
             return Ok(ApprovedBashScope::default());
         }
-        match policy {
-            Some(PermissionPolicy::Allow) => return Ok(ApprovedBashScope::default()),
-            Some(PermissionPolicy::Deny) => {
-                bail!("{name} is blocked by permission policy.")
-            }
-            _ => {}
+        if matches!(policy, Some(PermissionPolicy::Deny)) {
+            bail!("{name} is blocked by permission policy.");
         }
         let bash_analysis = (name == "bash")
             .then(|| crate::bash_ast::analyze_bash_arguments(arguments))
             .flatten();
         if let Some(reason) = bash_analysis.as_ref().and_then(|a| a.critical_reason) {
             self.prompt_once(name, reason.to_owned(), None, cancellation)?;
+            return Ok(ApprovedBashScope::default());
+        }
+        if matches!(policy, Some(PermissionPolicy::Allow)) {
             return Ok(ApprovedBashScope::default());
         }
         if matches!(policy, Some(PermissionPolicy::Prompt)) {
@@ -925,21 +924,24 @@ impl crate::Gate {
         let home = std::env::var_os("HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
+        let normalized_target = pp_sandbox::normalize_path(target);
         let mut best: Option<(usize, FsAccess)> = None;
         for (raw, &access) in &active.filesystem.host {
-            if let Some(base) = rules::expand_host_fs_path(raw, home.as_deref())
-                && target.starts_with(&base)
-            {
-                let depth = base.components().count();
-                if best.is_none_or(|(d, _)| depth >= d) {
-                    best = Some((depth, access));
+            if let Some(base) = rules::expand_host_fs_path(raw, home.as_deref()) {
+                let normalized_base = pp_sandbox::normalize_path(&base);
+                if pp_sandbox::path_starts_with(&normalized_target, &normalized_base) {
+                    let depth = normalized_base.components().count();
+                    if best.is_none_or(|(d, _)| depth >= d) {
+                        best = Some((depth, access));
+                    }
                 }
             }
         }
+        let normalized_cwd = pp_sandbox::normalize_path(cwd);
         for (rel, &access) in &active.filesystem.workspace {
-            let base = cwd.join(rel);
-            if target.starts_with(&base) {
-                let depth = base.components().count();
+            let normalized_base = pp_sandbox::normalize_path(&normalized_cwd.join(rel));
+            if pp_sandbox::path_starts_with(&normalized_target, &normalized_base) {
+                let depth = normalized_base.components().count();
                 if best.is_none_or(|(d, _)| depth >= d) {
                     best = Some((depth, access));
                 }

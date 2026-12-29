@@ -179,6 +179,52 @@ impl crate::Gate {
         let saved_rules = doc.as_ref().map_or(&[][..], |d| d.rules.as_slice());
 
         let mut forced_prompt_patterns = Vec::new();
+        let has_function_call = analysis.leaves.iter().any(|l| l.is_function_call);
+        if has_function_call
+            && saved_rules
+                .iter()
+                .any(|r| r.policy != PermissionPolicy::Allow)
+        {
+            forced_prompt_patterns.push("function wrapper with saved bash rules".to_owned());
+        }
+        let normalized_cwd = pp_sandbox::normalize_path(cwd);
+        let has_unsafe_cd_before_other = analysis.leaves.iter().enumerate().any(|(idx, leaf)| {
+            if leaf.program() != Some("cd") || idx + 1 >= analysis.leaves.len() {
+                return false;
+            }
+            let args: Vec<_> = leaf.tokens.iter().skip(1).collect();
+            if args.is_empty() {
+                // Bare `cd` jumps to $HOME, which escapes the workspace.
+                return true;
+            }
+            for arg in args {
+                match arg {
+                    bash_ast::ArgToken::Dynamic => return true,
+                    bash_ast::ArgToken::Literal(value) => {
+                        if value == "-" || value == "~" || value.starts_with("~/") {
+                            return true;
+                        }
+                        if value == "--" || value.starts_with('-') {
+                            continue;
+                        }
+                        let target = if Path::new(value).is_absolute() {
+                            PathBuf::from(value)
+                        } else {
+                            cwd.join(value)
+                        };
+                        let normalized_target = pp_sandbox::normalize_path(&target);
+                        if !pp_sandbox::path_starts_with(&normalized_target, &normalized_cwd) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        });
+        if has_unsafe_cd_before_other {
+            forced_prompt_patterns
+                .push("directory change outside workspace before command".to_owned());
+        }
         for leaf in &analysis.leaves {
             if let Some(rule) = matching_bash_rule(leaf, saved_rules) {
                 match rule.policy {

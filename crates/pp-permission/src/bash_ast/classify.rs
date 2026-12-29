@@ -370,17 +370,17 @@ impl LeafCommand {
         let Some(program) = self.program() else {
             return false;
         };
-        if SAFE_READ_ONLY_COMMANDS.contains(&program) {
-            return true;
-        }
-        if program == "git" {
-            return git_is_read_only(&self.tokens[1..]);
-        }
         let has_dynamic_arg = self
             .tokens
             .iter()
             .skip(1)
             .any(|tok| matches!(tok, ArgToken::Dynamic));
+        if SAFE_READ_ONLY_COMMANDS.contains(&program) {
+            return !has_dynamic_arg;
+        }
+        if program == "git" {
+            return git_is_read_only(&self.tokens[1..]);
+        }
         let literals: Vec<&str> = self
             .tokens
             .iter()
@@ -730,12 +730,31 @@ pub(super) fn match_protected_path(raw: &str, cwd: &Path) -> Option<PathBuf> {
             _ => cleaned.push(comp.as_os_str()),
         }
     }
-    let rel = cleaned.strip_prefix(cwd).ok()?;
+    let normalized_cwd = pp_sandbox::normalize_path(cwd);
+    let normalized_target = pp_sandbox::normalize_path(&cleaned);
+    let rel = if pp_sandbox::path_starts_with(&normalized_target, &normalized_cwd) {
+        let skip = normalized_cwd.components().count();
+        normalized_target
+            .components()
+            .skip(skip)
+            .collect::<PathBuf>()
+    } else {
+        cleaned.strip_prefix(cwd).ok()?.to_path_buf()
+    };
     let mut comps = rel.components();
     let Some(Component::Normal(first)) = comps.next() else {
         return None;
     };
-    if matches!(first.to_str(), Some(".git" | ".agents" | ".pp")) {
+    let is_protected = first.to_str().is_some_and(|s| {
+        if cfg!(target_os = "macos") {
+            s.eq_ignore_ascii_case(".git")
+                || s.eq_ignore_ascii_case(".agents")
+                || s.eq_ignore_ascii_case(".pp")
+        } else {
+            matches!(s, ".git" | ".agents" | ".pp")
+        }
+    });
+    if is_protected {
         return Some(cwd.join(first));
     }
     None

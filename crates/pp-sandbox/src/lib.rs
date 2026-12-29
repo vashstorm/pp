@@ -14,6 +14,7 @@ use std::{
 use anyhow::Result;
 use pp_config::config::{SandboxMode, SandboxReadScope, SandboxSettings};
 
+pub use guard::{normalize_path, path_starts_with};
 pub use policy::{DenialMetadata, Policy, ReadAccessCheck, SandboxOverlay, WriteAccessCheck};
 
 /// Result of probing this platform for a sandbox in this process.

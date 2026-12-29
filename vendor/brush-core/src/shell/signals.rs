@@ -17,12 +17,9 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     pub fn signal_process(&self, pid: i32, signum: i32) -> Result<(), error::Error> {
         Self::check_signal_target(pid, signum)?;
 
-        // Only process IDs owned by one of this shell's jobs go through the
-        // registry; signalling any other process keeps the ordinary, unsandboxed
-        // `kill` semantics.
-        if let Some(supervisor) = self.process_supervisor()
-            && self.jobs().contains_pid(pid)
-        {
+        // Always delegate to the process supervisor when present so sandboxed
+        // hosts can reject signals targeting unmanaged PIDs or process groups.
+        if let Some(supervisor) = self.process_supervisor() {
             return supervisor
                 .signal_pid(pid, signum)
                 .map_err(|_err| error::ErrorKind::FailedToSendSignal.into());
@@ -39,6 +36,13 @@ impl<SE: extensions::ShellExtensions> crate::Shell<SE> {
     /// * `signum` - The raw signal number to send.
     pub fn signal_process_group(&self, pgid: i32, signum: i32) -> Result<(), error::Error> {
         Self::check_signal_target(pgid, signum)?;
+
+        if let Some(supervisor) = self.process_supervisor() {
+            let group_pid = pgid.checked_neg().ok_or(error::ErrorKind::RefusedToSignalHost)?;
+            return supervisor
+                .signal_pid(group_pid, signum)
+                .map_err(|_err| error::ErrorKind::FailedToSendSignal.into());
+        }
 
         send_signal(pgid.saturating_neg(), signum)
     }

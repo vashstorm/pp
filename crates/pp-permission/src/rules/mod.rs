@@ -530,8 +530,12 @@ pub(super) fn validate_host_fs_path(raw: &str) -> Result<()> {
         return Ok(());
     }
     ensure!(
-        raw == "~" || Path::new(raw).is_absolute(),
-        "permission filesystem path must be absolute or start with ~/"
+        raw == "~"
+            || (Path::new(raw).is_absolute()
+                && !Path::new(raw)
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir))),
+        "permission filesystem path must be absolute (without ..) or start with ~/"
     );
     Ok(())
 }

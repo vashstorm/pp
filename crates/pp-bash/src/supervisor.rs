@@ -409,11 +409,40 @@ impl ProcessSupervisor for Supervisor {
     }
 
     fn signal_pid(&self, pid: i32, signal: i32) -> io::Result<()> {
-        if signal != 0 && (pid <= 0 || pid == std::process::id() as i32 || pid == host_pgid()) {
+        if signal != 0
+            && (pid == 0 || pid == -1 || pid == std::process::id() as i32 || pid == host_pgid())
+        {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "refusing to signal the host process",
             ));
+        }
+        // Negative PIDs address a process group. Reject groups targeting the host
+        // process group, and when sandboxed only allow managed groups.
+        if pid < 0 {
+            let Some(pgid) = pid.checked_neg() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "refusing to signal an invalid process group",
+                ));
+            };
+            if signal != 0 && pgid == host_pgid() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "refusing to signal the host process group",
+                ));
+            }
+            let state = lock(&self.shared.state);
+            if let Some((&key, _)) = state.groups.iter().find(|(_, record)| record.pgid == pgid) {
+                return signal_group_locked(&state, key, pgid, signal);
+            }
+            if self.sandbox.is_some() && signal != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "refusing to signal an unmanaged process group under sandbox",
+                ));
+            }
+            return raw_kill(pid, signal);
         }
         // PID signals and reaping are serialized by the same registry lock.
         let state = lock(&self.shared.state);
@@ -425,6 +454,12 @@ impl ProcessSupervisor for Supervisor {
                 // touching a possibly reused PID.
                 Some(_) | None => Ok(()),
             };
+        }
+        if self.sandbox.is_some() && signal != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to signal an unmanaged process under sandbox",
+            ));
         }
         raw_kill(pid, signal)
     }
