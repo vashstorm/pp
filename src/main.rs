@@ -768,8 +768,10 @@ fn run(
             continue_session = Some(None);
         }
         let piped_stdin = cli::read_piped_stdin()?;
-        let prompt = cli::combine_prompt_and_stdin(explicit_prompt, piped_stdin)?;
-        (Some(prompt), None)
+        // Validate combination up front while preserving the explicit prompt separately so
+        // slash commands and invocable skills still expand when piped stdin is present.
+        let _ = cli::combine_prompt_and_stdin(explicit_prompt.clone(), piped_stdin.clone())?;
+        (Some((explicit_prompt, piped_stdin)), None)
     } else {
         if (args.resume.is_some() || continue_session.is_some()) && !args.command.is_empty() {
             return Err(usage_error(
@@ -1173,28 +1175,31 @@ fn run(
         };
         let is_resumed = resumed_id.is_some();
         let mut stderr = io::stderr();
-        if let Some(prompt) = non_interactive_prompt {
+        if let Some((explicit_prompt, piped_stdin)) = non_interactive_prompt {
             let invocable_skills = skills
                 .lock()
                 .map(|guard| guard.invocable_skills())
                 .unwrap_or_default();
-            let prompt = match commands::expand_prompt_command(
-                &prompt,
-                &file_commands,
-                &invocable_skills,
-            )? {
-                Some(expanded) => expanded,
-                None => {
-                    if commands::is_builtin_command(&prompt) {
-                        return Err(usage_error(format!(
-                            "built-in slash command '{}' is not supported in -p mode; run `pp '{}'` interactively",
-                            prompt.split_whitespace().next().unwrap_or(&prompt),
-                            prompt.trim()
-                        )));
+            let expanded_explicit = match explicit_prompt {
+                Some(raw) => {
+                    match commands::expand_prompt_command(&raw, &file_commands, &invocable_skills)?
+                    {
+                        Some(expanded) => Some(expanded),
+                        None => {
+                            if commands::is_builtin_command(&raw) {
+                                return Err(usage_error(format!(
+                                    "built-in slash command '{}' is not supported in -p mode; run `pp '{}'` interactively",
+                                    raw.split_whitespace().next().unwrap_or(&raw),
+                                    raw.trim()
+                                )));
+                            }
+                            Some(raw)
+                        }
                     }
-                    prompt
                 }
+                None => None,
             };
+            let prompt = cli::combine_prompt_and_stdin(expanded_explicit, piped_stdin)?;
             let mut agent = agent?;
             if !output_mode.is_structured() {
                 cli::prelude_non_interactive(

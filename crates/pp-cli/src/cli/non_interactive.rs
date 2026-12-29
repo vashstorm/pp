@@ -9,7 +9,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicI32, AtomicUsize, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -27,13 +27,16 @@ enum CancelCause {
 }
 
 static SIGNAL_PIPE_WRITER: AtomicI32 = AtomicI32::new(-1);
+static SIGNAL_PIPE_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn handle_termination_signal(signal: libc::c_int) {
-    let fd = SIGNAL_PIPE_WRITER.load(Ordering::Relaxed);
+    SIGNAL_PIPE_IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
+    let fd = SIGNAL_PIPE_WRITER.load(Ordering::Acquire);
     if fd >= 0 {
         let byte = signal as u8;
         let _ = unsafe { libc::write(fd, (&byte as *const u8).cast(), 1) };
     }
+    SIGNAL_PIPE_IN_FLIGHT.fetch_sub(1, Ordering::Release);
 }
 
 /// Owns the `SIGINT`/`SIGTERM` and `--timeout` cancellation of non-interactive tasks.
@@ -203,7 +206,7 @@ impl SignalWatcher {
 
         let token = token.clone();
         let cause = Arc::clone(cause);
-        let thread = thread::Builder::new()
+        let thread = match thread::Builder::new()
             .name("pp-signal".into())
             .spawn(move || {
                 let mut seen = false;
@@ -232,8 +235,24 @@ impl SignalWatcher {
                         unsafe { libc::raise(sig) };
                     }
                 }
-            })
-            .ok();
+            }) {
+            Ok(handle) => Some(handle),
+            Err(error) => {
+                unsafe {
+                    libc::sigaction(libc::SIGINT, &old_int, std::ptr::null_mut());
+                    libc::sigaction(libc::SIGTERM, &old_term, std::ptr::null_mut());
+                }
+                SIGNAL_PIPE_WRITER.store(-1, Ordering::SeqCst);
+                while SIGNAL_PIPE_IN_FLIGHT.load(Ordering::Acquire) != 0 {
+                    std::hint::spin_loop();
+                }
+                unsafe {
+                    libc::close(read_fd);
+                    libc::close(write_fd);
+                }
+                return Err(error).context("spawning signal watcher thread");
+            }
+        };
 
         Ok(Self {
             write_fd,
@@ -250,6 +269,11 @@ impl SignalWatcher {
             libc::sigaction(libc::SIGTERM, &self.old_term, std::ptr::null_mut());
         }
         SIGNAL_PIPE_WRITER.store(-1, Ordering::SeqCst);
+        // Wait for any concurrent signal handler that already entered before sigaction reset
+        // to finish writing before closing write_fd (prevents writing to a reused fd).
+        while SIGNAL_PIPE_IN_FLIGHT.load(Ordering::Acquire) != 0 {
+            std::hint::spin_loop();
+        }
         unsafe { libc::close(self.write_fd) };
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
@@ -416,12 +440,24 @@ pub fn load_output_schema(spec: &str) -> Result<serde_json::Value> {
     let text = if trimmed.starts_with('{') {
         trimmed.to_owned()
     } else {
-        let meta = fs::metadata(spec)
+        let file = fs::File::open(spec)
             .map_err(|error| UsageError(format!("reading --output-schema `{spec}`: {error}")))?;
-        if meta.len() > MAX_SCHEMA_BYTES as u64 {
+        let meta = file
+            .metadata()
+            .map_err(|error| UsageError(format!("reading --output-schema `{spec}`: {error}")))?;
+        if !meta.is_file() {
+            return Err(
+                UsageError(format!("--output-schema `{spec}` must be a regular file")).into(),
+            );
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_SCHEMA_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| UsageError(format!("reading --output-schema `{spec}`: {error}")))?;
+        if bytes.len() > MAX_SCHEMA_BYTES {
             return Err(UsageError(format!("--output-schema `{spec}` exceeds 1 MiB limit")).into());
         }
-        fs::read_to_string(spec)
+        String::from_utf8(bytes)
             .map_err(|error| UsageError(format!("reading --output-schema `{spec}`: {error}")))?
     };
     let value: serde_json::Value = serde_json::from_str(&text)

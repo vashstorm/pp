@@ -213,6 +213,7 @@ fn run_cli_execution(
                 );
                 visible = false;
                 newline = true;
+                current_delta_text.clear();
             }
             AgentEvent::ModelRouteChanged { model, source, .. } => {
                 cli_write(
