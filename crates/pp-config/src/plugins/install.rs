@@ -343,7 +343,8 @@ pub(super) fn prepare_install(
         (dir, src, Some(mkt_record.name.clone()))
     } else if let Some(git_url) = resolve_git_url(target) {
         let repo_dir = staging.path().join("repo");
-        clone_into(&git_url, &repo_dir, None, None, true, token)?;
+        let allow_file = git_url.starts_with("file://");
+        clone_into(&git_url, &repo_dir, None, None, allow_file, token)?;
         if repo_dir.join(".claude-plugin/plugin.json").is_file() {
             (
                 repo_dir,
@@ -645,7 +646,8 @@ pub(super) fn update(
             }
             PluginSourceRecord::Git { url, git_ref } => {
                 let dst = staging.path().join("repo");
-                clone_into(url, &dst, git_ref.as_deref(), None, true, token)?;
+                let allow_file = url.starts_with("file://");
+                clone_into(url, &dst, git_ref.as_deref(), None, allow_file, token)?;
                 (
                     dst,
                     PluginSourceRecord::Git {

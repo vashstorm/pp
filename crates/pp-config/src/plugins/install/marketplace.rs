@@ -100,7 +100,8 @@ pub(super) fn stage_marketplace_source(
         });
     }
     if let Some(git_url) = resolve_git_url(spec) {
-        match clone_into(&git_url, stage_repo, None, None, true, token) {
+        let allow_file = git_url.starts_with("file://");
+        match clone_into(&git_url, stage_repo, None, None, allow_file, token) {
             Ok(()) => {
                 let manifest = read_marketplace_manifest(stage_repo)?;
                 return Ok(StagedMarketplace {

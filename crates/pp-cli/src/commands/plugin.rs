@@ -72,7 +72,17 @@ pub enum PluginCommand {
 impl PluginCommand {
     pub fn parse(argument: &str) -> Result<Self> {
         let words: Vec<&str> = argument.split_whitespace().collect();
-        match words.as_slice() {
+        Self::parse_tokens(&words)
+    }
+
+    /// Parses pre-split CLI `argv` tokens without losing argument boundaries.
+    pub fn parse_args(args: &[String]) -> Result<Self> {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        Self::parse_tokens(&words)
+    }
+
+    fn parse_tokens(words: &[&str]) -> Result<Self> {
+        match words {
             [] | ["list"] => Ok(Self::List),
             ["discover"] => Ok(Self::OpenTab(PluginTabArg::Discover)),
             ["installed"] => Ok(Self::OpenTab(PluginTabArg::Installed)),
@@ -139,5 +149,35 @@ impl PluginCommand {
             }
             _ => bail!("{PLUGIN_USAGE}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PluginCommand;
+
+    #[test]
+    fn parse_args_preserves_argv_boundaries() {
+        let cmd = PluginCommand::parse_args(&["install".to_owned(), "evil@mkt --yes".to_owned()])
+            .unwrap();
+        assert_eq!(
+            cmd,
+            PluginCommand::Install {
+                target: "evil@mkt --yes".to_owned(),
+                yes: false,
+            }
+        );
+        let spaced = PluginCommand::parse_args(&[
+            "install".to_owned(),
+            "/path/with spaces/plugin".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(
+            spaced,
+            PluginCommand::Install {
+                target: "/path/with spaces/plugin".to_owned(),
+                yes: false,
+            }
+        );
     }
 }

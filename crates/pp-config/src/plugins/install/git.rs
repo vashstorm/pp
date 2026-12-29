@@ -1,12 +1,17 @@
 use anyhow::{Context, Result, bail, ensure};
 use pp_core::cancellation::{self, CancellationToken, Cancelled};
-use pp_core::process_group::{TerminateOptions, terminate_child_group};
+use pp_core::process_group::{TerminateOptions, set_nonblocking, terminate_child_group};
 use std::{
     fs,
     io::Read,
-    os::unix::process::CommandExt,
+    os::{fd::AsFd, unix::process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +20,71 @@ use super::super::manifest::validate_plugin_name;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const PIPE_DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+struct PipeDrain {
+    handle: thread::JoinHandle<()>,
+    rx: mpsc::Receiver<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl PipeDrain {
+    fn spawn<R: Read + AsFd + Send + 'static>(pipe: Option<R>, cap: usize) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let mut captured = Vec::new();
+            let Some(mut reader) = pipe else {
+                let _ = tx.send(captured);
+                return;
+            };
+            let nonblocking = set_nonblocking(&reader).is_ok();
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if captured.len() < cap {
+                            let take = (cap - captured.len()).min(n);
+                            captured.extend_from_slice(&buf[..take]);
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) if nonblocking && err.kind() == std::io::ErrorKind::WouldBlock => {
+                        if stop_flag.load(Ordering::Acquire) {
+                            break;
+                        }
+                        thread::sleep(POLL_INTERVAL);
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = tx.send(captured);
+        });
+        Self { handle, rx, stop }
+    }
+
+    fn finish_bounded(self, grace: Duration) -> Vec<u8> {
+        if let Ok(bytes) = self.rx.recv_timeout(grace) {
+            let _ = self.handle.join();
+            return bytes;
+        }
+        self.stop.store(true, Ordering::Release);
+        let bytes = self.rx.recv_timeout(POLL_INTERVAL * 4).unwrap_or_default();
+        if self.handle.is_finished() {
+            let _ = self.handle.join();
+        }
+        bytes
+    }
+
+    fn cancel_bounded(self, grace: Duration) {
+        self.stop.store(true, Ordering::Release);
+        if self.rx.recv_timeout(grace).is_ok() {
+            let _ = self.handle.join();
+        }
+    }
+}
 
 struct ChildGuard {
     child: Option<Child>,
@@ -72,27 +142,32 @@ fn run_git(
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let child = cmd.spawn().context("spawning git")?;
+    let mut child = cmd.spawn().context("spawning git")?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    const MAX_GIT_STDOUT: usize = 4 * 1024 * 1024;
+    const MAX_GIT_STDERR: usize = 512 * 1024;
+    let stdout_reader = PipeDrain::spawn(stdout_pipe, MAX_GIT_STDOUT);
+    let stderr_reader = PipeDrain::spawn(stderr_pipe, MAX_GIT_STDERR);
     let mut guard = ChildGuard { child: Some(child) };
     let deadline = Instant::now() + GIT_TIMEOUT;
     loop {
         if token.is_cancelled() {
             guard.reap();
+            stdout_reader.cancel_bounded(PIPE_DRAIN_GRACE);
+            stderr_reader.cancel_bounded(PIPE_DRAIN_GRACE);
             return Err(Cancelled.into());
         }
         let child = guard.child.as_mut().expect("child held by guard");
         match child.try_wait().context("polling git process")? {
-            Some(_) => {
-                let mut child = guard.child.take().expect("child present");
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut out) = child.stdout.take() {
-                    let _ = out.read_to_string(&mut stdout);
-                }
-                if let Some(mut err) = child.stderr.take() {
-                    let _ = err.read_to_string(&mut stderr);
-                }
-                let status = child.wait().context("waiting on git process")?;
+            Some(status) => {
+                let _ = guard.child.take();
+                let stdout =
+                    String::from_utf8_lossy(&stdout_reader.finish_bounded(PIPE_DRAIN_GRACE))
+                        .into_owned();
+                let stderr =
+                    String::from_utf8_lossy(&stderr_reader.finish_bounded(PIPE_DRAIN_GRACE))
+                        .into_owned();
                 if !status.success() {
                     let msg = stderr.trim();
                     if msg.is_empty() {
@@ -104,6 +179,8 @@ fn run_git(
             }
             None if Instant::now() >= deadline => {
                 guard.reap();
+                stdout_reader.cancel_bounded(PIPE_DRAIN_GRACE);
+                stderr_reader.cancel_bounded(PIPE_DRAIN_GRACE);
                 bail!("git command timed out after {}s", GIT_TIMEOUT.as_secs());
             }
             None => thread::sleep(POLL_INTERVAL),
@@ -339,4 +416,25 @@ pub(super) fn clone_subdir_into(
         }
     }
     clone_into(url, dest, git_ref, sha, allow_file_protocol, token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn pipe_drain_cancel_returns_promptly_while_write_end_stays_open() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(b"partial output").unwrap();
+
+        let drain = PipeDrain::spawn(Some(reader), 1024);
+        let started = Instant::now();
+        drain.cancel_bounded(PIPE_DRAIN_GRACE);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "cancel_bounded must not block indefinitely while write end is open"
+        );
+        drop(writer);
+    }
 }

@@ -281,8 +281,27 @@ fn push_unique_name(target: &mut Vec<String>, seen: &mut BTreeSet<String>, name:
     }
 }
 
+const MAX_SKILL_SCAN_DEPTH: usize = 16;
+
 fn collect_skill_names(dir: &Path, seen: &mut BTreeSet<String>, out: &mut Vec<String>) {
-    if !dir.is_dir() {
+    let mut visited = std::collections::HashSet::new();
+    collect_skill_names_inner(dir, 0, &mut visited, seen, out);
+}
+
+fn collect_skill_names_inner(
+    dir: &Path,
+    depth: usize,
+    visited: &mut std::collections::HashSet<PathBuf>,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<String>,
+) {
+    if depth > MAX_SKILL_SCAN_DEPTH || !dir.is_dir() {
+        return;
+    }
+    let Ok(canonical) = fs::canonicalize(dir) else {
+        return;
+    };
+    if !visited.insert(canonical) {
         return;
     }
     let skill_md = dir.join("SKILL.md");
@@ -299,7 +318,7 @@ fn collect_skill_names(dir: &Path, seen: &mut BTreeSet<String>, out: &mut Vec<St
     children.sort();
     for path in children {
         if path.is_dir() {
-            collect_skill_names(&path, seen, out);
+            collect_skill_names_inner(&path, depth + 1, visited, seen, out);
         }
     }
 }

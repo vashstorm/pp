@@ -344,6 +344,9 @@ pub(crate) fn validate_plugin_name(name: &str) -> Result<()> {
     ensure!(
         !trimmed.is_empty()
             && trimmed == name
+            && !matches!(name, "." | "..")
+            && !name.starts_with('.')
+            && !name.ends_with('.')
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
@@ -599,4 +602,25 @@ pub(crate) fn materialize_marketplace_manifest(
     fs::write(&manifest_path, [encoded, b"\n".to_vec()].concat())
         .with_context(|| format!("writing {}", manifest_path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_plugin_name;
+
+    #[test]
+    fn validate_plugin_name_rejects_dot_and_boundary_dots() {
+        for bad in ["", ".", "..", ".hidden", "trail.", "a..b", "a/b", " spaced"] {
+            assert!(
+                validate_plugin_name(bad).is_err(),
+                "expected err for `{bad}`"
+            );
+        }
+        for good in ["demo", "my-plugin", "my_plugin", "v1.2.3"] {
+            assert!(
+                validate_plugin_name(good).is_ok(),
+                "expected ok for `{good}`"
+            );
+        }
+    }
 }

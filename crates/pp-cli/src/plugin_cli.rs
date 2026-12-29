@@ -362,8 +362,7 @@ pub(crate) fn confirm_install(
 
 /// CLI `pp plugins ...` entry point (usable without model configuration).
 pub fn run_subcommand(plugins_dir: &Path, agent_dir: &Path, args: &[String]) -> Result<String> {
-    let joined = args.join(" ");
-    let command = PluginCommand::parse(&joined)?;
+    let command = PluginCommand::parse_args(args)?;
     let mut registry = PluginRegistry::from_dir(plugins_dir);
     let token = CancellationToken::new();
     let skip_confirm = matches!(command, PluginCommand::Install { yes: true, .. });
