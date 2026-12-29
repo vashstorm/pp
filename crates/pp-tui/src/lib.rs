@@ -373,7 +373,7 @@ pub fn run(
             && !event::poll(Duration::ZERO).context("polling terminal input")?
         {
             let paint_start = Instant::now();
-            app.flush_stream();
+            app.advance_stream(paint_start, clock.interval());
             if generation != app.conversation.native_generation() {
                 surface.reset_history();
                 generation = app.conversation.native_generation();
@@ -401,6 +401,8 @@ pub fn run(
                 paint_end.saturating_duration_since(paint_start),
                 typing_active,
             );
+            // A single network chunk can span several frames without another worker event.
+            content_dirty |= app.has_pending_stream();
             if !first_frame {
                 first_frame = true;
                 pp_core::logging::perf::mark("first_frame");

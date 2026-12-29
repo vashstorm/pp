@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn streaming_single_delta_reveals_a_prefix_and_reaches_the_tail_without_more_events() {
+    let server = server();
+    let dir = tempfile::tempdir().unwrap();
+    let mut pty = Pty::start(&server, dir.path());
+    pty.ready();
+    pty.input("inspect\r");
+    let (request, _) = receive(&server);
+    let mut stream = request.start_sse().unwrap();
+    let reply = "Orchid petals unfold gradually in the morning light.";
+    streaming_delta(&mut stream, "completion", reply);
+    pty.text(reply);
+
+    // Replay synchronized frames so a busy test runner cannot miss a short-lived prefix.
+    let (rows, columns) = pty.parser.screen().size();
+    let mut replay = vt100::Parser::new(rows, columns, 0);
+    let end = b"\x1b[?2026l";
+    let mut start = 0;
+    let mut partial = false;
+    for (index, bytes) in pty.raw.windows(end.len()).enumerate() {
+        if bytes == end {
+            let next = index + end.len();
+            replay.process(&pty.raw[start..next]);
+            start = next;
+            let screen = replay.screen().contents();
+            if screen.contains(reply) {
+                break;
+            }
+            partial |= screen.contains("Orchid");
+        }
+    }
+    assert!(partial && replay.screen().contents().contains(reply));
+
+    streaming_complete(&mut stream, "completion", reply);
+    stream.finish();
+    pty.completed();
+    assert_eq!(pty.contents().matches(reply).count(), 1);
+    pty.input("\x04");
+    pty.finish();
+}
+
+#[test]
 fn thinking_and_bash_cards_stream_with_default_style_and_expand_without_editing_draft() {
     let protocol = "response";
     let server = server();

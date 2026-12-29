@@ -17,6 +17,9 @@ impl FrameClock {
             next: None,
         }
     }
+    pub fn interval(&self) -> Duration {
+        self.interval
+    }
     pub fn ready(&self, now: Instant) -> bool {
         self.next.is_none_or(|next| now >= next)
     }

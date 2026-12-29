@@ -5,7 +5,10 @@ mod plan;
 mod progress;
 mod run;
 
-use crate::{AgentEvent, App, Instant, Level, Receiver, State, TryRecvError, WorkerEvent, skills};
+use crate::{
+    AgentEvent, App, Duration, Instant, Level, Receiver, State, TryRecvError, WorkerEvent, skills,
+    stream_buffer::StreamBuffer,
+};
 
 impl App {
     pub(crate) fn has_pending_stream(&self) -> bool {
@@ -13,12 +16,28 @@ impl App {
     }
 
     pub(crate) fn flush_stream(&mut self) {
-        if let Some(event) = self.review_stream.take()
+        self.drain_streams(StreamBuffer::take);
+    }
+
+    pub(crate) fn advance_stream(&mut self, now: Instant, interval: Duration) {
+        if self
+            .active_cancellation
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
+            self.flush_stream();
+            return;
+        }
+        self.drain_streams(|stream| stream.take_frame(now, interval));
+    }
+
+    fn drain_streams(&mut self, take: impl Fn(&mut StreamBuffer) -> Option<AgentEvent>) {
+        if let Some(event) = take(&mut self.review_stream)
             && let Some(review) = &mut self.review_transcript
         {
             review.progress(event);
         }
-        if let Some(event) = self.stream.take() {
+        if let Some(event) = take(&mut self.stream) {
             self.conversation.progress(event);
         }
     }

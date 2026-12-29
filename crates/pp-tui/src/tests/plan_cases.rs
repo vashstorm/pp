@@ -560,6 +560,31 @@ fn scenario_plan_leave_discard_confirmation_and_subcommand_guards() {
     }
 }
 
+#[test]
+fn cancelling_review_reveals_the_pending_tail_without_waiting_for_completion() {
+    let (mut app, requests, events) = plan_app();
+    app.workflow = ready_plan_workflow();
+    start_review(&mut app, &requests);
+    let reply = "Audit the remaining file changes";
+    events
+        .send(WorkerEvent::ReviewProgress(AgentEvent::AssistantDelta {
+            text: reply.into(),
+            refusal: false,
+        }))
+        .unwrap();
+    app.receive();
+    let now = Instant::now();
+    let step = Duration::from_millis(16);
+    app.advance_stream(now, step);
+    let first = draw(&mut app, 100, 30);
+    assert!(first.contains("Audit") && !first.contains(reply));
+
+    app.handle(key(KeyCode::Esc), &mut false);
+    app.advance_stream(now + step, step);
+    assert!(draw(&mut app, 100, 30).contains(reply));
+    assert!(!app.has_pending_stream());
+}
+
 fn long_review(app: &mut App, lines: usize, marker: &str) {
     let body = (0..lines)
         .map(|index| format!("review line {index:03}"))
