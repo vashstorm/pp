@@ -88,6 +88,12 @@ impl Transcript {
     /// Observation pages can skip any number of intermediate frames. Apply only
     /// the contiguous suffix of the latest snapshot, even after reopening a detail.
     pub fn apply_argument_preview(&mut self, call: pp_runtime::subagent::ArgumentPreview) {
+        if let Some(&i) = self.argument_previews.get(&call.index)
+            && let EntryBody::ArgumentsPreview(state) = &self.entries[i].body
+            && state.tool != call.tool
+        {
+            return;
+        }
         let offset = self
             .argument_previews
             .get(&call.index)

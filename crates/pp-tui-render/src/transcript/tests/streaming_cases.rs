@@ -333,4 +333,31 @@ fn scenario_streaming_large_u16_rows_and_eval_card() {
         "{view}"
     );
     assert!(view.contains("42") && !view.contains("Bash"), "{view}");
+
+    // Regression: empty AssistantFinished while another entry followed must hide in place
+    // instead of shifting running_tools indices out of bounds.
+    let mut non_tail = Transcript::new();
+    non_tail.progress(AgentEvent::AssistantStarted);
+    non_tail.progress(AgentEvent::AssistantDelta {
+        text: "   ".into(),
+        refusal: false,
+    });
+    non_tail.progress(AgentEvent::ToolStarted {
+        id: "t-after".into(),
+        name: "bash".into(),
+        arguments: json!({"command":"echo hi"}).to_string(),
+    });
+    let len_before = non_tail.entries.len();
+    non_tail.progress(AgentEvent::AssistantFinished {
+        text: String::new(),
+    });
+    assert_eq!(non_tail.entries.len(), len_before);
+    non_tail.progress(AgentEvent::ToolOutputSnapshot {
+        id: "t-after".into(),
+        output: "hi\n".into(),
+    });
+    non_tail.progress(AgentEvent::ToolFinished {
+        id: "t-after".into(),
+        result: json!({"ok":true,"output":"hi\n"}),
+    });
 }

@@ -109,15 +109,16 @@ impl TranscriptEntry {
             let mut rows = Vec::new();
             // Very narrow windows favor the body; the full frame is regenerated once space returns.
             if width >= 6 {
-                let title = if usize::from(width) >= label.len() + 2 {
-                    label.as_str()
+                let label_width = Line::raw(label.as_str()).width();
+                let (title, title_width) = if usize::from(width) >= label_width + 2 {
+                    (label.as_str(), label_width)
                 } else {
-                    ""
+                    ("", 0)
                 };
                 rows.push(Line::styled(
                     format!(
                         "╭{title}{}╮",
-                        "─".repeat(usize::from(width) - title.len() - 2)
+                        "─".repeat(usize::from(width) - title_width - 2)
                     ),
                     border_style,
                 ));

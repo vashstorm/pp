@@ -288,7 +288,13 @@ impl Transcript {
                 if text.trim().is_empty() {
                     if let Some(index) = self.assistant.take() {
                         self.read_groups_key = None;
-                        self.entries.remove(index);
+                        if index + 1 == self.entries.len() {
+                            self.entries.pop();
+                        } else if let Some(entry) = self.entries.get_mut(index) {
+                            // Keep the index stable so running_tools, background_bash, and
+                            // subagent detail anchors do not shift or panic out of bounds.
+                            entry.discard_preview();
+                        }
                     }
                 } else {
                     let index = self.assistant_entry();
