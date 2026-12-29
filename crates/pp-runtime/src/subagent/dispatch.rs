@@ -402,13 +402,24 @@ impl Binding {
             })?;
             return Ok(());
         }
+        let prev_record = state.disk.agents.get(&record.id).cloned();
         record.generation += 1;
         record.status = if run.is_empty() { "idle" } else { "queued" }.into();
         let generation = record.generation;
         let status = record.status.clone();
         state.disk.agents.insert(record.id.clone(), record.clone());
         let input = InputQueue::default();
-        input.begin_run()?;
+        if let Err(error) = input.begin_run() {
+            match prev_record {
+                Some(prev) => {
+                    state.disk.agents.insert(record.id.clone(), prev);
+                }
+                None => {
+                    state.disk.agents.remove(&record.id);
+                }
+            }
+            return Err(error);
+        }
         let (sender, receiver) = mpsc::channel();
         state.live.insert(
             record.id.clone(),
@@ -419,7 +430,18 @@ impl Binding {
                 generation,
             },
         );
-        self.inner.save(&state)?;
+        if let Err(error) = self.inner.save(&state) {
+            state.live.remove(&record.id);
+            match prev_record {
+                Some(prev) => {
+                    state.disk.agents.insert(record.id.clone(), prev);
+                }
+                None => {
+                    state.disk.agents.remove(&record.id);
+                }
+            }
+            return Err(error);
+        }
         state.workers += 1;
         let weak = Arc::downgrade(&self.inner);
         let id = record.id.clone();
@@ -429,6 +451,15 @@ impl Binding {
         {
             state.workers = state.workers.saturating_sub(1);
             state.live.remove(&id);
+            match prev_record {
+                Some(prev) => {
+                    state.disk.agents.insert(id.clone(), prev);
+                }
+                None => {
+                    state.disk.agents.remove(&id);
+                }
+            }
+            let _ = self.inner.save(&state);
             return Err(error.into());
         }
         // Publish the queued status before waking the worker so a late queued never overwrites running.
@@ -440,13 +471,33 @@ impl Binding {
             None,
             Some(HubEvent::AgentState { status }),
         );
-        if !run.is_empty() {
-            sender.send(Work {
+        if !run.is_empty()
+            && let Err(error) = sender.send(Work {
                 accounting: lock(&self.inner.accounting).clone(),
                 run: run.into(),
                 task,
                 cancellation: token,
-            })?;
+            })
+        {
+            // Roll back generation/status on send failure using the already-held state guard
+            // so callers can settle cleanly without deadlocking.
+            if state
+                .live
+                .get(&id)
+                .is_some_and(|l| l.generation == generation)
+            {
+                state.live.remove(&id);
+            }
+            match prev_record {
+                Some(prev) => {
+                    state.disk.agents.insert(id.clone(), prev);
+                }
+                None => {
+                    state.disk.agents.remove(&id);
+                }
+            }
+            let _ = self.inner.save(&state);
+            return Err(error.into());
         }
         Ok(())
     }

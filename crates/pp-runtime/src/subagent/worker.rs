@@ -436,7 +436,18 @@ pub(super) fn worker(
                     None,
                 );
             });
-            {
+            let session_path = binding
+                .inner
+                .directory()
+                .join(format!("{}.session.json", record.id));
+            let is_current = lock(&binding.inner.state)
+                .disk
+                .agents
+                .get(&record.id)
+                .is_some_and(|r| r.generation == generation);
+            if is_current {
+                // Perform full JSON serialization and directory fsync outside the global hub lock.
+                native.save_child(&session_path)?;
                 let mut state = lock(&binding.inner.state);
                 if let Some(current) = state
                     .disk
@@ -444,11 +455,6 @@ pub(super) fn worker(
                     .get_mut(&record.id)
                     .filter(|r| r.generation == generation)
                 {
-                    let session_path = binding
-                        .inner
-                        .directory()
-                        .join(format!("{}.session.json", record.id));
-                    native.save_child(&session_path)?;
                     current.session_file = Some(session_path);
                 }
             }
@@ -550,6 +556,18 @@ pub(super) fn worker(
             lock(&binding.inner.cleanup_errors).push(error);
         }
     }
+    let session_path = binding
+        .inner
+        .directory()
+        .join(format!("{}.session.json", record.id));
+    let is_current = lock(&binding.inner.state)
+        .disk
+        .agents
+        .get(&record.id)
+        .is_some_and(|r| r.generation == generation);
+    if is_current && let Some(agent) = agent {
+        let _ = agent.save_child(&session_path);
+    }
     let parked;
     {
         let mut state = lock(&binding.inner.state);
@@ -564,14 +582,6 @@ pub(super) fn worker(
             .get(&record.id)
             .is_some_and(|r| r.generation == generation)
         {
-            if let Some(agent) = agent {
-                let _ = agent.save_child(
-                    &binding
-                        .inner
-                        .directory()
-                        .join(format!("{}.session.json", record.id)),
-                );
-            }
             state.live.remove(&record.id);
             if let Some(r) = state.disk.agents.get_mut(&record.id) {
                 r.status = "parked".into();

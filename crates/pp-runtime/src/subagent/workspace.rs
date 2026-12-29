@@ -5,9 +5,10 @@ use pp_core::cancellation;
 use pp_core::cancellation::CancellationToken;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs,
-    io::Read,
+    io::{Read, Write},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -143,7 +144,7 @@ fn prepare_at(
     let relative = source.strip_prefix(&root)?.to_owned();
     fs::create_dir_all(dir)?;
     let artifacts = dir.canonicalize()?;
-    let nested = find_nested(&root, &artifacts)?;
+    let nested = find_nested(&root, &artifacts, token)?;
     let git = Git { cwd: &root, token };
     if target.exists() {
         ensure!(
@@ -266,37 +267,128 @@ fn prepare_at(
     )?;
     Ok(target.join(relative))
 }
-fn find_nested(root: &Path, artifacts: &Path) -> Result<Vec<PathBuf>> {
+const CHECK_IGNORE_BATCH_SIZE: usize = 1024;
+
+fn find_nested(root: &Path, artifacts: &Path, token: &CancellationToken) -> Result<Vec<PathBuf>> {
     let mut repos = Vec::new();
-    let mut dirs = vec![root.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if !entry.file_type()?.is_dir()
-                || entry.file_name() == ".git"
-                || path.starts_with(artifacts)
-            {
-                continue;
-            }
-            if path.join(".git").exists() {
-                repos.push(path);
-                continue;
-            }
-            // Use Git ignore rules to avoid scanning build directories such as target and node_modules.
-            let output = Command::new("git")
-                .arg("-C")
-                .arg(root)
-                .args(["check-ignore", "-q"])
-                .arg(&path)
-                .status()?;
-            if !output.success() {
-                dirs.push(path);
+    let mut frontier = vec![root.to_owned()];
+    while !frontier.is_empty() {
+        cancellation::check(token)?;
+        let mut candidates = Vec::new();
+        for dir in frontier {
+            cancellation::check(token)?;
+            for entry in fs::read_dir(&dir)? {
+                cancellation::check(token)?;
+                let entry = entry?;
+                let path = entry.path();
+                if !entry.file_type()?.is_dir()
+                    || entry.file_name() == ".git"
+                    || path.starts_with(artifacts)
+                {
+                    continue;
+                }
+                if path.join(".git").exists() {
+                    repos.push(path);
+                    continue;
+                }
+                candidates.push(path);
             }
         }
+        frontier = filter_unignored_dirs(root, candidates, token)?;
     }
     repos.sort();
     Ok(repos)
+}
+
+/// Filter out Git-ignored directories in batches using `git check-ignore -z --stdin`
+/// so scanning large trees avoids spawning a subprocess and polling delay per directory.
+fn filter_unignored_dirs(
+    root: &Path,
+    candidates: Vec<PathBuf>,
+    token: &CancellationToken,
+) -> Result<Vec<PathBuf>> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut kept = Vec::new();
+    for batch in candidates.chunks(CHECK_IGNORE_BATCH_SIZE) {
+        cancellation::check(token)?;
+        let mut stdin_bytes = Vec::new();
+        for path in batch {
+            let rel = path.strip_prefix(root).unwrap_or(path);
+            stdin_bytes.extend_from_slice(rel.as_os_str().as_bytes());
+            stdin_bytes.push(0);
+        }
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["check-ignore", "-z", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()?;
+        let mut stdin = child.stdin.take().context("Git stdin unavailable")?;
+        let stdout = child.stdout.take().context("Git stdout unavailable")?;
+        let stderr = child.stderr.take().context("Git stderr unavailable")?;
+        let writer = thread::spawn(move || {
+            let _ = stdin.write_all(&stdin_bytes);
+        });
+        let output = thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stdout
+                .take(16 * 1024 * 1024)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
+        });
+        let errors = thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stderr
+                .take(1024 * 1024)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
+        });
+        let mut sleep_ms = 1u64;
+        let status = loop {
+            if token.is_cancelled() {
+                if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+                    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = output.join();
+                let _ = errors.join();
+                return Err(pp_core::cancellation::Cancelled.into());
+            }
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            thread::sleep(Duration::from_millis(sleep_ms));
+            sleep_ms = (sleep_ms * 2).min(10);
+        };
+        let _ = writer.join();
+        let output = output
+            .join()
+            .map_err(|_| anyhow::anyhow!("failed to read Git output"))??;
+        let _ = errors.join();
+        if status.success() {
+            let ignored: HashSet<&[u8]> = output
+                .split(|&b| b == 0)
+                .filter(|entry| !entry.is_empty())
+                .collect();
+            for path in batch {
+                let rel = path.strip_prefix(root).unwrap_or(path);
+                if !ignored.contains(rel.as_os_str().as_bytes()) {
+                    kept.push(path.clone());
+                }
+            }
+        } else {
+            // Exit status 1 means none of the paths are ignored; keep all candidates in the batch.
+            kept.extend(batch.iter().cloned());
+        }
+    }
+    Ok(kept)
 }
 struct Prepared {
     meta: PathBuf,
@@ -390,4 +482,48 @@ pub(crate) fn capture(
         atomic_json(&item.meta, &item.lease)?;
     }
     Ok(patches)
+}
+
+#[cfg(test)]
+mod integration {
+    use super::*;
+
+    #[test]
+    fn find_nested_batches_ignore_checks_and_discovers_nested_repos() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let init = |path: &Path| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(path)
+                .args(["init", "-q"])
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        init(&root);
+        fs::write(root.join(".gitignore"), "ignored_dir/\nbuild/out\n").unwrap();
+
+        let nested_a = root.join("packages/sub-a");
+        let nested_b = root.join("ignored_dir/hidden-sub");
+        let kept_empty = root.join("packages/plain");
+        let ignored_child = root.join("build/out/sub");
+        let artifacts = root.join(".artifacts");
+        for path in [
+            &nested_a,
+            &nested_b,
+            &kept_empty,
+            &ignored_child,
+            &artifacts,
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        init(&nested_a);
+        init(&nested_b);
+        init(&ignored_child);
+
+        let found = find_nested(&root, &artifacts, &CancellationToken::new()).unwrap();
+        assert_eq!(found, vec![nested_a]);
+    }
 }

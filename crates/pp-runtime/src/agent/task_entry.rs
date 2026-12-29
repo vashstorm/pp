@@ -396,10 +396,11 @@ impl Agent {
             Ok(()) => result,
             Err(cleanup) => merge_outcome(result, Err(cleanup), "stopping background tasks"),
         };
-        let result = if !matches!(
-            &result,
-            Ok(RunOutcome::Completed | RunOutcome::AwaitingPlanReview)
-        ) {
+        let result = if cancellation.is_cancelled()
+            || !matches!(
+                &result,
+                Ok(RunOutcome::Completed | RunOutcome::AwaitingPlanReview)
+            ) {
             if let Some(binding) = &self.subagent {
                 merge_outcome(result, binding.reap_owned(), "reaping subagents")
             } else {
