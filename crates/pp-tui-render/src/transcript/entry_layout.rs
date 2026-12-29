@@ -164,13 +164,7 @@ impl TranscriptEntry {
                     border_style,
                 ));
             }
-            let lines: Vec<_> = rows
-                .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                })
-                .collect();
+            let lines: Vec<_> = rows.into_iter().map(LayoutLine::styled).collect();
             self.layout = Some(std::sync::Arc::new(EntryLayout::owned(width, lines)));
             return;
         }
@@ -193,10 +187,7 @@ impl TranscriptEntry {
                 width,
             )
             .into_iter()
-            .map(|line| LayoutLine {
-                content: LayoutContent::Styled(line),
-                height: 1,
-            })
+            .map(LayoutLine::styled)
             .collect::<Vec<_>>();
             self.layout = Some(std::sync::Arc::new(EntryLayout::owned(width, lines)));
             return;
@@ -237,10 +228,7 @@ impl TranscriptEntry {
             lines.extend(
                 wrap_block(header, width, "")
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
         } else if matches!(self.kind, EntryKind::Diff | EntryKind::Ask) {
             let mut header = self.tool_title(&self.title);
@@ -258,10 +246,7 @@ impl TranscriptEntry {
             lines.extend(
                 wrap_block(header, width, "")
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
         } else if bash {
             self.push_bash_command_lines(width, &mut lines);
@@ -287,10 +272,7 @@ impl TranscriptEntry {
                     tool_display::glob_header(&view, width)
                 }
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
         } else if self.is_file_read() {
             // Paths and arguments keep separate spans so colons or spaces in a file name do not disturb the coloring.
@@ -309,10 +291,7 @@ impl TranscriptEntry {
                 lines.extend(
                     wrap_block(row.clone(), width, continuation)
                         .into_iter()
-                        .map(|line| LayoutLine {
-                            content: LayoutContent::Styled(line),
-                            height: 1,
-                        }),
+                        .map(LayoutLine::styled),
                 );
             }
         } else if self.tool.as_deref() == Some("task") {
@@ -320,19 +299,13 @@ impl TranscriptEntry {
             lines.extend(
                 tool_display::task::header(width, &count, status, color)
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
         } else if let Some(header) = self.mcp_header() {
             lines.extend(
                 wrap_block(header, width, "")
                     .into_iter()
-                    .map(|row| LayoutLine {
-                        content: LayoutContent::Styled(row),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
         } else if self.kind != EntryKind::Lsp
             && !self.kind.hides_title()
@@ -356,10 +329,7 @@ impl TranscriptEntry {
                         self.expanded || self.display.full,
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
         } else if let EntryBody::Markdown(document) = &self.body {
             // Plain thinking text inherits gray while keeping the semantic span colors and modifiers such as bold.
@@ -369,10 +339,7 @@ impl TranscriptEntry {
                 if let Some(style) = base_style {
                     line = line.style(style);
                 }
-                LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }
+                LayoutLine::styled(line)
             }));
             if let Some(start) = document.table_tail_start
                 && let Some(line) = crate::render_worker::table_tail_preview(
@@ -381,10 +348,7 @@ impl TranscriptEntry {
                     self.kind == EntryKind::Think,
                 )
             {
-                lines.push(LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                });
+                lines.push(LayoutLine::styled(line));
             }
         } else if let EntryBody::Diff(diff) = &self.body {
             lines.extend(
@@ -395,10 +359,7 @@ impl TranscriptEntry {
                     edit.then(|| self.edit_path()),
                 )
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
             if let Some(warning) = self.text.strip_prefix("Warning: ") {
                 lines.extend(
@@ -411,17 +372,11 @@ impl TranscriptEntry {
                         "",
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
                 );
             }
         } else if let EntryBody::Ask(block) = &self.body {
-            lines.extend(block.layout(width).into_iter().map(|line| LayoutLine {
-                content: LayoutContent::Styled(line),
-                height: 1,
-            }));
+            lines.extend(block.layout(width).into_iter().map(LayoutLine::styled));
             if !self.text.is_empty() {
                 lines.extend(
                     wrap_block(
@@ -430,10 +385,7 @@ impl TranscriptEntry {
                         "",
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
                 );
             }
         } else if let EntryBody::Lsp(block) = &self.body {
@@ -445,10 +397,7 @@ impl TranscriptEntry {
                     self.expanded || self.display.full,
                 )
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
         } else if !self.visible_text().is_empty() {
             if self.kind == EntryKind::Ask {
@@ -462,10 +411,7 @@ impl TranscriptEntry {
                         "",
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
                 );
             } else if user && let Some(user_lines) = self.user_body_lines(width) {
                 lines.extend(user_lines);
@@ -491,10 +437,7 @@ impl TranscriptEntry {
                     self.expanded || self.display.full,
                 )
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
         }
         if bash || search || eval {
@@ -582,10 +525,7 @@ impl TranscriptEntry {
             lines.extend(
                 tool_display::shell_command(snapshot, self.expanded, self.display, width)
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
             return;
         }
@@ -641,10 +581,7 @@ impl TranscriptEntry {
                     };
                     wrap_block(line, width, continuation)
                 })
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
         );
     }
 
@@ -654,10 +591,7 @@ impl TranscriptEntry {
         lines.extend(
             tool_display::eval_code_lines(&lang, code, self.expanded, self.display, width)
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
         );
     }
 
@@ -714,10 +648,7 @@ impl TranscriptEntry {
                 style,
             )
             .into_iter()
-            .map(|line| LayoutLine {
-                content: LayoutContent::Styled(line),
-                height: 1,
-            }),
+            .map(LayoutLine::styled),
         );
     }
 
@@ -747,10 +678,7 @@ impl TranscriptEntry {
             for line in body {
                 let safe = pp_core::text::display_text(&line.to_string()).into_owned();
                 for row in wrap_block(Line::styled(safe, line.style), width.max(1), "") {
-                    output_lines.push(LayoutLine {
-                        content: LayoutContent::Styled(row),
-                        height: 1,
-                    });
+                    output_lines.push(LayoutLine::styled(row));
                 }
             }
             return (input_lines, output_lines);
@@ -801,10 +729,7 @@ impl TranscriptEntry {
                         self.expanded || self.display.full,
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
             );
         } else if let EntryBody::Diff(diff) = &self.body {
             output_lines.extend(
@@ -815,10 +740,7 @@ impl TranscriptEntry {
                     edit.then(|| self.edit_path()),
                 )
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
             if let Some(warning) = self.text.strip_prefix("Warning: ") {
                 output_lines.extend(
@@ -831,17 +753,11 @@ impl TranscriptEntry {
                         "",
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
                 );
             }
         } else if let EntryBody::Ask(block) = &self.body {
-            output_lines.extend(block.layout(width).into_iter().map(|line| LayoutLine {
-                content: LayoutContent::Styled(line),
-                height: 1,
-            }));
+            output_lines.extend(block.layout(width).into_iter().map(LayoutLine::styled));
             if !self.text.is_empty() {
                 output_lines.extend(
                     wrap_block(
@@ -850,10 +766,7 @@ impl TranscriptEntry {
                         "",
                     )
                     .into_iter()
-                    .map(|line| LayoutLine {
-                        content: LayoutContent::Styled(line),
-                        height: 1,
-                    }),
+                    .map(LayoutLine::styled),
                 );
             }
         } else if let EntryBody::Lsp(block) = &self.body {
@@ -865,10 +778,7 @@ impl TranscriptEntry {
                     self.expanded || self.display.full,
                 )
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
         } else if !self.visible_text().is_empty() && !self.is_file_read() {
             self.push_wrapped_source(Source::Text, width, &mut output_lines);
@@ -892,10 +802,7 @@ impl TranscriptEntry {
                     self.expanded || self.display.full,
                 )
                 .into_iter()
-                .map(|line| LayoutLine {
-                    content: LayoutContent::Styled(line),
-                    height: 1,
-                }),
+                .map(LayoutLine::styled),
             );
         }
         if self.tool.as_deref() == Some("write")
@@ -907,10 +814,7 @@ impl TranscriptEntry {
                 width,
                 "",
             ) {
-                output_lines.push(LayoutLine {
-                    content: LayoutContent::Styled(row),
-                    height: 1,
-                });
+                output_lines.push(LayoutLine::styled(row));
             }
         }
 
@@ -931,10 +835,7 @@ impl TranscriptEntry {
             )
             .style(borrowed.style);
             for row in wrap_block(owned, width, "") {
-                out.push(LayoutLine {
-                    content: LayoutContent::Styled(row),
-                    height: 1,
-                });
+                out.push(LayoutLine::styled(row));
             }
         }
     }

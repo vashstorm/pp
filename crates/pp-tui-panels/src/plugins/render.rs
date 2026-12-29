@@ -16,18 +16,8 @@ use super::{
     state::{Modal, marketplace_plugin_key},
 };
 use crate::themes::{self, Palette};
+use crate::viewport::offset_for;
 use pp_tui_render::{text, transcript_style::search_icon};
-
-fn adjust_scroll(scroll: usize, selected: usize, visible: usize) -> usize {
-    let vis = visible.max(1);
-    if selected < scroll {
-        selected
-    } else if selected >= scroll + vis {
-        selected + 1 - vis
-    } else {
-        scroll
-    }
-}
 
 pub(super) fn format_updated_age(updated_at_ms: u64) -> String {
     if updated_at_ms == 0 {
@@ -119,13 +109,7 @@ impl super::Panel {
             self.draw_tab_bar(frame, header, p);
         }
         if let Some(divider) = divider_area {
-            let rule = Line::from(vec![
-                Span::raw("├"),
-                Span::raw("─".repeat(usize::from(inner.width))),
-                Span::raw("┤"),
-            ])
-            .style(Style::default().fg(p.panel_border));
-            frame.render_widget(rule, Rect::new(area.x, divider.y, area.width, 1));
+            crate::chrome::draw_box_divider(frame, area.x, divider.y, area.width, p.panel_border);
         }
 
         if self.modal.is_some() {
@@ -279,8 +263,12 @@ impl super::Panel {
 
         self.list_area = area;
         let visible_items = (usize::from(area.height) / 2).max(1);
-        self.discover_scroll =
-            adjust_scroll(self.discover_scroll, self.discover_selected, visible_items);
+        self.discover_scroll = offset_for(
+            self.discover_scroll,
+            self.discover_selected,
+            visible_items,
+            self.discover_matches.len(),
+        );
 
         let left_col = usize::from(area.width).saturating_sub(38).clamp(18, 42);
         for (slot_idx, (match_idx, &entry_idx)) in self
@@ -509,22 +497,15 @@ impl super::Panel {
 
         self.list_area = area;
         let visible_items = (usize::from(area.height) / 2).max(1);
-        self.installed_scroll = adjust_scroll(
+        self.installed_scroll = offset_for(
             self.installed_scroll,
             self.installed_selected,
             visible_items,
+            self.installed_matches.len(),
         );
 
-        let enabled_dot = match icons {
-            IconMode::Nerd => "\u{f0765}",
-            IconMode::Unicode => "●",
-            IconMode::Ascii => "*",
-        };
-        let disabled_dot = match icons {
-            IconMode::Nerd => "\u{f0766}",
-            IconMode::Unicode => "○",
-            IconMode::Ascii => "o",
-        };
+        let enabled_dot = pp_tui_render::transcript_style::status_dot_for(true, icons);
+        let disabled_dot = pp_tui_render::transcript_style::status_dot_for(false, icons);
 
         for (slot_idx, (match_idx, &plugin_idx)) in self
             .installed_matches
@@ -619,10 +600,11 @@ impl super::Panel {
         self.list_area = area;
         let total_items = self.marketplaces.len() + 1;
         let visible_slots = usize::from(area.height).div_ceil(2).max(1);
-        self.marketplaces_scroll = adjust_scroll(
+        self.marketplaces_scroll = offset_for(
             self.marketplaces_scroll,
             self.marketplaces_selected,
             visible_slots,
+            total_items,
         );
 
         let mut y = area.y;

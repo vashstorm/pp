@@ -123,13 +123,7 @@ pub fn draw_frame(frame: &mut Frame, area: Rect, active: Tab, p: &Palette) -> Re
     }
     let header_height = if inner.height >= 3 { 2 } else { 1 };
     if header_height == 2 {
-        let rule = Line::from(vec![
-            Span::raw("├"),
-            Span::raw("─".repeat(usize::from(inner.width))),
-            Span::raw("┤"),
-        ])
-        .style(Style::default().fg(p.panel_border));
-        frame.render_widget(rule, Rect::new(area.x, inner.y + 1, area.width, 1));
+        crate::chrome::draw_box_divider(frame, area.x, inner.y + 1, area.width, p.panel_border);
     }
     Rect::new(
         inner.x,

@@ -167,7 +167,7 @@ impl Group {
             .insert(r.model_reference.clone(), r.model.clone());
     }
 }
-fn series(buckets: &BTreeMap<i64, Aggregate>) -> Value {
+pub(super) fn series(buckets: &BTreeMap<i64, Aggregate>) -> Value {
     json!(
         buckets
             .iter()

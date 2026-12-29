@@ -60,36 +60,17 @@ pub(super) fn paint_chrome(
             for span in subject {
                 left.push(Span::styled(span.content, span.style.bg(header_bg)));
             }
-            let mut right = Vec::new();
-            if !meta.is_empty() {
-                right.push(Span::styled(
-                    format!("{meta}  "),
-                    Style::default().fg(palette::muted()).bg(header_bg),
-                ));
-            }
-            right.push(Span::styled(
-                status_glyph,
-                Style::default()
-                    .fg(status_color)
-                    .bg(header_bg)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            let content_w = usize::from(area.width.saturating_sub(metrics.right_gutter));
-            let composed = anatomy::compose_header(left, right, content_w, Some(header_bg));
-            Line::from(composed).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: Some(header_bg),
+            };
+            super::styled::render_header_row(frame, left, &meta, status_glyph, status_color);
         }
         Some(Source::ReadItem(idx)) => {
             if let Some(item) = entry.read_group.get(idx) {
-                let left = vec![
-                    Span::styled(
-                        format!("{}{bar_pad}", g.bar),
-                        Style::default().fg(accent).bg(body_bg),
-                    ),
-                    Span::styled(
-                        item.path.clone(),
-                        Style::default().fg(palette::accent()).bg(body_bg),
-                    ),
-                ];
                 let right = if item.meta.is_empty() {
                     Vec::new()
                 } else {
@@ -98,42 +79,59 @@ pub(super) fn paint_chrome(
                         Style::default().fg(palette::activity()).bg(body_bg),
                     )]
                 };
-                let content_w = usize::from(area.width.saturating_sub(metrics.right_gutter));
-                let composed = anatomy::compose_header(left, right, content_w, Some(body_bg));
-                Line::from(composed).render(Rect::new(area.x, row, area.width, 1), buffer);
+                let frame = super::styled::RowFrame {
+                    row,
+                    area,
+                    buffer,
+                    right_gutter: metrics.right_gutter,
+                    bg: Some(body_bg),
+                };
+                super::styled::render_read_item_row(
+                    frame,
+                    vec![Span::styled(
+                        format!("{}{bar_pad}", g.bar),
+                        Style::default().fg(accent).bg(body_bg),
+                    )],
+                    item.path.clone(),
+                    right,
+                );
             }
         }
         Some(Source::Divider) => {
-            let lead = format!("{}{bar_pad}", g.bar);
-            let avail = usize::from(area.width.saturating_sub(metrics.right_gutter))
-                .saturating_sub(Line::raw(&lead).width());
-            let mut spans = vec![Span::styled(lead, Style::default().fg(accent).bg(body_bg))];
-            if avail > 10 {
-                let label = format!("{} Output ", g.rule.repeat(2));
-                let rest = avail.saturating_sub(Line::raw(&label).width());
-                spans.push(Span::styled(
-                    label,
-                    Style::default().fg(palette::muted()).bg(body_bg),
-                ));
-                spans.push(Span::styled(
-                    g.rule.repeat(rest),
-                    Style::default().fg(palette::dim()).bg(body_bg),
-                ));
-            } else {
-                spans.push(Span::styled(
-                    g.rule.repeat(avail),
-                    Style::default().fg(palette::dim()).bg(body_bg),
-                ));
-            }
-            Line::from(spans).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: Some(body_bg),
+            };
+            super::styled::render_divider_row(
+                frame,
+                Span::styled(
+                    format!("{}{bar_pad}", g.bar),
+                    Style::default().fg(accent).bg(body_bg),
+                ),
+                g.rule,
+                " Output ",
+                palette::muted(),
+            );
         }
         Some(Source::Bottom) => {
-            let lead = format!("{}{bar_pad}", g.bar);
-            let avail = usize::from(area.width.saturating_sub(metrics.right_gutter))
-                .saturating_sub(Line::raw(&lead).width());
-            let mut spans = vec![Span::styled(lead, Style::default().fg(accent).bg(body_bg))];
-            spans.extend(anatomy::footer_spans(entry, avail, Some(body_bg)));
-            Line::from(spans).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: Some(body_bg),
+            };
+            super::styled::render_footer_row(
+                frame,
+                Span::styled(
+                    format!("{}{bar_pad}", g.bar),
+                    Style::default().fg(accent).bg(body_bg),
+                ),
+                entry,
+            );
         }
         _ => {
             Span::styled(g.bar, Style::default().fg(accent).bg(body_bg))

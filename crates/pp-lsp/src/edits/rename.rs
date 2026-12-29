@@ -11,7 +11,7 @@ use pp_core::cancellation::check;
 use pp_workspace::diff::Original;
 use std::path::Path;
 
-use super::{Kind, NodeState, Planner, clone_original};
+use super::{Kind, NodeState, Planner};
 
 impl<'a> Planner<'a> {
     /// A rename target inherits the source file's version proof (original bytes and the originating server's document path).
@@ -26,7 +26,7 @@ impl<'a> Planner<'a> {
     pub(super) fn inherit_version_proof(&mut self, source: &Path, destination: &Path) {
         let Some((proof, origin)) = self.files.get(source).map(|state| {
             (
-                clone_original(&state.proof),
+                state.proof.clone(),
                 state.origin.clone().unwrap_or_else(|| source.to_path_buf()),
             )
         }) else {

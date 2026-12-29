@@ -10,17 +10,15 @@ mod dedup;
 pub(crate) use dedup::{ReadDedupCache, ReadProbe};
 mod file;
 mod image;
-pub use image::decode_image;
 mod selector;
 mod text;
 mod url;
 
+use file::FileInput;
 pub use file::open as open_local_file;
-use file::{FileInput, FileReader};
 pub(super) use selector::{Target, parse_args};
 use text::{count_lines, page_text, read_from};
 pub(crate) use url::WebCache;
-use url::{UrlInput, UrlReader};
 
 pub(super) fn dedup_probe(
     path: &str,
@@ -96,21 +94,14 @@ pub(super) fn artifact(
     let mut cache = WebCache::default();
     let mut fetch =
         |_: &str, _: &CancellationToken| anyhow::bail!("artifact does not support network reads");
-    let mut result = FileReader.read(
+    let mut result = file::read_entry(
         FileInput {
             target,
             path: snapshot.path.clone(),
             allow_directory: true,
             approved: None,
         },
-        &mut ReadContext {
-            limits,
-            mode,
-            cache: &mut cache,
-            fetch: &mut fetch,
-            cancellation,
-            snapshots: None,
-        },
+        &mut ReadContext::local(limits, mode, &mut cache, &mut fetch, cancellation),
     )?;
     result.value["artifact"] = snapshot.metadata;
     Ok(result)
@@ -126,21 +117,17 @@ pub(super) fn approved_session(
 ) -> Result<ReadResult> {
     pp_core::cancellation::check(cancellation)?;
     let approved = workspace.external_target(&path, false)?;
-    FileReader.read(
+    let mut cache = WebCache::default();
+    let mut fetch =
+        |_: &str, _: &CancellationToken| unreachable!("session files support local reads only");
+    file::read_entry(
         FileInput {
             target,
             path,
             allow_directory: false,
             approved: Some(approved),
         },
-        &mut ReadContext {
-            limits,
-            mode,
-            cache: &mut WebCache::default(),
-            fetch: &mut |_, _| unreachable!("session files support local reads only"),
-            cancellation,
-            snapshots: None,
-        },
+        &mut ReadContext::local(limits, mode, &mut cache, &mut fetch, cancellation),
     )
 }
 
@@ -153,11 +140,23 @@ pub struct ReadResult {
     pub images: Vec<ToolImage>,
 }
 
-/// Synchronous read interface; each implementation declares its own input type but shares the tool result format.
-trait Read {
-    type Input;
-
-    fn read(&self, input: Self::Input, context: &mut ReadContext<'_, '_>) -> Result<ReadResult>;
+impl<'a, 'fetch> ReadContext<'a, 'fetch> {
+    fn local(
+        limits: ToolLimits,
+        mode: EditMode,
+        cache: &'a mut WebCache,
+        fetch: &'a mut Fetch<'fetch>,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
+        Self {
+            limits,
+            mode,
+            cache,
+            fetch,
+            cancellation,
+            snapshots: None,
+        }
+    }
 }
 
 /// Each call borrows the run environment and holds no separate async runtime or session state.
@@ -214,14 +213,14 @@ pub(super) fn run_with_snapshots(
         snapshots,
     };
     let mut result = if target.is_url() {
-        UrlReader.read(UrlInput(target), &mut context)?
+        url::read(target, &mut context)?
     } else {
         let path = skill
             .as_ref()
             .map(|skill| skill.path.clone())
             .or_else(|| target.local_path(cwd))
             .unwrap_or_else(|| cwd.join(&target.source));
-        FileReader.read(
+        file::read_entry(
             FileInput {
                 target,
                 path,
@@ -274,15 +273,6 @@ pub(super) fn run(
     )
 }
 
-/// Explicit local reference from the main chat: the path is literal, with URL, skill and line-range syntax disabled.
-pub fn local_reference(
-    path: &Path,
-    limits: ToolLimits,
-    cancellation: &CancellationToken,
-) -> Result<ReadResult> {
-    local_reference_cached(path, limits, cancellation, &Default::default())
-}
-
 pub fn local_reference_cached(
     path: &Path,
     limits: ToolLimits,
@@ -323,20 +313,19 @@ pub fn local_reference_cached(
     let mut fetch = |_: &str, _: &CancellationToken| {
         anyhow::bail!("local references do not support network reads")
     };
-    FileReader.read(
+    file::read_entry(
         FileInput {
             target,
             path: path.to_path_buf(),
             allow_directory: true,
             approved: None,
         },
-        &mut ReadContext {
+        &mut ReadContext::local(
             limits,
-            mode: EditMode::Replace,
-            cache: &mut cache,
-            fetch: &mut fetch,
+            EditMode::Replace,
+            &mut cache,
+            &mut fetch,
             cancellation,
-            snapshots: None,
-        },
+        ),
     )
 }

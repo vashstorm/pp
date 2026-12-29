@@ -29,57 +29,29 @@ pub use speed::TokenSpeed;
 pub use subagent::{SubagentUsage, subagent_metrics, subagent_status};
 pub use workspace::{StatusContext, WorkspaceStatus, workdir_label};
 
-pub fn accent() -> Color {
-    theme::palette().status_accent
-}
-// Shell mode: input-box border color when the draft starts with `!`, distinguishing it from ordinary input.
-pub fn shell_mode() -> Color {
-    theme::palette().shell_mode
-}
-// Authoritative background for the main input box metric row: the main input box and subagent detail share one dark base.
-pub fn input_status_bg() -> Color {
-    theme::palette().input_status_bg
-}
-// Plan mode tag: amber, matching the transcript highlight.
-fn plan_mode() -> Color {
-    theme::palette().plan_mode
+theme::palette_getters! {
+    pub accent => status_accent,
+    // Shell mode: input-box border color when the draft starts with `!`, distinguishing it from ordinary input.
+    pub shell_mode => shell_mode,
+    // Authoritative background for the main input box metric row: the main input box and subagent detail share one dark base.
+    pub input_status_bg => input_status_bg,
+    // Plan mode tag: amber, matching the transcript highlight.
+    plan_mode => plan_mode,
+    model_color => status_model,
+    directory_color => status_directory,
+    git_color => status_git,
+    speed_color => status_speed,
+    subagents_color => status_subagents,
+    input_color => status_input,
+    output_color => status_output,
+    cache_read_color => status_cache_read,
+    cache_write_color => status_cache_write,
+    context_color => status_context,
+    cost_color => status_cost,
 }
 // Minimum field space still needed beside the mode tag (icon plus at least one character).
 fn min_after_mode(icons: IconMode) -> usize {
     Span::raw(model_icon(icons)).width() + 2
-}
-fn model_color() -> Color {
-    theme::palette().status_model
-}
-fn directory_color() -> Color {
-    theme::palette().status_directory
-}
-fn git_color() -> Color {
-    theme::palette().status_git
-}
-fn speed_color() -> Color {
-    theme::palette().status_speed
-}
-fn subagents_color() -> Color {
-    theme::palette().status_subagents
-}
-fn input_color() -> Color {
-    theme::palette().status_input
-}
-fn output_color() -> Color {
-    theme::palette().status_output
-}
-fn cache_read_color() -> Color {
-    theme::palette().status_cache_read
-}
-fn cache_write_color() -> Color {
-    theme::palette().status_cache_write
-}
-fn context_color() -> Color {
-    theme::palette().status_context
-}
-fn cost_color() -> Color {
-    theme::palette().status_cost
 }
 fn muted_color() -> Color {
     palette::muted()
@@ -88,137 +60,26 @@ fn timer_color() -> Color {
     context_color()
 }
 
-pub fn app_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f1d9}",
-        IconMode::Unicode => "➤",
-        IconMode::Ascii => ">",
-    }
-}
-pub fn model_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{ec19}",
-        IconMode::Unicode => "◈",
-        IconMode::Ascii => "@",
-    }
-}
-pub fn plan_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f0132}",
-        IconMode::Unicode => "⚑",
-        IconMode::Ascii => "P",
-    }
-}
-pub fn directory_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f07c}",
-        IconMode::Unicode => "⌂",
-        IconMode::Ascii => "/",
-    }
-}
-pub fn git_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f126}",
-        IconMode::Unicode => "⎇",
-        IconMode::Ascii => "*",
-    }
-}
-fn subagent_one_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f007}",
-        IconMode::Unicode => "◉",
-        IconMode::Ascii => "&",
-    }
-}
-pub fn subagent_two_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f000e}",
-        IconMode::Unicode => "❖",
-        IconMode::Ascii => "&",
-    }
-}
-fn subagent_group_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f0c0}",
-        IconMode::Unicode => "❖",
-        IconMode::Ascii => "G",
-    }
-}
-fn speed_slow_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f0f86}",
-        IconMode::Unicode => "▂",
-        IconMode::Ascii => "~",
-    }
-}
-fn speed_medium_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f0f85}",
-        IconMode::Unicode => "▅",
-        IconMode::Ascii => "=",
-    }
-}
-pub fn speed_fast_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f04c5}",
-        IconMode::Unicode => "█",
-        IconMode::Ascii => "^",
-    }
-}
-fn speed_flame_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f06d}",
-        IconMode::Unicode => "🔥",
-        IconMode::Ascii => "!",
-    }
-}
-pub fn io_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f04e2}",
-        IconMode::Unicode => "⇅",
-        IconMode::Ascii => "%",
-    }
-}
-pub fn cache_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f01bc}",
-        IconMode::Unicode => "⛁",
-        IconMode::Ascii => "#",
-    }
-}
-fn title_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f09a9}",
-        IconMode::Unicode => "✦",
-        IconMode::Ascii => "*",
-    }
-}
-pub fn context_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{e62a}",
-        IconMode::Unicode => "◎",
-        IconMode::Ascii => "c",
-    }
-}
-pub fn cost_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f01c1}",
-        IconMode::Unicode | IconMode::Ascii => "$",
-    }
-}
-fn timer_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{f051b}",
-        IconMode::Unicode => "◷",
-        IconMode::Ascii => "t",
-    }
-}
-pub fn permission_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "\u{ed25}",
-        IconMode::Unicode => "▲",
-        IconMode::Ascii => "!",
-    }
+theme::icon_triples! {
+    pub app_icon => ("\u{f1d9}", "➤", ">"),
+    pub model_icon => ("\u{ec19}", "◈", "@"),
+    pub plan_icon => ("\u{f0132}", "⚑", "P"),
+    pub directory_icon => ("\u{f07c}", "⌂", "/"),
+    pub git_icon => ("\u{f126}", "⎇", "*"),
+    subagent_one_icon => ("\u{f007}", "◉", "&"),
+    pub subagent_two_icon => ("\u{f000e}", "❖", "&"),
+    subagent_group_icon => ("\u{f0c0}", "❖", "G"),
+    speed_slow_icon => ("\u{f0f86}", "▂", "~"),
+    speed_medium_icon => ("\u{f0f85}", "▅", "="),
+    pub speed_fast_icon => ("\u{f04c5}", "█", "^"),
+    speed_flame_icon => ("\u{f06d}", "🔥", "!"),
+    pub io_icon => ("\u{f04e2}", "⇅", "%"),
+    pub cache_icon => ("\u{f01bc}", "⛁", "#"),
+    title_icon => ("\u{f09a9}", "✦", "*"),
+    pub context_icon => ("\u{e62a}", "◎", "c"),
+    pub cost_icon => ("\u{f01c1}", "$", "$"),
+    timer_icon => ("\u{f051b}", "◷", "t"),
+    pub permission_icon => ("\u{ed25}", "▲", "!"),
 }
 // Fixed overhead of separator columns in the width budget.
 const SEPARATOR_WIDTH: usize = 3;

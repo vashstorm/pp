@@ -32,14 +32,6 @@ pub(crate) use self::readonly::{suggest, validate_move};
 pub(crate) use self::sync::sync_file_events;
 pub(crate) use self::text::apply_text_edits;
 
-fn clone_original(original: &Original) -> Original {
-    match original {
-        Original::Missing => Original::Missing,
-        Original::Bytes(bytes) => Original::Bytes(bytes.clone()),
-        Original::Unavailable => Original::Unavailable,
-    }
-}
-
 fn net_unchanged(before: &Original, after: Option<&[u8]>) -> bool {
     match (before, after) {
         (Original::Missing, None) => true,
@@ -245,7 +237,7 @@ impl<'a> Planner<'a> {
             path.to_path_buf(),
             Virtual {
                 relative: relative.to_path_buf(),
-                before: clone_original(&before),
+                before: before.clone(),
                 current,
                 permissions,
                 resource: false,

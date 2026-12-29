@@ -1,26 +1,24 @@
-//! Startup, stderr aggregation and process-group reaping for managed stdio processes.
+//! Startup and process-group reaping for managed stdio processes.
 
 use anyhow::{Context, Result, bail};
 use pp_core::process_group::{TerminateOptions, terminate_child_group};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
-use std::io::Read;
+use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicI64};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::io::{reader_loop, writer_loop};
 use super::{
-    KILL_GRACE, NotificationSink, POLL, ProcessSlot, STDERR_LIMIT, Shared, TERM_GRACE, Transport,
-    WRITE_QUEUE,
+    KILL_GRACE, NotificationSink, POLL, ProcessSlot, Shared, TERM_GRACE, Transport, WRITE_QUEUE,
 };
 
 impl Transport {
-    /// Start the language server process; only the last 64 KiB of stderr is kept.
+    /// Start the language server process; stderr is discarded to avoid blocking the server.
     pub(crate) fn spawn(
         command: &Path,
         args: &[String],
@@ -41,7 +39,7 @@ impl Transport {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .process_group(0)
             .spawn()
             .with_context(|| format!("starting LSP server {}", command.display()))?;
@@ -62,7 +60,7 @@ impl Transport {
             }
             slot.child = Some(child);
         }
-        let (stdin, stdout, stderr) = {
+        let (stdin, stdout) = {
             let mut slot = process.lock().unwrap_or_else(|e| e.into_inner());
             let child = slot
                 .child
@@ -74,10 +72,6 @@ impl Transport {
                     .stdout
                     .take()
                     .context("LSP server stdout unavailable")?,
-                child
-                    .stderr
-                    .take()
-                    .context("LSP server stderr unavailable")?,
             )
         };
 
@@ -85,13 +79,10 @@ impl Transport {
         let shared = Arc::new(Shared {
             writer: Mutex::new(Some(write_tx)),
             pending: Arc::new(Mutex::new(HashMap::new())),
-            callbacks: Mutex::new(VecDeque::new()),
-            active: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
             settings: Mutex::new(Value::Null),
             folders: Mutex::new(Vec::new()),
             registrations: Mutex::new(HashMap::new()),
-            stderr: Mutex::new(Vec::new()),
             reason: Mutex::new(None),
         });
 
@@ -108,12 +99,6 @@ impl Transport {
                 .name("pp-lsp-reader".into())
                 .spawn(move || reader_loop(stdout, reader_shared, sink))
                 .context("starting LSP reader thread")?;
-
-            let stderr_shared = thread_shared.clone();
-            std::thread::Builder::new()
-                .name("pp-lsp-stderr".into())
-                .spawn(move || drain_stderr(stderr, stderr_shared))
-                .context("starting LSP stderr thread")?;
             Ok(())
         })();
         if let Err(error) = threads {
@@ -178,23 +163,6 @@ pub(crate) fn terminate_slot(process: &Arc<Mutex<ProcessSlot>>, grace: Duration)
     )?;
     slot.child = None;
     Ok(())
-}
-
-fn drain_stderr(mut stderr: impl Read, shared: Arc<Shared>) {
-    let mut buffer = [0_u8; 4096];
-    loop {
-        match stderr.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
-            Ok(count) => {
-                let mut tail = shared.stderr.lock().unwrap_or_else(|e| e.into_inner());
-                tail.extend_from_slice(&buffer[..count]);
-                if tail.len() > STDERR_LIMIT {
-                    let excess = tail.len() - STDERR_LIMIT;
-                    tail.drain(..excess);
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

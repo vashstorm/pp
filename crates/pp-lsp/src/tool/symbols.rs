@@ -15,10 +15,8 @@ use super::format::{
     SymbolEntry, dedupe_workspace_symbols, filter_workspace_symbols, format_document_symbol,
     format_flat_symbol, parse_symbols,
 };
-use super::servers::{all_real_servers, display_path, real_servers_for, resolve_path};
-use super::{
-    Action, Params, deny_service, done, failure_error, is_control, with_server, with_useless,
-};
+use super::servers::{all_real_servers, display_path, resolve_single_target};
+use super::{Action, Params, done, failure_error, is_control, with_server, with_useless};
 
 /// Cap on workspace symbol results.
 const WORKSPACE_SYMBOL_LIMIT: usize = 200;
@@ -34,19 +32,11 @@ pub(super) fn symbols(
     if file == "*" {
         return workspace_symbols(registry, params, deadline, cancellation);
     }
-    let path = resolve_path(registry.cwd(), file);
-    let definitions = real_servers_for(registry, &path);
-    let Some(definition) = definitions.first().cloned() else {
-        return Ok(done(
-            action,
-            false,
-            format!(
-                "No language server covers {}.",
-                display_path(registry.cwd(), &path)
-            ),
-        ));
-    };
-    let client = registry.ensure_client(&definition.name, deadline, cancellation)?;
+    let (path, definition, client) =
+        match resolve_single_target(registry, action, file, deadline, cancellation)? {
+            Ok(found) => found,
+            Err(missing) => return Ok(missing),
+        };
     if !client.capabilities.document_symbol {
         return Ok(with_server(
             done(
@@ -57,8 +47,7 @@ pub(super) fn symbols(
             &definition.name,
         ));
     }
-    let mut service = deny_service();
-    let symbols = client.operation(deadline, cancellation, &mut service, |op| {
+    let symbols = client.operation(deadline, cancellation, |op| {
         let state = client.open_or_refresh(op, &path)?;
         let value = op.request(
             "textDocument/documentSymbol",
@@ -127,11 +116,10 @@ pub(super) fn workspace_symbols(
                 continue;
             }
         };
-        let mut service = deny_service();
         let outcome = client
             .require_workspace_ready(deadline, cancellation)
             .and_then(|()| {
-                client.operation(deadline, cancellation, &mut service, |op| {
+                client.operation(deadline, cancellation, |op| {
                     Ok(op.request_raw("workspace/symbol", json!({"query": query})))
                 })
             });

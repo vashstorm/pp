@@ -73,20 +73,10 @@ pub fn context_field(usage: &ContextUsage) -> Line<'static> {
                     .add_modifier(Modifier::BOLD),
             ),
         ]),
-        Some(p) if p >= threshold.saturating_sub_f64(10.0) => {
+        Some(p) if p >= (threshold - 10.0).max(0.0) => {
             field(context_icon(icons), text, plan_mode())
         }
         _ => field(context_icon(icons), text, context_color()),
-    }
-}
-
-trait ThresholdSub {
-    fn saturating_sub_f64(self, delta: f64) -> f64;
-}
-
-impl ThresholdSub for f64 {
-    fn saturating_sub_f64(self, delta: f64) -> f64 {
-        (self - delta).max(0.0)
     }
 }
 

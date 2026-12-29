@@ -42,7 +42,7 @@ impl EffectiveMode {
 }
 
 /// Name of the sandbox backend supported by the current platform.
-pub fn platform_backend() -> &'static str {
+pub(crate) fn platform_backend() -> &'static str {
     #[cfg(target_os = "macos")]
     {
         "seatbelt"
@@ -373,13 +373,6 @@ impl Sandbox {
     pub fn mode_override(&self) -> Option<SandboxMode> {
         let modes = self.modes.lock().expect("sandbox modes lock poisoned");
         modes.session_override.or(modes.cli_override)
-    }
-
-    pub fn cli_override(&self) -> Option<SandboxMode> {
-        self.modes
-            .lock()
-            .expect("sandbox modes lock poisoned")
-            .cli_override
     }
 
     pub fn set_cli_override(&self, mode: Option<SandboxMode>) {

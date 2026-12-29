@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail, ensure};
 
-pub const PLUGIN_USAGE: &str = "usage: /plugins [discover|installed|marketplaces|errors|list|install <target>|uninstall <name>|enable <name>|disable <name>|update [name]|reload|marketplace <add <source>|list [name]|update [name]|auto-update <name> <on|off>|remove <name>>]";
+const PLUGIN_USAGE: &str = "usage: /plugins [discover|installed|marketplaces|errors|list|install <target>|uninstall <name>|enable <name>|disable <name>|update [name]|reload|marketplace <add <source>|list [name]|update [name]|auto-update <name> <on|off>|remove <name>>]";
 
 pub const SUBCOMMANDS: &[(&str, &str, bool)] = &[
     (
@@ -42,16 +42,6 @@ pub const MARKETPLACE_SUBCOMMANDS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("remove", "Remove a configured marketplace", Some("<name>")),
 ];
-
-pub fn subcommand_arg_hint(name: &str) -> Option<&'static str> {
-    match name {
-        "install" => Some("<target>"),
-        "enable" | "disable" | "uninstall" => Some("<name>"),
-        "update" => Some("[name]"),
-        "marketplace" => Some("<add|list|update|auto-update|remove>"),
-        _ => None,
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginTabArg {

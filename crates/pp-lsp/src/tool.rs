@@ -31,8 +31,6 @@ use crate::Registry;
 use crate::adapters;
 use crate::config::ServerDefinition;
 use crate::transport::Failure;
-use crate::transport::ServerRequest;
-use crate::transport::UNAUTHORIZED_EDIT;
 use pp_workspace::Tier;
 use pp_workspace::save::Workspace;
 
@@ -46,8 +44,6 @@ pub trait LspToolHost {
     }
 }
 use pp_core::cancellation::CancellationToken;
-use pp_core::cancellation::Cancelled;
-use pp_core::cancellation::CleanupError;
 use pp_core::cancellation::check;
 use pp_core::events::AgentEvent;
 
@@ -331,59 +327,35 @@ pub fn resolve_read_targets(
             Ok(vec![cwd.to_path_buf()])
         };
     }
-    let expand_tilde = |raw: &str| -> String {
-        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-            if raw == "~" {
-                return PathBuf::from(home).to_string_lossy().into_owned();
-            }
-            if let Some(rest) = raw.strip_prefix("~/") {
-                return PathBuf::from(home)
-                    .join(rest)
-                    .to_string_lossy()
-                    .into_owned();
-            }
-        }
-        raw.to_owned()
-    };
-    let expanded = expand_tilde(file);
     let mut targets = Vec::new();
     match params.action {
         Action::Diagnostics => {
-            if crate::diagnostics::contains_glob(&expanded) {
-                let (root, relative) = crate::diagnostics::glob_scope(cwd, &expanded);
+            if crate::diagnostics::contains_glob(file) {
+                let expanded = servers::resolve_path(cwd, file);
+                let expanded_str = expanded.to_string_lossy();
+                let (root, relative) = crate::diagnostics::glob_scope(cwd, &expanded_str);
                 ensure!(
                     !relative.split('/').any(|segment| segment == ".."),
                     "diagnostics glob pattern must not traverse parent directories after wildcards"
                 );
                 targets.push(root);
             } else {
-                targets.push(servers::resolve_path(cwd, &expanded));
+                targets.push(servers::resolve_path(cwd, file));
             }
         }
         Action::RenameFile => {
-            targets.push(servers::resolve_path(cwd, &expanded));
+            targets.push(servers::resolve_path(cwd, file));
             if let Some(dest) = params
                 .new_name
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                targets.push(servers::resolve_path(cwd, &expand_tilde(dest)));
+                targets.push(servers::resolve_path(cwd, dest));
             }
         }
-        Action::Status | Action::Reload | Action::Capabilities => {
-            targets.push(servers::resolve_path(cwd, &expanded));
-        }
-        Action::Definition
-        | Action::TypeDefinition
-        | Action::Implementation
-        | Action::References
-        | Action::Hover
-        | Action::Symbols
-        | Action::Rename
-        | Action::CodeActions
-        | Action::Format => {
-            targets.push(servers::resolve_path(cwd, &expanded));
+        _ => {
+            targets.push(servers::resolve_path(cwd, file));
         }
     }
     Ok(targets)
@@ -503,38 +475,15 @@ fn with_diagnostics(mut value: Value, diagnostics: Value) -> Value {
     value
 }
 
-fn is_control(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.is::<Cancelled>() || cause.is::<CleanupError>())
-}
+use pp_core::cancellation::is_control_error as is_control;
 
 fn failure_error(failure: Failure, what: &str) -> anyhow::Error {
-    match failure {
-        Failure::Cancelled => anyhow::Error::new(Cancelled),
-        Failure::Timeout => anyhow::anyhow!("LSP {what} timed out"),
-        Failure::Rpc(code) => anyhow::anyhow!("LSP {what} failed with error code {code}"),
-        Failure::Closed => {
-            anyhow::anyhow!("LSP {what} failed: the language server connection is closed")
-        }
-    }
+    failure.into_error(what)
 }
 
 /// Owning agent of explicit diagnostic reports: each subagent has its own, and no inbox is shared.
 fn owner(host: &dyn LspToolHost) -> &str {
     host.lsp_owner_id()
-}
-
-fn deny_edit(request: ServerRequest) {
-    request.respond(json!({
-        "applied": false,
-        "failureReason": UNAUTHORIZED_EDIT,
-    }));
-}
-
-/// Server callback for the read-only scope: `workspace/applyEdit` is always rejected.
-fn deny_service() -> impl FnMut(ServerRequest) {
-    |request: ServerRequest| deny_edit(request)
 }
 
 fn project_aware(definition: &ServerDefinition) -> bool {

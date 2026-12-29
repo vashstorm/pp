@@ -175,44 +175,12 @@ pub(crate) fn parse_html_results(html: &str) -> Vec<SearchSource> {
 }
 
 fn parse_continuation_form(html: &str) -> Option<Vec<(String, String)>> {
-    let lower = html.to_ascii_lowercase();
-    let mut scan = 0usize;
-    while let Some(rel) = lower[scan..].find("<form") {
-        let start = scan + rel;
-        let tag_end = lower[start..].find('>')? + start + 1;
-        let form_end = lower[tag_end..]
-            .find("</form")
-            .map_or(html.len(), |p| tag_end + p);
-        let body = &html[tag_end..form_end];
-        let body_lower = body.to_ascii_lowercase();
-        let mut fields = Vec::new();
-        let mut has_s = false;
-        let mut has_vqd = false;
-        let mut i = 0usize;
-        while let Some(irel) = body_lower[i..].find("<input") {
-            let istart = i + irel;
-            let Some(iend_rel) = body_lower[istart..].find('>') else {
-                break;
-            };
-            let itag = &body[istart..istart + iend_rel + 1];
-            if let Some(name) = extract_attr(itag, "name")
-                && let Some(value) = extract_attr(itag, "value")
-            {
-                if name == "s" {
-                    has_s = true;
-                } else if name == "vqd" {
-                    has_vqd = true;
-                }
-                fields.push((name, value));
-            }
-            i = istart + iend_rel + 1;
-        }
-        if has_s && has_vqd {
-            return Some(fields);
-        }
-        scan = form_end;
-    }
-    None
+    super::find_form_inputs(html, |_open_tag, body| {
+        let fields = super::extract_form_inputs(body, false, true);
+        let has_s = fields.iter().any(|(k, _)| k == "s");
+        let has_vqd = fields.iter().any(|(k, _)| k == "vqd");
+        (has_s && has_vqd).then_some(fields)
+    })
 }
 
 fn is_anomaly_response(html: &str) -> bool {

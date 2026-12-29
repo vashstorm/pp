@@ -21,7 +21,6 @@ use pp_core::{
 
 use super::{
     Agent, Session,
-    persistence::Metadata,
     turn::{log_model_request_finished, response_input},
 };
 
@@ -52,16 +51,7 @@ impl Agent {
         }
 
         let prompt = format!("{BTW_PROMPT_PREFIX}{question}");
-        let metadata = Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
-            model_reference: &self.current_model.reference,
-            think_level: self.think_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
-        };
+        let metadata = super::agent_metadata!(self);
         self.client
             .set_stats_context(self.journal.non_snapshot_stats_context(&metadata, "btw"));
 

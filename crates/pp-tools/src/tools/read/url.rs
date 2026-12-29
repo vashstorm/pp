@@ -1,8 +1,6 @@
-use super::Read;
 use super::ReadContext;
 use super::ReadResult;
-use super::image::ImageInput;
-use super::image::ImageReader;
+use super::image;
 use super::image::is_image;
 use super::selector::Target;
 use super::text::count_lines;
@@ -67,66 +65,49 @@ impl WebCache {
     }
 }
 
-pub(super) struct UrlReader;
-pub(super) struct UrlInput(pub(super) Target);
-
-impl Read for UrlReader {
-    type Input = UrlInput;
-
-    fn read(
-        &self,
-        UrlInput(target): Self::Input,
-        context: &mut ReadContext<'_, '_>,
-    ) -> Result<ReadResult> {
-        let key = format!("{}\n{}", target.source, target.raw);
-        if !target.explicit {
-            context.cache.pages.retain(|(k, _)| k != &key);
-        }
-        let text = if let Some(cached) = context.cache.get(&key) {
-            cached
-        } else {
-            let response = (context.fetch)(&target.source, context.cancellation)?;
-            cancellation::check(context.cancellation)?;
-            if is_image(&response.bytes) || response.content_type.starts_with("image/") {
-                return ImageReader.read(
-                    ImageInput {
-                        target,
-                        bytes: response.bytes,
-                    },
-                    context,
-                );
-            }
-            let text = convert_web(response, target.raw)?;
-            context.cache.insert(key, text.clone());
-            text
-        };
-        let ranges = target.resolved_ranges(|| count_lines(Cursor::new(text.text.as_bytes())))?;
-        let mut value = page_text(
-            &target,
-            context.limits,
-            context.mode,
-            false,
-            ranges,
-            |start, count, max| {
-                read_from(
-                    BufReader::new(Cursor::new(text.text.as_bytes())),
-                    start,
-                    count,
-                    max,
-                )
-            },
-        )?;
-        value["kind"] = "url".into();
-        value["final_url"] = text.final_url.into();
-        value["content_type"] = text.content_type.into();
-        if let Some(note) = text.note {
-            value["note"] = note.into();
-        }
-        Ok(ReadResult {
-            value,
-            images: Vec::new(),
-        })
+pub(super) fn read(target: Target, context: &mut ReadContext<'_, '_>) -> Result<ReadResult> {
+    let key = format!("{}\n{}", target.source, target.raw);
+    if !target.explicit {
+        context.cache.pages.retain(|(k, _)| k != &key);
     }
+    let text = if let Some(cached) = context.cache.get(&key) {
+        cached
+    } else {
+        let response = (context.fetch)(&target.source, context.cancellation)?;
+        cancellation::check(context.cancellation)?;
+        if is_image(&response.bytes) || response.content_type.starts_with("image/") {
+            return image::read(target, response.bytes, context);
+        }
+        let text = convert_web(response, target.raw)?;
+        context.cache.insert(key, text.clone());
+        text
+    };
+    let ranges = target.resolved_ranges(|| count_lines(Cursor::new(text.text.as_bytes())))?;
+    let mut value = page_text(
+        &target,
+        context.limits,
+        context.mode,
+        false,
+        ranges,
+        |start, count, max| {
+            read_from(
+                BufReader::new(Cursor::new(text.text.as_bytes())),
+                start,
+                count,
+                max,
+            )
+        },
+    )?;
+    value["kind"] = "url".into();
+    value["final_url"] = text.final_url.into();
+    value["content_type"] = text.content_type.into();
+    if let Some(note) = text.note {
+        value["note"] = note.into();
+    }
+    Ok(ReadResult {
+        value,
+        images: Vec::new(),
+    })
 }
 
 fn convert_web(response: HttpResponse, raw: bool) -> Result<WebText> {

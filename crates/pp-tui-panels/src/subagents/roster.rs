@@ -146,11 +146,7 @@ impl Panel {
         let footer = inner.height.saturating_sub(1).min(2);
         let body = Rect::new(inner.x, inner.y, inner.width, inner.height - footer);
         if footer == 2 {
-            frame.render_widget(
-                Paragraph::new(format!("├{}┤", "─".repeat(inner.width as usize)))
-                    .style(Style::default().fg(ask_border())),
-                Rect::new(area.x, body.bottom(), area.width, 1),
-            );
+            crate::chrome::draw_box_divider(frame, area.x, body.bottom(), area.width, ask_border());
         }
         if footer > 0 {
             let hint_area = inset_columns(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1));

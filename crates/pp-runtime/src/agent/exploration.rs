@@ -113,16 +113,7 @@ impl Agent {
                             changes: self.tools.exploration_changes(),
                         }),
                     };
-                    let metadata = Metadata {
-                        role_route: self.role_route.as_ref(),
-                        cwd: self.tools.cwd(),
-                        model_reference: &self.current_model.reference,
-                        think_level: self.think_level,
-                        edit_mode: self.tools.edit_mode(),
-                        tool_limits: self.tools.limits,
-                        base_system: &self.base_system,
-                        prompt_source: self.prompt_source.as_ref(),
-                    };
+                    let metadata = super::agent_metadata!(self);
                     cancellation::check(token)?;
                     self.journal.write_tree_state(
                         &metadata,

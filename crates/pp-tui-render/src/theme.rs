@@ -80,6 +80,28 @@ pub fn palette() -> &'static Palette {
     palette_for(current_theme())
 }
 
+macro_rules! palette_getters {
+    ($($vis:vis $name:ident => $field:ident),* $(,)?) => {
+        $($vis fn $name() -> ratatui::style::Color {
+            crate::theme::palette().$field
+        })*
+    };
+}
+pub(crate) use palette_getters;
+
+macro_rules! icon_triples {
+    ($($vis:vis $name:ident => ($nerd:literal, $unicode:literal, $ascii:literal)),* $(,)?) => {
+        $($vis fn $name(icons: pp_config::config::IconMode) -> &'static str {
+            match icons {
+                pp_config::config::IconMode::Nerd => $nerd,
+                pp_config::config::IconMode::Unicode => $unicode,
+                pp_config::config::IconMode::Ascii => $ascii,
+            }
+        })*
+    };
+}
+pub(crate) use icon_triples;
+
 pub fn is_light_color(color: ratatui::style::Color) -> bool {
     matches!(
         color,

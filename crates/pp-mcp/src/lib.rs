@@ -220,11 +220,6 @@ pub(crate) struct ServerState {
 }
 
 impl McpManager {
-    /// The only production constructor: stores just the config path and working directory and loads the config on first use.
-    pub fn new(config: PathBuf, cwd: PathBuf) -> Self {
-        Self::with_optional_config(Some(config), cwd, true, None)
-    }
-
     /// Production constructor with plugin MCP server discovery enabled.
     pub fn new_with_plugins(
         config: PathBuf,

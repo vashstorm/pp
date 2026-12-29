@@ -2,7 +2,6 @@
 use super::{
     Agent,
     input::InputQueue,
-    persistence::Metadata,
     turn::{self, append_user_to, log_task_finished},
 };
 use anyhow::{Result, bail, ensure};
@@ -428,16 +427,7 @@ impl Agent {
     }
 
     pub(in crate::agent) fn persist_pending_input(&mut self, user: Option<&str>) -> Result<()> {
-        let metadata = Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
-            model_reference: &self.current_model.reference,
-            think_level: self.think_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
-        };
+        let metadata = super::agent_metadata!(self);
         self.journal.sent(
             &metadata,
             (&self.session).into(),

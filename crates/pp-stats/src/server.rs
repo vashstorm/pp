@@ -190,10 +190,9 @@ fn api(
             .map(|(id, title)| (id.as_str(), title.as_str()))
             .collect::<std::collections::HashMap<_, _>>()
     };
-    let url =
-        reqwest::Url::parse(&format!("http://localhost{path}")).map_err(|_| ApiError::Invalid)?;
-    if let Some(id) = url.path().strip_prefix("/api/stats/traces/") {
-        if url.query().is_some() {
+    let (url_path, url_query) = parse_request_target(path).ok_or(ApiError::Invalid)?;
+    if let Some(id) = url_path.strip_prefix("/api/stats/traces/") {
+        if url_query.is_some() {
             return Err(ApiError::Invalid);
         }
         let id = id
@@ -205,7 +204,7 @@ fn api(
             .trace(id, chrono::Utc::now().timestamp_millis(), &titles())
             .map_err(|_| ApiError::Database);
     }
-    if let Some(id) = url.path().strip_prefix("/api/stats/requests/") {
+    if let Some(id) = url_path.strip_prefix("/api/stats/requests/") {
         let id = id
             .parse::<i64>()
             .ok()
@@ -214,7 +213,7 @@ fn api(
         return store.detail(id).map_err(|_| ApiError::Database);
     }
     if !matches!(
-        url.path(),
+        url_path,
         "/api/stats/overview"
             | "/api/stats/requests"
             | "/api/stats/models"
@@ -229,22 +228,22 @@ fn api(
         return Ok(None);
     }
     let mut range = Range::Day;
-    let errors = url.path() == "/api/stats/errors";
+    let errors = url_path == "/api/stats/errors";
     let mut limit = if errors {
         ERROR_LIMITS[0]
     } else {
         ROW_LIMITS[0]
     };
     let mut seen = std::collections::HashSet::new();
-    for (key, value) in url.query_pairs() {
-        if !seen.insert(key.to_string()) {
+    for (key, value) in query_pairs(url_query.unwrap_or("")) {
+        if !seen.insert(key.clone()) {
             return Err(ApiError::Invalid);
         }
-        match key.as_ref() {
+        match key.as_str() {
             "range" => range = Range::parse(&value).map_err(|_| ApiError::Invalid)?,
             "limit"
                 if matches!(
-                    url.path(),
+                    url_path,
                     "/api/stats/requests" | "/api/stats/errors" | "/api/stats/traces"
                 ) =>
             {
@@ -255,36 +254,36 @@ fn api(
         }
     }
     let now = chrono::Utc::now().timestamp_millis();
-    if url.path() == "/api/stats/overview" {
+    if url_path == "/api/stats/overview" {
         return store
             .overview(range, now)
             .map(Some)
             .map_err(|_| ApiError::Database);
     }
     if matches!(
-        url.path(),
+        url_path,
         "/api/stats/tools" | "/api/stats/hooks" | "/api/stats/projects"
     ) {
-        let result = match url.path() {
+        let result = match url_path {
             "/api/stats/tools" => store.tools(range, now),
             "/api/stats/hooks" => store.hooks(range, now),
             _ => store.projects(range, now),
         };
         return result.map(Some).map_err(|_| ApiError::Database);
     }
-    if url.path() == "/api/stats/errors" {
+    if url_path == "/api/stats/errors" {
         return store
             .errors(range, now, limit)
             .map(Some)
             .map_err(|_| ApiError::Database);
     }
-    if url.path() == "/api/stats/traces" {
+    if url_path == "/api/stats/traces" {
         return store
             .traces(range, now, limit, &titles())
             .map(Some)
             .map_err(|_| ApiError::Database);
     }
-    if url.path() != "/api/stats/requests" {
+    if url_path != "/api/stats/requests" {
         return store
             .analytics(range, now)
             .map(Some)
@@ -308,6 +307,65 @@ fn api(
         json!({"requests":rows,"has_more":has_more,"limit":limit,"updated_at":now,"range":range.label()}),
     ))
 }
+fn parse_request_target(target: &str) -> Option<(&str, Option<&str>)> {
+    if !target.starts_with('/') || target.bytes().any(|b| b.is_ascii_control() || b == b' ') {
+        return None;
+    }
+    let without_fragment = target.split_once('#').map_or(target, |(before, _)| before);
+    Some(match without_fragment.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (without_fragment, None),
+    })
+}
+
+fn query_pairs(query: &str) -> Vec<(String, String)> {
+    query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            (decode_form_component(k), decode_form_component(v))
+        })
+        .collect()
+}
+
+fn decode_form_component(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Paging steps of the failure list: the Errors page first takes the latest 50 rows, then steps up
 /// through 200/1000.
 const ERROR_LIMITS: [usize; 3] = [50, 200, 1000];

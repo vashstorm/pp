@@ -6,28 +6,17 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::config::ServerDefinition;
-use crate::transport::{Failure, ServerRequest, Transport, UNAUTHORIZED_EDIT};
+use crate::transport::{Failure, Transport};
 use crate::types::ServerCapabilities;
 use crate::uri::path_to_uri;
 use pp_core::cancellation::CancellationToken;
 
 pub(super) fn convert_unit(result: Result<(), Failure>, what: &str) -> Result<()> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(failure) => Err(failure_to_error(failure, what)),
-    }
+    result.map_err(|failure| failure.into_error(what))
 }
 
 pub(super) fn convert(result: Result<Value, Failure>, what: &str) -> Result<Value> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(Failure::Cancelled) => Err(pp_core::cancellation::Cancelled.into()),
-        Err(Failure::Timeout) => bail!("LSP {what} timed out"),
-        Err(Failure::Rpc(code)) => bail!("LSP {what} failed with error code {code}"),
-        Err(Failure::Closed) => {
-            bail!("LSP {what} failed: the language server connection is closed")
-        }
-    }
+    result.map_err(|failure| failure.into_error(what))
 }
 
 /// initialize handshake: negotiate UTF-16, store initialized and push the initial configuration.
@@ -38,8 +27,6 @@ pub(super) fn initialize_handshake(
     deadline: Instant,
     cancellation: &CancellationToken,
 ) -> Result<ServerCapabilities> {
-    let mut deny = |request: ServerRequest| request.respond(unauthorized_edit());
-    let mut service: &mut dyn FnMut(ServerRequest) = &mut deny;
     let result = transport
         .request(
             "initialize",
@@ -60,9 +47,8 @@ pub(super) fn initialize_handshake(
             }),
             deadline,
             cancellation,
-            &mut service,
         )
-        .map_err(|failure| failure_to_error(failure, "initialize"))?;
+        .map_err(|failure| failure.into_error("initialize"))?;
     let raw_capabilities = result.get("capabilities").cloned().unwrap_or(Value::Null);
     // Top-level parsing (including `diagnosticProvider`, `executeCommandProvider` and
     // `workspace.workspaceFolders.changeNotifications`) all lives in ServerCapabilities::parse;
@@ -86,19 +72,6 @@ pub(super) fn initialize_handshake(
         "workspace/didChangeConfiguration",
     )?;
     Ok(capabilities)
-}
-
-pub(super) fn unauthorized_edit() -> Value {
-    json!({"applied": false, "failureReason": UNAUTHORIZED_EDIT})
-}
-
-fn failure_to_error(failure: Failure, what: &str) -> anyhow::Error {
-    match failure {
-        Failure::Cancelled => pp_core::cancellation::Cancelled.into(),
-        Failure::Timeout => anyhow::anyhow!("LSP {what} timed out"),
-        Failure::Rpc(code) => anyhow::anyhow!("LSP {what} failed with error code {code}"),
-        Failure::Closed => anyhow::anyhow!("LSP {what} failed: the connection is closed"),
-    }
 }
 
 /// Teardown after a failed initialization: the original error is returned only when reaping succeeded; when reaping fails the

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
     thread,
     time::Instant,
 };
@@ -132,11 +132,7 @@ pub struct BackgroundCleanup {
 }
 
 // A poisoned metadata lock must not prevent process reclamation.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use pp_core::util::lock;
 
 fn cleanup_error(message: impl std::fmt::Display) -> anyhow::Error {
     CleanupError(anyhow::anyhow!("{message}")).into()

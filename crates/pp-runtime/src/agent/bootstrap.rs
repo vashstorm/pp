@@ -409,6 +409,7 @@ impl Agent {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn set_permission_mode(
         &mut self,
         mode: Option<pp_config::config::PermissionMode>,
@@ -418,14 +419,6 @@ impl Agent {
         self.tools.invalidate_definitions();
         self.sync_permission_mode()?;
         Ok(selected)
-    }
-
-    pub fn list_permission_rules(&self) -> Result<String> {
-        self.tools.permission.list_rules()
-    }
-
-    pub fn revoke_permission_rule(&self, target: &str) -> Result<()> {
-        self.tools.permission.revoke_rule(target)
     }
 
     pub fn sandbox_status(&self) -> pp_sandbox::SandboxStatus {
@@ -511,18 +504,7 @@ impl Agent {
 
     /// System prompt currently installed in the native request, if any.
     fn installed_system(&self) -> Option<&str> {
-        match &self.session {
-            Session::Completion(request) => match request.messages.first() {
-                Some(ChatCompletionRequestMessage::System(message)) => match &message.content {
-                    async_openai::types::chat::ChatCompletionRequestSystemMessageContent::Text(
-                        text,
-                    ) => Some(text),
-                    _ => None,
-                },
-                _ => None,
-            },
-            Session::Response(request) => request.instructions.as_deref(),
-        }
+        self.session.system_text()
     }
 
     pub(in crate::agent) fn refresh_instructions_changed(&mut self) -> Result<bool> {

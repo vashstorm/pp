@@ -38,7 +38,7 @@ const ABORT_BUDGET: Duration = Duration::from_secs(2);
 mod fixtures {
     use super::*;
     use crate::config;
-    use crate::transport::{ProcessSlot, ServerRequest};
+    use crate::transport::ProcessSlot;
     use anyhow::Result;
     use pp_core::cancellation::CancellationToken;
     use serde_json::{Value, json};
@@ -46,8 +46,6 @@ mod fixtures {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
-
-    use super::handshake::unauthorized_edit;
 
     /// Start an isolated client on the controlled stdio fixture; it reads no real HOME and bypasses the registry.
     pub(super) fn fixture_client(pull: &[&str]) -> (TempDir, Arc<Client>) {
@@ -119,12 +117,10 @@ mod fixtures {
         client: &Arc<Client>,
         body: impl FnOnce(&mut Op<'_>) -> Result<T>,
     ) -> T {
-        let mut service = |request: ServerRequest| request.respond(unauthorized_edit());
         client
             .operation(
                 Instant::now() + Duration::from_secs(5),
                 &CancellationToken::new(),
-                &mut service,
                 body,
             )
             .unwrap()

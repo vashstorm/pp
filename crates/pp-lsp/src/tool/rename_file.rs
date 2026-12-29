@@ -12,7 +12,7 @@ use pp_core::cancellation::CancellationToken;
 
 use super::servers::{all_real_servers, real_servers_for, resolve_path};
 use super::suggestion::{parse_workspace_edit, suggestion_conflicts, suggestion_result};
-use super::{Action, LspToolHost, Params, deny_service, done, is_control};
+use super::{Action, LspToolHost, Params, done, is_control};
 
 /// Maximum number of regular files enumerated for a single directory rename.
 const MAX_RENAME_PAIRS: usize = 1000;
@@ -160,8 +160,7 @@ pub(super) fn rename_file(
                     .is_some_and(|v| v.is_object() || v == &Value::Bool(true)),
                 "Server does not support willRenameFiles"
             );
-            let mut deny = deny_service();
-            let edit = client.operation(deadline, cancellation, &mut deny, |op| {
+            let edit = client.operation(deadline, cancellation, |op| {
                 for pair in &enumeration.pairs {
                     if definition_matches(registry, &definition.name, &pair.old) {
                         client.open_or_refresh(op, &pair.old)?;

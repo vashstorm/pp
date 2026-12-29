@@ -43,16 +43,26 @@ fn tui_skills_sources_preview_cancel_save_and_individual_disable() {
     pty.wait_for("switching to Sources", |screen| {
         selected_tab(screen, "Sources")
     });
+    let wait_preview = |pty: &mut Pty, label: &str, marker: &str| {
+        pty.wait_for(label, |screen| {
+            let text = screen.contents();
+            selected_tab(screen, "Sources")
+                && !text.contains("Loading skills...")
+                && text.contains(marker)
+        });
+    };
     pty.input(" ");
-    pty.wait_for("the sources preview finishes: claude enabled", |screen| {
-        let text = screen.contents();
-        selected_tab(screen, "Sources") && text.contains(&format!("{ENABLED} claude"))
-    });
+    wait_preview(
+        &mut pty,
+        "the sources preview finishes: claude enabled",
+        &format!("{ENABLED} claude"),
+    );
     pty.input("\x1b[B ");
-    pty.wait_for("the sources preview finishes: codex enabled", |screen| {
-        let text = screen.contents();
-        selected_tab(screen, "Sources") && text.contains(&format!("{ENABLED} codex"))
-    });
+    wait_preview(
+        &mut pty,
+        "the sources preview finishes: codex enabled",
+        &format!("{ENABLED} codex"),
+    );
     pty.input("\t\x1b[A\t");
     pty.text("✓ claude-skill");
     pty.text("○ native");
@@ -93,28 +103,32 @@ fn tui_skills_sources_preview_cancel_save_and_individual_disable() {
         selected_tab(screen, "Sources")
     });
     pty.input(" ");
-    pty.wait_for("the sources preview finishes: claude enabled", |screen| {
-        let text = screen.contents();
-        selected_tab(screen, "Sources") && text.contains(&format!("{ENABLED} claude"))
-    });
+    wait_preview(
+        &mut pty,
+        "the sources preview finishes: claude enabled",
+        &format!("{ENABLED} claude"),
+    );
     pty.input("\x1b[B ");
-    pty.wait_for("the sources preview finishes: codex enabled", |screen| {
-        let text = screen.contents();
-        selected_tab(screen, "Sources") && text.contains(&format!("{ENABLED} codex"))
-    });
+    wait_preview(
+        &mut pty,
+        "the sources preview finishes: codex enabled",
+        &format!("{ENABLED} codex"),
+    );
     pty.input("\t\x1b[A\t\x1b[B ");
     pty.text("○ claude-skill");
     // Closing and reopening sources still keeps the unsaved single-skill selection.
     pty.input("\t\x1b[B\t\x1b[A ");
-    pty.wait_for("the sources preview finishes: claude disabled", |screen| {
-        let text = screen.contents();
-        selected_tab(screen, "Sources") && text.contains(&format!("{DISABLED} claude"))
-    });
+    wait_preview(
+        &mut pty,
+        "the sources preview finishes: claude disabled",
+        &format!("{DISABLED} claude"),
+    );
     pty.input(" ");
-    pty.wait_for("the sources preview finishes: claude enabled", |screen| {
-        let text = screen.contents();
-        selected_tab(screen, "Sources") && text.contains(&format!("{ENABLED} claude"))
-    });
+    wait_preview(
+        &mut pty,
+        "the sources preview finishes: claude enabled",
+        &format!("{ENABLED} claude"),
+    );
     pty.input("\t\x1b[A\t");
     pty.text("○ claude-skill");
     std::fs::write(&settings_path, "invalid yaml").unwrap();

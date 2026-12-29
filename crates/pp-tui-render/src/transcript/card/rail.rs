@@ -56,36 +56,24 @@ pub(super) fn paint_chrome(
                 left.push(Span::raw("  "));
             }
             left.extend(subject);
-            let mut right = Vec::new();
-            if !meta.is_empty() {
-                right.push(Span::styled(
-                    format!("{meta}  "),
-                    Style::default().fg(palette::muted()),
-                ));
-            }
-            right.push(Span::styled(
-                status_glyph,
-                Style::default()
-                    .fg(status_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            let content_w = usize::from(area.width.saturating_sub(metrics.right_gutter));
-            let composed = anatomy::compose_header(left, right, content_w, None);
-            Line::from(composed).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: None,
+            };
+            super::styled::render_header_row(frame, left, &meta, status_glyph, status_color);
         }
         Some(Source::ReadItem(idx)) => {
             if let Some(item) = entry.read_group.get(idx) {
                 let is_last = idx + 1 == entry.read_group.len() && ctx.index + 1 == ctx.total;
                 let marker = if is_last { g.last } else { g.rail };
-                let mut left = Vec::new();
+                let mut lead = Vec::new();
                 if area.width >= 10 {
-                    left.push(Span::raw(" "));
+                    lead.push(Span::raw(" "));
                 }
-                left.push(Span::styled(format!("{marker:<2}"), rail_style));
-                left.push(Span::styled(
-                    item.path.clone(),
-                    Style::default().fg(palette::accent()),
-                ));
+                lead.push(Span::styled(format!("{marker:<2}"), rail_style));
                 let right = if item.meta.is_empty() {
                     Vec::new()
                 } else {
@@ -94,9 +82,14 @@ pub(super) fn paint_chrome(
                         Style::default().fg(palette::activity()),
                     )]
                 };
-                let content_w = usize::from(area.width.saturating_sub(metrics.right_gutter));
-                let composed = anatomy::compose_header(left, right, content_w, None);
-                Line::from(composed).render(Rect::new(area.x, row, area.width, 1), buffer);
+                let frame = super::styled::RowFrame {
+                    row,
+                    area,
+                    buffer,
+                    right_gutter: metrics.right_gutter,
+                    bg: None,
+                };
+                super::styled::render_read_item_row(frame, lead, item.path.clone(), right);
             }
         }
         Some(Source::Divider) => {
@@ -105,25 +98,20 @@ pub(super) fn paint_chrome(
             } else {
                 format!("{} ", g.rail)
             };
-            let lead_w = Line::raw(&lead).width();
-            let avail =
-                usize::from(area.width.saturating_sub(metrics.right_gutter)).saturating_sub(lead_w);
-            let mut spans = vec![Span::styled(lead, rail_style)];
-            if avail > 10 {
-                let label = format!("{} Output ", g.rule.repeat(2));
-                let rest = avail.saturating_sub(Line::raw(&label).width());
-                spans.push(Span::styled(label, Style::default().fg(palette::muted())));
-                spans.push(Span::styled(
-                    g.rule.repeat(rest),
-                    Style::default().fg(palette::dim()),
-                ));
-            } else {
-                spans.push(Span::styled(
-                    g.rule.repeat(avail),
-                    Style::default().fg(palette::dim()),
-                ));
-            }
-            Line::from(spans).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: None,
+            };
+            super::styled::render_divider_row(
+                frame,
+                Span::styled(lead, rail_style),
+                g.rule,
+                " Output ",
+                palette::muted(),
+            );
         }
         Some(Source::Bottom) => {
             let lead = if area.width >= 10 {
@@ -131,12 +119,14 @@ pub(super) fn paint_chrome(
             } else {
                 format!("{} ", g.rail_end)
             };
-            let lead_w = Line::raw(&lead).width();
-            let avail =
-                usize::from(area.width.saturating_sub(metrics.right_gutter)).saturating_sub(lead_w);
-            let mut spans = vec![Span::styled(lead, rail_style)];
-            spans.extend(anatomy::footer_spans(entry, avail, None));
-            Line::from(spans).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: None,
+            };
+            super::styled::render_footer_row(frame, Span::styled(lead, rail_style), entry);
         }
         _ => {
             let is_last = ctx.index + 1 == ctx.total;

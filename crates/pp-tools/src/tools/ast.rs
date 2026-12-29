@@ -394,7 +394,6 @@ impl Tools {
         hook_ask: Option<&str>,
         changes: Vec<Change>,
     ) -> Result<Value> {
-        use permission::PathWriteKind as Kind;
         use pp_sandbox::WriteAccessCheck as Check;
         let mut roots = Vec::new();
         for c in &changes {
@@ -412,23 +411,11 @@ impl Tools {
             .iter()
             .map(|(p, _)| dispatch::protected_ancestor(&self.cwd, p))
             .collect();
-        let targets: Vec<_> = roots
-            .iter()
-            .zip(&protected)
-            .map(|((p, k), root)| {
-                (
-                    p.clone(),
-                    match k {
-                        Some(Check::NeedsProtectedApproval(path)) => Kind::Protected(path),
-                        Some(Check::NeedsOutsideApproval(_)) => Kind::OutsideWorkspace,
-                        Some(Check::NeedsReadOnlyApproval(_)) => Kind::ReadOnlyWorkspace,
-                        _ => root
-                            .as_deref()
-                            .map_or(Kind::WorkspaceRegular, Kind::Protected),
-                    },
-                )
-            })
-            .collect();
+        let mut targets = Vec::with_capacity(roots.len());
+        for ((p, k), root) in roots.iter().zip(&protected) {
+            let kind = dispatch::classify_path_write(k.as_ref(), root.as_deref(), false)?;
+            targets.push((p.clone(), kind));
+        }
         let verify = |c: &Change| -> Result<save::Target> {
             pp_core::cancellation::check(call.cancellation)?;
             self.check_instruction_path(&self.cwd.join(&c.path))?;

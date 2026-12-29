@@ -156,7 +156,7 @@ impl Storage {
         )
     }
 
-    pub fn decode_with<T>(
+    pub(crate) fn decode_with<T>(
         &mut self,
         line: &[u8],
         f: impl FnOnce(&Self, usize) -> io::Result<T>,

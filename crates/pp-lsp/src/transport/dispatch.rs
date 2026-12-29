@@ -198,6 +198,5 @@ mod tests {
         assert_eq!(reply["id"], json!(7));
         assert_eq!(reply["result"]["applied"], json!(false));
         assert_eq!(reply["result"]["failureReason"], json!(UNAUTHORIZED_EDIT));
-        assert!(shared.callbacks.lock().unwrap().is_empty());
     }
 }

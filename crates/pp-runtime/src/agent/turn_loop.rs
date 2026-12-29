@@ -2,7 +2,6 @@
 use super::{
     Agent, Session, debug,
     input::{InputQueue, PendingInput},
-    persistence::Metadata,
     plan_sync, todo,
     turn::{self, RequestUpdate, TurnOutcome, TurnResources, append_developer_to, response_input},
     usage::SessionEstimate,
@@ -196,16 +195,7 @@ impl Agent {
                 state.claim_boundary = false;
                 continue;
             }
-            let metadata = Metadata {
-                role_route: self.role_route.as_ref(),
-                cwd: self.tools.cwd(),
-                model_reference: &self.current_model.reference,
-                think_level: self.think_level,
-                edit_mode: self.tools.edit_mode(),
-                tool_limits: self.tools.limits,
-                base_system: &self.base_system,
-                prompt_source: self.prompt_source.as_ref(),
-            };
+            let metadata = super::agent_metadata!(self);
             if let Some(debug) = &mut self.debug
                 && debug
                     .request(&self.session, &metadata, self.journal.id())

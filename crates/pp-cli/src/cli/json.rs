@@ -442,29 +442,21 @@ fn process_event(
     }
 }
 
+fn add_optional(dst: &mut Option<u64>, src: Option<u64>) {
+    *dst = match (*dst, src) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (a, b) => a.or(b),
+    };
+}
+
 fn accumulate_usage(total: &mut Option<TokenUsage>, turn: TokenUsage) {
     match total {
         Some(acc) => {
             acc.input_tokens = acc.input_tokens.saturating_add(turn.input_tokens);
             acc.output_tokens = acc.output_tokens.saturating_add(turn.output_tokens);
-            acc.cached_tokens = match (acc.cached_tokens, turn.cached_tokens) {
-                (Some(a), Some(b)) => Some(a.saturating_add(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
-            acc.cache_write_tokens = match (acc.cache_write_tokens, turn.cache_write_tokens) {
-                (Some(a), Some(b)) => Some(a.saturating_add(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
-            acc.reasoning_tokens = match (acc.reasoning_tokens, turn.reasoning_tokens) {
-                (Some(a), Some(b)) => Some(a.saturating_add(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
+            add_optional(&mut acc.cached_tokens, turn.cached_tokens);
+            add_optional(&mut acc.cache_write_tokens, turn.cache_write_tokens);
+            add_optional(&mut acc.reasoning_tokens, turn.reasoning_tokens);
         }
         None => *total = Some(turn),
     }

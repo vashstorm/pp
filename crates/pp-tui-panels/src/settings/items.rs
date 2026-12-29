@@ -168,33 +168,12 @@ impl SettingItem {
     }
 
     pub(super) fn raw_edit_value(&self, settings: &Settings) -> String {
+        if matches!(self.kind, ValueKind::Int { .. }) {
+            return self.current_int(settings).to_string();
+        }
         match self.id {
-            SettingId::ReadMaxLines => settings.read_max_lines.to_string(),
-            SettingId::ReadMaxBytes => settings.read_max_bytes.to_string(),
-            SettingId::BashTimeoutSeconds => settings.bash_timeout_seconds.to_string(),
-            SettingId::RgContextBefore => settings.rg.context_before.to_string(),
-            SettingId::RgContextAfter => settings.rg.context_after.to_string(),
-            SettingId::WebSearchTimeoutSeconds => settings.web_search.timeout_seconds.to_string(),
-            SettingId::AutoCompactThresholdPercent => {
-                settings.auto_compact_threshold_percent.to_string()
-            }
-            SettingId::RequestTimeoutSeconds => settings.request_timeout_seconds.to_string(),
-            SettingId::RateLimitRetryBudgetSeconds => {
-                settings.rate_limit_retry_budget_seconds.to_string()
-            }
-            SettingId::CacheKeepaliveIntervalSeconds => {
-                settings.cache_keepalive.interval_seconds.to_string()
-            }
-            SettingId::CacheKeepaliveMinTokens => settings.cache_keepalive.min_tokens.to_string(),
-            SettingId::CacheKeepaliveMaxPings => settings.cache_keepalive.max_pings.to_string(),
-            SettingId::LspRequestTimeout => settings.lsp.request_timeout.to_string(),
-            SettingId::TaskMaxConcurrency => settings.task.max_concurrency.to_string(),
-            SettingId::TaskIdleTtlMs => settings.task.idle_ttl_ms.to_string(),
-            SettingId::TaskRequestBudget => settings.task.request_budget.to_string(),
-            SettingId::TuiMaxFps => settings.tui.max_fps.to_string(),
             SettingId::TuiEditor => settings.tui.editor.clone().unwrap_or_default(),
             SettingId::CostExchangeRate => format!("{}", settings.cost.exchange_rate),
-            SettingId::LogRetentionDays => settings.log_retention_days.to_string(),
             _ => String::new(),
         }
     }
@@ -331,32 +310,16 @@ impl SettingItem {
                 EditMode::Replace => EditMode::Hashline,
                 EditMode::Hashline => EditMode::Replace,
             })),
-            ValueKind::SandboxMode => {
-                let modes = SandboxMode::ALL;
-                let idx = modes
-                    .iter()
-                    .position(|mode| *mode == settings.tools.sandbox.mode)
-                    .unwrap_or(0);
-                let next = if forward {
-                    (idx + 1) % modes.len()
-                } else {
-                    (idx + modes.len() - 1) % modes.len()
-                };
-                Ok(SettingPatch::SandboxMode(modes[next]))
-            }
-            ValueKind::WebSearchProvider => {
-                let providers = WebSearchProvider::ALL;
-                let idx = providers
-                    .iter()
-                    .position(|provider| *provider == settings.web_search.provider)
-                    .unwrap_or(0);
-                let next = if forward {
-                    (idx + 1) % providers.len()
-                } else {
-                    (idx + providers.len() - 1) % providers.len()
-                };
-                Ok(SettingPatch::WebSearchProvider(providers[next]))
-            }
+            ValueKind::SandboxMode => Ok(SettingPatch::SandboxMode(cycle_slice(
+                &SandboxMode::ALL,
+                &settings.tools.sandbox.mode,
+                forward,
+            ))),
+            ValueKind::WebSearchProvider => Ok(SettingPatch::WebSearchProvider(cycle_slice(
+                &WebSearchProvider::ALL,
+                &settings.web_search.provider,
+                forward,
+            ))),
             ValueKind::StatsStyle => {
                 use StatsStyle::{Cyberpunk, Default, Folio, Modern};
                 Ok(SettingPatch::StatsStyle(
@@ -370,16 +333,8 @@ impl SettingItem {
             }
             ValueKind::Currency => {
                 let codes: Vec<_> = CostDisplay::currency_codes().collect();
-                let idx = codes
-                    .iter()
-                    .position(|code| *code == settings.cost.currency)
-                    .unwrap_or(0);
-                let next = if forward {
-                    (idx + 1) % codes.len()
-                } else {
-                    (idx + codes.len() - 1) % codes.len()
-                };
-                Ok(SettingPatch::CostCurrency(codes[next].to_owned()))
+                let next = cycle_slice(&codes, &settings.cost.currency.as_str(), forward);
+                Ok(SettingPatch::CostCurrency(next.to_owned()))
             }
             ValueKind::Int { step, min, max } => {
                 let current = self.current_int(settings);
@@ -441,6 +396,16 @@ impl SettingItem {
             _ => unreachable!("non-numeric edit"),
         }
     }
+}
+
+fn cycle_slice<T: Copy + PartialEq>(items: &[T], current: &T, forward: bool) -> T {
+    let idx = items.iter().position(|item| item == current).unwrap_or(0);
+    let next = if forward {
+        (idx + 1) % items.len()
+    } else {
+        (idx + items.len() - 1) % items.len()
+    };
+    items[next]
 }
 
 fn bool_label(value: bool) -> String {

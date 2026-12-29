@@ -34,7 +34,6 @@ regex = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-segmentation = { workspace = true }
@@ -44,3 +43,4 @@ xxhash-rust = { workspace = true }
 pp-workspace = { path = "../pp-workspace", features = ["test-support"] }
 base64 = { workspace = true }
 image = { workspace = true }
+tempfile = { workspace = true }

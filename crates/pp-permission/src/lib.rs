@@ -232,13 +232,6 @@ impl Gate {
             .full_access_unlocked
     }
 
-    pub fn last_execute_mode(&self) -> PermissionMode {
-        self.modes
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .last_execute_mode
-    }
-
     pub fn next_mode(&self, include_plan: bool) -> PermissionMode {
         let state = self.modes.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -420,6 +413,7 @@ impl Gate {
         store.revoke(target)
     }
 
+    #[cfg(test)]
     pub fn authorize_sandbox(
         &self,
         grant: SandboxGrant,
@@ -439,106 +433,41 @@ impl Gate {
         {
             return Ok(());
         }
-        let load_error = match self.store.as_ref().map(rules::Store::load).transpose() {
-            Ok(Some(doc)) if doc.sandbox.iter().any(|rule| rule == &grant) => {
-                return Ok(());
-            }
-            Ok(_) => None,
-            Err(error) => {
-                let message = pp_core::logging::diagnostic_text(&format!("{error:#}"));
-                tracing::warn!(%message, "failed to read persistent permissions");
-                Some(message)
-            }
-        };
-        let mut reason = grant.summary(cwd);
-        if let Some(message) = &load_error {
-            reason.push_str(&format!("\nSaved permissions unavailable: {message}"));
+        let (doc, load_error) = self.load_store();
+        if doc.is_some_and(|doc| doc.sandbox.iter().any(|rule| rule == &grant)) {
+            return Ok(());
         }
+        let summary = grant.summary(cwd);
+        let reason = enforce::append_load_error(&summary, load_error.as_deref());
         let persistent_grant = self.store.is_some() && load_error.is_none();
-        if mode == PermissionMode::Auto
-            && let Some(reviewer) = self
-                .auto_review
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-        {
-            let review_req = AutoReviewRequest {
-                tool: "bash".into(),
-                agent: None,
-                mode,
-                cwd: cwd
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("/")),
-                trigger_reason: grant.summary(cwd),
-                action_summary: pp_core::logging::diagnostic_text(&grant.command),
-                requested_writable: grant.writable.clone(),
-                requested_protected: grant.allow_protected.clone(),
-                requested_network: grant.network,
-            };
-            match reviewer(review_req, cancellation) {
-                Ok(verdict) if verdict.decision == AutoReviewDecision::Pass => return Ok(()),
-                Ok(verdict) => {
-                    reason = format!(
-                        "Reviewer flagged as potentially unsafe: {}\n{reason}",
-                        pp_core::text::display_text(&verdict.reason)
-                    );
-                }
-                Err(error) => {
-                    if error
-                        .chain()
-                        .any(|cause| cause.is::<pp_core::cancellation::Cancelled>())
-                    {
-                        return Err(error);
-                    }
-                    let msg = pp_core::logging::diagnostic_text(&format!("{error:#}"));
-                    reason = format!(
-                        "Auto-review unavailable ({msg}); manual approval required.\n{reason}"
-                    );
-                }
-            }
-        }
-
-        let Some(handler) = &self.handler else {
-            if let Some(message) = load_error {
-                bail!(
-                    "Bash requires sandbox permission and no interactive UI is available. {message}"
-                );
-            }
-            bail!("Bash requires sandbox permission and no interactive UI is available.");
+        let review_req = AutoReviewRequest {
+            tool: "bash".into(),
+            agent: None,
+            mode,
+            cwd: cwd
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("/")),
+            trigger_reason: summary,
+            action_summary: pp_core::logging::diagnostic_text(&grant.command),
+            requested_writable: grant.writable.clone(),
+            requested_protected: grant.allow_protected.clone(),
+            requested_network: grant.network,
         };
-        let decision = handler(
-            PermissionRequest {
-                tool: "bash".into(),
-                agent: None,
-                reason,
-                session_grant: true,
-                persistent_grant,
-            },
+        let request = PermissionRequest {
+            tool: "bash".into(),
+            agent: None,
+            reason,
+            session_grant: true,
+            persistent_grant,
+        };
+        self.decide_with_optional_review(
+            mode,
+            request,
+            review_req,
+            Some(GrantTarget::Sandbox(grant)),
+            load_error.as_deref(),
             cancellation,
-        )?;
-        pp_core::cancellation::check(cancellation)?;
-        match decision {
-            PermissionDecision::Approve => Ok(()),
-            PermissionDecision::ApproveSession => {
-                self.sandbox_grants
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .insert(grant);
-                Ok(())
-            }
-            PermissionDecision::ApprovePersistently if persistent_grant => {
-                self.store
-                    .as_ref()
-                    .expect("persistent grant option requires a rules store")
-                    .save(grant)?;
-                pp_core::cancellation::check(cancellation)?;
-                Ok(())
-            }
-            PermissionDecision::ApprovePersistently => {
-                bail!("persistent permission is unavailable")
-            }
-            PermissionDecision::Deny => bail!("Bash sandbox permission was denied by the user."),
-        }
+        )
     }
 
     pub fn label(&mut self, label: String, owner: String) {
@@ -591,6 +520,31 @@ impl Gate {
         }
     }
 
+    fn insert_session_grants(
+        &self,
+        rules: Option<Vec<BashRule>>,
+        sandbox: Option<SandboxGrant>,
+        read_paths: Option<Vec<PathBuf>>,
+    ) {
+        if let Some(rules) = rules {
+            let mut bash_grants = self.bash_grants.lock().unwrap_or_else(|e| e.into_inner());
+            bash_grants.extend(rules);
+        }
+        if let Some(sandbox) = sandbox {
+            self.sandbox_grants
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(sandbox);
+        }
+        if let Some(read_paths) = read_paths {
+            let mut read_grants = self
+                .read_path_grants
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            read_grants.extend(read_paths);
+        }
+    }
+
     pub(crate) fn prompt_user(
         &self,
         request: PermissionRequest,
@@ -635,29 +589,13 @@ impl Gate {
                                 .insert(tool_name);
                         }
                         Some(GrantTarget::BashRules(rules)) => {
-                            let mut bash_grants =
-                                self.bash_grants.lock().unwrap_or_else(|e| e.into_inner());
-                            for rule in rules {
-                                bash_grants.insert(rule);
-                            }
+                            self.insert_session_grants(Some(rules), None, None);
                         }
                         Some(GrantTarget::Sandbox(grant)) => {
-                            self.sandbox_grants
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .insert(grant);
+                            self.insert_session_grants(None, Some(grant), None);
                         }
                         Some(GrantTarget::BashAndSandbox { rules, sandbox }) => {
-                            let mut bash_grants =
-                                self.bash_grants.lock().unwrap_or_else(|e| e.into_inner());
-                            for rule in rules {
-                                bash_grants.insert(rule);
-                            }
-                            drop(bash_grants);
-                            self.sandbox_grants
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .insert(sandbox);
+                            self.insert_session_grants(Some(rules), Some(sandbox), None);
                         }
                         Some(GrantTarget::WorkspacePath { abs, .. })
                         | Some(GrantTarget::HostPath(abs)) => {
@@ -667,39 +605,14 @@ impl Gate {
                                 .insert(abs);
                         }
                         Some(GrantTarget::HostReadPaths(paths)) => {
-                            let mut read_grants = self
-                                .read_path_grants
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            for path in paths {
-                                read_grants.insert(path);
-                            }
+                            self.insert_session_grants(None, None, Some(paths));
                         }
                         Some(GrantTarget::BashAndOutsideReads {
                             rules,
                             sandbox,
                             read_paths,
                         }) => {
-                            if let Some(rules) = rules {
-                                let mut bash_grants =
-                                    self.bash_grants.lock().unwrap_or_else(|e| e.into_inner());
-                                for rule in rules {
-                                    bash_grants.insert(rule);
-                                }
-                            }
-                            if let Some(sandbox) = sandbox {
-                                self.sandbox_grants
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .insert(sandbox);
-                            }
-                            let mut read_grants = self
-                                .read_path_grants
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            for path in read_paths {
-                                read_grants.insert(path);
-                            }
+                            self.insert_session_grants(rules, sandbox, Some(read_paths));
                         }
                         Some(GrantTarget::Network) => {
                             *self.network_grant.lock().unwrap_or_else(|e| e.into_inner()) = true;
@@ -747,12 +660,7 @@ impl Gate {
                         if let Some(sandbox) = sandbox {
                             store.save(sandbox)?;
                         }
-                        for abs in read_paths {
-                            let raw = abs
-                                .to_str()
-                                .ok_or_else(|| anyhow::anyhow!("non-UTF-8 path cannot be saved"))?;
-                            store.save_host_fs(raw, FsAccess::Read)?;
-                        }
+                        store.save_host_reads(&read_paths)?;
                     }
                     Some(GrantTarget::Network) => store.save_network_enabled(true)?,
                     None => bail!("{name} was denied by the user."),

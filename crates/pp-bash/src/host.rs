@@ -25,7 +25,7 @@ use std::{
     io::{self, PipeReader, PipeWriter, Read},
     path::Path,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
@@ -147,11 +147,7 @@ struct RunReport {
     error: Option<anyhow::Error>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use pp_core::util::lock;
 
 /// Execute one embedded shell on the current caller thread until both the interpreter and managed
 /// external programs have finished.

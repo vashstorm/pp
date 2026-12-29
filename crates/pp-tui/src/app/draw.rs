@@ -167,13 +167,11 @@ impl App {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        if !self.native_render
-            && let Some(wizard) = &mut self.first_setting
-        {
-            wizard.draw(frame, area);
-            return;
-        }
         if !self.native_render {
+            if let Some(wizard) = &mut self.first_setting {
+                wizard.draw(frame, area);
+                return;
+            }
             match &mut self.settings_view {
                 Some(super::settings::SettingsView::General(panel)) => {
                     panel.draw(frame, area);
@@ -211,65 +209,51 @@ impl App {
                 }
                 None => {}
             }
-        }
-        if !self.native_render && self.ask_panel.is_none() && self.subagent_panel.is_some() {
-            if let Some(panel) = &mut self.subagent_panel {
+            if self.ask_panel.is_none()
+                && let Some(panel) = &mut self.subagent_panel
+            {
                 panel.draw(frame, area, &mut self.child_drafts, &self.cost_display);
+                return;
             }
-
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.auth_panel
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.plan_leave_confirmation
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.session_panel
-        {
-            panel.draw(frame, area);
-
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.doctor_panel
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.context_panel
-        {
-            panel.draw(frame, area);
-            return;
-        }
-        if !self.native_render
-            && let Some(panel) = &mut self.tree_panel
-            && !panel.is_loading()
-        {
-            let available = area.height.saturating_sub(1);
-            let height = available.saturating_sub(1);
-            panel.draw(frame, Rect::new(area.x, area.y, area.width, height));
-            if available > 0 {
-                frame.render_widget(
-                    key_hint::line(tree::hint()),
-                    Rect::new(area.x, area.y + height, area.width, 1),
+            if let Some(panel) = &mut self.auth_panel {
+                panel.draw(frame, area);
+                return;
+            }
+            if let Some(panel) = &mut self.plan_leave_confirmation {
+                panel.draw(frame, area);
+                return;
+            }
+            if let Some(panel) = &mut self.session_panel {
+                panel.draw(frame, area);
+                return;
+            }
+            if let Some(panel) = &mut self.doctor_panel {
+                panel.draw(frame, area);
+                return;
+            }
+            if let Some(panel) = &mut self.context_panel {
+                panel.draw(frame, area);
+                return;
+            }
+            if let Some(panel) = &mut self.tree_panel
+                && !panel.is_loading()
+            {
+                let available = area.height.saturating_sub(1);
+                let height = available.saturating_sub(1);
+                panel.draw(frame, Rect::new(area.x, area.y, area.width, height));
+                if available > 0 {
+                    frame.render_widget(
+                        key_hint::line(tree::hint()),
+                        Rect::new(area.x, area.y + height, area.width, 1),
+                    );
+                }
+                self.draw_primary_statusline(
+                    frame,
+                    Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                    context,
                 );
+                return;
             }
-            self.draw_primary_statusline(
-                frame,
-                Rect::new(area.x, area.bottom() - 1, area.width, 1),
-                context,
-            );
-
-            return;
         }
         if !self.native_render
             && let Some(panel) = &mut self.plan_panel

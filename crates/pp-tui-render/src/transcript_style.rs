@@ -15,155 +15,57 @@ pub(crate) fn is_mcp_tool(name: &str) -> bool {
     name == "mcp_call" || name.starts_with("mcp__")
 }
 
-pub fn accent() -> Color {
-    theme::palette().accent
-}
-pub fn text() -> Color {
-    theme::palette().text
-}
-pub fn activity() -> Color {
-    theme::palette().activity
-}
-pub fn muted() -> Color {
-    theme::palette().muted
-}
-pub fn dim() -> Color {
-    theme::palette().dim
-}
-pub fn code() -> Color {
-    theme::palette().code
-}
-pub fn code_block() -> Color {
-    theme::palette().code_block
-}
-pub fn link() -> Color {
-    theme::palette().link
-}
-pub fn added() -> Color {
-    theme::palette().added
-}
-pub fn md_bg() -> Color {
-    theme::palette().md_bg
-}
-pub fn md_text() -> Color {
-    theme::palette().md_text
-}
-pub fn md_heading() -> Color {
-    theme::palette().md_heading
-}
-pub fn md_code() -> Color {
-    theme::palette().md_code
-}
-pub fn md_strong() -> Color {
-    theme::palette().md_strong
-}
-pub fn md_bullet() -> Color {
-    theme::palette().md_bullet
-}
-pub fn md_border() -> Color {
-    theme::palette().md_border
-}
-pub fn todo_active() -> Color {
-    theme::palette().todo_active
-}
-pub fn error_border() -> Color {
-    theme::palette().error_border
-}
-pub fn removed() -> Color {
-    theme::palette().removed
-}
-pub fn attachment_color() -> Color {
-    theme::palette().attachment_color
-}
-pub fn tool_border() -> Color {
-    theme::palette().tool_border
-}
-pub fn eval_title() -> Color {
-    theme::palette().eval_title
-}
-pub fn eval_py_title() -> Color {
-    theme::palette().eval_py_title
-}
-pub fn eval_js_title() -> Color {
-    theme::palette().eval_js_title
-}
-pub fn mcp_server() -> Color {
-    theme::palette().mcp_server
-}
-pub fn mcp_tool() -> Color {
-    theme::palette().mcp_tool
-}
-pub fn tool_pending_bg() -> Color {
-    theme::palette().tool_pending_bg
-}
-pub fn tool_success_bg() -> Color {
-    theme::palette().tool_success_bg
-}
-pub fn tool_error_bg() -> Color {
-    theme::palette().tool_error_bg
-}
-pub fn ask_bg() -> Color {
-    theme::palette().ask_bg
-}
-pub fn ask_border() -> Color {
-    theme::palette().ask_border
-}
-pub fn ask_tab_bg() -> Color {
-    theme::palette().ask_tab_bg
-}
-pub fn read_text() -> Color {
-    theme::palette().read_text
-}
-pub fn read_summary_path() -> Color {
-    theme::palette().accent
-}
-pub fn read_summary_meta() -> Color {
-    theme::palette().read_summary_meta
-}
-pub fn rg_title() -> Color {
-    theme::palette().rg_title
-}
-pub fn rg_text() -> Color {
-    theme::palette().rg_text
-}
-pub fn rg_meta() -> Color {
-    theme::palette().rg_meta
-}
-pub fn tool_command() -> Color {
-    theme::palette().tool_command
-}
-pub fn edit_text() -> Color {
-    theme::palette().edit_text
-}
-pub fn edit_meta() -> Color {
-    theme::palette().edit_meta
-}
-pub fn edit_added() -> Color {
-    theme::palette().edit_added
-}
-pub fn edit_removed() -> Color {
-    theme::palette().edit_removed
-}
-pub fn edit_keyword() -> Color {
-    theme::palette().edit_keyword
-}
-pub fn edit_type() -> Color {
-    theme::palette().edit_type
-}
-pub fn edit_string() -> Color {
-    theme::palette().edit_string
-}
-pub fn edit_number() -> Color {
-    theme::palette().edit_number
-}
-pub fn syntax_keyword() -> Color {
-    theme::palette().syntax_keyword
-}
-pub fn syntax_comment() -> Color {
-    theme::palette().syntax_comment
-}
-pub fn syntax_function() -> Color {
-    theme::palette().syntax_function
+theme::palette_getters! {
+    pub accent => accent,
+    pub text => text,
+    pub activity => activity,
+    pub muted => muted,
+    pub dim => dim,
+    pub code => code,
+    pub code_block => code_block,
+    pub link => link,
+    pub added => added,
+    pub md_bg => md_bg,
+    pub md_text => md_text,
+    pub md_heading => md_heading,
+    pub md_code => md_code,
+    pub md_strong => md_strong,
+    pub md_bullet => md_bullet,
+    pub md_border => md_border,
+    pub todo_active => todo_active,
+    pub error_border => error_border,
+    pub removed => removed,
+    pub attachment_color => attachment_color,
+    pub tool_border => tool_border,
+    pub eval_title => eval_title,
+    pub eval_py_title => eval_py_title,
+    pub eval_js_title => eval_js_title,
+    pub mcp_server => mcp_server,
+    pub mcp_tool => mcp_tool,
+    pub tool_pending_bg => tool_pending_bg,
+    pub tool_success_bg => tool_success_bg,
+    pub tool_error_bg => tool_error_bg,
+    pub ask_bg => ask_bg,
+    pub ask_border => ask_border,
+    pub ask_tab_bg => ask_tab_bg,
+    pub read_text => read_text,
+    pub read_summary_path => accent,
+    pub read_summary_meta => read_summary_meta,
+    pub rg_title => rg_title,
+    pub rg_text => rg_text,
+    pub rg_meta => rg_meta,
+    pub tool_command => tool_command,
+    pub edit_text => edit_text,
+    pub edit_meta => edit_meta,
+    pub edit_added => edit_added,
+    pub edit_removed => edit_removed,
+    pub edit_keyword => edit_keyword,
+    pub edit_type => edit_type,
+    pub edit_string => edit_string,
+    pub edit_number => edit_number,
+    pub syntax_keyword => syntax_keyword,
+    pub syntax_comment => syntax_comment,
+    pub syntax_function => syntax_function,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -555,28 +457,10 @@ pub fn status_dot(active: bool) -> &'static str {
     status_dot_for(active, theme::current_icons())
 }
 
-pub fn favorite_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "",
-        IconMode::Unicode => "★",
-        IconMode::Ascii => "*",
-    }
-}
-
-pub fn default_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "",
-        IconMode::Unicode => "⚑",
-        IconMode::Ascii => "#",
-    }
-}
-
-pub fn current_icon(icons: IconMode) -> &'static str {
-    match icons {
-        IconMode::Nerd => "",
-        IconMode::Unicode => "✓",
-        IconMode::Ascii => "+",
-    }
+theme::icon_triples! {
+    pub favorite_icon => ("", "★", "*"),
+    pub default_icon => ("", "⚑", "#"),
+    pub current_icon => ("", "✓", "+"),
 }
 
 /// Static badge suffix combining optional `(favorite, default, current)` icons for `Menu` items.

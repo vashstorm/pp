@@ -8,7 +8,7 @@ use pp_config::plugins::{
 };
 use pp_core::cancellation::CancellationToken;
 use std::{
-    io::{self, BufRead, IsTerminal, Write},
+    io::{self, BufRead, IsTerminal},
     path::Path,
 };
 
@@ -340,6 +340,26 @@ pub fn execute_command(
     }
 }
 
+pub(crate) fn confirm_install(
+    summary: &PluginInstallSummary,
+    non_interactive: bool,
+    stderr: &mut impl io::Write,
+    read_line: impl FnOnce() -> Result<Option<String>>,
+) -> Result<bool> {
+    writeln!(stderr, "{}", format_install_summary(summary))?;
+    if non_interactive || !io::stdin().is_terminal() {
+        bail!("non-interactive plugin install requires --yes");
+    }
+    write!(
+        stderr,
+        "Install and enable plugin `{}` (its hooks and MCP servers will run with your user permissions)? [y/N]: ",
+        summary.name
+    )?;
+    stderr.flush()?;
+    Ok(read_line()?
+        .is_some_and(|answer| matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")))
+}
+
 /// CLI `pp plugins ...` entry point (usable without model configuration).
 pub fn run_subcommand(plugins_dir: &Path, agent_dir: &Path, args: &[String]) -> Result<String> {
     let joined = args.join(" ");
@@ -356,23 +376,14 @@ pub fn run_subcommand(plugins_dir: &Path, agent_dir: &Path, args: &[String]) -> 
                 return Ok(true);
             }
             let mut stderr = io::stderr().lock();
-            writeln!(stderr, "{}", format_install_summary(&staged.summary))?;
-            if !io::stdin().is_terminal() {
-                bail!("non-interactive plugin install requires --yes");
-            }
-            write!(
-                stderr,
-                "Install and enable plugin `{}` (its hooks and MCP servers will run with your user permissions)? [y/N]: ",
-                staged.summary.name
-            )?;
-            stderr.flush()?;
-            let mut line = String::new();
-            io::stdin()
-                .lock()
-                .read_line(&mut line)
-                .context("reading confirmation")?;
-            let answer = line.trim().to_ascii_lowercase();
-            Ok(matches!(answer.as_str(), "y" | "yes"))
+            confirm_install(&staged.summary, false, &mut stderr, || {
+                let mut line = String::new();
+                io::stdin()
+                    .lock()
+                    .read_line(&mut line)
+                    .context("reading confirmation")?;
+                Ok(Some(line))
+            })
         },
         &token,
     )?;

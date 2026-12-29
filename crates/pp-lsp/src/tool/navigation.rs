@@ -13,8 +13,8 @@ use super::format::{
     parse_locations,
 };
 use super::position::position_json;
-use super::servers::{display_path, real_servers_for, resolve_path};
-use super::{Action, Params, deny_service, done, project_aware, with_server, with_useless};
+use super::servers::resolve_single_target;
+use super::{Action, Params, done, project_aware, with_server, with_useless};
 
 /// Actions that require an explicit `symbol` (on project-aware servers).
 const SYMBOL_REQUIRED_ACTIONS: &[&str] = &["definition", "references", "rename"];
@@ -36,19 +36,11 @@ pub(super) fn navigation(
     let action = params.action;
     let file = params.file()?;
     ensure!(file != "*", "{} requires a concrete file", action.as_str());
-    let path = resolve_path(registry.cwd(), file);
-    let definitions = real_servers_for(registry, &path);
-    let Some(definition) = definitions.first().cloned() else {
-        return Ok(done(
-            action,
-            false,
-            format!(
-                "No language server covers {}.",
-                display_path(registry.cwd(), &path)
-            ),
-        ));
-    };
-    let client = registry.ensure_client(&definition.name, deadline, cancellation)?;
+    let (path, definition, client) =
+        match resolve_single_target(registry, action, file, deadline, cancellation)? {
+            Ok(found) => found,
+            Err(missing) => return Ok(missing),
+        };
     let aware = project_aware(&definition);
     let supported = match action {
         Action::Definition => client.capabilities.definition,
@@ -84,9 +76,7 @@ pub(super) fn navigation(
     }
     client.require_workspace_ready(deadline, cancellation)?;
     let line = params.line.unwrap_or(1);
-    let mut service = deny_service();
-    let (content, useless) =
-        client.operation(deadline, cancellation, &mut service, |op| {
+    let (content, useless) = client.operation(deadline, cancellation, |op| {
             let state = client.open_or_refresh(op, &path)?;
             let position = position_json(&state.text, line, params.symbol.as_deref())?;
             let uri = state.uri.clone();

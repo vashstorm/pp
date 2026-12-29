@@ -183,26 +183,14 @@ fn summarize_fallback(
     let result = match &mut session {
         Session::Completion(request) => {
             request.max_completion_tokens = Some(spec.output_limit);
-            if let Some(window) = window {
-                ensure!(
-                    u128::from(estimate_tokens(request)?) + u128::from(spec.output_limit)
-                        <= u128::from(window),
-                    "cannot compact: summary request exceeds context window"
-                );
-            }
+            ensure_summary_within_window(request, window, spec.output_limit, None)?;
             alternate
                 .complete_summary(request, cancellation, &mut sent, &mut |_| {})
                 .and_then(completion_summary_text)
         }
         Session::Response(request) => {
             request.max_output_tokens = Some(spec.output_limit);
-            if let Some(window) = window {
-                ensure!(
-                    u128::from(estimate_tokens(request)?) + u128::from(spec.output_limit)
-                        <= u128::from(window),
-                    "cannot compact: summary request exceeds context window"
-                );
-            }
+            ensure_summary_within_window(request, window, spec.output_limit, None)?;
             alternate
                 .respond_summary(request, cancellation, &mut sent, &mut |_| {})
                 .and_then(response_summary_text)
@@ -483,16 +471,7 @@ impl Agent {
             fallback_system_without_tools: fallback_system_without_tools.as_deref(),
         };
         emit(AgentEvent::CompactionStarted { automatic });
-        let metadata = Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
-            model_reference: &self.current_model.reference,
-            think_level: self.think_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
-        };
+        let metadata = super::agent_metadata!(self);
         self.client.set_stats_context(self.journal.stats_context(
             &metadata,
             if automatic { "auto_compact" } else { "compact" },

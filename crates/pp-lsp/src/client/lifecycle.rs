@@ -9,13 +9,13 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use crate::config::ServerDefinition;
-use crate::transport::{ProcessSlot, ServerRequest, Transport};
+use crate::transport::{ProcessSlot, Transport};
 use crate::types::{PublishDiagnosticsParams, ServerCapabilities};
 use pp_core::cancellation::CancellationToken;
 
 use super::diagnostics::{Diagnostics, Signals};
 use super::document::DocumentState;
-use super::handshake::{initialize_handshake, startup_failure, unauthorized_edit};
+use super::handshake::{initialize_handshake, startup_failure};
 use super::workspace::{WorkspaceStatus, folder_json};
 use super::{EXIT_GRACE, HANDSHAKE_GRACE, SHUTDOWN_TIMEOUT};
 
@@ -39,25 +39,6 @@ pub(crate) struct Client {
     pub(super) folders: Mutex<Vec<PathBuf>>,
     /// A one-time ContentModified retry is allowed only after a workspace root was appended.
     pub(super) roots_added: AtomicBool,
-}
-
-/// Tracks the transport's active operations; applyEdit is always rejected in the transport layer.
-/// The count is guaranteed to drop back even if the operation body panics.
-pub(super) struct ActiveOperation<'a> {
-    transport: &'a Transport,
-}
-
-impl<'a> ActiveOperation<'a> {
-    pub(super) fn new(transport: &'a Transport) -> Self {
-        transport.begin_operation();
-        Self { transport }
-    }
-}
-
-impl Drop for ActiveOperation<'_> {
-    fn drop(&mut self) {
-        self.transport.end_operation();
-    }
 }
 
 impl Client {
@@ -194,14 +175,9 @@ impl Client {
     fn shutdown_transport(&self) -> Result<()> {
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
         let cancellation = CancellationToken::new();
-        let mut service = |request: ServerRequest| request.respond(unauthorized_edit());
-        let _ = self.transport.request(
-            "shutdown",
-            Value::Null,
-            deadline,
-            &cancellation,
-            &mut service,
-        );
+        let _ = self
+            .transport
+            .request("shutdown", Value::Null, deadline, &cancellation);
         let _ = self.transport.notify("exit", Value::Null);
         self.transport
             .terminate(EXIT_GRACE)
@@ -285,12 +261,10 @@ mod integration {
         let worker = {
             let client = client.clone();
             std::thread::spawn(move || {
-                let mut service = |request: ServerRequest| request.respond(unauthorized_edit());
                 client
                     .operation(
                         Instant::now() + Duration::from_secs(5),
                         &CancellationToken::new(),
-                        &mut service,
                         |_op| {
                             entered_tx.send(()).unwrap();
                             release_rx.recv().unwrap();

@@ -1,36 +1,24 @@
-use super::Read;
 use super::ReadContext;
 use super::ReadResult;
 use super::selector::Target;
 use anyhow::Result;
-pub use pp_workspace::image::decode_image;
 pub(crate) use pp_workspace::image::is_image;
 #[cfg(test)]
 use pp_workspace::image::{
     MAX_IMAGE_INPUT_BYTES as MAX_INPUT_BYTES, MAX_IMAGE_SIDE, VISION_MAX_IMAGE_SIDE,
 };
 
-pub(super) struct ImageReader;
-pub(super) struct ImageInput {
-    pub(super) target: Target,
-    pub(super) bytes: Vec<u8>,
-}
-
-impl Read for ImageReader {
-    type Input = ImageInput;
-
-    fn read(
-        &self,
-        ImageInput { target, bytes }: Self::Input,
-        context: &mut ReadContext<'_, '_>,
-    ) -> Result<ReadResult> {
-        target.validate_image()?;
-        let decoded = context.cache.images.decode(&target.source, &bytes)?;
-        Ok(ReadResult {
-            value: decoded.value,
-            images: decoded.images,
-        })
-    }
+pub(super) fn read(
+    target: Target,
+    bytes: Vec<u8>,
+    context: &mut ReadContext<'_, '_>,
+) -> Result<ReadResult> {
+    target.validate_image()?;
+    let decoded = context.cache.images.decode(&target.source, &bytes)?;
+    Ok(ReadResult {
+        value: decoded.value,
+        images: decoded.images,
+    })
 }
 
 #[cfg(test)]
@@ -44,19 +32,16 @@ mod tests {
     use std::path::Path;
 
     fn read_image(bytes: Vec<u8>) -> Result<ReadResult> {
-        ImageReader.read(
-            ImageInput {
-                target: Target::parse("fixture", Path::new("."))?,
-                bytes,
-            },
-            &mut ReadContext {
-                snapshots: None,
-                limits: ToolLimits::default(),
-                mode: EditMode::Replace,
-                cache: &mut WebCache::default(),
-                fetch: &mut |_, _| unreachable!(),
-                cancellation: &CancellationToken::new(),
-            },
+        read(
+            Target::parse("fixture", Path::new("."))?,
+            bytes,
+            &mut ReadContext::local(
+                ToolLimits::default(),
+                EditMode::Replace,
+                &mut WebCache::default(),
+                &mut |_, _| unreachable!("local image test"),
+                &CancellationToken::new(),
+            ),
         )
     }
 

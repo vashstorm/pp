@@ -348,6 +348,20 @@ pub(crate) fn prepare_batch(
 }
 
 impl super::Agent {
+    fn run_hook_event(
+        &mut self,
+        event: HookEvent,
+        payload: &Payload<'_>,
+        cancellation: &CancellationToken,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<Option<HookEffect>> {
+        let Some(session) = self.prepare_hook_session(event)? else {
+            return Ok(None);
+        };
+        let effect = session.run(event, payload, cancellation, emit)?;
+        Ok(Some(effect))
+    }
+
     /// SessionStart check once per session lifecycle on root Execute before UserPromptSubmit.
     pub(in crate::agent) fn hook_session_start(
         &mut self,
@@ -355,17 +369,12 @@ impl super::Agent {
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<Option<HookEffect>> {
-        let session = self.prepare_hook_session(HookEvent::SessionStart)?;
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let effect = session.run(
+        self.run_hook_event(
             HookEvent::SessionStart,
             &Payload::SessionStart { source },
             cancellation,
             emit,
-        )?;
-        Ok(Some(effect))
+        )
     }
 
     /// Input check before submission; `None` when no handler matches or the current path is ineligible.
@@ -375,17 +384,12 @@ impl super::Agent {
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<Option<HookEffect>> {
-        let session = self.prepare_hook_session(HookEvent::UserPromptSubmit)?;
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let effect = session.run(
+        self.run_hook_event(
             HookEvent::UserPromptSubmit,
             &Payload::UserPrompt { prompt },
             cancellation,
             emit,
-        )?;
-        Ok(Some(effect))
+        )
     }
 
     /// Stop check on a natural completion candidate; only the root Execute path is eligible.
@@ -396,11 +400,7 @@ impl super::Agent {
         cancellation: &CancellationToken,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<Option<HookEffect>> {
-        let session = self.prepare_hook_session(HookEvent::Stop)?;
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let effect = session.run(
+        self.run_hook_event(
             HookEvent::Stop,
             &Payload::Stop {
                 stop_hook_active,
@@ -408,8 +408,7 @@ impl super::Agent {
             },
             cancellation,
             emit,
-        )?;
-        Ok(Some(effect))
+        )
     }
 
     /// Establish a session only when that event will run; otherwise allocate no process and no log.
@@ -428,16 +427,7 @@ impl super::Agent {
         if !scope.enabled(event) {
             return Ok(None);
         }
-        let metadata = Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
-            model_reference: &self.current_model.reference,
-            think_level: self.think_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
-        };
+        let metadata = super::agent_metadata!(self);
         let session_ref = SessionRef::from(&self.session);
         let session = HookSession::prepare(
             scope,

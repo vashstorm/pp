@@ -324,14 +324,9 @@ pub(in crate::tools) fn parse_args(arguments: &str, cwd: &Path) -> Result<String
 
 fn expand_local_path(raw: &str, cwd: &Path) -> PathBuf {
     if !cwd.join(raw).exists()
-        && let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty())
+        && let Some(expanded) = crate::tools::dispatch::expand_tilde_env(raw)
     {
-        if raw == "~" {
-            return PathBuf::from(home);
-        }
-        if let Some(rest) = raw.strip_prefix("~/") {
-            return PathBuf::from(home).join(rest);
-        }
+        return expanded;
     }
     cwd.join(raw)
 }

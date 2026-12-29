@@ -149,6 +149,13 @@ pub fn check(token: &CancellationToken) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether the error chain contains a control error (`Cancelled` or `CleanupError`).
+pub fn is_control_error(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<Cancelled>() || cause.is::<CleanupError>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

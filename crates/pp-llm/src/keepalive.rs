@@ -120,6 +120,52 @@ fn finish_reason_label(reason: FinishReason) -> &'static str {
     }
 }
 
+fn run_guarded_keepalive<'a, S, OpenFut, ConsumeFut>(
+    this: &'a OpenAiClient,
+    cancellation: &'a CancellationToken,
+    is_settled: &'a mut dyn FnMut() -> bool,
+    api: &'static str,
+    open: impl FnOnce(&'a async_openai::Client<async_openai::config::OpenAIConfig>) -> OpenFut,
+    consume: impl FnOnce(
+        S,
+        tokio::time::Instant,
+        &'a CancellationToken,
+        &'a mut dyn FnMut() -> bool,
+    ) -> ConsumeFut,
+) -> (bool, StreamState)
+where
+    OpenFut: std::future::Future<Output = Result<S, OpenAIError>>,
+    ConsumeFut: std::future::Future<Output = StreamState>,
+{
+    let client = this
+        .client
+        .as_ref()
+        .expect("ensure_ready initializes client");
+    let runtime = this
+        .runtime
+        .as_ref()
+        .expect("ensure_ready initializes runtime");
+    let mut attempted = false;
+    let state = runtime.block_on(async {
+        let deadline = tokio::time::Instant::now() + KEEPALIVE_TIMEOUT;
+        if cancellation.is_cancelled() || is_settled() {
+            return StreamState::Aborted { ttft_ms: None };
+        }
+        attempted = true;
+        let opened = match await_guarded(open(client), deadline, cancellation, is_settled).await {
+            Guarded::Ready(opened) => opened,
+            Guarded::Aborted => return StreamState::Aborted { ttft_ms: None },
+            Guarded::Timeout => return StreamState::TimedOut { ttft_ms: None },
+        };
+        let stream = match opened {
+            Ok(stream) => stream,
+            Err(error) => return keepalive_open_failure(error, api),
+        };
+        consume(stream, deadline, cancellation, is_settled).await
+    });
+    (attempted, state)
+}
+
 fn keepalive_open_failure(error: OpenAIError, api: &str) -> StreamState {
     StreamState::Failed {
         outcome: classify_provider_error(&error),
@@ -192,41 +238,13 @@ impl OpenAiClient {
             Err(outcome) => return outcome,
         };
         let started_at = Instant::now();
-        let mut attempted = false;
-        let state = {
-            let client = self
-                .client
-                .as_ref()
-                .expect("ensure_ready initializes client");
-            let runtime = self
-                .runtime
-                .as_ref()
-                .expect("ensure_ready initializes runtime");
-            runtime.block_on(async {
-                let deadline = tokio::time::Instant::now() + KEEPALIVE_TIMEOUT;
-                if cancellation.is_cancelled() || is_settled() {
-                    return StreamState::Aborted { ttft_ms: None };
-                }
-                attempted = true;
-                let chat = client.chat();
-                let opened = match await_guarded(
-                    chat.create_stream_byot::<_, ChatEvent>(wire),
-                    deadline,
-                    cancellation,
-                    is_settled,
-                )
-                .await
-                {
-                    Guarded::Ready(opened) => opened,
-                    Guarded::Aborted => return StreamState::Aborted { ttft_ms: None },
-                    Guarded::Timeout => return StreamState::TimedOut { ttft_ms: None },
-                };
-                let mut stream = match opened {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        return keepalive_open_failure(error, "Chat Completions");
-                    }
-                };
+        let (attempted, state) = run_guarded_keepalive(
+            self,
+            cancellation,
+            is_settled,
+            "Chat Completions",
+            |client| async move { client.chat().create_stream_byot::<_, ChatEvent>(wire).await },
+            |mut stream, deadline, cancellation, is_settled| async move {
                 let mut ttft_ms = None;
                 let mut usage = None;
                 let mut finish_reason = None;
@@ -309,8 +327,8 @@ impl OpenAiClient {
                         }
                     }
                 }
-            })
-        };
+            },
+        );
         self.finalize_keepalive(
             KeepaliveMeta {
                 protocol: "chat-completions",
@@ -364,41 +382,18 @@ impl OpenAiClient {
         is_settled: &mut dyn FnMut() -> bool,
     ) -> KeepaliveOutcome {
         let started_at = Instant::now();
-        let mut attempted = false;
-        let state = {
-            let client = self
-                .client
-                .as_ref()
-                .expect("ensure_ready initializes client");
-            let runtime = self
-                .runtime
-                .as_ref()
-                .expect("ensure_ready initializes runtime");
-            runtime.block_on(async {
-                let deadline = tokio::time::Instant::now() + KEEPALIVE_TIMEOUT;
-                if cancellation.is_cancelled() || is_settled() {
-                    return StreamState::Aborted { ttft_ms: None };
-                }
-                attempted = true;
-                let responses = client.responses();
-                let opened = match await_guarded(
-                    responses.create_stream_byot::<_, ResponseEvent>(wire),
-                    deadline,
-                    cancellation,
-                    is_settled,
-                )
-                .await
-                {
-                    Guarded::Ready(opened) => opened,
-                    Guarded::Aborted => return StreamState::Aborted { ttft_ms: None },
-                    Guarded::Timeout => return StreamState::TimedOut { ttft_ms: None },
-                };
-                let mut stream = match opened {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        return keepalive_open_failure(error, "Responses");
-                    }
-                };
+        let (attempted, state) = run_guarded_keepalive(
+            self,
+            cancellation,
+            is_settled,
+            "Responses",
+            |client| async move {
+                client
+                    .responses()
+                    .create_stream_byot::<_, ResponseEvent>(wire)
+                    .await
+            },
+            |mut stream, deadline, cancellation, is_settled| async move {
                 let mut ttft_ms = None;
                 loop {
                     match await_guarded(stream.next(), deadline, cancellation, is_settled).await {
@@ -446,8 +441,8 @@ impl OpenAiClient {
                         }
                     }
                 }
-            })
-        };
+            },
+        );
         self.finalize_keepalive(
             KeepaliveMeta {
                 protocol: "responses",

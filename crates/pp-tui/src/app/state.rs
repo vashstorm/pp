@@ -161,11 +161,7 @@ impl App {
         self.history_waiting_up = false;
         self.model_picker_draft = None;
         self.model_panel = None;
-        self.replace_settings_view(None);
-        self.context_panel = None;
-        self.close_doctor();
-        self.btw_panel = None;
-        self.help_panel = None;
+        self.clear_transient_overlays();
         self.file_paths.clear();
         self.file_directory.clear();
         self.dismiss_completion();
@@ -175,6 +171,14 @@ impl App {
         // ACKs of the same root are kept.
         self.hub_sync_root();
         error
+    }
+
+    fn clear_transient_overlays(&mut self) {
+        self.replace_settings_view(None);
+        self.context_panel = None;
+        self.close_doctor();
+        self.btw_panel = None;
+        self.help_panel = None;
     }
 
     pub(crate) fn fail_worker(&mut self) {
@@ -196,11 +200,7 @@ impl App {
         self.events = None;
         self.unavailable = Some(message.into());
         self.tree_panel = None;
-        self.context_panel = None;
-        self.close_doctor();
-        self.btw_panel = None;
-        self.help_panel = None;
-        self.replace_settings_view(None);
+        self.clear_transient_overlays();
         self.plan_list_panel = None;
         self.plan_list_pending = None;
         self.plan_reenter_standby = false;

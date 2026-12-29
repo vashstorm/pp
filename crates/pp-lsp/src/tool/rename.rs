@@ -11,9 +11,9 @@ use std::time::Instant;
 use pp_core::cancellation::CancellationToken;
 
 use super::position::position_json;
-use super::servers::{display_path, real_servers_for, resolve_path};
+use super::servers::resolve_single_target;
 use super::suggestion::{parse_workspace_edit, suggestion_result};
-use super::{Action, LspToolHost, Params, deny_service, done, project_aware, with_server};
+use super::{Action, LspToolHost, Params, done, project_aware, with_server};
 
 /// Issue `textDocument/rename` inside the operation already held, without re-entering it.
 fn rename_request(
@@ -54,19 +54,11 @@ pub(super) fn rename(
         .filter(|name| !name.is_empty())
         .context("rename requires `new_name`")?
         .to_owned();
-    let path = resolve_path(registry.cwd(), file);
-    let definitions = real_servers_for(registry, &path);
-    let Some(definition) = definitions.first().cloned() else {
-        return Ok(done(
-            action,
-            false,
-            format!(
-                "No language server covers {}.",
-                display_path(registry.cwd(), &path)
-            ),
-        ));
-    };
-    let client = registry.ensure_client(&definition.name, deadline, cancellation)?;
+    let (path, definition, client) =
+        match resolve_single_target(registry, action, file, deadline, cancellation)? {
+            Ok(found) => found,
+            Err(missing) => return Ok(missing),
+        };
     if !client.capabilities.rename {
         return Ok(with_server(
             done(
@@ -87,8 +79,7 @@ pub(super) fn rename(
         );
     }
     client.require_workspace_ready(deadline, cancellation)?;
-    let mut service = deny_service();
-    let edit = client.operation(deadline, cancellation, &mut service, |op| {
+    let edit = client.operation(deadline, cancellation, |op| {
         rename_request(
             op,
             &client,

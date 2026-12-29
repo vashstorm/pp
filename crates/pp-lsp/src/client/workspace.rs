@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::transport::{Failure, ServerRequest};
+use crate::transport::Failure;
 use crate::uri::path_to_uri;
 use pp_core::cancellation::CancellationToken;
 
-use super::handshake::unauthorized_edit;
 use super::{Client, DEFAULT_READY_POLL, DEFAULT_READY_SETTLE, DEFAULT_STATUS_TIMEOUT, Op, POLL};
 
 pub(super) const WORKSPACE_NOT_READY: &str =
@@ -189,7 +188,6 @@ impl Client {
         // Give notification-capable servers a chance to send their initial loading status before
         // using the legacy RPC. Once a notification arrives, it takes precedence over that RPC.
         let mut next_probe = Instant::now().checked_add(poll).unwrap_or(limit);
-        let mut service = |request: ServerRequest| request.respond(unauthorized_edit());
         loop {
             pp_core::cancellation::check(cancellation)?;
             if self.is_closed() {
@@ -219,7 +217,6 @@ impl Client {
                     json!({}),
                     poll_deadline,
                     cancellation,
-                    &mut service,
                 );
                 match probe {
                     Ok(Value::String(status))

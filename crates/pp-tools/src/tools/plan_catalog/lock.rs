@@ -39,30 +39,36 @@ pub struct PlanLease {
     file: File,
 }
 
+fn open_and_lock(dir: &File, name: &str, label: &str, busy_msg: &'static str) -> Result<File> {
+    let file = File::from(
+        rustix::fs::openat(
+            dir,
+            name,
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        )
+        .with_context(|| format!("opening {label} (symlinks are forbidden)"))?,
+    );
+    ensure!(
+        file.metadata()
+            .with_context(|| format!("checking {label}"))?
+            .is_file(),
+        "{label} path must be a regular file"
+    );
+    acquire_flock(&file, busy_msg)?;
+    Ok(file)
+}
+
 impl PlanLease {
     pub fn acquire(workspace: &Workspace, id: &str) -> Result<Self> {
         ensure!(valid_id(id), "plan id must be 32 hexadecimal characters");
         let locks = workspace
             .directory(&[OsString::from(LOCKS_DIR_NAME)], true)
             .context("opening plan lock directory (symlink paths are forbidden)")?;
-        let name = format!("{id}.lock");
-        let file = File::from(
-            rustix::fs::openat(
-                &locks,
-                name.as_str(),
-                OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(0o600),
-            )
-            .context("opening plan lock file (symlinks are forbidden)")?,
-        );
-        ensure!(
-            file.metadata()
-                .context("checking plan lock file")?
-                .is_file(),
-            "plan lock path must be a regular file"
-        );
-        acquire_flock(
-            &file,
+        let file = open_and_lock(
+            &locks,
+            &format!("{id}.lock"),
+            "plan lock file",
             "Plan is in use; stop the active task before managing it.",
         )?;
         Ok(Self {
@@ -92,23 +98,10 @@ impl PlanCatalogLock {
         let root = workspace
             .directory(&[], true)
             .context("opening plan directory (symlink paths are forbidden)")?;
-        let file = File::from(
-            rustix::fs::openat(
-                &root,
-                INDEX_LOCK_NAME,
-                OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(0o600),
-            )
-            .context("opening plan index lock file (symlinks are forbidden)")?,
-        );
-        ensure!(
-            file.metadata()
-                .context("checking plan index lock file")?
-                .is_file(),
-            "plan index lock path must be a regular file"
-        );
-        acquire_flock(
-            &file,
+        let file = open_and_lock(
+            &root,
+            INDEX_LOCK_NAME,
+            "plan index lock file",
             "Plan index is busy; retry the catalog update shortly.",
         )?;
         Ok(Self(file))

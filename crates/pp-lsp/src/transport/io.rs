@@ -5,7 +5,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::sync::Arc;
 
 use super::dispatch::{handle_notification, handle_server_request};
-use super::{BODY_LIMIT, Failure, HEADER_LIMIT, NotificationSink, RpcError, Shared};
+use super::{BODY_LIMIT, Failure, HEADER_LIMIT, NotificationSink, Shared};
 
 pub(super) fn writer_loop(
     mut stdin: impl Write,
@@ -56,14 +56,7 @@ pub(super) fn reader_loop(stdout: impl Read, shared: Arc<Shared>, sink: Notifica
                     continue;
                 };
                 let outcome = if let Some(error) = object.get("error") {
-                    Err(RpcError {
-                        code: error.get("code").and_then(Value::as_i64).unwrap_or(-32603),
-                        message: error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("LSP request failed")
-                            .to_owned(),
-                    })
+                    Err(error.get("code").and_then(Value::as_i64).unwrap_or(-32603))
                 } else {
                     Ok(object.get("result").cloned().unwrap_or(Value::Null))
                 };
@@ -299,7 +292,7 @@ mod tests {
         reader_loop(Cursor::new(input), shared.clone(), sink);
         assert!(shared.closed.load(Ordering::SeqCst));
         let error = rx.recv().expect("closed pending").unwrap_err();
-        assert_eq!(error.code, -32800);
+        assert_eq!(error, -32800);
         assert!(shared.pending.lock().unwrap().is_empty());
     }
 }

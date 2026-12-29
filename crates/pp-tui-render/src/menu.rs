@@ -9,42 +9,18 @@ use ratatui::{
     },
 };
 
-pub fn separator() -> Color {
-    crate::theme::palette().menu_separator
-}
-
-pub fn selected() -> Color {
-    crate::theme::palette().menu_selected
-}
-
 const MAX_ROWS: usize = 8;
 
-fn model_label() -> Color {
-    crate::theme::palette().menu_model_label
-}
-
-fn model_detail() -> Color {
-    crate::theme::palette().menu_model_detail
-}
-
-fn model_selected() -> Color {
-    crate::theme::palette().menu_model_selected
-}
-
-fn file_selected() -> Color {
-    crate::theme::palette().menu_file_selected
-}
-
-fn favorite() -> Color {
-    crate::theme::palette().menu_favorite
-}
-
-fn default_model() -> Color {
-    crate::theme::palette().menu_default_model
-}
-
-fn current_model() -> Color {
-    crate::theme::palette().menu_current_model
+crate::theme::palette_getters! {
+    pub separator => menu_separator,
+    pub selected => menu_selected,
+    model_label => menu_model_label,
+    model_detail => menu_model_detail,
+    model_selected => menu_model_selected,
+    file_selected => menu_file_selected,
+    favorite => menu_favorite,
+    default_model => menu_default_model,
+    current_model => menu_current_model,
 }
 
 pub fn model_icon_style(icon: &str) -> Style {

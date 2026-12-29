@@ -1,5 +1,4 @@
 //! Bounded Bash output, session resources and in-flight snapshots.
-use std::sync::{Mutex, MutexGuard};
 
 mod normalize;
 mod notice;
@@ -13,9 +12,7 @@ pub use sink::OutputSink;
 pub use store::Snapshot;
 pub use store::Store;
 
-fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(|error| error.into_inner())
-}
+use pp_core::util::lock;
 
 #[cfg(test)]
 mod fixtures {

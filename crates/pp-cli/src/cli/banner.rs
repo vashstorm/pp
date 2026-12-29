@@ -121,15 +121,8 @@ pub fn prelude_non_interactive(
     skills: &skills::SharedSkills,
     file_commands: &commands::FileCommands,
     resumed_id: Option<&str>,
-    bash_unsandboxed: bool,
     stderr: &mut impl Write,
 ) -> Result<()> {
-    if bash_unsandboxed {
-        writeln!(
-            stderr,
-            "note: bash is enabled without sandbox isolation (--sandbox off)."
-        )?;
-    }
     prelude_diagnostics(skills, file_commands, resumed_id, stderr)
 }
 

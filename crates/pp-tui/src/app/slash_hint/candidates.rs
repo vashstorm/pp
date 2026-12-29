@@ -65,13 +65,11 @@ impl App {
                                     .or_else(|| entry.category.clone())
                                     .or_else(|| entry.version.clone())
                                     .unwrap_or_else(|| "available".to_owned());
-                                MenuItem {
-                                    value: MenuAction::PluginInstallTarget(index),
-                                    label: format!("{}@{}", entry.name, entry.marketplace),
-                                    description: detail,
-                                    icon: None,
-                                    current: false,
-                                }
+                                plain_item(
+                                    MenuAction::PluginInstallTarget(index),
+                                    format!("{}@{}", entry.name, entry.marketplace),
+                                    detail,
+                                )
                             })
                             .collect();
                     }
@@ -102,13 +100,11 @@ impl App {
                                     "installed".to_owned()
                                 }
                             };
-                            MenuItem {
-                                value: MenuAction::PluginName(index),
-                                label: entry.name.clone(),
-                                description: format!("{origin} · {status}"),
-                                icon: None,
-                                current: false,
-                            }
+                            plain_item(
+                                MenuAction::PluginName(index),
+                                entry.name.clone(),
+                                format!("{origin} · {status}"),
+                            )
                         })
                         .collect()
                 })
@@ -119,13 +115,11 @@ impl App {
         let mut items = Vec::new();
         for (index, (name, description, _)) in commands::PLUGIN_SUBCOMMANDS.iter().enumerate() {
             if name.starts_with(prefix) {
-                items.push(MenuItem {
-                    value: MenuAction::PluginSubcommand(index),
-                    label: (*name).into(),
-                    description: (*description).into(),
-                    icon: None,
-                    current: false,
-                });
+                items.push(plain_item(
+                    MenuAction::PluginSubcommand(index),
+                    (*name).into(),
+                    (*description).into(),
+                ));
             }
         }
         SlashArgumentCandidates::from_items(items, 0)
@@ -143,13 +137,11 @@ impl App {
                 commands::PLUGIN_MARKETPLACE_SUBCOMMANDS.iter().enumerate()
             {
                 if name.starts_with(prefix) {
-                    items.push(MenuItem {
-                        value: MenuAction::PluginMarketplaceSubcommand(index),
-                        label: (*name).into(),
-                        description: (*description).into(),
-                        icon: None,
-                        current: false,
-                    });
+                    items.push(plain_item(
+                        MenuAction::PluginMarketplaceSubcommand(index),
+                        (*name).into(),
+                        (*description).into(),
+                    ));
                 }
             }
             return SlashArgumentCandidates::from_items(items, 0);
@@ -172,13 +164,11 @@ impl App {
                                 } else {
                                     "auto-update off"
                                 };
-                                MenuItem {
-                                    value: MenuAction::PluginMarketplaceName(index),
-                                    label: name.clone(),
-                                    description: auto.into(),
-                                    icon: None,
-                                    current: false,
-                                }
+                                plain_item(
+                                    MenuAction::PluginMarketplaceName(index),
+                                    name.clone(),
+                                    auto.into(),
+                                )
                             })
                             .collect()
                     })
@@ -197,12 +187,12 @@ impl App {
             ]
             .into_iter()
             .filter(|(_, label, _)| label.starts_with(&prefix))
-            .map(|(enabled, label, description)| MenuItem {
-                value: MenuAction::PluginAutoUpdateFlag(enabled),
-                label: label.into(),
-                description: description.into(),
-                icon: None,
-                current: false,
+            .map(|(enabled, label, description)| {
+                plain_item(
+                    MenuAction::PluginAutoUpdateFlag(enabled),
+                    label.into(),
+                    description.into(),
+                )
             })
             .collect();
             return SlashArgumentCandidates::from_items(items, 0);
@@ -233,12 +223,12 @@ impl App {
                             _ => false,
                         }
                 })
-                .map(|(index, entry)| MenuItem {
-                    value: MenuAction::McpServer(index),
-                    label: entry.name.clone(),
-                    description: format!("{} · {}", entry.source, entry.status),
-                    icon: None,
-                    current: false,
+                .map(|(index, entry)| {
+                    plain_item(
+                        MenuAction::McpServer(index),
+                        entry.name.clone(),
+                        format!("{} · {}", entry.source, entry.status),
+                    )
                 })
                 .collect();
             return SlashArgumentCandidates::from_items(items, 0);
@@ -256,13 +246,11 @@ impl App {
                 _ if prefix.is_empty() => continue,
                 _ => description,
             };
-            items.push(MenuItem {
-                value: MenuAction::McpSubcommand(index),
-                label: name.into(),
-                description: description.into(),
-                icon: None,
-                current: false,
-            });
+            items.push(plain_item(
+                MenuAction::McpSubcommand(index),
+                name.into(),
+                description.into(),
+            ));
         }
         items.sort_by_key(|item| item.label != "reconnect");
         SlashArgumentCandidates::from_items(items, 0)
@@ -315,13 +303,11 @@ impl App {
                 let prefix = words.get(1).copied().unwrap_or("");
                 if "--prefix".starts_with(prefix) {
                     return SlashArgumentCandidates {
-                        items: vec![MenuItem {
-                            value: MenuAction::PermissionPrefixFlag,
-                            label: "--prefix".into(),
-                            description: "Match any command starting with these tokens".into(),
-                            icon: None,
-                            current: false,
-                        }],
+                        items: vec![plain_item(
+                            MenuAction::PermissionPrefixFlag,
+                            "--prefix".into(),
+                            "Match any command starting with these tokens".into(),
+                        )],
                         preferred: 0,
                         allow_file_fallback: false,
                     };
@@ -349,13 +335,11 @@ impl App {
         }
         for (index, (name, description, _)) in commands::PERMISSION_SUBCOMMANDS.iter().enumerate() {
             if name.starts_with(&query) {
-                items.push(MenuItem {
-                    value: MenuAction::PermissionSubcommand(index),
-                    label: (*name).into(),
-                    description: (*description).into(),
-                    icon: None,
-                    current: false,
-                });
+                items.push(plain_item(
+                    MenuAction::PermissionSubcommand(index),
+                    (*name).into(),
+                    (*description).into(),
+                ));
             }
         }
         SlashArgumentCandidates::from_items(items, 0)
@@ -370,18 +354,20 @@ impl App {
         let items = SandboxMode::ALL
             .into_iter()
             .filter(|mode| mode.as_str().starts_with(&prefix))
-            .map(|mode| MenuItem {
-                value: MenuAction::SandboxMode(mode),
-                label: mode.as_str().into(),
-                description: match mode {
-                    SandboxMode::Auto => "Enable workspace-write when sandbox backend is available",
-                    SandboxMode::WorkspaceWrite => "Allow writes only in cwd and temp",
-                    SandboxMode::ReadOnly => "Block writes across workspace",
-                    SandboxMode::Off => "Disable sandbox for this session",
-                }
-                .into(),
-                icon: None,
-                current: false,
+            .map(|mode| {
+                plain_item(
+                    MenuAction::SandboxMode(mode),
+                    mode.as_str().into(),
+                    match mode {
+                        SandboxMode::Auto => {
+                            "Enable workspace-write when sandbox backend is available"
+                        }
+                        SandboxMode::WorkspaceWrite => "Allow writes only in cwd and temp",
+                        SandboxMode::ReadOnly => "Block writes across workspace",
+                        SandboxMode::Off => "Disable sandbox for this session",
+                    }
+                    .into(),
+                )
             })
             .collect();
         SlashArgumentCandidates::from_items(items, 0)
@@ -395,12 +381,12 @@ impl App {
         let items = pp_runtime::agent::DumpMode::ALL
             .into_iter()
             .filter(|mode| mode.as_str().starts_with(&prefix))
-            .map(|mode| MenuItem {
-                value: MenuAction::DumpMode(mode),
-                label: mode.as_str().into(),
-                description: mode.description().into(),
-                icon: None,
-                current: false,
+            .map(|mode| {
+                plain_item(
+                    MenuAction::DumpMode(mode),
+                    mode.as_str().into(),
+                    mode.description().into(),
+                )
             })
             .collect();
         SlashArgumentCandidates::from_items(items, 0)
@@ -414,12 +400,12 @@ impl App {
         let items = commands::CopyMode::ALL
             .into_iter()
             .filter(|mode| mode.as_str().starts_with(&prefix))
-            .map(|mode| MenuItem {
-                value: MenuAction::CopyMode(mode),
-                label: mode.as_str().into(),
-                description: mode.description().into(),
-                icon: None,
-                current: false,
+            .map(|mode| {
+                plain_item(
+                    MenuAction::CopyMode(mode),
+                    mode.as_str().into(),
+                    mode.description().into(),
+                )
             })
             .collect();
         SlashArgumentCandidates::from_items(items, 0)
@@ -522,13 +508,11 @@ impl App {
             let mut items = Vec::new();
             for (index, (name, description, _)) in commands::HOOK_SUBCOMMANDS.iter().enumerate() {
                 if name.starts_with(prefix) {
-                    items.push(MenuItem {
-                        value: MenuAction::HookSubcommand(index),
-                        label: (*name).into(),
-                        description: (*description).into(),
-                        icon: None,
-                        current: false,
-                    });
+                    items.push(plain_item(
+                        MenuAction::HookSubcommand(index),
+                        (*name).into(),
+                        (*description).into(),
+                    ));
                 }
             }
             return SlashArgumentCandidates::from_items(items, 0);
@@ -561,17 +545,15 @@ impl App {
                 };
                 if matches_action && number_str.starts_with(prefix) {
                     let status = if entry.enabled { "enabled" } else { "disabled" };
-                    items.push(MenuItem {
-                        value: MenuAction::HookNumber(number),
-                        label: number_str,
-                        description: format!(
+                    items.push(plain_item(
+                        MenuAction::HookNumber(number),
+                        number_str,
+                        format!(
                             "{} · {} ({status})",
                             group.event.as_str(),
                             commands::hooks::single_line(&entry.command)
                         ),
-                        icon: None,
-                        current: false,
-                    });
+                    ));
                 }
             }
         }
@@ -586,13 +568,11 @@ impl App {
             let mut items = Vec::new();
             for (index, (name, description, _)) in commands::SKILL_SUBCOMMANDS.iter().enumerate() {
                 if name.starts_with(prefix) {
-                    items.push(MenuItem {
-                        value: MenuAction::SkillSubcommand(index),
-                        label: (*name).into(),
-                        description: (*description).into(),
-                        icon: None,
-                        current: false,
-                    });
+                    items.push(plain_item(
+                        MenuAction::SkillSubcommand(index),
+                        (*name).into(),
+                        (*description).into(),
+                    ));
                 }
             }
             return SlashArgumentCandidates::from_items(items, 0);
@@ -606,13 +586,11 @@ impl App {
                     commands::SKILL_SOURCE_ACTIONS.iter().enumerate()
                 {
                     if name.starts_with(prefix) {
-                        items.push(MenuItem {
-                            value: MenuAction::SkillSourceAction(index),
-                            label: (*name).into(),
-                            description: (*description).into(),
-                            icon: None,
-                            current: false,
-                        });
+                        items.push(plain_item(
+                            MenuAction::SkillSourceAction(index),
+                            (*name).into(),
+                            (*description).into(),
+                        ));
                     }
                 }
                 return SlashArgumentCandidates::from_items(items, 0);
@@ -624,12 +602,12 @@ impl App {
                 let items = pp_config::skills::SkillSource::ALL
                     .into_iter()
                     .filter(|source| source.name().starts_with(prefix))
-                    .map(|source| MenuItem {
-                        value: MenuAction::SkillSource(source),
-                        label: source.name().into(),
-                        description: format!("{} skills source", source.name()),
-                        icon: None,
-                        current: false,
+                    .map(|source| {
+                        plain_item(
+                            MenuAction::SkillSource(source),
+                            source.name().into(),
+                            format!("{} skills source", source.name()),
+                        )
                     })
                     .collect();
                 return SlashArgumentCandidates::from_items(items, 0);
@@ -645,12 +623,12 @@ impl App {
                 .iter()
                 .enumerate()
                 .filter(|(_, skill)| skill.name.starts_with(prefix))
-                .map(|(index, skill)| MenuItem {
-                    value: MenuAction::SkillTarget(index),
-                    label: skill.name.clone(),
-                    description: skill.description.clone(),
-                    icon: None,
-                    current: false,
+                .map(|(index, skill)| {
+                    plain_item(
+                        MenuAction::SkillTarget(index),
+                        skill.name.clone(),
+                        skill.description.clone(),
+                    )
                 })
                 .collect();
             return SlashArgumentCandidates::from_items(items, 0);
@@ -687,13 +665,11 @@ impl App {
                 _ => false,
             };
             if !used && flag.starts_with(prefix) {
-                items.push(MenuItem {
-                    value: MenuAction::StatsOption(index),
-                    label: (*flag).into(),
-                    description: (*description).into(),
-                    icon: None,
-                    current: false,
-                });
+                items.push(plain_item(
+                    MenuAction::StatsOption(index),
+                    (*flag).into(),
+                    (*description).into(),
+                ));
             }
         }
         SlashArgumentCandidates::from_items(items, 0)
@@ -710,12 +686,12 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(_, (name, _))| name.starts_with(prefix))
-            .map(|(index, (name, description))| MenuItem {
-                value: MenuAction::PlanSubcommand(index),
-                label: (*name).into(),
-                description: (*description).into(),
-                icon: None,
-                current: false,
+            .map(|(index, (name, description))| {
+                plain_item(
+                    MenuAction::PlanSubcommand(index),
+                    (*name).into(),
+                    (*description).into(),
+                )
             })
             .collect();
         SlashArgumentCandidates {
@@ -746,36 +722,30 @@ impl App {
                         .starts_with(&query)
                 })
             {
-                items.push(MenuItem {
-                    value: MenuAction::HelpCommand(index),
-                    label: name.to_owned(),
-                    description: spec.description.to_owned(),
-                    icon: None,
-                    current: false,
-                });
+                items.push(plain_item(
+                    MenuAction::HelpCommand(index),
+                    name.to_owned(),
+                    spec.description.to_owned(),
+                ));
             }
         }
         for (index, file) in self.file_commands.entries.iter().enumerate() {
             let name = file.name.strip_prefix('/').unwrap_or(&file.name);
             if query.is_empty() || name.to_ascii_lowercase().starts_with(&query) {
-                items.push(MenuItem {
-                    value: MenuAction::HelpFileCommand(index),
-                    label: name.to_owned(),
-                    description: file.description.clone(),
-                    icon: None,
-                    current: false,
-                });
+                items.push(plain_item(
+                    MenuAction::HelpFileCommand(index),
+                    name.to_owned(),
+                    file.description.clone(),
+                ));
             }
         }
         for (index, skill) in self.invocable_skills.iter().enumerate() {
             if query.is_empty() || skill.name.to_ascii_lowercase().starts_with(&query) {
-                items.push(MenuItem {
-                    value: MenuAction::HelpSkill(index),
-                    label: skill.name.clone(),
-                    description: skill.description.clone(),
-                    icon: None,
-                    current: false,
-                });
+                items.push(plain_item(
+                    MenuAction::HelpSkill(index),
+                    skill.name.clone(),
+                    skill.description.clone(),
+                ));
             }
         }
         SlashArgumentCandidates::from_items(items, 0)
@@ -797,12 +767,12 @@ impl App {
             let items = pp_config::config::WebSearchProvider::ALL
                 .into_iter()
                 .filter(|provider| provider.as_str().starts_with(&prefix_lower))
-                .map(|provider| MenuItem {
-                    value: MenuAction::WebSearchProvider(provider),
-                    label: provider.as_str().into(),
-                    description: format!("Use {} web search provider", provider.as_str()),
-                    icon: None,
-                    current: false,
+                .map(|provider| {
+                    plain_item(
+                        MenuAction::WebSearchProvider(provider),
+                        provider.as_str().into(),
+                        format!("Use {} web search provider", provider.as_str()),
+                    )
                 })
                 .collect();
             return SlashArgumentCandidates::from_items(items, 0);
@@ -812,17 +782,25 @@ impl App {
             .any(|word| *word == "--provider" || word.starts_with("--provider="));
         if !has_provider && prior.is_empty() && "--provider".starts_with(prefix) {
             return SlashArgumentCandidates {
-                items: vec![MenuItem {
-                    value: MenuAction::WebSearchOption,
-                    label: "--provider".into(),
-                    description: "Override the web_search provider for this probe".into(),
-                    icon: None,
-                    current: false,
-                }],
+                items: vec![plain_item(
+                    MenuAction::WebSearchOption,
+                    "--provider".into(),
+                    "Override the web_search provider for this probe".into(),
+                )],
                 preferred: 0,
                 allow_file_fallback: true,
             };
         }
         SlashArgumentCandidates::empty(true)
+    }
+}
+
+fn plain_item(value: MenuAction, label: String, description: String) -> MenuItem<MenuAction> {
+    MenuItem {
+        value,
+        label,
+        description,
+        icon: None,
+        current: false,
     }
 }

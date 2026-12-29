@@ -264,27 +264,16 @@ impl App {
         true
     }
 
-    pub(crate) fn submit_plugin_panel_command(&mut self, command: crate::commands::PluginCommand) {
+    fn submit_plugin_worker(
+        &mut self,
+        status: &str,
+        build: impl FnOnce(pp_core::cancellation::CancellationToken) -> WorkerCommand,
+    ) {
         if !self.check_plugin_panel_ready() {
             return;
         }
-        let status = match &command {
-            crate::commands::PluginCommand::SyncOfficial { .. } => {
-                "Syncing official plugins marketplace…"
-            }
-            crate::commands::PluginCommand::MarketplaceAdd(_) => "Adding marketplace…",
-            crate::commands::PluginCommand::MarketplaceUpdate(_) => "Updating marketplace(s)…",
-            _ => "Managing plugins…",
-        };
         let cancellation = pp_core::cancellation::CancellationToken::new();
-        if self.send(
-            WorkerCommand::Plugin {
-                command,
-                keep_panel: true,
-                cancellation: cancellation.clone(),
-            },
-            State::ManagingPlugins,
-        ) {
+        if self.send(build(cancellation.clone()), State::ManagingPlugins) {
             self.active_cancellation = Some(cancellation);
             self.secondary_status = Some(status.into());
             if let Some(panel) = &mut self.plugin_panel {
@@ -293,44 +282,41 @@ impl App {
         }
     }
 
+    pub(crate) fn submit_plugin_panel_command(&mut self, command: crate::commands::PluginCommand) {
+        let status = match &command {
+            crate::commands::PluginCommand::SyncOfficial { .. } => {
+                "Syncing official plugins marketplace…"
+            }
+            crate::commands::PluginCommand::MarketplaceAdd(_) => "Adding marketplace…",
+            crate::commands::PluginCommand::MarketplaceUpdate(_) => "Updating marketplace(s)…",
+            _ => "Managing plugins…",
+        };
+        self.submit_plugin_worker(status, |cancellation| WorkerCommand::Plugin {
+            command,
+            keep_panel: true,
+            cancellation,
+        });
+    }
+
     pub(crate) fn submit_plugin_prepare_install(&mut self, targets: Vec<String>) {
-        if targets.is_empty() || !self.check_plugin_panel_ready() {
+        if targets.is_empty() {
             return;
         }
-        let cancellation = pp_core::cancellation::CancellationToken::new();
-        if self.send(
+        self.submit_plugin_worker("Preparing plugin installation…", |cancellation| {
             WorkerCommand::PluginPrepareInstall {
                 targets,
-                cancellation: cancellation.clone(),
-            },
-            State::ManagingPlugins,
-        ) {
-            self.active_cancellation = Some(cancellation);
-            self.secondary_status = Some("Preparing plugin installation…".into());
-            if let Some(panel) = &mut self.plugin_panel {
-                panel.busy = true;
+                cancellation,
             }
-        }
+        });
     }
 
     pub(crate) fn submit_plugin_commit_install(&mut self, batch_id: u64) {
-        if !self.check_plugin_panel_ready() {
-            return;
-        }
-        let cancellation = pp_core::cancellation::CancellationToken::new();
-        if self.send(
+        self.submit_plugin_worker("Installing plugin(s)…", |cancellation| {
             WorkerCommand::PluginCommitInstall {
                 batch_id,
-                cancellation: cancellation.clone(),
-            },
-            State::ManagingPlugins,
-        ) {
-            self.active_cancellation = Some(cancellation);
-            self.secondary_status = Some("Installing plugin(s)…".into());
-            if let Some(panel) = &mut self.plugin_panel {
-                panel.busy = true;
+                cancellation,
             }
-        }
+        });
     }
 
     pub(crate) fn submit_plugin_cancel_install(&mut self, batch_id: u64) {

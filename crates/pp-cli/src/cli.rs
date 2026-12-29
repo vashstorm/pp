@@ -26,9 +26,9 @@ pub use non_interactive::{
     write_output_file,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
     path::Path,
     sync::mpsc,
 };
@@ -462,29 +462,16 @@ fn handle_local_command<'a>(
                         if skip_confirm {
                             return Ok(true);
                         }
-                        writeln!(
+                        crate::plugin_cli::confirm_install(
+                            &staged.summary,
+                            synthetic,
                             stderr,
-                            "{}",
-                            crate::plugin_cli::format_install_summary(&staged.summary)
-                        )?;
-                        if synthetic || !io::stdin().is_terminal() {
-                            bail!("non-interactive plugin install requires --yes");
-                        }
-                        write!(
-                            stderr,
-                            "Install and enable plugin `{}` (its hooks and MCP servers will run with your user permissions)? [y/N]: ",
-                            staged.summary.name
-                        )?;
-                        stderr.flush()?;
-                        match input.recv() {
-                            Ok(CliInput::Line(answer)) => Ok(matches!(
-                                answer.trim().to_ascii_lowercase().as_str(),
-                                "y" | "yes"
-                            )),
-                            Ok(CliInput::Eof) => Ok(false),
-                            Ok(CliInput::Error(error)) => Err(error.into()),
-                            Err(_) => Ok(false),
-                        }
+                            || match input.recv() {
+                                Ok(CliInput::Line(answer)) => Ok(Some(answer)),
+                                Ok(CliInput::Eof) | Err(_) => Ok(None),
+                                Ok(CliInput::Error(error)) => Err(error.into()),
+                            },
+                        )
                     },
                     &token,
                 )?;

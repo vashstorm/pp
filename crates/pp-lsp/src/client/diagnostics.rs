@@ -8,12 +8,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::transport::{Failure, ServerRequest};
+use crate::transport::Failure;
 use crate::types::Diagnostic;
 use pp_core::cancellation::CancellationToken;
 use pp_core::lsp_report::ReportStatus;
 
-use super::handshake::unauthorized_edit;
 use super::workspace::WORKSPACE_NOT_READY;
 use super::{COLD_WINDOW, Client, Op, POLL, SETTLE};
 
@@ -304,9 +303,8 @@ impl Client {
                 WORKSPACE_NOT_READY.to_owned(),
             ));
         }
-        let mut service = |request: ServerRequest| request.respond(unauthorized_edit());
         let mut outcome = None;
-        self.operation(deadline, cancellation, &mut service, |op| {
+        self.operation(deadline, cancellation, |op| {
             // The baseline must be recorded before didOpen/didChange so pushes triggered by the open count as fresh.
             let seq_before = self.diagnostics.seq();
             let (state, synced) = self.open_or_refresh_with_sync(op, path)?;

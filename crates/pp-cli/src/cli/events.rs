@@ -213,11 +213,15 @@ pub(crate) fn run_cli_shell(
 }
 
 #[cfg(debug_assertions)]
-pub(crate) fn run_cli_web_search(
-    agent: &mut agent::Agent,
+fn run_cli_web_search_queries(
     queries: &[String],
-    provider: Option<pp_config::config::WebSearchProvider>,
     stderr: &mut impl Write,
+    mut exec: impl FnMut(
+        &str,
+        &str,
+        &cancellation::CancellationToken,
+        &mut dyn FnMut(events::AgentEvent),
+    ) -> Result<()>,
 ) -> Result<()> {
     let token = cancellation::CancellationToken::new();
     run_cli_web_search_with(stderr, |emit| {
@@ -226,9 +230,21 @@ pub(crate) fn run_cli_web_search(
                 break;
             }
             let call_id = cli_web_search_call_id(queries.len(), index);
-            agent.run_web_search(query, provider, &call_id, &token, emit)?;
+            exec(query, &call_id, &token, emit)?;
         }
         Ok(())
+    })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn run_cli_web_search(
+    agent: &mut agent::Agent,
+    queries: &[String],
+    provider: Option<pp_config::config::WebSearchProvider>,
+    stderr: &mut impl Write,
+) -> Result<()> {
+    run_cli_web_search_queries(queries, stderr, |query, call_id, token, emit| {
+        agent.run_web_search(query, provider, call_id, token, emit)
     })
 }
 
@@ -239,16 +255,8 @@ pub(crate) fn run_cli_web_search_standalone(
     stderr: &mut impl Write,
 ) -> Result<()> {
     let cwd = std::env::current_dir().context("determining current directory")?;
-    let token = cancellation::CancellationToken::new();
-    run_cli_web_search_with(stderr, |emit| {
-        for (index, query) in queries.iter().enumerate() {
-            if token.is_cancelled() {
-                break;
-            }
-            let call_id = cli_web_search_call_id(queries.len(), index);
-            agent::run_web_search_standalone(&cwd, None, query, provider, &call_id, &token, emit)?;
-        }
-        Ok(())
+    run_cli_web_search_queries(queries, stderr, |query, call_id, token, emit| {
+        agent::run_web_search_standalone(&cwd, None, query, provider, call_id, token, emit)
     })
 }
 

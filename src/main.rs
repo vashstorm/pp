@@ -1201,14 +1201,9 @@ fn run(
                     &skills,
                     &file_commands,
                     resumed_id.as_deref(),
-                    false,
                     &mut stderr,
                 )?;
-                if let Ok(guard) = plugins.lock() {
-                    for diagnostic in guard.diagnostics() {
-                        writeln!(stderr, "plugin: {diagnostic}")?;
-                    }
-                }
+                print_plugin_diagnostics(&plugins, &mut stderr)?;
             }
             let mut stdout = io::stdout().lock();
             let guard = cli::RunGuard::install(timeout_duration)?;
@@ -1246,11 +1241,7 @@ fn run(
         }
         if !output_mode.is_structured() {
             cli::prelude(&skills, &file_commands, resumed_id.as_deref(), &mut stderr)?;
-            if let Ok(guard) = plugins.lock() {
-                for diagnostic in guard.diagnostics() {
-                    writeln!(stderr, "plugin: {diagnostic}")?;
-                }
-            }
+            print_plugin_diagnostics(&plugins, &mut stderr)?;
         }
         if continue_requested {
             let mut stdout = io::stdout().lock();
@@ -1280,4 +1271,16 @@ fn run(
 /// not an acceptable fallback.
 fn stop_mcp(mcp: &pp_mcp::McpManager, result: Result<()>) -> Result<()> {
     cancellation::merge_cleanup_result(result, mcp.shutdown(), "stopping MCP servers")
+}
+
+fn print_plugin_diagnostics(
+    plugins: &pp_config::plugins::SharedPlugins,
+    stderr: &mut impl Write,
+) -> Result<()> {
+    if let Ok(guard) = plugins.lock() {
+        for diagnostic in guard.diagnostics() {
+            writeln!(stderr, "plugin: {diagnostic}")?;
+        }
+    }
+    Ok(())
 }

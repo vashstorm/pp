@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use pp_core::cancellation::CancellationToken;
 
-use super::{Failure, POLL, ServerRequest, Transport, UNAUTHORIZED_EDIT, decrement_active};
+use super::{Failure, POLL, Transport};
 
 impl Transport {
     pub(crate) fn is_closed(&self) -> bool {
@@ -39,43 +39,18 @@ impl Transport {
         self.shared.diagnostics_registered()
     }
 
-    /// Mark one active operation; grants the server no file modification permission whatsoever.
-    pub(crate) fn begin_operation(&self) {
-        let _callbacks = self
-            .shared
-            .callbacks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        self.shared.active.fetch_add(1, Ordering::SeqCst);
-    }
-
-    pub(crate) fn end_operation(&self) {
-        // Enqueueing and ending an operation share the lock, so requests from an old authorization scope cannot be left for the next operation.
-        let mut callbacks = self
-            .shared
-            .callbacks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if decrement_active(&self.shared.active) == Some(1) {
-            for request in callbacks.drain(..) {
-                request.respond(json!({"applied": false, "failureReason": UNAUTHORIZED_EDIT}));
-            }
-        }
-    }
-
     /// Send a JSON-RPC notification (no response).
     pub(crate) fn notify(&self, method: &str, params: Value) -> Result<(), Failure> {
         self.write_message(json!({"jsonrpc": "2.0", "method": method, "params": params}))
     }
 
-    /// Send a request and wait for its response, handling server callbacks meanwhile.
+    /// Send a request and wait for its response.
     pub(crate) fn request(
         &self,
         method: &str,
         params: Value,
         deadline: Instant,
         cancellation: &CancellationToken,
-        service: &mut dyn FnMut(ServerRequest),
     ) -> Result<Value, Failure> {
         // Precheck: closed/cancelled/expired all skip consuming an id, writing a frame or registering a pending entry.
         if self.is_closed() {
@@ -110,11 +85,11 @@ impl Transport {
         loop {
             match rx.recv_timeout(POLL) {
                 Ok(Ok(value)) => return Ok(value),
-                Ok(Err(error)) => {
-                    return if error.code == -32800 && self.is_closed() {
+                Ok(Err(code)) => {
+                    return if code == -32800 && self.is_closed() {
                         Err(Failure::Closed)
                     } else {
-                        Err(Failure::Rpc(error.code))
+                        Err(Failure::Rpc(code))
                     };
                 }
                 Err(RecvTimeoutError::Disconnected) => {
@@ -127,7 +102,6 @@ impl Transport {
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            self.service_callbacks(service);
             if cancellation.is_cancelled() {
                 self.abandon(id);
                 return Err(Failure::Cancelled);
@@ -162,24 +136,6 @@ impl Transport {
         }));
     }
 
-    /// Handle accumulated server callbacks; a callback failure does not interrupt the outer wait.
-    pub(crate) fn service_callbacks(&self, service: &mut dyn FnMut(ServerRequest)) {
-        loop {
-            let next = {
-                let mut queue = self
-                    .shared
-                    .callbacks
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                queue.pop_front()
-            };
-            let Some(request) = next else {
-                return;
-            };
-            service(request);
-        }
-    }
-
     fn write_message(&self, message: Value) -> Result<(), Failure> {
         if self.is_closed() {
             return Err(Failure::Closed);
@@ -201,7 +157,6 @@ mod tests {
         {
             let (shared, frames) = test_shared();
             let transport = transport_for(shared.clone(), empty_slot());
-            let mut service = |_: ServerRequest| {};
 
             let token = CancellationToken::new();
             token.cancel();
@@ -211,7 +166,6 @@ mod tests {
                     json!({}),
                     Instant::now() + Duration::from_secs(5),
                     &token,
-                    &mut service,
                 ),
                 Err(Failure::Cancelled)
             );
@@ -225,7 +179,6 @@ mod tests {
                     json!({}),
                     Instant::now() - Duration::from_millis(1),
                     &token,
-                    &mut service,
                 ),
                 Err(Failure::Timeout)
             );
@@ -240,14 +193,12 @@ mod tests {
             let (shared, frames) = test_shared();
             let transport = transport_for(shared.clone(), empty_slot());
             let token = CancellationToken::new();
-            let mut service = |_: ServerRequest| {};
             let failure = transport
                 .request(
                     "test/slow",
                     json!({"a": 1}),
                     Instant::now() + Duration::from_millis(30),
                     &token,
-                    &mut service,
                 )
                 .expect_err("request must time out");
             assert_eq!(failure, Failure::Timeout);
@@ -270,14 +221,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
                 cancel.cancel();
             });
-            let mut service = |_: ServerRequest| {};
             let failure = transport
                 .request(
                     "test/slow",
                     json!({}),
                     Instant::now() + Duration::from_secs(5),
                     &token,
-                    &mut service,
                 )
                 .expect_err("request must be cancelled");
             canceller.join().expect("canceller thread");

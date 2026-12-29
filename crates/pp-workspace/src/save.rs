@@ -370,24 +370,14 @@ impl Workspace {
         Ok(Some(ResourceTarget { parent, name, mode }))
     }
 
-    /// Same as [`Self::walk_directory`], but checks the cancellation signal before each node so a
-    /// long directory walk can abort instead of reading the whole snapshot first.
+    /// Walk a directory checking the cancellation signal before each node so a long directory walk
+    /// can abort instead of reading the whole snapshot first.
     pub fn walk_directory_cancellable(
         &self,
         path: &Path,
         limit: usize,
         byte_budget: u64,
         cancellation: &CancellationToken,
-    ) -> Result<Vec<DirectoryEntry>> {
-        self.walk_directory_bounded(path, limit, byte_budget, Some(cancellation))
-    }
-
-    fn walk_directory_bounded(
-        &self,
-        path: &Path,
-        limit: usize,
-        byte_budget: u64,
-        cancellation: Option<&CancellationToken>,
     ) -> Result<Vec<DirectoryEntry>> {
         let target = self
             .resource_target(path, false)?
@@ -399,7 +389,13 @@ impl Workspace {
         let dir = target.open_directory()?;
         let mut entries = Vec::new();
         let mut budget = WalkBudget::new(limit, byte_budget);
-        walk_entries(&dir, Path::new(""), &mut entries, &mut budget, cancellation)?;
+        walk_entries(
+            &dir,
+            Path::new(""),
+            &mut entries,
+            &mut budget,
+            Some(cancellation),
+        )?;
         Ok(entries)
     }
 }

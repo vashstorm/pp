@@ -13,7 +13,6 @@ use pp_core::strict_json::OrderedValue as Raw;
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -794,14 +793,7 @@ pub(crate) fn discover(cwd: &Path, definitions: &[ServerDefinition]) -> Vec<Serv
     servers
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    // `metadata` follows symlinks: a launcher symlink pointing to an executable regular file is usable, but
-    // this only relaxes "resolving the executable", never any write restriction.
-    match fs::metadata(path) {
-        Ok(metadata) => metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
-        Err(_) => false,
-    }
-}
+use pp_core::util::is_executable_file;
 
 /// Keep only one TypeScript server: when the package shipping `tsc` lacks `lib/tsserver.js`
 /// (the TypeScript 7 native implementation) keep `typescript-native`, otherwise keep the wrapper.

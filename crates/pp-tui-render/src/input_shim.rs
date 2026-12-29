@@ -58,20 +58,6 @@ static PAUSE: Mutex<PauseState> = Mutex::new(PauseState {
 });
 static PAUSE_COND: Condvar = Condvar::new();
 
-fn set_cloexec(fd: libc::c_int) {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags >= 0 {
-        let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-    }
-}
-
-fn set_nonblock(fd: libc::c_int) {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags >= 0 {
-        let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-    }
-}
-
 fn wake_pump() {
     if let Some(file) = WAKE_WRITE
         .lock()
@@ -124,29 +110,29 @@ pub fn install(pending_reply: Vec<u8>) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    set_cloexec(master);
     // The master side is held by the input thread; the slave becomes fd 0 and must be raw, otherwise line buffering eats key presses.
     let master = unsafe { File::from_raw_fd(master) };
+    let _ = pp_core::process_group::set_cloexec(&master);
     let real = unsafe { libc::dup(libc::STDIN_FILENO) };
     if real < 0 {
         unsafe { libc::close(slave) };
         return Err(io::Error::last_os_error());
     }
-    set_cloexec(real);
     let real = unsafe { File::from_raw_fd(real) };
+    let _ = pp_core::process_group::set_cloexec(&real);
     let forwarded = real.try_clone()?;
-    set_cloexec(forwarded.as_raw_fd());
+    let _ = pp_core::process_group::set_cloexec(&forwarded);
     let mut wake_fds = [0 as libc::c_int; 2];
     if unsafe { libc::pipe(wake_fds.as_mut_ptr()) } != 0 {
         unsafe { libc::close(slave) };
         return Err(io::Error::last_os_error());
     }
-    for fd in wake_fds {
-        set_cloexec(fd);
-        set_nonblock(fd);
-    }
     let wake_read = unsafe { File::from_raw_fd(wake_fds[0]) };
     let wake_write = unsafe { File::from_raw_fd(wake_fds[1]) };
+    for fd in [&wake_read, &wake_write] {
+        let _ = pp_core::process_group::set_cloexec(fd);
+        let _ = pp_core::process_group::set_nonblocking(fd);
+    }
     // Register the rollback point first: any later failure can hand the real terminal back to fd 0.
     *SAVED.lock().unwrap_or_else(|error| error.into_inner()) = Some(real);
     *WAKE_WRITE.lock().unwrap_or_else(|error| error.into_inner()) = Some(wake_write);

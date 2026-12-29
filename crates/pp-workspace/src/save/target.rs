@@ -361,15 +361,9 @@ impl Target {
     /// Read the target's device/inode through the NOFOLLOW handle; missing returns `None` and
     /// symlinks or non-regular files are errors. Used by plan identity tombstones and inode checks.
     pub fn stat_optional(&self) -> Result<Option<(u64, u64)>> {
-        match self.open_read() {
-            Ok(file) => {
-                let metadata = file.metadata().context("stating plan file")?;
-                ensure!(metadata.is_file(), "plan file must be a regular file");
-                Ok(Some((metadata.dev(), metadata.ino())))
-            }
-            Err(Errno::NOENT) => Ok(None),
-            Err(error) => Err(error).context("stating plan file"),
-        }
+        Ok(self
+            .stat_optional_detailed()?
+            .map(|(dev, ino, _)| (dev, ino)))
     }
 
     /// Read the target identity and modification time through the NOFOLLOW handle; missing returns
@@ -416,13 +410,7 @@ pub(super) fn permission_bits(mode: RawMode) -> u32 {
     (mode as u32) & 0o7777
 }
 
-/// Tell whether the error chain is only "path does not exist"; a missing move source means
-/// idempotent completion.
-pub(super) fn is_missing(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<Errno>() == Some(&Errno::NOENT))
-}
+pub(super) use pp_core::util::is_missing;
 
 fn read_regular_file(file: File) -> Result<Vec<u8>> {
     let mut file = file;

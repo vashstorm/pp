@@ -28,9 +28,6 @@ pub(crate) use thinking::{
 
 use super::{Agent, Session};
 use anyhow::{Result, anyhow};
-use async_openai::types::chat::{
-    ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageContent,
-};
 use pp_core::context::{ContextUsage, TokenUsage};
 use pp_core::model::ThinkLevel;
 use sections::{
@@ -582,16 +579,7 @@ impl Agent {
     }
 
     fn session_system_text(&self) -> Option<&str> {
-        match &self.session {
-            Session::Completion(request) => match request.messages.first() {
-                Some(ChatCompletionRequestMessage::System(message)) => match &message.content {
-                    ChatCompletionRequestSystemMessageContent::Text(text) => Some(text.as_str()),
-                    ChatCompletionRequestSystemMessageContent::Array(_) => None,
-                },
-                _ => None,
-            },
-            Session::Response(request) => request.instructions.as_deref(),
-        }
+        self.session.system_text()
     }
 }
 

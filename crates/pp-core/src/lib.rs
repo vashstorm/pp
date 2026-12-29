@@ -15,3 +15,4 @@ pub mod sqlite;
 pub mod strict_json;
 pub mod text;
 pub mod todo;
+pub mod util;

@@ -535,19 +535,6 @@ impl ModelCatalog {
         Self::load(settings_path, models_path, false)
     }
 
-    /// Startup entry point: the caller has already completed the one-time migration and parsed and validated `settings.yml`.
-    ///
-    /// It differs from [`Self::from_files`] only in the two steps the caller already did: it neither re-reads
-    /// `settings.yml` nor opens agent.db for a second migration check. agent.db is opened exactly once here,
-    /// and [`Self::model_usage`] then reuses the same connection.
-    pub fn from_migrated_settings(
-        settings: Settings,
-        settings_path: &Path,
-        models_path: &Path,
-    ) -> Result<Self> {
-        Self::with_settings(settings, settings_path, models_path, false, None)
-    }
-
     /// Reuses the `AgentStore` connection already opened by the startup migration check, avoiding repeated WAL and `-shm` churn.
     pub fn from_migrated_settings_with_store(
         settings: Settings,

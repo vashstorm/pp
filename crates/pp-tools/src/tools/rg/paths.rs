@@ -187,18 +187,8 @@ fn expand_tilde_arg(cwd: &Path, s: &str) -> String {
         .strip_prefix('"')
         .and_then(|v| v.strip_suffix('"'))
         .unwrap_or(s.trim());
-    if stripped == "~" || stripped.starts_with("~/") {
-        std::env::var_os("HOME")
-            .map(|home| {
-                PathBuf::from(home)
-                    .join(stripped.strip_prefix("~/").unwrap_or(""))
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .unwrap_or_else(|| stripped.to_owned())
-    } else {
-        stripped.to_owned()
-    }
+    crate::tools::dispatch::expand_tilde_env(stripped)
+        .map_or_else(|| stripped.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 fn resolve_scope_entries(cwd: &Path, input: &str) -> Result<(Vec<String>, Vec<String>)> {

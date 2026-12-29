@@ -28,7 +28,7 @@ pub const MAX_RETENTION_DAYS: u32 = 36_500;
 /// Compute the inclusive local-date cutoff for keeping `retention_days` calendar days through
 /// `today`. Recognized log files with a parsed date strictly earlier than the returned date are
 /// expired (for example, 7 days on `2026-12-07` returns `2026-12-01`, keeping `12-01`..=`12-07`).
-pub fn retention_cutoff(today: NaiveDate, retention_days: u32) -> NaiveDate {
+pub(crate) fn retention_cutoff(today: NaiveDate, retention_days: u32) -> NaiveDate {
     let clamped = retention_days.clamp(1, MAX_RETENTION_DAYS);
     today
         .checked_sub_days(chrono::Days::new(u64::from(clamped - 1)))

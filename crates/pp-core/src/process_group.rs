@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 pub use rustix::process::{Pid, Signal};
 use rustix::{
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
-    io::Errno,
+    io::{Errno, FdFlags, fcntl_getfd, fcntl_setfd},
     process::{
         WaitId, WaitIdOptions, kill_process, kill_process_group, test_kill_process_group, waitid,
     },
@@ -31,6 +31,12 @@ pub struct TerminateOptions<'a> {
 pub fn set_nonblocking(fd: &impl AsFd) -> io::Result<()> {
     let flags = fcntl_getfl(fd).map_err(io::Error::from)?;
     fcntl_setfl(fd, flags | OFlags::NONBLOCK).map_err(io::Error::from)
+}
+
+/// Set `FD_CLOEXEC` on an open file descriptor.
+pub fn set_cloexec(fd: &impl AsFd) -> io::Result<()> {
+    let flags = fcntl_getfd(fd).map_err(io::Error::from)?;
+    fcntl_setfd(fd, flags | FdFlags::CLOEXEC).map_err(io::Error::from)
 }
 
 /// Non-destructive check (`WNOWAIT`) whether the direct child has exited or been reaped (`ECHILD`).

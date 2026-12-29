@@ -149,53 +149,43 @@ pub(crate) fn compile_profile(
         sb.push_str(")\n");
     }
 
-    if !spec.protect.is_empty() {
-        sb.push_str("(deny file-write*\n");
-        for (idx, path) in spec.protect.iter().enumerate() {
-            ensure_valid_param_path(path)?;
-            let key = format!("P{idx}");
-            let _ = writeln!(sb, "  (subpath (param \"{key}\"))");
-            params.push((key, path.as_os_str().to_os_string()));
-        }
-        sb.push_str(")\n");
-    }
-
-    if !spec.allow_write_files.is_empty() {
-        sb.push_str("(allow file-write*\n");
-        for (idx, path) in spec.allow_write_files.iter().enumerate() {
-            ensure_valid_param_path(path)?;
-            let key = format!("AF{idx}");
-            let _ = writeln!(sb, "  (literal (param \"{key}\"))");
-            params.push((key, path.as_os_str().to_os_string()));
-        }
-        sb.push_str(")\n");
-    }
-
-    if !spec.immutable_protect.is_empty() {
-        sb.push_str("(deny file-write*\n");
-        for (idx, path) in spec.immutable_protect.iter().enumerate() {
-            ensure_valid_param_path(path)?;
-            let key = format!("IP{idx}");
-            let _ = writeln!(sb, "  (subpath (param \"{key}\"))");
-            params.push((key, path.as_os_str().to_os_string()));
-        }
-        sb.push_str(")\n");
-    }
+    push_path_block(
+        &mut sb,
+        &mut params,
+        "deny file-write*",
+        "subpath",
+        "P",
+        spec.protect,
+    )?;
+    push_path_block(
+        &mut sb,
+        &mut params,
+        "allow file-write*",
+        "literal",
+        "AF",
+        spec.allow_write_files,
+    )?;
+    push_path_block(
+        &mut sb,
+        &mut params,
+        "deny file-write*",
+        "subpath",
+        "IP",
+        spec.immutable_protect,
+    )?;
 
     if let Some(home) = spec.home_deny_root {
         ensure_valid_param_path(home)?;
         sb.push_str("(deny file-read-data (subpath (param \"HD0\")))\n");
         params.push(("HD0".to_owned(), home.as_os_str().to_os_string()));
-        if !spec.home_allow_read.is_empty() {
-            sb.push_str("(allow file-read-data\n");
-            for (idx, path) in spec.home_allow_read.iter().enumerate() {
-                ensure_valid_param_path(path)?;
-                let key = format!("HA{idx}");
-                let _ = writeln!(sb, "  (subpath (param \"{key}\"))");
-                params.push((key, path.as_os_str().to_os_string()));
-            }
-            sb.push_str(")\n");
-        }
+        push_path_block(
+            &mut sb,
+            &mut params,
+            "allow file-read-data",
+            "subpath",
+            "HA",
+            spec.home_allow_read,
+        )?;
     }
 
     if !spec.deny_read.is_empty() {
@@ -206,28 +196,24 @@ pub(crate) fn compile_profile(
         sb.push_str(")\n");
     }
 
-    if !spec.allow_read.is_empty() {
-        sb.push_str("(allow file-read* file-read-data\n");
-        for (idx, path) in spec.allow_read.iter().enumerate() {
-            ensure_valid_param_path(path)?;
-            let key = format!("A{idx}");
-            let _ = writeln!(sb, "  (subpath (param \"{key}\"))");
-            params.push((key, path.as_os_str().to_os_string()));
-        }
-        sb.push_str(")\n");
-    }
+    push_path_block(
+        &mut sb,
+        &mut params,
+        "allow file-read* file-read-data",
+        "subpath",
+        "A",
+        spec.allow_read,
+    )?;
 
     // `ls -la` queries `..`, so expose only the parent directory's own metadata and keep the deny rule for its contents.
-    if !spec.allow_read_metadata.is_empty() {
-        sb.push_str("(allow file-read-metadata\n");
-        for (idx, path) in spec.allow_read_metadata.iter().enumerate() {
-            ensure_valid_param_path(path)?;
-            let key = format!("AM{idx}");
-            let _ = writeln!(sb, "  (literal (param \"{key}\"))");
-            params.push((key, path.as_os_str().to_os_string()));
-        }
-        sb.push_str(")\n");
-    }
+    push_path_block(
+        &mut sb,
+        &mut params,
+        "allow file-read-metadata",
+        "literal",
+        "AM",
+        spec.allow_read_metadata,
+    )?;
 
     sb.push_str(
         "(deny mach-lookup\n\
@@ -260,6 +246,29 @@ pub(crate) fn compile_profile(
     sb.push_str(")\n");
 
     Ok((sb, params))
+}
+
+fn push_path_block(
+    sb: &mut String,
+    params: &mut Vec<(String, OsString)>,
+    action: &str,
+    rule_kind: &str,
+    prefix: &str,
+    paths: &[PathBuf],
+) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    use std::fmt::Write;
+    let _ = writeln!(sb, "({action}");
+    for (idx, path) in paths.iter().enumerate() {
+        ensure_valid_param_path(path)?;
+        let key = format!("{prefix}{idx}");
+        let _ = writeln!(sb, "  ({rule_kind} (param \"{key}\"))");
+        params.push((key, path.as_os_str().to_os_string()));
+    }
+    sb.push_str(")\n");
+    Ok(())
 }
 
 fn ensure_valid_param_path(path: &std::path::Path) -> Result<()> {

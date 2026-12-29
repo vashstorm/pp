@@ -1,6 +1,5 @@
 //! Safe registry I/O: missing means empty, corruption is rejected explicitly, commits compare baselines.
 use anyhow::{Context, Result, ensure};
-use rustix::io::Errno;
 use std::path::Path;
 
 use super::{CATALOG_MAX_BYTES, CatalogSnapshot, PlanCatalog, validate_catalog};
@@ -88,13 +87,7 @@ fn parse_catalog(raw: &[u8]) -> Result<PlanCatalog> {
     Ok(catalog)
 }
 
-/// Whether the error chain is only "path does not exist"; a missing directory or file means nothing is registered yet.
-/// Other errors (for example `.pp` replaced by a regular file) must surface and never pass as an empty table.
-fn is_missing(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<Errno>() == Some(&Errno::NOENT))
-}
+use pp_core::util::is_missing;
 
 #[cfg(test)]
 mod tests {

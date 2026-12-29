@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use pp_core::cancellation::{self, CancellationToken, Cancelled};
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+use pp_core::process_group::{TerminateOptions, terminate_child_group};
 use std::{
     fs,
     io::Read,
@@ -18,7 +18,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 struct ChildGuard {
     child: Option<Child>,
-    group: u32,
 }
 
 impl ChildGuard {
@@ -26,20 +25,16 @@ impl ChildGuard {
         let Some(mut child) = self.child.take() else {
             return;
         };
-        if let Some(pid) = Pid::from_raw(self.group as i32)
-            && test_kill_process_group(pid).is_ok()
-        {
-            let _ = kill_process_group(pid, Signal::TERM);
-            let deadline = Instant::now() + Duration::from_millis(500);
-            while Instant::now() < deadline {
-                if matches!(child.try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                thread::sleep(POLL_INTERVAL);
-            }
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-        let _ = child.wait();
+        let _ = terminate_child_group(
+            &mut child,
+            TerminateOptions {
+                grace: Duration::ZERO,
+                term_grace: Some(Duration::from_millis(500)),
+                kill_grace: Duration::from_secs(1),
+                poll: POLL_INTERVAL,
+                label: "git",
+            },
+        );
     }
 }
 
@@ -78,11 +73,7 @@ fn run_git(
         cmd.current_dir(dir);
     }
     let child = cmd.spawn().context("spawning git")?;
-    let group = child.id();
-    let mut guard = ChildGuard {
-        child: Some(child),
-        group,
-    };
+    let mut guard = ChildGuard { child: Some(child) };
     let deadline = Instant::now() + GIT_TIMEOUT;
     loop {
         if token.is_cancelled() {

@@ -29,18 +29,26 @@ impl Http {
         })
     }
 
+    fn run_cancellable<T>(
+        &self,
+        cancellation: &pp_core::cancellation::CancellationToken,
+        fut: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        self.runtime.block_on(async {
+            cancellation
+                .run_until_cancelled(fut)
+                .await
+                .unwrap_or_else(|| Err(pp_core::cancellation::Cancelled.into()))
+        })
+    }
+
     pub(crate) fn login(
         &self,
         provider: Provider,
         cancellation: &pp_core::cancellation::CancellationToken,
         show: impl FnOnce(&str, &str),
     ) -> Result<Credential> {
-        self.runtime.block_on(async {
-            cancellation
-                .run_until_cancelled(login(&self.client, provider, show))
-                .await
-                .unwrap_or_else(|| Err(pp_core::cancellation::Cancelled.into()))
-        })
+        self.run_cancellable(cancellation, login(&self.client, provider, show))
     }
 
     pub(crate) fn discover(
@@ -50,12 +58,10 @@ impl Http {
         cancellation: &pp_core::cancellation::CancellationToken,
     ) -> Result<std::collections::BTreeMap<String, crate::auth::models::Model>> {
         let url = discovery_url(provider, credential);
-        self.runtime.block_on(async {
-            cancellation
-                .run_until_cancelled(discover_at(&self.client, provider, credential, &url))
-                .await
-                .unwrap_or_else(|| Err(pp_core::cancellation::Cancelled.into()))
-        })
+        self.run_cancellable(
+            cancellation,
+            discover_at(&self.client, provider, credential, &url),
+        )
     }
 
     pub(crate) fn renew(
@@ -64,12 +70,7 @@ impl Http {
         credential: &Credential,
         cancellation: &pp_core::cancellation::CancellationToken,
     ) -> Result<Credential> {
-        self.runtime.block_on(async {
-            cancellation
-                .run_until_cancelled(refresh(provider, credential))
-                .await
-                .unwrap_or_else(|| Err(pp_core::cancellation::Cancelled.into()))
-        })
+        self.run_cancellable(cancellation, refresh(provider, credential))
     }
 }
 

@@ -13,9 +13,7 @@ use std::time::Instant;
 use pp_core::cancellation::CancellationToken;
 
 use super::servers::{real_servers_for, resolve_path};
-use super::{
-    Action, LspToolHost, Params, deny_service, done, is_control, with_server, with_useless,
-};
+use super::{Action, LspToolHost, Params, done, is_control, with_server, with_useless};
 
 pub(super) fn edit_is_empty(edit: &WorkspaceEdit) -> bool {
     let no_changes = edit
@@ -83,8 +81,7 @@ pub(super) fn format_suggestions(
                 client.capabilities.document_formatting,
                 "Formatting is unsupported"
             );
-            let mut deny = deny_service();
-            let edit = client.operation(deadline,cancellation,&mut deny,|op| {
+            let edit = client.operation(deadline,cancellation,|op| {
                 let state = client.open_or_refresh(op,&path)?;
                 let value = op.request("textDocument/formatting",json!({"textDocument":{"uri":state.uri},"options":crate::format_options::resolve(&path,&state.text)}))?;
                 let edits: Vec<TextEdit> = if value.is_null() {Vec::new()} else {serde_json::from_value(value).context("Invalid formatting edits")?};

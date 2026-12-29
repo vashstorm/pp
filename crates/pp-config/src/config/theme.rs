@@ -51,22 +51,32 @@ impl IconMode {
     }
 }
 
-impl Serialize for IconMode {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
+macro_rules! impl_str_enum_serde {
+    ($ty:ident, $err:expr) => {
+        impl Serialize for $ty {
+            fn serialize<S: Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
 
-impl<'de> Deserialize<'de> for IconMode {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse(&raw).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "unknown icon mode '{raw}'; expected 'nerd', 'unicode', or 'ascii'"
-            ))
-        })
-    }
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> std::result::Result<Self, D::Error> {
+                let raw = String::deserialize(deserializer)?;
+                Self::parse(&raw).ok_or_else(|| serde::de::Error::custom($err(&raw)))
+            }
+        }
+    };
 }
+pub(crate) use impl_str_enum_serde;
+
+impl_str_enum_serde!(IconMode, |raw: &str| {
+    format!("unknown icon mode '{raw}'; expected 'nerd', 'unicode', or 'ascii'")
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
@@ -225,23 +235,12 @@ impl Theme {
     }
 }
 
-impl Serialize for Theme {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for Theme {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse(&raw).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "unknown theme '{raw}'; expected one of: {}",
-                Self::ALL_NAMES
-            ))
-        })
-    }
-}
+impl_str_enum_serde!(Theme, |raw: &str| {
+    format!(
+        "unknown theme '{raw}'; expected one of: {}",
+        Theme::ALL_NAMES
+    )
+});
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

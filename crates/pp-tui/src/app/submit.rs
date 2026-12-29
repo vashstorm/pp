@@ -61,8 +61,7 @@ impl App {
                 State::Ready | State::Running | State::Cancelling
             )
         {
-            self.remember_input();
-            self.clear_input();
+            self.consume_input();
             self.open_context();
             return false;
         }
@@ -115,8 +114,7 @@ impl App {
             };
             match queued {
                 Ok(_) => {
-                    self.remember_input();
-                    self.clear_input();
+                    self.consume_input();
                     self.dispatch_next(true);
                 }
                 Err(error) => self.notify(Level::Error, error.to_string()),
@@ -168,14 +166,12 @@ impl App {
                 true
             }
             Some(Command::Model(None)) => {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.open_model_picker();
                 true
             }
             Some(Command::Agents) => {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.open_roles();
                 true
             }
@@ -244,8 +240,7 @@ impl App {
             if commands.send(command).is_err() {
                 self.fail_worker();
             } else {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
             }
         }
     }
@@ -253,8 +248,7 @@ impl App {
     /// Returns `Some(quit)` when the command is handled before the state match.
     fn try_submit_immediate_command(&mut self, command: &Option<Command<'_>>) -> Option<bool> {
         if matches!(command, Some(Command::Tasks)) {
-            self.remember_input();
-            self.clear_input();
+            self.consume_input();
             self.open_hub();
             return Some(false);
         }
@@ -267,8 +261,7 @@ impl App {
             return Some(false);
         }
         if matches!(command, Some(Command::FirstSetting)) {
-            self.remember_input();
-            self.clear_input();
+            self.consume_input();
             self.open_first_setting(false);
             return Some(false);
         }
@@ -278,8 +271,7 @@ impl App {
         }
         if matches!(command, Some(Command::Login | Command::Logout)) {
             if self.open_auth(matches!(command, Some(Command::Logout))) {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
             }
             return Some(false);
         }
@@ -319,15 +311,13 @@ impl App {
         // the draft and cursor.
         if let Some(Command::Think(Some(level))) = command {
             if self.submit_think_level(*level) {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
             }
             return Some(false);
         }
         if let Some(Command::Sandbox(mode)) = command {
             if self.submit_sandbox_command(WorkerCommand::Sandbox(*mode), true) {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
             }
             return Some(false);
         }
@@ -363,8 +353,7 @@ impl App {
                     "Finish or cancel the current task before managing MCP".into(),
                 );
             } else if matches!(action, pp_mcp::Action::Help) {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.mcp_panel = Some(crate::mcp::Panel::help());
                 self.menu = None;
             } else {
@@ -399,22 +388,19 @@ impl App {
                         && matches!(self.state, State::Running | State::Cancelling);
                 self.apply_plan_command(*sub);
                 if consumed {
-                    self.remember_input();
-                    self.clear_input();
+                    self.consume_input();
                 }
                 return Some(false);
             }
             Some(Command::PlanList) => {
                 if self.plan_list_entry_ready() {
-                    self.remember_input();
-                    self.clear_input();
+                    self.consume_input();
                     self.open_plan_list();
                 }
                 return Some(false);
             }
             Some(Command::Doctor) => {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.open_doctor();
                 return Some(false);
             }
@@ -424,8 +410,7 @@ impl App {
                 } else {
                     self.show_help();
                 }
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 return Some(false);
             }
             Some(Command::HelpTopic(topic)) => {
@@ -440,8 +425,7 @@ impl App {
                         ),
                     ),
                 }
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 return Some(false);
             }
             Some(Command::Stats(arguments)) => {
@@ -456,8 +440,7 @@ impl App {
                 })();
                 match result {
                     Ok(()) => {
-                        self.remember_input();
-                        self.clear_input();
+                        self.consume_input();
                     }
                     Err(error) => self.notify(Level::Error, format!("{error:#}")),
                 }
@@ -533,8 +516,7 @@ impl App {
                     self.secondary_status = Some("Loading plugins…".into());
                 }
             } else {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 let guard = self
                     .plugins
                     .lock()
@@ -617,8 +599,7 @@ impl App {
     fn submit_ready_command(&mut self, command: Option<Command<'_>>, prompt: &str) {
         match command {
             Some(Command::Agents) => {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.open_roles();
             }
             Some(Command::Tasks | Command::Setting(_) | Command::FirstSetting) => {
@@ -646,8 +627,7 @@ impl App {
             Some(Command::Btw(question)) => self.send_btw(question.to_owned()),
             Some(Command::Context) => unreachable!("handled before the state match"),
             Some(Command::Tree) => {
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.open_tree();
             }
             Some(Command::Resume) => {
@@ -656,8 +636,7 @@ impl App {
                 }
                 // Recorded in the input history and cleared from the input; the current
                 // Transcript and welcome-page state are kept.
-                self.remember_input();
-                self.clear_input();
+                self.consume_input();
                 self.file_directory.clear();
                 self.file_paths.clear();
                 self.file_query = None;
@@ -766,5 +745,12 @@ impl App {
             }
             _ => self.submit(PendingKind::Steering),
         }
+    }
+}
+
+impl App {
+    fn consume_input(&mut self) {
+        self.remember_input();
+        self.clear_input();
     }
 }

@@ -142,63 +142,25 @@ fn stage_from_marketplace_entry(
                     },
                 )
             }
-            "github" => {
-                let repo = desc
-                    .repo
-                    .as_deref()
-                    .context("marketplace github source missing `repo`")?;
-                let url = resolve_git_url(repo)
-                    .ok_or_else(|| anyhow::anyhow!("invalid github repo `{repo}`"))?;
-                let repo_dir = stage_dir.join("repo");
-                if let Some(subpath) = desc.path.as_deref() {
-                    clone_subdir_into(
-                        &url,
-                        subpath,
-                        &repo_dir,
-                        desc.git_ref.as_deref(),
-                        desc.sha.as_deref(),
-                        false,
-                        token,
-                    )?;
+            kind @ ("github" | "url" | "git-subdir") => {
+                let (url, allow_local) = if kind == "github" {
+                    let repo = desc
+                        .repo
+                        .as_deref()
+                        .context("marketplace github source missing `repo`")?;
+                    let url = resolve_git_url(repo)
+                        .ok_or_else(|| anyhow::anyhow!("invalid github repo `{repo}`"))?;
+                    (url, false)
                 } else {
-                    clone_into(
-                        &url,
-                        &repo_dir,
-                        desc.git_ref.as_deref(),
-                        desc.sha.as_deref(),
-                        false,
-                        token,
-                    )?;
-                }
-                let plugin_dir = match desc.path.as_deref() {
-                    Some(subpath) => {
-                        let canonical_repo = std::fs::canonicalize(&repo_dir)?;
-                        let resolved = resolve_contained_path(&canonical_repo, subpath)?;
-                        let dst = stage_dir.join("plugin");
-                        copy_tree(&resolved, &dst)?;
-                        dst
-                    }
-                    None => repo_dir,
+                    let raw_url = desc
+                        .url
+                        .as_deref()
+                        .context("marketplace git source missing `url`")?;
+                    let url = resolve_git_url(raw_url).ok_or_else(|| {
+                        anyhow::anyhow!("unsupported marketplace git URL `{raw_url}`")
+                    })?;
+                    (url, allow_file_protocol)
                 };
-                (
-                    plugin_dir,
-                    PluginSourceRecord::Marketplace {
-                        marketplace: marketplace_name.to_owned(),
-                        subpath: desc.path.clone(),
-                        url: Some(url),
-                        git_ref: desc.git_ref.clone(),
-                        sha: desc.sha.clone(),
-                    },
-                )
-            }
-            "url" | "git-subdir" => {
-                let raw_url = desc
-                    .url
-                    .as_deref()
-                    .context("marketplace git source missing `url`")?;
-                let url = resolve_git_url(raw_url).ok_or_else(|| {
-                    anyhow::anyhow!("unsupported marketplace git URL `{raw_url}`")
-                })?;
                 let repo_dir = stage_dir.join("repo");
                 if let Some(subpath) = desc.path.as_deref() {
                     clone_subdir_into(
@@ -207,7 +169,7 @@ fn stage_from_marketplace_entry(
                         &repo_dir,
                         desc.git_ref.as_deref(),
                         desc.sha.as_deref(),
-                        allow_file_protocol,
+                        allow_local,
                         token,
                     )?;
                 } else {
@@ -216,7 +178,7 @@ fn stage_from_marketplace_entry(
                         &repo_dir,
                         desc.git_ref.as_deref(),
                         desc.sha.as_deref(),
-                        allow_file_protocol,
+                        allow_local,
                         token,
                     )?;
                 }

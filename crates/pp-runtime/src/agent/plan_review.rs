@@ -154,7 +154,7 @@ impl Agent {
                 Session::Response(request) => request.model.as_deref().unwrap_or_default(),
             };
             let system = self.review_system_for(model)?;
-            set_review_system(session, &system);
+            session.set_instructions(system);
             if let Some(window) = models.window {
                 let estimated = estimate_tokens(session)?;
                 ensure!(
@@ -443,19 +443,6 @@ fn review_prompt(document: &PlanDocument, plan_root: &std::path::Path) -> String
     )
     .expect("writing to String");
     prompt
-}
-
-fn set_review_system(session: &mut Session, system: &str) {
-    match session {
-        Session::Completion(request) => {
-            let Some(ChatCompletionRequestMessage::System(message)) = request.messages.first_mut()
-            else {
-                unreachable!("review session has system instructions");
-            };
-            message.content = system.to_owned().into();
-        }
-        Session::Response(request) => request.instructions = Some(system.to_owned()),
-    }
 }
 
 #[cfg(test)]

@@ -13,16 +13,7 @@ pub(super) fn request_max_attempts(has_fallback: bool) -> Option<u32> {
 
 impl Agent {
     pub(super) fn checkpoint_route(&mut self) -> Result<()> {
-        let metadata = persistence::Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
-            model_reference: &self.current_model.reference,
-            think_level: self.think_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
-        };
+        let metadata = super::agent_metadata!(self);
         self.journal
             .checkpoint(&metadata, (&self.session).into(), &self.workflow)
     }
@@ -197,6 +188,29 @@ pub(super) fn create_scratch_model(
     Ok((replacement, config.context_window))
 }
 
+pub(super) fn with_timeout<T>(
+    token: &CancellationToken,
+    name: &'static str,
+    timeout: std::time::Duration,
+    f: impl FnOnce(&CancellationToken) -> Result<T>,
+) -> Result<T> {
+    let child = token.child_token();
+    let timer = child.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            if rx.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                timer.cancel();
+            }
+        })?;
+    let result = f(&child);
+    drop(tx);
+    let _ = handle.join();
+    pp_core::cancellation::check(&child)?;
+    result
+}
+
 /// Executes a single tool-less text request on a scratch session, transparently switching once to
 /// `fallback` if the primary request fails with a retryable model error.
 pub(super) fn run_scratch_text_request(
@@ -207,8 +221,29 @@ pub(super) fn run_scratch_text_request(
     edit_mode: EditMode,
     token: &CancellationToken,
 ) -> Result<String> {
+    run_scratch_text_request_with_attempts(
+        client,
+        session,
+        catalog,
+        &mut fallback,
+        edit_mode,
+        token,
+        None,
+    )
+}
+
+pub(super) fn run_scratch_text_request_with_attempts(
+    client: &mut OpenAiClient,
+    session: &mut Session,
+    catalog: &ModelCatalog,
+    fallback: &mut Option<RoleModel>,
+    edit_mode: EditMode,
+    token: &CancellationToken,
+    max_attempts_override: Option<u32>,
+) -> Result<String> {
     loop {
-        let max_attempts = request_max_attempts(fallback.is_some());
+        let max_attempts =
+            max_attempts_override.or_else(|| request_max_attempts(fallback.is_some()));
         let result = match session {
             Session::Completion(request) => client
                 .complete_summary_with_max_attempts(

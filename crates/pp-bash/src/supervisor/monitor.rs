@@ -8,7 +8,7 @@ use std::{
     io,
     process::{Child, ExitStatus},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -665,11 +665,7 @@ fn wait_timeout<'a>(
 }
 
 // A poisoned registry must not prevent process reclamation.
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(super) use pp_core::util::lock;
 
 #[cfg(target_os = "linux")]
 fn group_members_live(pgid: i32, pinned: &BTreeSet<i32>) -> io::Result<bool> {

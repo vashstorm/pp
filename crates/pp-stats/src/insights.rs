@@ -44,16 +44,7 @@ impl Project {
         v["sessions"] = json!(self.sessions.len());
         v["requests_without_session"] = json!(self.no_session);
         v["recent"] = json!(self.recent);
-        v["buckets"] = json!(
-            self.buckets
-                .iter()
-                .map(|(t, a)| {
-                    let mut b = a.value();
-                    b["timestamp"] = json!(t);
-                    b
-                })
-                .collect::<Vec<_>>()
-        );
+        v["buckets"] = super::analytics::series(&self.buckets);
         v["models"] = json!(
             self.models
                 .iter()

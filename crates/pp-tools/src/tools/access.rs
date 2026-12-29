@@ -221,26 +221,18 @@ impl Tools {
         self.eval_interpreter.clone_from(&settings.interpreter);
         self.eval_js_runtime.clone_from(&settings.js_runtime);
         if settings.enabled && self.allows_eval() {
-            let probe_policy = match self.sandbox.view(self.permission.sandbox_mode()).policy() {
-                Ok(Some(_)) => match self
-                    .sandbox
-                    .view(Some(pp_config::config::SandboxMode::ReadOnly))
-                    .policy()
-                {
-                    Ok(policy) => policy,
-                    Err(error) => {
-                        tracing::warn!(
-                            event = "eval_probe_skipped_sandbox_unavailable",
-                            error = %error,
-                            "skipping eval runtime probe because sandbox policy is unavailable"
-                        );
-                        self.eval_py_available = false;
-                        self.eval_js_available = None;
-                        self.touch_definitions();
-                        return;
-                    }
-                },
-                Ok(None) => None,
+            let probe_policy = match self
+                .sandbox
+                .view(self.permission.sandbox_mode())
+                .policy()
+                .and_then(|active| match active {
+                    Some(_) => self
+                        .sandbox
+                        .view(Some(pp_config::config::SandboxMode::ReadOnly))
+                        .policy(),
+                    None => Ok(None),
+                }) {
+                Ok(policy) => policy,
                 Err(error) => {
                     tracing::warn!(
                         event = "eval_probe_skipped_sandbox_unavailable",
@@ -276,10 +268,6 @@ impl Tools {
 
     pub fn eval_available(&self) -> bool {
         self.eval_py_available || self.eval_js_available.is_some()
-    }
-
-    pub fn eval_py_available(&self) -> bool {
-        self.eval_py_available
     }
 
     pub fn eval_js_available(&self) -> bool {

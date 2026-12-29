@@ -4,7 +4,7 @@ use crate::js_runtime::probe_js_with_sandbox;
 use crate::runtime::probe_python_with_options;
 use anyhow::Result;
 use base64::Engine;
-use pp_core::cancellation::{CancellationToken, Cancelled, CleanupError};
+use pp_core::cancellation::CancellationToken;
 use pp_core::events::{AgentEvent, OutputStream};
 use pp_workspace::output::OutputSink;
 use serde_json::{Value, json};
@@ -247,11 +247,7 @@ pub(crate) fn run_cell(
                             "call_id": bridge_id,
                             "value": value,
                         }),
-                        Err(err)
-                            if err
-                                .chain()
-                                .any(|c| c.is::<CleanupError>() || c.is::<Cancelled>()) =>
-                        {
+                        Err(err) if pp_core::cancellation::is_control_error(&err) => {
                             // A nested tool or post-hook was cancelled or failed to clean up: stop the kernel immediately
                             // and bubble the original type chain up, never swallowing it into an exception the script can catch.
                             let shutdown_res = state.shutdown_running();

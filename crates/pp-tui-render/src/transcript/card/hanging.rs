@@ -82,10 +82,6 @@ pub(super) fn paint_chrome(
                 } else {
                     "  ".to_owned()
                 };
-                let left = vec![
-                    Span::styled(prefix, Style::default().fg(palette::muted())),
-                    Span::styled(item.path.clone(), Style::default().fg(palette::accent())),
-                ];
                 let right = if item.meta.is_empty() {
                     Vec::new()
                 } else {
@@ -94,9 +90,19 @@ pub(super) fn paint_chrome(
                         Style::default().fg(palette::activity()),
                     )]
                 };
-                let content_w = usize::from(area.width.saturating_sub(metrics.right_gutter));
-                let composed = anatomy::compose_header(left, right, content_w, None);
-                Line::from(composed).render(Rect::new(area.x, row, area.width, 1), buffer);
+                let frame = super::styled::RowFrame {
+                    row,
+                    area,
+                    buffer,
+                    right_gutter: metrics.right_gutter,
+                    bg: None,
+                };
+                super::styled::render_read_item_row(
+                    frame,
+                    vec![Span::styled(prefix, Style::default().fg(palette::muted()))],
+                    item.path.clone(),
+                    right,
+                );
             }
         }
         Some(Source::Divider) => {
@@ -112,11 +118,14 @@ pub(super) fn paint_chrome(
         }
         Some(Source::Bottom) => {
             let indent = " ".repeat(usize::from(metrics.left_gutter));
-            let avail = usize::from(area.width.saturating_sub(metrics.right_gutter))
-                .saturating_sub(usize::from(metrics.left_gutter));
-            let mut spans = vec![Span::raw(indent)];
-            spans.extend(anatomy::footer_spans(entry, avail, None));
-            Line::from(spans).render(Rect::new(area.x, row, area.width, 1), buffer);
+            let frame = super::styled::RowFrame {
+                row,
+                area,
+                buffer,
+                right_gutter: metrics.right_gutter,
+                bg: None,
+            };
+            super::styled::render_footer_row(frame, Span::raw(indent), entry);
         }
         _ if ctx.is_first_body => {
             let prefix = if area.width >= 10 {

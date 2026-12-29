@@ -44,62 +44,31 @@ impl SettingsView {
             _ => None,
         }
     }
+}
 
-    fn general_mut(&mut self) -> Option<&mut settings::Panel> {
-        match self {
-            Self::General(panel) => Some(panel),
-            _ => None,
+macro_rules! settings_view_accessors {
+    ($($vis:vis $app_fn:ident, $app_mut:ident => $variant:ident($ty:ty)),* $(,)?) => {
+        impl App {
+            $($vis fn $app_fn(&self) -> Option<&$ty> {
+                match self.settings_view.as_ref() {
+                    Some(SettingsView::$variant(panel)) => Some(panel),
+                    _ => None,
+                }
+            }
+            $vis fn $app_mut(&mut self) -> Option<&mut $ty> {
+                match self.settings_view.as_mut() {
+                    Some(SettingsView::$variant(panel)) => Some(panel),
+                    _ => None,
+                }
+            })*
         }
-    }
+    };
+}
 
-    fn roles(&self) -> Option<&roles::Panel> {
-        match self {
-            Self::Roles(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn roles_mut(&mut self) -> Option<&mut roles::Panel> {
-        match self {
-            Self::Roles(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn themes(&self) -> Option<&themes::Panel> {
-        match self {
-            Self::Themes(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn themes_mut(&mut self) -> Option<&mut themes::Panel> {
-        match self {
-            Self::Themes(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn skills(&self) -> Option<&skills::Panel> {
-        match self {
-            Self::Skills(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn skills_mut(&mut self) -> Option<&mut skills::Panel> {
-        match self {
-            Self::Skills(panel) => Some(panel),
-            _ => None,
-        }
-    }
-
-    fn hooks_mut(&mut self) -> Option<&mut settings::hooks::Panel> {
-        match self {
-            Self::Hooks(panel) => Some(panel),
-            _ => None,
-        }
-    }
+settings_view_accessors! {
+    pub(crate) roles_panel, roles_panel_mut => Roles(roles::Panel),
+    pub(crate) themes_panel, themes_panel_mut => Themes(themes::Panel),
+    pub(crate) skill_panel, skill_panel_mut => Skills(skills::Panel),
 }
 
 impl App {
@@ -109,45 +78,17 @@ impl App {
     }
 
     pub(crate) fn settings_panel_mut(&mut self) -> Option<&mut settings::Panel> {
-        self.settings_view
-            .as_mut()
-            .and_then(SettingsView::general_mut)
-    }
-
-    pub(crate) fn roles_panel(&self) -> Option<&roles::Panel> {
-        self.settings_view.as_ref().and_then(SettingsView::roles)
-    }
-
-    pub(crate) fn roles_panel_mut(&mut self) -> Option<&mut roles::Panel> {
-        self.settings_view
-            .as_mut()
-            .and_then(SettingsView::roles_mut)
-    }
-
-    pub(crate) fn themes_panel(&self) -> Option<&themes::Panel> {
-        self.settings_view.as_ref().and_then(SettingsView::themes)
-    }
-
-    pub(crate) fn themes_panel_mut(&mut self) -> Option<&mut themes::Panel> {
-        self.settings_view
-            .as_mut()
-            .and_then(SettingsView::themes_mut)
-    }
-
-    pub(crate) fn skill_panel(&self) -> Option<&skills::Panel> {
-        self.settings_view.as_ref().and_then(SettingsView::skills)
-    }
-
-    pub(crate) fn skill_panel_mut(&mut self) -> Option<&mut skills::Panel> {
-        self.settings_view
-            .as_mut()
-            .and_then(SettingsView::skills_mut)
+        match self.settings_view.as_mut() {
+            Some(SettingsView::General(panel)) => Some(panel),
+            _ => None,
+        }
     }
 
     pub(crate) fn hooks_panel_mut(&mut self) -> Option<&mut settings::hooks::Panel> {
-        self.settings_view
-            .as_mut()
-            .and_then(SettingsView::hooks_mut)
+        match self.settings_view.as_mut() {
+            Some(SettingsView::Hooks(panel)) => Some(panel),
+            _ => None,
+        }
     }
 
     pub(crate) fn active_settings_tab(&self) -> Option<settings::Tab> {

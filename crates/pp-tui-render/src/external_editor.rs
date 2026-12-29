@@ -3,7 +3,6 @@
 use std::{
     ffi::OsStr,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -100,27 +99,13 @@ pub fn split_command(input: &str) -> Result<Vec<String>> {
 }
 
 fn expand_tilde(program: &str, home: Option<&Path>) -> String {
-    let Some(rest) = program.strip_prefix("~/") else {
-        return program.to_owned();
-    };
-    match home {
-        Some(home) => home.join(rest).to_string_lossy().into_owned(),
-        None => program.to_owned(),
-    }
+    pp_core::util::expand_tilde(program, home)
+        .filter(|_| program.starts_with("~/"))
+        .map_or_else(|| program.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 fn find_in_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
-    let path_env = path_env?;
-    for dir in std::env::split_paths(path_env) {
-        let candidate = dir.join(name);
-        if let Ok(meta) = std::fs::metadata(&candidate)
-            && meta.is_file()
-            && meta.permissions().mode() & 0o111 != 0
-        {
-            return Some(candidate);
-        }
-    }
-    None
+    pp_core::util::find_on_path(name, path_env)
 }
 
 fn resolve_command_from(
@@ -219,6 +204,7 @@ pub fn edit_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn split_command_handles_quotes_escapes_and_rejects_malformed() {

@@ -390,47 +390,55 @@ pub(crate) fn extract_tag_blocks_by_class<'a>(
             cursor = tag_end;
             continue;
         }
-        let mut depth = 1usize;
-        let mut scan = tag_end;
-        let mut block_end = html.len();
-        while scan < lower.len() {
-            let next_open = lower[scan..].find(&open_pat).map(|p| scan + p);
-            let next_close = lower[scan..].find(&close_pat).map(|p| scan + p);
-            match (next_open, next_close) {
-                (_, None) => break,
-                (Some(o), Some(c)) if o < c => {
-                    let after = o + open_pat.len();
-                    if matches!(
-                        lower.as_bytes().get(after).copied(),
-                        Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
-                    ) {
-                        depth += 1;
-                    }
-                    scan = after;
-                }
-                (_, Some(c)) => {
-                    let after = c + close_pat.len();
-                    let is_close = matches!(
-                        lower.as_bytes().get(after).copied(),
-                        Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')
-                    );
-                    let close_gt = lower[c..].find('>').map_or(html.len(), |p| c + p + 1);
-                    if is_close {
-                        depth -= 1;
-                        if depth == 0 {
-                            block_end = close_gt;
-                            break;
-                        }
-                    }
-                    scan = close_gt;
-                }
-            }
-        }
+        let (_, block_end) = find_matching_close_tag(&lower, &open_pat, &close_pat, tag_end);
         blocks.push(&html[start..block_end]);
         cursor = block_end;
     }
 
     blocks
+}
+
+fn find_matching_close_tag(
+    lower: &str,
+    open_pat: &str,
+    close_pat: &str,
+    after_open: usize,
+) -> (usize, usize) {
+    let mut depth = 1usize;
+    let mut scan = after_open;
+    while scan < lower.len() {
+        let next_open = lower[scan..].find(open_pat).map(|p| scan + p);
+        let next_close = lower[scan..].find(close_pat).map(|p| scan + p);
+        match (next_open, next_close) {
+            (_, None) => break,
+            (Some(o), Some(c)) if o < c => {
+                let after = o + open_pat.len();
+                if matches!(
+                    lower.as_bytes().get(after).copied(),
+                    Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
+                ) {
+                    depth += 1;
+                }
+                scan = after;
+            }
+            (_, Some(c)) => {
+                let after = c + close_pat.len();
+                let is_close = matches!(
+                    lower.as_bytes().get(after).copied(),
+                    Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')
+                );
+                let close_gt = lower[c..].find('>').map_or(lower.len(), |p| c + p + 1);
+                if is_close {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (c, close_gt);
+                    }
+                }
+                scan = close_gt;
+            }
+        }
+    }
+    (lower.len(), lower.len())
 }
 
 /// Extract the first matching tag `(open_tag, inner_html)` within the given fragment.
@@ -470,43 +478,60 @@ pub(crate) fn find_first_tag_with_class<'a>(
     let open_tag = &fragment[start..tag_end];
     let close_pat = format!("</{tag}");
     let open_pat = format!("<{tag}");
-    let mut depth = 1usize;
-    let mut scan = tag_end;
-    let mut inner_end = fragment.len();
-    while scan < lower.len() {
-        let next_open = lower[scan..].find(&open_pat).map(|p| scan + p);
-        let next_close = lower[scan..].find(&close_pat).map(|p| scan + p);
-        match (next_open, next_close) {
-            (_, None) => break,
-            (Some(o), Some(c)) if o < c => {
-                let after = o + open_pat.len();
-                if matches!(
-                    lower.as_bytes().get(after).copied(),
-                    Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
-                ) {
-                    depth += 1;
-                }
-                scan = after;
-            }
-            (_, Some(c)) => {
-                let after = c + close_pat.len();
-                let is_close = matches!(
-                    lower.as_bytes().get(after).copied(),
-                    Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')
-                );
-                let close_gt = lower[c..].find('>').map_or(fragment.len(), |p| c + p + 1);
-                if is_close {
-                    depth -= 1;
-                    if depth == 0 {
-                        inner_end = c;
-                        break;
-                    }
-                }
-                scan = close_gt;
+    let (inner_end, _) = find_matching_close_tag(&lower, &open_pat, &close_pat, tag_end);
+    Some((open_tag, &fragment[tag_end..inner_end]))
+}
+
+/// Iterate HTML `<form>` tags, calling `accept` with `(open_tag, body)` until one returns `Some`.
+pub(crate) fn find_form_inputs<T>(
+    html: &str,
+    mut accept: impl FnMut(&str, &str) -> Option<T>,
+) -> Option<T> {
+    let lower = html.to_ascii_lowercase();
+    let mut scan = 0usize;
+    while let Some(rel) = lower[scan..].find("<form") {
+        let start = scan + rel;
+        let tag_end = lower[start..].find('>')? + start + 1;
+        let form_end = lower[tag_end..]
+            .find("</form")
+            .map_or(html.len(), |p| tag_end + p);
+        if let Some(found) = accept(&html[start..tag_end], &html[tag_end..form_end]) {
+            return Some(found);
+        }
+        scan = tag_end;
+    }
+    None
+}
+
+/// Extract `(name, value)` pairs for `<input>` elements in `body`.
+pub(crate) fn extract_form_inputs(
+    body: &str,
+    hidden_only: bool,
+    require_value: bool,
+) -> Vec<(String, String)> {
+    let body_lower = body.to_ascii_lowercase();
+    let mut inputs = Vec::new();
+    let mut i = 0usize;
+    while let Some(irel) = body_lower[i..].find("<input") {
+        let istart = i + irel;
+        let Some(iend_rel) = body_lower[istart..].find('>') else {
+            break;
+        };
+        let itag = &body[istart..istart + iend_rel + 1];
+        if (!hidden_only
+            || extract_attr(itag, "type").is_some_and(|t| t.eq_ignore_ascii_case("hidden")))
+            && let Some(name) = extract_attr(itag, "name")
+            && !name.is_empty()
+        {
+            match extract_attr(itag, "value") {
+                Some(value) => inputs.push((name, value)),
+                None if !require_value => inputs.push((name, String::new())),
+                None => {}
             }
         }
+        i = istart + iend_rel + 1;
     }
-    Some((open_tag, &fragment[tag_end..inner_end]))
+    inputs
 }
 
 pub(crate) fn targets_hackernews(parsed: &StructuredQuery) -> bool {

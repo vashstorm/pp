@@ -16,8 +16,6 @@ axum = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 getrandom = { workspace = true }
 tracing = { workspace = true }
-
-reqwest = { workspace = true }
 rustix = { workspace = true }
 
 [dev-dependencies]

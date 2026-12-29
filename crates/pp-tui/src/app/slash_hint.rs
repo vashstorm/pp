@@ -61,94 +61,31 @@ impl App {
             rest.is_empty() || rest.chars().last().is_some_and(char::is_whitespace);
 
         match cmd {
-            "/btw" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "<question>".into()
-                } else {
-                    String::new()
-                },
-                usage: "/btw <question>".into(),
-            }),
-            "/compact" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[focus]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/compact [focus]".into(),
-            }),
-            "/rename" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[name]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/rename [name]".into(),
-            }),
-            "/simplify" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[focus]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/simplify [focus]".into(),
-            }),
-            "/plan" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[view|prompt]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/plan [view|prompt]".into(),
-            }),
-            "/dump" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "<all|result>".into()
-                } else {
-                    String::new()
-                },
-                usage: "/dump <all|result>".into(),
-            }),
-            "/copy" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[response|code]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/copy [response|code]".into(),
-            }),
-            "/help" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[command]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/help [command]".into(),
-            }),
-            "/effort" | "/think" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[none|low|medium|high|xhigh|max]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/effort [none|low|medium|high|xhigh|max]".into(),
-            }),
-            "/sandbox" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[auto|workspace-write|read-only|off]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/sandbox [auto|workspace-write|read-only|off]".into(),
-            }),
-            "/setting" | "/settings" | "/config" => Some(SlashArgumentHint {
-                placeholder: if words.is_empty() {
-                    "[general|roles|themes|skills|hooks]".into()
-                } else {
-                    String::new()
-                },
-                usage: "/setting [general|roles|themes|skills|hooks]".into(),
-            }),
+            "/btw" | "/compact" | "/rename" | "/simplify" | "/plan" | "/dump" | "/copy"
+            | "/help" | "/effort" | "/think" | "/sandbox" | "/setting" | "/settings"
+            | "/config" => {
+                let (canonical, arg) = match cmd {
+                    "/btw" => ("/btw", "<question>"),
+                    "/compact" => ("/compact", "[focus]"),
+                    "/rename" => ("/rename", "[name]"),
+                    "/simplify" => ("/simplify", "[focus]"),
+                    "/plan" => ("/plan", "[view|prompt]"),
+                    "/dump" => ("/dump", "<all|result>"),
+                    "/copy" => ("/copy", "[response|code]"),
+                    "/help" => ("/help", "[command]"),
+                    "/effort" | "/think" => ("/effort", "[none|low|medium|high|xhigh|max]"),
+                    "/sandbox" => ("/sandbox", "[auto|workspace-write|read-only|off]"),
+                    _ => ("/setting", "[general|roles|themes|skills|hooks]"),
+                };
+                Some(SlashArgumentHint {
+                    placeholder: if words.is_empty() {
+                        arg.into()
+                    } else {
+                        String::new()
+                    },
+                    usage: format!("{canonical} {arg}"),
+                })
+            }
             "/themes" | "/theme" => Some(themes_argument_hint(&words, trailing_space)),
             "/mcp" => Some(mcp_argument_hint(&words, trailing_space)),
             "/hooks" => Some(hooks_argument_hint(&words, trailing_space)),

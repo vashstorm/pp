@@ -3,13 +3,7 @@
 use super::{find_indent_matches, line_number_at, normalize_fuzzy};
 
 fn truncate_snippet(text: &str, max_chars: usize) -> String {
-    let mut iter = text.chars();
-    let prefix: String = iter.by_ref().take(max_chars).collect();
-    if iter.next().is_some() {
-        format!("{prefix}...")
-    } else {
-        prefix
-    }
+    pp_core::text::truncate_chars(text, max_chars, "...").into_owned()
 }
 
 pub(super) fn format_duplicate_error(

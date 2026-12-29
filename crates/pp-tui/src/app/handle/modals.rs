@@ -7,36 +7,41 @@ use crate::{App, Event, KeyCode, KeyEventKind, KeyModifiers, State};
 
 impl App {
     /// First-run `/setup` wizard: owns every event while it is open.
-    pub(super) fn handle_first_setting_event(
-        &mut self,
-        event: &Event,
-        dirty: &mut bool,
-    ) -> Option<bool> {
-        if let Some(wizard) = &mut self.first_setting {
-            if is_ignored_modal_event(event) {
-                return Some(false);
-            }
-            if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
-            {
-                return Some(self.handle_ctrl_c(dirty));
-            }
-            let action = wizard.handle(event.clone());
-            self.apply_first_setting_action(action);
-            *dirty = true;
-            return Some(false);
-        }
-        None
-    }
-
-    /// `/doctor` diagnostic overlay.
-    pub(super) fn handle_doctor_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
-        self.doctor_panel.as_ref()?;
+    fn filter_cancellable_modal_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
         if is_ignored_modal_event(event) {
             return Some(false);
         }
         if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
         {
             return Some(self.handle_ctrl_c(dirty));
+        }
+        None
+    }
+
+    pub(super) fn handle_first_setting_event(
+        &mut self,
+        event: &Event,
+        dirty: &mut bool,
+    ) -> Option<bool> {
+        self.first_setting.as_ref()?;
+        if let Some(quit) = self.filter_cancellable_modal_event(event, dirty) {
+            return Some(quit);
+        }
+        let action = self
+            .first_setting
+            .as_mut()
+            .expect("active first setting wizard")
+            .handle(event.clone());
+        self.apply_first_setting_action(action);
+        *dirty = true;
+        Some(false)
+    }
+
+    /// `/doctor` diagnostic overlay.
+    pub(super) fn handle_doctor_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
+        self.doctor_panel.as_ref()?;
+        if let Some(quit) = self.filter_cancellable_modal_event(event, dirty) {
+            return Some(quit);
         }
         let action = match &mut self.doctor_panel {
             Some(panel) => panel.handle(event),
@@ -86,123 +91,117 @@ impl App {
         input_focused: bool,
         dirty: &mut bool,
     ) -> Option<bool> {
-        if let Some(panel) = &mut self.plugin_panel
-            && (input_focused || !panel.allows_input())
-            && panel.captures(event)
-        {
-            if is_ignored_modal_event(event) {
-                return Some(false);
-            }
-            if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
-            {
-                return Some(self.handle_ctrl_c(dirty));
-            }
-            match panel.handle(event) {
-                crate::plugins::Action::None => {}
-                crate::plugins::Action::Close => {
-                    self.close_plugin_panel();
-                    self.menu_dismissed = true;
-                    self.refresh_candidates(false);
-                }
-                crate::plugins::Action::Toggle { name, enabled } => {
-                    let cmd = if enabled {
-                        crate::commands::PluginCommand::Enable(name)
-                    } else {
-                        crate::commands::PluginCommand::Disable(name)
-                    };
-                    self.submit_plugin_panel_command(cmd);
-                }
-                crate::plugins::Action::PrepareInstall { targets } => {
-                    self.submit_plugin_prepare_install(targets);
-                }
-                crate::plugins::Action::CommitInstall { batch_id } => {
-                    self.submit_plugin_commit_install(batch_id);
-                }
-                crate::plugins::Action::CancelInstall { batch_id } => {
-                    self.submit_plugin_cancel_install(batch_id);
-                }
-                crate::plugins::Action::UpdatePlugin { name } => {
-                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Update(Some(
-                        name,
-                    )));
-                }
-                crate::plugins::Action::UninstallPlugin { name } => {
-                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Uninstall(
-                        name,
-                    ));
-                }
-                crate::plugins::Action::MarketplaceAdd { spec } => {
-                    self.submit_plugin_panel_command(
-                        crate::commands::PluginCommand::MarketplaceAdd(spec),
-                    );
-                }
-                crate::plugins::Action::MarketplaceUpdate { name } => {
-                    self.submit_plugin_panel_command(
-                        crate::commands::PluginCommand::MarketplaceUpdate(name),
-                    );
-                }
-                crate::plugins::Action::MarketplaceAutoUpdate { name, enabled } => {
-                    self.submit_plugin_panel_command(
-                        crate::commands::PluginCommand::MarketplaceAutoUpdate { name, enabled },
-                    );
-                }
-                crate::plugins::Action::MarketplaceRemove { name } => {
-                    self.submit_plugin_panel_command(
-                        crate::commands::PluginCommand::MarketplaceRemove(name),
-                    );
-                }
-                crate::plugins::Action::SyncOfficial { force } => {
-                    self.submit_plugin_panel_command(
-                        crate::commands::PluginCommand::SyncOfficial { force },
-                    );
-                }
-                crate::plugins::Action::Reload => {
-                    self.submit_plugin_panel_command(crate::commands::PluginCommand::Reload);
-                }
-            }
-            *dirty = true;
-            return Some(false);
+        let captures = self
+            .plugin_panel
+            .as_ref()
+            .is_some_and(|panel| (input_focused || !panel.allows_input()) && panel.captures(event));
+        if !captures {
+            return None;
         }
-        None
+        if let Some(quit) = self.filter_cancellable_modal_event(event, dirty) {
+            return Some(quit);
+        }
+        let action = self
+            .plugin_panel
+            .as_mut()
+            .expect("active plugin panel")
+            .handle(event);
+        match action {
+            crate::plugins::Action::None => {}
+            crate::plugins::Action::Close => {
+                self.close_plugin_panel();
+                self.menu_dismissed = true;
+                self.refresh_candidates(false);
+            }
+            crate::plugins::Action::Toggle { name, enabled } => {
+                let cmd = if enabled {
+                    crate::commands::PluginCommand::Enable(name)
+                } else {
+                    crate::commands::PluginCommand::Disable(name)
+                };
+                self.submit_plugin_panel_command(cmd);
+            }
+            crate::plugins::Action::PrepareInstall { targets } => {
+                self.submit_plugin_prepare_install(targets);
+            }
+            crate::plugins::Action::CommitInstall { batch_id } => {
+                self.submit_plugin_commit_install(batch_id);
+            }
+            crate::plugins::Action::CancelInstall { batch_id } => {
+                self.submit_plugin_cancel_install(batch_id);
+            }
+            crate::plugins::Action::UpdatePlugin { name } => {
+                self.submit_plugin_panel_command(crate::commands::PluginCommand::Update(Some(
+                    name,
+                )));
+            }
+            crate::plugins::Action::UninstallPlugin { name } => {
+                self.submit_plugin_panel_command(crate::commands::PluginCommand::Uninstall(name));
+            }
+            crate::plugins::Action::MarketplaceAdd { spec } => {
+                self.submit_plugin_panel_command(crate::commands::PluginCommand::MarketplaceAdd(
+                    spec,
+                ));
+            }
+            crate::plugins::Action::MarketplaceUpdate { name } => {
+                self.submit_plugin_panel_command(
+                    crate::commands::PluginCommand::MarketplaceUpdate(name),
+                );
+            }
+            crate::plugins::Action::MarketplaceAutoUpdate { name, enabled } => {
+                self.submit_plugin_panel_command(
+                    crate::commands::PluginCommand::MarketplaceAutoUpdate { name, enabled },
+                );
+            }
+            crate::plugins::Action::MarketplaceRemove { name } => {
+                self.submit_plugin_panel_command(
+                    crate::commands::PluginCommand::MarketplaceRemove(name),
+                );
+            }
+            crate::plugins::Action::SyncOfficial { force } => {
+                self.submit_plugin_panel_command(crate::commands::PluginCommand::SyncOfficial {
+                    force,
+                });
+            }
+            crate::plugins::Action::Reload => {
+                self.submit_plugin_panel_command(crate::commands::PluginCommand::Reload);
+            }
+        }
+        *dirty = true;
+        Some(false)
     }
 
     /// Side-question (`/btw`) panel: copy, close and cancel-while-loading.
     pub(super) fn handle_btw_event(&mut self, event: &Event, dirty: &mut bool) -> Option<bool> {
-        if let Some(panel) = &mut self.btw_panel {
-            if is_ignored_modal_event(event) {
-                return Some(false);
-            }
-            if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
-            {
-                return Some(self.handle_ctrl_c(dirty));
-            }
-            match panel.handle(event) {
-                crate::btw::Action::None => {}
-                crate::btw::Action::Close => {
-                    if panel.is_loading() && matches!(self.state, State::AskingBtw) {
-                        if let Some(cancellation) = &self.active_cancellation {
-                            cancellation.cancel();
-                            self.secondary_status = Some("Cancelling side question...".into());
-                            self.state = State::Cancelling;
-                        }
-                    } else {
-                        self.btw_panel = None;
-                        self.menu_dismissed = true;
-                        self.refresh_candidates(false);
-                    }
-                }
-                crate::btw::Action::Copy => {
-                    let answer = panel.answer().to_owned();
-                    let chars = answer.chars().count();
-                    let summary =
-                        format!("Copied side-question answer to clipboard ({chars} chars).");
-                    self.start_clipboard_copy(answer, summary);
-                }
-            }
-            *dirty = true;
-            return Some(false);
+        self.btw_panel.as_ref()?;
+        if let Some(quit) = self.filter_cancellable_modal_event(event, dirty) {
+            return Some(quit);
         }
-        None
+        let panel = self.btw_panel.as_mut().expect("active btw panel");
+        match panel.handle(event) {
+            crate::btw::Action::None => {}
+            crate::btw::Action::Close => {
+                if panel.is_loading() && matches!(self.state, State::AskingBtw) {
+                    if let Some(cancellation) = &self.active_cancellation {
+                        cancellation.cancel();
+                        self.secondary_status = Some("Cancelling side question...".into());
+                        self.state = State::Cancelling;
+                    }
+                } else {
+                    self.btw_panel = None;
+                    self.menu_dismissed = true;
+                    self.refresh_candidates(false);
+                }
+            }
+            crate::btw::Action::Copy => {
+                let answer = panel.answer().to_owned();
+                let chars = answer.chars().count();
+                let summary = format!("Copied side-question answer to clipboard ({chars} chars).");
+                self.start_clipboard_copy(answer, summary);
+            }
+        }
+        *dirty = true;
+        Some(false)
     }
 
     /// `/mcp` panel: consumes input while it captures the event.
@@ -212,43 +211,45 @@ impl App {
         input_focused: bool,
         dirty: &mut bool,
     ) -> Option<bool> {
-        if let Some(panel) = &mut self.mcp_panel
-            && (input_focused || !panel.allows_input())
-            && panel.captures(event)
-        {
-            if is_ignored_modal_event(event) {
-                return Some(false);
-            }
-            if matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && key.kind == KeyEventKind::Press)
-            {
-                return Some(self.handle_ctrl_c(dirty));
-            }
-            match panel.handle(event) {
-                crate::mcp::Action::None => {}
-                crate::mcp::Action::Close => {
-                    self.mcp_panel = None;
-                    self.menu_dismissed = true;
-                    self.refresh_candidates(false);
-                }
-                crate::mcp::Action::Toggle { name, enabled } => {
-                    let action = if enabled {
-                        pp_mcp::Action::Enable(name)
-                    } else {
-                        pp_mcp::Action::Disable(name)
-                    };
-                    self.dispatch_mcp_panel_action(action);
-                }
-                crate::mcp::Action::Reconnect { name } => {
-                    self.dispatch_mcp_panel_action(pp_mcp::Action::Reconnect(name));
-                }
-                crate::mcp::Action::Reload => {
-                    self.dispatch_mcp_panel_action(pp_mcp::Action::Reload);
-                }
-            }
-            *dirty = true;
-            return Some(false);
+        let captures = self
+            .mcp_panel
+            .as_ref()
+            .is_some_and(|panel| (input_focused || !panel.allows_input()) && panel.captures(event));
+        if !captures {
+            return None;
         }
-        None
+        if let Some(quit) = self.filter_cancellable_modal_event(event, dirty) {
+            return Some(quit);
+        }
+        let action = self
+            .mcp_panel
+            .as_mut()
+            .expect("active mcp panel")
+            .handle(event);
+        match action {
+            crate::mcp::Action::None => {}
+            crate::mcp::Action::Close => {
+                self.mcp_panel = None;
+                self.menu_dismissed = true;
+                self.refresh_candidates(false);
+            }
+            crate::mcp::Action::Toggle { name, enabled } => {
+                let action = if enabled {
+                    pp_mcp::Action::Enable(name)
+                } else {
+                    pp_mcp::Action::Disable(name)
+                };
+                self.dispatch_mcp_panel_action(action);
+            }
+            crate::mcp::Action::Reconnect { name } => {
+                self.dispatch_mcp_panel_action(pp_mcp::Action::Reconnect(name));
+            }
+            crate::mcp::Action::Reload => {
+                self.dispatch_mcp_panel_action(pp_mcp::Action::Reload);
+            }
+        }
+        *dirty = true;
+        Some(false)
     }
 
     /// Agent Hub: owns input while no ask panel is open.

@@ -130,124 +130,55 @@ impl AllowedTools {
     }
 
     fn add_allowed_token(&mut self, token: &str) -> Result<()> {
-        if let Some(inner) = parse_bash_wrapper(token)? {
-            match parse_bash_pattern(inner)? {
-                Some(pattern) => {
-                    if !self.bash_allowed.contains(&pattern) {
-                        self.bash_allowed.push(pattern);
-                    }
-                }
-                None => {
-                    self.exact.insert("bash".to_owned());
-                    self.exact.insert("bash_task".to_owned());
-                    self.exact.insert("wait".to_owned());
-                }
-            }
-            return Ok(());
-        }
-        if token == "*" || token.eq_ignore_ascii_case("all") {
-            self.all_standard = true;
-            return Ok(());
-        }
-        if token == "mcp__*" {
-            push_unique(&mut self.prefixes, "mcp__".to_owned());
-            return Ok(());
-        }
-        if let Some(prefix) = token.strip_suffix('*') {
-            if prefix.starts_with("mcp__")
-                && prefix.ends_with("__")
-                && prefix.len() > "mcp____".len()
-            {
-                push_unique(&mut self.prefixes, prefix.to_owned());
-                return Ok(());
-            }
-            bail!(
-                "unsupported wildcard `{token}` in --allowed-tools; valid tools: {VALID_TOOL_NAMES}"
-            );
-        }
-        if let Some(rest) = token.strip_prefix("mcp__") {
-            ensure!(
-                !rest.is_empty() && !token.contains('*'),
-                "invalid MCP tool `{token}` in --allowed-tools"
-            );
-            self.exact.insert(token.to_owned());
-            return Ok(());
-        }
-
-        match token.to_ascii_lowercase().as_str() {
-            "read" => {
-                self.exact.insert("read".to_owned());
-            }
-            name @ ("ast_grep" | "ast_edit" | "find" | "checkpoint" | "rewind") => {
-                self.exact.insert(name.to_owned());
-            }
-            "grep" | "rg" => {
-                self.exact.insert("rg".to_owned());
-            }
-            "glob" => {
-                self.exact.insert("glob".to_owned());
-            }
-            "edit" => {
-                self.exact.insert("edit".to_owned());
-            }
-            "write" => {
-                self.exact.insert("write".to_owned());
-            }
-            "bash" => {
-                self.exact.insert("bash".to_owned());
-                self.exact.insert("bash_task".to_owned());
-                self.exact.insert("wait".to_owned());
-            }
-            "bashtask" | "bash_task" => {
-                self.exact.insert("bash_task".to_owned());
-            }
-            "eval" => {
-                self.exact.insert("eval".to_owned());
-            }
-            "websearch" | "web_search" => {
-                self.exact.insert("web_search".to_owned());
-            }
-            "lsp" => {
-                self.exact.insert("lsp".to_owned());
-            }
-            "todo" => {
-                self.exact.insert("todo".to_owned());
-            }
-            "wait" => {
-                self.exact.insert("wait".to_owned());
-            }
-            "task" => {
-                self.exact.insert("task".to_owned());
-                self.exact.insert("wait".to_owned());
-            }
-            _ => {
-                bail!("unknown tool `{token}` in --allowed-tools; valid tools: {VALID_TOOL_NAMES}")
-            }
-        }
-        Ok(())
+        self.add_token(token, true)
     }
 
     fn add_disallowed_token(&mut self, token: &str) -> Result<()> {
+        self.add_token(token, false)
+    }
+
+    fn add_token(&mut self, token: &str, allow: bool) -> Result<()> {
+        let flag = if allow {
+            "--allowed-tools"
+        } else {
+            "--disallowed-tools"
+        };
+        let (exact, prefixes, bash_patterns) = if allow {
+            (&mut self.exact, &mut self.prefixes, &mut self.bash_allowed)
+        } else {
+            (
+                &mut self.disallowed_exact,
+                &mut self.disallowed_prefixes,
+                &mut self.bash_disallowed,
+            )
+        };
         if let Some(inner) = parse_bash_wrapper(token)? {
             match parse_bash_pattern(inner)? {
                 Some(pattern) => {
-                    if !self.bash_disallowed.contains(&pattern) {
-                        self.bash_disallowed.push(pattern);
+                    if !bash_patterns.contains(&pattern) {
+                        bash_patterns.push(pattern);
                     }
                 }
                 None => {
-                    self.disallowed_exact.insert("bash".to_owned());
-                    self.disallowed_exact.insert("bash_task".to_owned());
+                    exact.insert("bash".to_owned());
+                    exact.insert("bash_task".to_owned());
+                    if allow {
+                        exact.insert("wait".to_owned());
+                    }
                 }
             }
             return Ok(());
         }
         if token == "*" || token.eq_ignore_ascii_case("all") {
-            self.disallowed_all = true;
+            if allow {
+                self.all_standard = true;
+            } else {
+                self.disallowed_all = true;
+            }
             return Ok(());
         }
         if token == "mcp__*" {
-            push_unique(&mut self.disallowed_prefixes, "mcp__".to_owned());
+            push_unique(prefixes, "mcp__".to_owned());
             return Ok(());
         }
         if let Some(prefix) = token.strip_suffix('*') {
@@ -255,73 +186,52 @@ impl AllowedTools {
                 && prefix.ends_with("__")
                 && prefix.len() > "mcp____".len()
             {
-                push_unique(&mut self.disallowed_prefixes, prefix.to_owned());
+                push_unique(prefixes, prefix.to_owned());
                 return Ok(());
             }
-            bail!(
-                "unsupported wildcard `{token}` in --disallowed-tools; valid tools: {VALID_TOOL_NAMES}"
-            );
+            bail!("unsupported wildcard `{token}` in {flag}; valid tools: {VALID_TOOL_NAMES}");
         }
         if let Some(rest) = token.strip_prefix("mcp__") {
             ensure!(
                 !rest.is_empty() && !token.contains('*'),
-                "invalid MCP tool `{token}` in --disallowed-tools"
+                "invalid MCP tool `{token}` in {flag}"
             );
-            self.disallowed_exact.insert(token.to_owned());
+            exact.insert(token.to_owned());
             return Ok(());
         }
 
         match token.to_ascii_lowercase().as_str() {
-            "read" => {
-                self.disallowed_exact.insert("read".to_owned());
-            }
-            name @ ("ast_grep" | "ast_edit" | "find" | "checkpoint" | "rewind") => {
-                self.disallowed_exact.insert(name.to_owned());
+            name @ ("read" | "ast_grep" | "ast_edit" | "find" | "checkpoint" | "rewind"
+            | "glob" | "edit" | "write" | "eval" | "lsp" | "todo" | "wait") => {
+                exact.insert(name.to_owned());
             }
             "grep" | "rg" => {
-                self.disallowed_exact.insert("rg".to_owned());
-            }
-            "glob" => {
-                self.disallowed_exact.insert("glob".to_owned());
-            }
-            "edit" => {
-                self.disallowed_exact.insert("edit".to_owned());
-            }
-            "write" => {
-                self.disallowed_exact.insert("write".to_owned());
+                exact.insert("rg".to_owned());
             }
             "bash" => {
-                self.disallowed_exact.insert("bash".to_owned());
-                self.disallowed_exact.insert("bash_task".to_owned());
+                exact.insert("bash".to_owned());
+                exact.insert("bash_task".to_owned());
+                if allow {
+                    exact.insert("wait".to_owned());
+                }
             }
             "bashtask" | "bash_task" => {
-                self.disallowed_exact.insert("bash_task".to_owned());
-            }
-            "eval" => {
-                self.disallowed_exact.insert("eval".to_owned());
+                exact.insert("bash_task".to_owned());
             }
             "websearch" | "web_search" => {
-                self.disallowed_exact.insert("web_search".to_owned());
-            }
-            "lsp" => {
-                self.disallowed_exact.insert("lsp".to_owned());
-            }
-            "todo" => {
-                self.disallowed_exact.insert("todo".to_owned());
-            }
-            "wait" => {
-                self.disallowed_exact.insert("wait".to_owned());
+                exact.insert("web_search".to_owned());
             }
             "task" => {
-                self.disallowed_exact.insert("task".to_owned());
+                exact.insert("task".to_owned());
+                if allow {
+                    exact.insert("wait".to_owned());
+                }
             }
-            "none" => {
-                bail!("`none` is not valid in --disallowed-tools; valid tools: {VALID_TOOL_NAMES}");
+            "none" if !allow => {
+                bail!("`none` is not valid in {flag}; valid tools: {VALID_TOOL_NAMES}");
             }
             _ => {
-                bail!(
-                    "unknown tool `{token}` in --disallowed-tools; valid tools: {VALID_TOOL_NAMES}"
-                )
+                bail!("unknown tool `{token}` in {flag}; valid tools: {VALID_TOOL_NAMES}");
             }
         }
         Ok(())

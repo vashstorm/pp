@@ -180,43 +180,12 @@ impl Tools {
             }
         };
         let fallback_protected = protected_ancestor(&self.cwd, &abs_path);
-        let sandbox_protected = policy
-            .as_ref()
-            .and_then(|p| match p.classify_write(&abs_path) {
-                pp_sandbox::WriteAccessCheck::NeedsProtectedApproval(root) => Some(root),
-                _ => None,
-            });
-        let effective_kind = if let Some(policy) = &policy {
-            match policy.classify_write(&abs_path) {
-                pp_sandbox::WriteAccessCheck::ImmutableDenied(msg) => bail!("{msg}"),
-                pp_sandbox::WriteAccessCheck::NeedsProtectedApproval(_) => {
-                    permission::PathWriteKind::Protected(
-                        sandbox_protected
-                            .as_deref()
-                            .expect("checked NeedsProtectedApproval"),
-                    )
-                }
-                pp_sandbox::WriteAccessCheck::NeedsOutsideApproval(_) => {
-                    permission::PathWriteKind::OutsideWorkspace
-                }
-                pp_sandbox::WriteAccessCheck::NeedsReadOnlyApproval(_) => {
-                    permission::PathWriteKind::ReadOnlyWorkspace
-                }
-                pp_sandbox::WriteAccessCheck::Allowed => {
-                    if is_external {
-                        permission::PathWriteKind::OutsideWorkspace
-                    } else {
-                        permission::PathWriteKind::WorkspaceRegular
-                    }
-                }
-            }
-        } else if let Some(root) = fallback_protected.as_deref() {
-            permission::PathWriteKind::Protected(root)
-        } else if is_external {
-            permission::PathWriteKind::OutsideWorkspace
-        } else {
-            permission::PathWriteKind::WorkspaceRegular
-        };
+        let write_check = policy.as_ref().map(|p| p.classify_write(&abs_path));
+        let effective_kind = classify_path_write(
+            write_check.as_ref(),
+            fallback_protected.as_deref(),
+            is_external,
+        )?;
 
         self.permission.authorize_path_write(
             permissions,
@@ -455,6 +424,34 @@ impl Tools {
     }
 }
 
+pub(super) fn classify_path_write<'a>(
+    check: Option<&'a pp_sandbox::WriteAccessCheck>,
+    fallback_protected: Option<&'a Path>,
+    is_external: bool,
+) -> Result<permission::PathWriteKind<'a>> {
+    Ok(match check {
+        Some(pp_sandbox::WriteAccessCheck::ImmutableDenied(msg)) => bail!("{msg}"),
+        Some(pp_sandbox::WriteAccessCheck::NeedsProtectedApproval(root)) => {
+            permission::PathWriteKind::Protected(root)
+        }
+        Some(pp_sandbox::WriteAccessCheck::NeedsOutsideApproval(_)) => {
+            permission::PathWriteKind::OutsideWorkspace
+        }
+        Some(pp_sandbox::WriteAccessCheck::NeedsReadOnlyApproval(_)) => {
+            permission::PathWriteKind::ReadOnlyWorkspace
+        }
+        Some(pp_sandbox::WriteAccessCheck::Allowed) | None => {
+            if let Some(root) = check.is_none().then_some(fallback_protected).flatten() {
+                permission::PathWriteKind::Protected(root)
+            } else if is_external {
+                permission::PathWriteKind::OutsideWorkspace
+            } else {
+                permission::PathWriteKind::WorkspaceRegular
+            }
+        }
+    })
+}
+
 pub(super) fn protected_ancestor(cwd: &Path, abs_path: &Path) -> Option<PathBuf> {
     let mut cwd_comps = cwd.components();
     let mut path_comps = abs_path.components();
@@ -515,14 +512,11 @@ fn component_eq_platform(a: std::path::Component<'_>, b: std::path::Component<'_
     }
 }
 
+pub(super) fn expand_tilde_env(raw_path: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
+    pp_core::util::expand_tilde(raw_path, Some(Path::new(&home)))
+}
+
 fn expand_tilde_for_full_access(raw_path: &str) -> PathBuf {
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        if raw_path == "~" {
-            return PathBuf::from(home);
-        }
-        if let Some(rest) = raw_path.strip_prefix("~/") {
-            return PathBuf::from(home).join(rest);
-        }
-    }
-    PathBuf::from(raw_path)
+    expand_tilde_env(raw_path).unwrap_or_else(|| PathBuf::from(raw_path))
 }

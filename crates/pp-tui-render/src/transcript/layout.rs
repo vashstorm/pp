@@ -17,6 +17,15 @@ pub struct LayoutLine {
     pub height: usize,
 }
 
+impl LayoutLine {
+    pub(super) fn styled(line: Line<'static>) -> Self {
+        Self {
+            content: LayoutContent::Styled(line),
+            height: 1,
+        }
+    }
+}
+
 /// Real physical line layout: the prefix comes from a finished layout result and the preview appends only a bounded tail.
 ///
 /// Prefix lines are never rewritten by the preview, so the scroll anchor and the lines frozen into native history stay stable; only the tail that

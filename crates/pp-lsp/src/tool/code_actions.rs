@@ -13,11 +13,9 @@ use std::time::{Duration, Instant};
 use pp_core::cancellation::CancellationToken;
 
 use super::position::position_json;
-use super::servers::{display_path, real_servers_for, resolve_path};
+use super::servers::resolve_single_target;
 use super::suggestion::suggestion_result;
-use super::{
-    Action, LspToolHost, Params, deny_service, done, is_control, with_server, with_useless,
-};
+use super::{Action, LspToolHost, Params, done, is_control, with_server, with_useless};
 
 /// Wait budget for the diagnostics context `code_actions` supplies to quick fixes.
 const CODE_ACTION_DIAGNOSTICS_WAIT: Duration = Duration::from_secs(3);
@@ -174,19 +172,11 @@ pub(super) fn code_actions(
     let action = Action::CodeActions;
     let file = params.file()?;
     ensure!(file != "*", "code_actions requires a concrete file");
-    let path = resolve_path(registry.cwd(), file);
-    let definitions = real_servers_for(registry, &path);
-    let Some(definition) = definitions.first().cloned() else {
-        return Ok(done(
-            action,
-            false,
-            format!(
-                "No language server covers {}.",
-                display_path(registry.cwd(), &path)
-            ),
-        ));
-    };
-    let client = registry.ensure_client(&definition.name, deadline, cancellation)?;
+    let (path, definition, client) =
+        match resolve_single_target(registry, action, file, deadline, cancellation)? {
+            Ok(found) => found,
+            Err(missing) => return Ok(missing),
+        };
     if !client.capabilities.code_action {
         return Ok(with_server(
             done(
@@ -205,13 +195,12 @@ pub(super) fn code_actions(
         .filter(|query| !query.is_empty())
         .map(str::to_owned);
     let line = params.line.unwrap_or(1);
-    let mut service = deny_service();
-    let state = client.operation(deadline, cancellation, &mut service, |op| {
+    let state = client.operation(deadline, cancellation, |op| {
         client.open_or_refresh(op, &path)
     })?;
     let diagnostics = code_action_diagnostics(&client, &path, &state.uri, deadline, cancellation)?;
     let diagnostics_json: Vec<Value> = diagnostics.iter().map(diagnostic_json).collect();
-    let entries = client.operation(deadline, cancellation, &mut service, |op| {
+    let entries = client.operation(deadline, cancellation, |op| {
         let state = client.open_or_refresh(op, &path)?;
         let position = position_json(&state.text, line, params.symbol.as_deref())?;
         let mut context = json!({
@@ -308,8 +297,7 @@ pub(super) fn code_actions(
         && (item.command.is_none() || item.raw.get("data").is_some())
     {
         // resolve only fills in the edit; on failure an incomplete action must not be applied.
-        let mut service = deny_service();
-        let resolved = client.operation(deadline, cancellation, &mut service, |op| {
+        let resolved = client.operation(deadline, cancellation, |op| {
             op.request("codeAction/resolve", item.raw.clone())
         })?;
         item = match parse_action_entry(&resolved)? {

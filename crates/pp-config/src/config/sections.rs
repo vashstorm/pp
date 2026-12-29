@@ -307,16 +307,6 @@ impl CostDisplay {
         self.icon_for(super::IconMode::Nerd)
     }
 
-    /// Standard single-width Unicode icon for the currency; unsupported currencies return `None`.
-    pub fn unicode_icon(&self) -> Option<char> {
-        self.icon_for(super::IconMode::Unicode)
-    }
-
-    /// Plain ASCII icon for the currency; unsupported currencies return `None`.
-    pub fn ascii_icon(&self) -> Option<char> {
-        self.icon_for(super::IconMode::Ascii)
-    }
-
     /// Currency icon for the requested icon mode; unsupported currencies return `None`.
     pub fn icon_for(&self, icons: super::IconMode) -> Option<char> {
         Self::CURRENCY_ICONS

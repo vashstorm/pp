@@ -78,20 +78,9 @@ impl ToolStyle {
     }
 }
 
-impl Serialize for ToolStyle {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for ToolStyle {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse(&raw).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "unknown tool style '{raw}'; expected one of: {}",
-                Self::ALL_NAMES
-            ))
-        })
-    }
-}
+super::theme::impl_str_enum_serde!(ToolStyle, |raw: &str| {
+    format!(
+        "unknown tool style '{raw}'; expected one of: {}",
+        ToolStyle::ALL_NAMES
+    )
+});

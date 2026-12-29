@@ -6,16 +6,16 @@
 
 use anyhow::{Context, Result, ensure};
 use globset::GlobBuilder;
+#[cfg(test)]
+use pp_core::cancellation::Cancelled;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use crate::Registry;
 use crate::adapters;
 use crate::types::Diagnostic;
 use pp_core::cancellation::CancellationToken;
-use pp_core::cancellation::Cancelled;
-use pp_core::cancellation::CleanupError;
 use pp_core::lsp_report::DiagnosticReport;
 use pp_core::lsp_report::ReportDiagnostic;
 use pp_core::lsp_report::ReportStatus;
@@ -98,11 +98,7 @@ pub(crate) fn collect(
     })
 }
 
-fn is_control(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.is::<Cancelled>() || cause.is::<CleanupError>())
-}
+use pp_core::cancellation::is_control_error as is_control;
 
 /// Render the report into the English grouped body shared by the tool and the terminal.
 ///
@@ -567,10 +563,7 @@ fn one_line(text: &str) -> String {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or_default()
+    pp_core::util::now_ms()
 }
 
 pub(crate) fn contains_glob(pattern: &str) -> bool {

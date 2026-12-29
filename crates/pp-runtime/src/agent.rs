@@ -307,6 +307,22 @@ pub struct Agent {
     ephemeral_subagent_dir: Option<tempfile::TempDir>,
 }
 
+macro_rules! agent_metadata {
+    ($self:expr) => {
+        $crate::agent::persistence::Metadata {
+            role_route: $self.role_route.as_ref(),
+            cwd: $self.tools.cwd(),
+            model_reference: &$self.current_model.reference,
+            think_level: $self.think_level,
+            edit_mode: $self.tools.edit_mode(),
+            tool_limits: $self.tools.limits,
+            base_system: &$self.base_system,
+            prompt_source: $self.prompt_source.as_ref(),
+        }
+    };
+}
+pub(in crate::agent) use agent_metadata;
+
 impl Drop for Agent {
     fn drop(&mut self) {
         let _ = self.stop_subagents();
@@ -538,6 +554,21 @@ impl Session {
                 request.model.push_str(model);
             }
             Self::Response(request) => request.model = Some(model.to_owned()),
+        }
+    }
+
+    fn system_text(&self) -> Option<&str> {
+        match self {
+            Self::Completion(request) => match request.messages.first() {
+                Some(ChatCompletionRequestMessage::System(message)) => match &message.content {
+                    async_openai::types::chat::ChatCompletionRequestSystemMessageContent::Text(
+                        text,
+                    ) => Some(text.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            Self::Response(request) => request.instructions.as_deref(),
         }
     }
 

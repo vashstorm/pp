@@ -482,6 +482,72 @@ pub(super) fn extract_hazard_subcommand_for(program: &str, args: &[ArgToken]) ->
     extract_hazard_subcommand_index(program, args).map(|(sub, _)| sub)
 }
 
+struct SubcommandScanSpec<'a> {
+    valued_skip: &'a [&'a str],
+    allow_plus_prefix: bool,
+    allow_end_of_options: bool,
+    reject_valued_globals: &'a [&'a str],
+    reject_flag: fn(&str) -> bool,
+}
+
+fn reject_none(_: &str) -> bool {
+    false
+}
+
+fn reject_git_override(arg: &str) -> bool {
+    arg.starts_with("-c")
+        || matches!(
+            arg,
+            "--config-env" | "--exec-path" | "--git-dir" | "--work-tree"
+        )
+        || arg.starts_with("--config-env=")
+        || arg.starts_with("--exec-path=")
+        || arg.starts_with("--git-dir=")
+        || arg.starts_with("--work-tree=")
+}
+
+fn reject_cargo_override(arg: &str) -> bool {
+    arg == "--config" || arg.starts_with("--config=") || arg.starts_with("-Z")
+}
+
+fn scan_subcommand(args: &[ArgToken], spec: SubcommandScanSpec<'_>) -> Option<(String, usize)> {
+    let mut idx = 0;
+    while idx < args.len() {
+        let ArgToken::Literal(arg) = &args[idx] else {
+            return None;
+        };
+        if (spec.reject_flag)(arg) || valued_global_form(arg, spec.reject_valued_globals) {
+            return None;
+        }
+        if spec.allow_end_of_options && arg == "--" {
+            idx += 1;
+            return match args.get(idx) {
+                Some(ArgToken::Literal(sub)) if !sub.starts_with('-') => {
+                    Some((sub.clone(), idx + 1))
+                }
+                _ => None,
+            };
+        }
+        if spec.allow_plus_prefix && arg.starts_with('+') {
+            idx += 1;
+        } else if valued_global_form(arg, spec.valued_skip) {
+            let attached = if arg.starts_with("--") {
+                arg.contains('=')
+            } else {
+                arg.len() > 2
+            };
+            idx += if attached { 1 } else { 2 };
+        } else if spec.valued_skip.contains(&arg.as_str()) {
+            idx += 2;
+        } else if arg.starts_with('-') {
+            idx += 1;
+        } else {
+            return Some((arg.clone(), idx + 1));
+        }
+    }
+    None
+}
+
 pub(super) fn extract_hazard_subcommand_index(
     program: &str,
     args: &[ArgToken],
@@ -489,41 +555,16 @@ pub(super) fn extract_hazard_subcommand_index(
     let Some(valued) = valued_globals(program) else {
         return extract_subcommand_index(args, &[]);
     };
-    let mut idx = 0;
-    while idx < args.len() {
-        match &args[idx] {
-            ArgToken::Literal(arg) => {
-                if arg == "--" {
-                    idx += 1;
-                    return match args.get(idx) {
-                        Some(ArgToken::Literal(sub)) if !sub.starts_with('-') => {
-                            Some((sub.clone(), idx + 1))
-                        }
-                        _ => None,
-                    };
-                }
-                // `--opt=value` and short-option-attached forms (e.g. `-Csub`) carry the value in one token;
-                // the separate form also needs the value token skipped. cargo's `+toolchain` global argument
-                // behaves like a value-carrying option; skip it and keep looking for the real subcommand.
-                let attached = if arg.starts_with("--") {
-                    arg.contains('=')
-                } else {
-                    arg.len() > 2
-                };
-                if program == "cargo" && arg.starts_with('+') {
-                    idx += 1;
-                } else if valued_global_form(arg, valued) {
-                    idx += if attached { 1 } else { 2 };
-                } else if arg.starts_with('-') {
-                    idx += 1;
-                } else {
-                    return Some((arg.clone(), idx + 1));
-                }
-            }
-            ArgToken::Dynamic => return None,
-        }
-    }
-    None
+    scan_subcommand(
+        args,
+        SubcommandScanSpec {
+            valued_skip: valued,
+            allow_plus_prefix: program == "cargo",
+            allow_end_of_options: true,
+            reject_valued_globals: &[],
+            reject_flag: reject_none,
+        },
+    )
 }
 
 /// Extracts the subcommand and its index position after `args`; refuses unsafe configuration override arguments (e.g. `git -c`, `cargo --config`).
@@ -532,104 +573,37 @@ pub(super) fn extract_safe_subcommand_index(
     args: &[ArgToken],
 ) -> Option<(String, usize)> {
     match program {
-        "git" => {
-            let mut idx = 0;
-            while idx < args.len() {
-                match &args[idx] {
-                    ArgToken::Literal(arg) => {
-                        if arg == "-c"
-                            || arg.starts_with("-c")
-                            || arg == "--config-env"
-                            || arg.starts_with("--config-env=")
-                            || arg == "--exec-path"
-                            || arg.starts_with("--exec-path=")
-                            || arg == "--git-dir"
-                            || arg.starts_with("--git-dir=")
-                            || arg == "--work-tree"
-                            || arg.starts_with("--work-tree=")
-                        {
-                            return None;
-                        }
-                        if arg == "--" {
-                            idx += 1;
-                            return match args.get(idx) {
-                                Some(ArgToken::Literal(sub)) if !sub.starts_with('-') => {
-                                    Some((sub.clone(), idx + 1))
-                                }
-                                _ => None,
-                            };
-                        }
-                        if matches!(arg.as_str(), "-C" | "--namespace") {
-                            idx += 2;
-                        } else if arg.starts_with('-') {
-                            idx += 1;
-                        } else {
-                            return Some((arg.clone(), idx + 1));
-                        }
-                    }
-                    ArgToken::Dynamic => return None,
-                }
-            }
-            None
-        }
-        "cargo" => {
-            let mut idx = 0;
-            while idx < args.len() {
-                match &args[idx] {
-                    ArgToken::Literal(arg) => {
-                        if arg == "--config"
-                            || arg.starts_with("--config=")
-                            || arg == "-Z"
-                            || arg.starts_with("-Z")
-                        {
-                            return None;
-                        }
-                        if arg.starts_with('+') {
-                            idx += 1;
-                        } else if matches!(arg.as_str(), "--manifest-path" | "-C") {
-                            idx += 2;
-                        } else if arg.starts_with('-') {
-                            idx += 1;
-                        } else {
-                            return Some((arg.clone(), idx + 1));
-                        }
-                    }
-                    ArgToken::Dynamic => return None,
-                }
-            }
-            None
-        }
-        "npm" | "pnpm" | "yarn" | "bun" => {
-            let valued = valued_globals(program).unwrap_or(&[]);
-            let mut idx = 0;
-            while idx < args.len() {
-                match &args[idx] {
-                    ArgToken::Literal(arg) => {
-                        // A value-carrying global option rewrites the working directory, install source or configuration, so its
-                        // value cannot be a memorable subcommand; its presence refuses persistent prefix derivation.
-                        if valued_global_form(arg, valued) {
-                            return None;
-                        }
-                        if arg == "--" {
-                            idx += 1;
-                            return match args.get(idx) {
-                                Some(ArgToken::Literal(sub)) if !sub.starts_with('-') => {
-                                    Some((sub.clone(), idx + 1))
-                                }
-                                _ => None,
-                            };
-                        }
-                        if arg.starts_with('-') {
-                            idx += 1;
-                        } else {
-                            return Some((arg.clone(), idx + 1));
-                        }
-                    }
-                    ArgToken::Dynamic => return None,
-                }
-            }
-            None
-        }
+        "git" => scan_subcommand(
+            args,
+            SubcommandScanSpec {
+                valued_skip: &["-C", "--namespace"],
+                allow_plus_prefix: false,
+                allow_end_of_options: true,
+                reject_valued_globals: &[],
+                reject_flag: reject_git_override,
+            },
+        ),
+        "cargo" => scan_subcommand(
+            args,
+            SubcommandScanSpec {
+                valued_skip: &["--manifest-path", "-C"],
+                allow_plus_prefix: true,
+                allow_end_of_options: false,
+                reject_valued_globals: &[],
+                reject_flag: reject_cargo_override,
+            },
+        ),
+        "npm" | "pnpm" | "yarn" | "bun" => scan_subcommand(
+            args,
+            SubcommandScanSpec {
+                valued_skip: &[],
+                allow_plus_prefix: false,
+                allow_end_of_options: true,
+                // A value-carrying global option rewrites cwd, install source, or config, so refuse persistent prefix derivation.
+                reject_valued_globals: valued_globals(program).unwrap_or(&[]),
+                reject_flag: reject_none,
+            },
+        ),
         _ => extract_subcommand_index(args, &[]),
     }
 }
@@ -638,29 +612,14 @@ pub(super) fn extract_subcommand_index(
     args: &[ArgToken],
     valued_flags: &[&str],
 ) -> Option<(String, usize)> {
-    let mut idx = 0;
-    while idx < args.len() {
-        match &args[idx] {
-            ArgToken::Literal(arg) => {
-                if arg == "--" {
-                    idx += 1;
-                    return match args.get(idx) {
-                        Some(ArgToken::Literal(sub)) if !sub.starts_with('-') => {
-                            Some((sub.clone(), idx + 1))
-                        }
-                        _ => None,
-                    };
-                }
-                if valued_flags.contains(&arg.as_str()) {
-                    idx += 2;
-                } else if arg.starts_with('-') {
-                    idx += 1;
-                } else {
-                    return Some((arg.clone(), idx + 1));
-                }
-            }
-            ArgToken::Dynamic => return None,
-        }
-    }
-    None
+    scan_subcommand(
+        args,
+        SubcommandScanSpec {
+            valued_skip: valued_flags,
+            allow_plus_prefix: false,
+            allow_end_of_options: true,
+            reject_valued_globals: &[],
+            reject_flag: reject_none,
+        },
+    )
 }

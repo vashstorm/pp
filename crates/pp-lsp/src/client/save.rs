@@ -5,16 +5,12 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-#[cfg(test)]
-use crate::transport::ServerRequest;
 use crate::types::SaveKind;
 use crate::uri::path_to_uri;
 #[cfg(test)]
 use pp_core::cancellation::CancellationToken;
 
 use super::document::read_document_text;
-#[cfg(test)]
-use super::handshake::unauthorized_edit;
 use super::{Client, Op};
 
 impl Client {
@@ -57,13 +53,10 @@ impl Client {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let mut deny = |request: ServerRequest| request.respond(unauthorized_edit());
-        let service: &mut dyn FnMut(ServerRequest) = &mut deny;
         let mut op = Op {
             client: self,
             deadline,
             cancellation,
-            service,
         };
         self.touch();
         self.sync_committed_locked(&mut op, paths.iter().map(|path| (path.as_path(), 2)))

@@ -7,11 +7,7 @@
 
 use anyhow::{Context, Result, bail};
 use pp_core::cancellation::{CancellationToken, Cancelled, CleanupError};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix::io::Errno;
-use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
-};
+use pp_core::process_group::{TerminateOptions, set_nonblocking, terminate_child_group};
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -50,7 +46,6 @@ pub(super) struct Outcome {
 
 struct Guard {
     child: Option<Child>,
-    group: u32,
 }
 
 impl Guard {
@@ -63,39 +58,30 @@ impl Guard {
         let Some(child) = self.child.as_mut() else {
             return Ok(());
         };
-        let group = self.group;
-        terminate(child, group).map_err(|error| anyhow::Error::new(CleanupError(error)))?;
+        terminate_child_group(
+            child,
+            TerminateOptions {
+                grace: Duration::ZERO,
+                term_grace: Some(TERM_GRACE),
+                kill_grace: KILL_GRACE,
+                poll: POLL,
+                label: "hook command",
+            },
+        )
+        .map_err(|error| anyhow::Error::new(CleanupError(error)))?;
         self.child = None;
         Ok(())
     }
 }
 
-/// Every action of the reaping phase; errors are escalated to `CleanupError` by `Guard::cleanup`.
-fn terminate(child: &mut Child, group: u32) -> Result<()> {
-    if group_present(group)? {
-        signal_group(group, Signal::TERM)?;
-        let _ = wait_group(child, group, TERM_GRACE)?;
-    }
-    if !group_settled(group)? {
-        signal_group(group, Signal::KILL)?;
-        let _ = wait_group(child, group, KILL_GRACE)?;
-    }
-    if !group_settled(group)? {
-        bail!("hook command process group {group} did not exit");
-    }
-    if !wait_child(child, KILL_GRACE)? {
-        bail!("hook command process {group} did not exit");
-    }
-    Ok(())
-}
-
 impl Drop for Guard {
     fn drop(&mut self) {
+        let group = self.child.as_ref().map(Child::id);
         // The explicit path reaped before returning; this only catches missed error branches.
         if let Err(error) = self.cleanup() {
             tracing::error!(
                 event = "hook_cleanup_failed",
-                group = self.group,
+                group = ?group,
                 error = pp_core::logging::diagnostic_text(&format!("{error:#}"))
             );
         }
@@ -128,11 +114,7 @@ pub(super) fn run(request: Request<'_>, cancellation: &CancellationToken) -> Res
         // Fixed context: the command text and arguments never reach errors, events or diagnostic logs.
         .context("starting hook command");
     let child = spawned?;
-    let group = child.id();
-    let mut guard = Guard {
-        child: Some(child),
-        group,
-    };
+    let mut guard = Guard { child: Some(child) };
     match pump(&mut guard, &request, cancellation) {
         Ok(outcome) => {
             guard.cleanup()?;
@@ -172,10 +154,10 @@ fn pump(
         .stderr
         .take()
         .context("hook command stderr pipe is unavailable")?;
-    nonblocking(stdin.as_ref().expect("stdin pipe present"))
+    set_nonblocking(stdin.as_ref().expect("stdin pipe present"))
         .context("configuring hook command stdin pipe")?;
-    nonblocking(&stdout).context("configuring hook command stdout pipe")?;
-    nonblocking(&stderr).context("configuring hook command stderr pipe")?;
+    set_nonblocking(&stdout).context("configuring hook command stdout pipe")?;
+    set_nonblocking(&stderr).context("configuring hook command stderr pipe")?;
     let deadline = Instant::now()
         .checked_add(request.timeout)
         .context("hook timeout is too large")?;
@@ -280,94 +262,5 @@ fn push_tail(tail: &mut Vec<u8>, bytes: &[u8]) {
     if tail.len() > STDERR_LIMIT {
         let excess = tail.len() - STDERR_LIMIT;
         tail.drain(..excess);
-    }
-}
-
-fn nonblocking(pipe: &impl std::os::fd::AsFd) -> Result<()> {
-    let flags = fcntl_getfl(pipe)?;
-    fcntl_setfl(pipe, flags | OFlags::NONBLOCK)?;
-    Ok(())
-}
-
-fn wait_child(child: &mut Child, window: Duration) -> Result<bool> {
-    let deadline = Instant::now() + window;
-    loop {
-        if child.try_wait().context("checking hook command")?.is_some() {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-fn wait_group(child: &mut Child, group: u32, window: Duration) -> Result<bool> {
-    let deadline = Instant::now() + window;
-    loop {
-        let _ = child.try_wait().context("checking hook command")?;
-        if group_settled(group)? {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-fn signal_group(id: u32, signal: Signal) -> Result<()> {
-    let Some(group) = Pid::from_raw(id as i32) else {
-        return Ok(());
-    };
-    match kill_process_group(group, signal) {
-        Ok(()) | Err(Errno::SRCH) => Ok(()),
-        // macOS returns EPERM for a process group that only holds zombies; a leader that has exited counts as done.
-        Err(Errno::PERM) if cfg!(target_os = "macos") => {
-            if group_leader_gone(group)? {
-                Ok(())
-            } else {
-                bail!("cannot signal the hook command process group {id}");
-            }
-        }
-        Err(error) => Err(error).context("terminating hook command process group"),
-    }
-}
-
-fn group_present(id: u32) -> Result<bool> {
-    let Some(group) = Pid::from_raw(id as i32) else {
-        return Ok(false);
-    };
-    match test_kill_process_group(group) {
-        Ok(()) => Ok(true),
-        Err(Errno::SRCH) => Ok(false),
-        Err(Errno::PERM) if cfg!(target_os = "macos") => Ok(true),
-        Err(error) => Err(error).context("checking hook command process group"),
-    }
-}
-
-fn group_settled(id: u32) -> Result<bool> {
-    let Some(group) = Pid::from_raw(id as i32) else {
-        return Ok(true);
-    };
-    match test_kill_process_group(group) {
-        Ok(()) => Ok(false),
-        Err(Errno::SRCH) => Ok(true),
-        Err(Errno::PERM) if cfg!(target_os = "macos") => Ok(true),
-        Err(error) => Err(error).context("checking hook command process group"),
-    }
-}
-
-fn group_leader_gone(group: Pid) -> io::Result<bool> {
-    loop {
-        match waitid(
-            WaitId::Pid(group),
-            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-        ) {
-            Ok(status) => return Ok(status.is_some()),
-            Err(Errno::INTR) => continue,
-            Err(Errno::CHILD) => return Ok(true),
-            Err(error) => return Err(error.into()),
-        }
     }
 }

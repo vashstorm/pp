@@ -478,24 +478,11 @@ impl Agent {
         reported_loads: &super::turn::ReportedProjectLoads,
         preserve_system: bool,
     ) -> Result<(Session, WorkflowState)> {
-        let saved_system = match &checkpoint.session {
-            Session::Completion(request) => match request.messages.first() {
-                Some(super::ChatCompletionRequestMessage::System(message)) => {
-                    match &message.content {
-                        async_openai::types::chat::ChatCompletionRequestSystemMessageContent::Text(
-                            text,
-                        ) if !text.trim().is_empty() => Some(text.clone()),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            Session::Response(request) => request
-                .instructions
-                .as_ref()
-                .filter(|text| !text.trim().is_empty())
-                .cloned(),
-        };
+        let saved_system = checkpoint
+            .session
+            .system_text()
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned);
         let same_model = checkpoint.model_reference == choice.reference
             && matches!(&checkpoint.session, Session::Response(request)
                 if choice.protocol == Protocol::Response

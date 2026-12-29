@@ -12,15 +12,10 @@ use anyhow::Result;
 use kernel::KernelState;
 use pp_core::cancellation::{CancellationToken, merge_cleanup_result};
 use pp_core::events::AgentEvent;
+use pp_core::util::lock;
 use pp_workspace::output::OutputSink;
 use serde_json::Value;
-use std::sync::{Arc, Mutex, MutexGuard};
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use std::sync::{Arc, Mutex};
 
 /// Persistent Python / JavaScript kernel controller owned by a single agent session; drops the child process group on Drop.
 #[derive(Default)]

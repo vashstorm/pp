@@ -5,6 +5,14 @@ use crate::{App, Event, MOUSE_SCROLL_LINES, MouseEventKind};
 use crossterm::event::MouseButton;
 use ratatui::layout::Position;
 
+fn wheel_up(kind: MouseEventKind) -> Option<bool> {
+    match kind {
+        MouseEventKind::ScrollUp => Some(true),
+        MouseEventKind::ScrollDown => Some(false),
+        _ => None,
+    }
+}
+
 impl App {
     pub(super) fn handle_non_key_event(&mut self, event: Event, dirty: &mut bool) {
         match event {
@@ -15,14 +23,11 @@ impl App {
                 *dirty = true;
             }
             Event::Mouse(mouse) if self.tree_panel.is_some() => {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    self.tree_panel.as_mut().expect("active tree panel").wheel(
-                        matches!(mouse.kind, MouseEventKind::ScrollUp),
-                        MOUSE_SCROLL_LINES,
-                    );
+                if let Some(up) = wheel_up(mouse.kind) {
+                    self.tree_panel
+                        .as_mut()
+                        .expect("active tree panel")
+                        .wheel(up, MOUSE_SCROLL_LINES);
                     *dirty = true;
                 }
             }
@@ -52,11 +57,7 @@ impl App {
                 *dirty = true;
             }
             Event::Mouse(mouse) if self.plan_panel.is_some() => {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    let up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if let Some(up) = wheel_up(mouse.kind) {
                     self.plan_panel
                         .as_mut()
                         .expect("active plan panel")
@@ -65,11 +66,7 @@ impl App {
                 }
             }
             Event::Mouse(mouse) if self.plan_list_panel.is_some() => {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    let up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if let Some(up) = wheel_up(mouse.kind) {
                     if let Some(panel) = &mut self.plan_list_panel {
                         panel.wheel(up);
                     }
@@ -92,11 +89,7 @@ impl App {
                         .area
                         .contains(ratatui::layout::Position::new(mouse.column, mouse.row)) =>
             {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    let up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if let Some(up) = wheel_up(mouse.kind) {
                     if !self.ask_panel.as_mut().expect("active ask panel").wheel(
                         up,
                         mouse.column,
@@ -123,8 +116,7 @@ impl App {
             Event::Mouse(mouse) if self.session_panel.is_some() => {
                 // The wheel only changes the list selection and never scrolls the conversation
                 // behind it.
-                if let MouseEventKind::ScrollUp | MouseEventKind::ScrollDown = mouse.kind {
-                    let up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if let Some(up) = wheel_up(mouse.kind) {
                     if let Some(panel) = &mut self.session_panel {
                         panel.wheel(up);
                     }
@@ -170,12 +162,8 @@ impl App {
                     .area
                     .contains(ratatui::layout::Position::new(mouse.column, mouse.row)) =>
             {
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) {
-                    self.todo_panel
-                        .scroll(mouse.kind == MouseEventKind::ScrollUp, MOUSE_SCROLL_LINES);
+                if let Some(up) = wheel_up(mouse.kind) {
+                    self.todo_panel.scroll(up, MOUSE_SCROLL_LINES);
                     *dirty = true;
                 }
             }

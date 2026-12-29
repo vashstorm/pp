@@ -1,6 +1,5 @@
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -435,21 +434,8 @@ pub(super) fn check_permissions(
     }
 }
 
-fn is_executable(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
-        .unwrap_or(false)
-}
-
 pub(super) fn find_on_path(binary: &str) -> Option<PathBuf> {
-    let path_var = env::var_os("PATH")?;
-    for dir in env::split_paths(&path_var) {
-        let candidate = dir.join(binary);
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
+    pp_core::util::find_on_path(binary, env::var_os("PATH").as_deref())
 }
 
 pub(super) fn check_bash(items: &mut Vec<CheckItem>) {
@@ -544,7 +530,7 @@ pub(super) fn check_editor(
         }
         let path = Path::new(bin);
         let found = if path.is_absolute() {
-            is_executable(path).then(|| path.to_path_buf())
+            pp_core::util::is_executable_file(path).then(|| path.to_path_buf())
         } else {
             find_on_path(bin)
         };

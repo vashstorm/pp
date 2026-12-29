@@ -10,8 +10,6 @@ use std::time::Instant;
 
 use crate::config::ServerDefinition;
 use crate::position::whole_range;
-#[cfg(test)]
-use crate::transport::ServerRequest;
 use crate::types::SyncKind;
 use crate::uri::path_to_uri;
 #[cfg(test)]
@@ -19,8 +17,6 @@ use pp_core::cancellation::CancellationToken;
 
 #[cfg(test)]
 use super::ABORT_BUDGET;
-#[cfg(test)]
-use super::handshake::unauthorized_edit;
 use super::{Client, Op};
 
 #[derive(Clone, Debug)]
@@ -284,11 +280,9 @@ impl Client {
             return Ok(());
         }
         // Bounded best-effort notification, decoupled from caller cancellation.
-        let mut deny = |request: ServerRequest| request.respond(unauthorized_edit());
-        let service: &mut dyn FnMut(ServerRequest) = &mut deny;
         let limit = Instant::now() + ABORT_BUDGET;
         let token = CancellationToken::new();
-        let notified = self.operation(limit, &token, service, |op| {
+        let notified = self.operation(limit, &token, |op| {
             if notify_close {
                 op.notify(
                     "textDocument/didClose",

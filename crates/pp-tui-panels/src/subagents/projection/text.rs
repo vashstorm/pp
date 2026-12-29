@@ -12,18 +12,17 @@ pub(super) fn fuzzy(needle: &str, haystack: &str) -> bool {
 
 /// Single-line summary: fold newlines/tabs and cap the number of Unicode scalars.
 pub(in crate::subagents) fn truncate(text: &str) -> String {
-    let mut out = String::new();
-    for (count, character) in text.chars().enumerate() {
-        if count >= SUMMARY_SCALARS {
-            out.push('…');
-            break;
-        }
-        out.push(match character {
+    let folded: String = text
+        .chars()
+        .take(SUMMARY_SCALARS + 1)
+        .map(|c| match c {
             '\n' | '\r' | '\t' => ' ',
             other => other,
-        });
-    }
-    out.trim_end().to_owned()
+        })
+        .collect();
+    pp_core::text::truncate_chars(&folded, SUMMARY_SCALARS, "…")
+        .trim_end()
+        .to_owned()
 }
 
 pub(super) fn summarize_arguments(arguments: &str) -> String {
@@ -38,8 +37,5 @@ pub(super) fn summarize_arguments(arguments: &str) -> String {
 }
 
 pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    pp_core::util::now_ms()
 }

@@ -51,47 +51,17 @@ fn blocked_response(final_url: &str, html: &str) -> Option<ProviderError> {
 }
 
 fn parse_search_form_inputs(html: &str) -> Option<Vec<(String, String)>> {
-    let lower = html.to_ascii_lowercase();
-    let mut scan = 0usize;
-    while let Some(rel) = lower[scan..].find("<form") {
-        let start = scan + rel;
-        let tag_end = lower[start..].find('>')? + start + 1;
-        let open_tag = &html[start..tag_end];
+    super::find_form_inputs(html, |open_tag, body| {
         let action = extract_attr(open_tag, "action").unwrap_or_default();
-        if action == "/sp/search" || action.ends_with("/sp/search") {
-            let form_end = lower[tag_end..]
-                .find("</form")
-                .map_or(html.len(), |p| tag_end + p);
-            let body = &html[tag_end..form_end];
-            let body_lower = body.to_ascii_lowercase();
-            let mut inputs = Vec::new();
-            let mut has_sc = false;
-            let mut i = 0usize;
-            while let Some(irel) = body_lower[i..].find("<input") {
-                let istart = i + irel;
-                let Some(iend_rel) = body_lower[istart..].find('>') else {
-                    break;
-                };
-                let itag = &body[istart..istart + iend_rel + 1];
-                if extract_attr(itag, "type").is_some_and(|t| t.eq_ignore_ascii_case("hidden"))
-                    && let Some(name) = extract_attr(itag, "name")
-                    && !name.is_empty()
-                {
-                    let value = extract_attr(itag, "value").unwrap_or_default();
-                    if name == "sc" && !value.is_empty() {
-                        has_sc = true;
-                    }
-                    inputs.push((name, value));
-                }
-                i = istart + iend_rel + 1;
-            }
-            if has_sc {
-                return Some(inputs);
-            }
+        if action != "/sp/search" && !action.ends_with("/sp/search") {
+            return None;
         }
-        scan = tag_end;
-    }
-    None
+        let inputs = super::extract_form_inputs(body, true, false);
+        inputs
+            .iter()
+            .any(|(name, value)| name == "sc" && !value.is_empty())
+            .then_some(inputs)
+    })
 }
 
 fn sanitize_result_url(href: &str, home_url: &str) -> Option<String> {

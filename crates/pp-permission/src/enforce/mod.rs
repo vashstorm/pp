@@ -1008,11 +1008,7 @@ pub(super) fn append_load_error(reason: &str, load_error: Option<&str>) -> Strin
 }
 
 pub(super) fn truncate_summary(text: &str, max_chars: usize) -> String {
-    let mut out: String = text.chars().take(max_chars).collect();
-    if text.chars().count() > max_chars {
-        out.push('…');
-    }
-    out
+    pp_core::text::truncate_chars(text, max_chars, "…").into_owned()
 }
 
 pub(super) fn policy_severity(policy: PermissionPolicy) -> u8 {

@@ -1,7 +1,7 @@
 //! Session restore, tree navigation and lifecycle switches to a new session root.
 use super::{
     Agent, Session, TreeNavigation, debug, history,
-    persistence::{self, Metadata},
+    persistence::{self},
     plan_sync,
     turn::{reported_project_load, response_input},
 };
@@ -242,16 +242,7 @@ impl Agent {
         if had_route || model_changed {
             let system = agent.compose_system(&agent.workflow)?;
             agent.session.set_instructions(system);
-            let metadata = Metadata {
-                role_route: agent.role_route.as_ref(),
-                cwd: agent.tools.cwd(),
-                model_reference: &agent.current_model.reference,
-                think_level: agent.think_level,
-                edit_mode: agent.tools.edit_mode(),
-                tool_limits: agent.tools.limits,
-                base_system: &agent.base_system,
-                prompt_source: agent.prompt_source.as_ref(),
-            };
+            let metadata = super::agent_metadata!(agent);
             agent
                 .journal
                 .checkpoint(&metadata, (&agent.session).into(), &agent.workflow)?;
@@ -369,16 +360,7 @@ impl Agent {
             self.prompt_cache_retention,
             || super::generate_prompt_cache_key(self.journal.id()),
         );
-        let metadata = Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
-            model_reference: &self.current_model.reference,
-            think_level: self.think_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
-        };
+        let metadata = super::agent_metadata!(self);
         let keep_plan_todos = self.workflow.mode == pp_core::plan::WorkMode::Plan
             || self.workflow.plan.as_ref().is_some_and(|plan| {
                 plan.status == pp_core::plan::PlanStatus::Executed

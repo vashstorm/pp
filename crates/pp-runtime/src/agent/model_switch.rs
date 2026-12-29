@@ -380,14 +380,9 @@ impl Agent {
             definitions.iter().map(|tool| tool.name.clone()).collect(),
         )?;
         let metadata = Metadata {
-            role_route: self.role_route.as_ref(),
-            cwd: self.tools.cwd(),
             model_reference: &choice.reference,
             think_level: target_level,
-            edit_mode: self.tools.edit_mode(),
-            tool_limits: self.tools.limits,
-            base_system: &self.base_system,
-            prompt_source: self.prompt_source.as_ref(),
+            ..super::agent_metadata!(self)
         };
         let was_converted = converted.is_some();
         if let Some(mut session) = converted {

@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 pp-core = { path = "../pp-core" }
-pp-config = { path = "../pp-config" }
 pp-sandbox = { path = "../pp-sandbox" }
 pp-workspace = { path = "../pp-workspace" }
 anyhow = { workspace = true }
@@ -19,3 +18,6 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+pp-config = { path = "../pp-config" }

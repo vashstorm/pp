@@ -657,11 +657,7 @@ pub fn sync_saved(
             .into_iter()
             .filter(|client| registry.covers(client, path))
         {
-            let mut deny = |request: super::transport::ServerRequest| {
-                request.respond(
-                serde_json::json!({"applied":false,"failureReason":super::transport::UNAUTHORIZED_EDIT}))
-            };
-            if let Err(error) = client.operation(deadline, cancellation, &mut deny, |op| {
+            if let Err(error) = client.operation(deadline, cancellation, |op| {
                 op.notify(
                     "workspace/didCreateFiles",
                     serde_json::json!({

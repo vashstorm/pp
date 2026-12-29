@@ -47,6 +47,21 @@ pub fn draw_border_rule(frame: &mut Frame, area: Rect, color: Color) {
     );
 }
 
+/// Draw a box-connected horizontal divider (`├────┤`) spanning `width` columns at `(x, y)`.
+pub fn draw_box_divider(frame: &mut Frame, x: u16, y: u16, width: u16, color: Color) {
+    if width < 2 {
+        return;
+    }
+    let inner = usize::from(width.saturating_sub(2));
+    frame.render_widget(
+        Line::styled(
+            format!("├{}┤", "─".repeat(inner)),
+            Style::default().fg(color),
+        ),
+        Rect::new(x, y, width, 1),
+    );
+}
+
 /// Draw a footer line prioritizing `error` > `status` > longest fitting key hint.
 pub fn draw_footer(
     frame: &mut Frame,

@@ -92,23 +92,8 @@ impl Policy {
         self.network
     }
 
-    pub fn read_scope(&self) -> SandboxReadScope {
-        self.read_scope
-    }
-
     pub fn cwd(&self) -> &Path {
         &self.cwd
-    }
-
-    /// Lets built-in read-only tools under `DangerFullAccess` (Full Access / YOLO) lift the outside-`$HOME` read
-    /// restriction while keeping the `deny_read` credential blacklist fully in force.
-    pub fn without_home_restriction(&self) -> Arc<Self> {
-        let mut next = self.clone();
-        next.read_scope = SandboxReadScope::Unrestricted;
-        next.home_deny_root = None;
-        next.home_deny_root_lexical.clear();
-        next.home_allow_read.clear();
-        Arc::new(next)
     }
 
     /// Computes a stable fingerprint of the policy's security-relevant fields so persistent kernels (e.g. `pp-eval`) can detect policy changes and restart.
@@ -260,6 +245,7 @@ impl Policy {
         Ok(resolved)
     }
 
+    #[cfg(test)]
     pub fn with_command_grant(&self, writable: &[PathBuf], network: bool) -> Result<Arc<Self>> {
         anyhow::ensure!(
             self.resolve_extra_writable(writable)? == writable,
@@ -337,7 +323,7 @@ impl Policy {
     }
 
     /// Only the default agent-directory deny rule can grant an approval exception for a concrete session path.
-    pub fn session_read_target(&self, path: &Path) -> Option<PathBuf> {
+    pub(crate) fn session_read_target(&self, path: &Path) -> Option<PathBuf> {
         let root = self.session_read_root.as_deref()?;
         if !guard::path_starts_with(path, root) {
             return None;
@@ -404,6 +390,7 @@ impl Policy {
     }
 
     /// Adds the approved read scopes to this call's policy while still denying writes to those paths.
+    #[cfg(test)]
     pub fn with_approved_session_reads(&self, paths: &[PathBuf]) -> Result<Arc<Self>> {
         self.with_approved_reads(paths, &[])
     }

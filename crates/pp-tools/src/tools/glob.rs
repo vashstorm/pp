@@ -60,19 +60,9 @@ struct Target {
 
 fn expand_tilde_str<'a>(cwd: &Path, raw: &'a str) -> std::borrow::Cow<'a, str> {
     if !cwd.join(raw).exists()
-        && let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty())
+        && let Some(expanded) = super::dispatch::expand_tilde_env(raw)
     {
-        if raw == "~" {
-            return std::borrow::Cow::Owned(PathBuf::from(home).to_string_lossy().into_owned());
-        }
-        if let Some(rest) = raw.strip_prefix("~/") {
-            return std::borrow::Cow::Owned(
-                PathBuf::from(home)
-                    .join(rest)
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-        }
+        return std::borrow::Cow::Owned(expanded.to_string_lossy().into_owned());
     }
     std::borrow::Cow::Borrowed(raw)
 }

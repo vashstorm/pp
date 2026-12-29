@@ -83,6 +83,34 @@ pub(super) fn trace_tools_sql() -> String {
         .into()
 }
 
+type TraceToolRow = (
+    i64,
+    Option<String>,
+    String,
+    String,
+    String,
+    i64,
+    f64,
+    String,
+    Option<String>,
+    Option<i64>,
+);
+
+fn trace_tool_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TraceToolRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+        r.get(9)?,
+    ))
+}
+
 impl Store {
     /// Failed request list: the rows themselves are the page data; signature grouping, model
     /// distribution and statistics are all computed by the frontend from the loaded rows, independent
@@ -225,20 +253,10 @@ impl Store {
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 let tools = tx
                     .prepare(&trace_tools_sql())?
-                    .query_map(params![scope.root, scope.prefix, scope.upper], |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, i64>(5)?,
-                            r.get::<_, f64>(6)?,
-                            r.get::<_, String>(7)?,
-                            r.get::<_, Option<String>>(8)?,
-                            r.get::<_, Option<i64>>(9)?,
-                        ))
-                    })?
+                    .query_map(
+                        params![scope.root, scope.prefix, scope.upper],
+                        trace_tool_row,
+                    )?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 (rows, tools)
             }
@@ -257,20 +275,7 @@ impl Store {
                          WHERE t.session_file=?1
                          ORDER BY t.timestamp,t.id",
                     )?
-                    .query_map(params![exact], |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, i64>(5)?,
-                            r.get::<_, f64>(6)?,
-                            r.get::<_, String>(7)?,
-                            r.get::<_, Option<String>>(8)?,
-                            r.get::<_, Option<i64>>(9)?,
-                        ))
-                    })?
+                    .query_map(params![exact], trace_tool_row)?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 (rows, tools)
             }

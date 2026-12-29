@@ -156,9 +156,15 @@ impl SignalWatcher {
         }
         let read_fd = fds[0];
         let write_fd = fds[1];
-        set_cloexec(read_fd);
-        set_cloexec(write_fd);
-        set_nonblock(write_fd);
+        unsafe {
+            let _ =
+                pp_core::process_group::set_cloexec(&std::os::fd::BorrowedFd::borrow_raw(read_fd));
+            let _ =
+                pp_core::process_group::set_cloexec(&std::os::fd::BorrowedFd::borrow_raw(write_fd));
+            let _ = pp_core::process_group::set_nonblocking(&std::os::fd::BorrowedFd::borrow_raw(
+                write_fd,
+            ));
+        }
 
         if SIGNAL_PIPE_WRITER
             .compare_exchange(-1, write_fd, Ordering::SeqCst, Ordering::SeqCst)
@@ -275,24 +281,6 @@ fn reset_default_handler(signal: libc::c_int) {
         action.sa_sigaction = libc::SIG_DFL;
         libc::sigemptyset(&mut action.sa_mask);
         libc::sigaction(signal, &action, std::ptr::null_mut());
-    }
-}
-
-fn set_cloexec(fd: libc::c_int) {
-    unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFD);
-        if flags >= 0 {
-            libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-        }
-    }
-}
-
-fn set_nonblock(fd: libc::c_int) {
-    unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        if flags >= 0 {
-            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        }
     }
 }
 

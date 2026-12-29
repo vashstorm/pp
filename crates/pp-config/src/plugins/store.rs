@@ -9,7 +9,6 @@ use std::{
     fs,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use super::manifest::parse_json_strict;
@@ -162,23 +161,20 @@ pub(super) fn install_counts_cache_path(plugins_dir: &Path) -> PathBuf {
 }
 
 pub(super) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    pp_core::util::now_ms()
 }
 
-pub(super) fn read_registry(path: &Path) -> Result<RegistryData> {
+fn read_strict_json_file(path: &Path, label: &str) -> Result<Option<serde_json::Value>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             ensure!(
                 !meta.file_type().is_symlink() && meta.is_file(),
-                "plugin registry `{}` must be a regular file",
+                "{label} `{}` must be a regular file",
                 path.display()
             );
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(RegistryData::default());
+            return Ok(None);
         }
         Err(error) => {
             return Err(error).with_context(|| format!("inspecting {}", path.display()));
@@ -193,9 +189,24 @@ pub(super) fn read_registry(path: &Path) -> Result<RegistryData> {
     std::io::Read::read_to_string(&mut file, &mut text)
         .with_context(|| format!("reading {}", path.display()))?;
     if text.trim().is_empty() {
-        return Ok(RegistryData::default());
+        return Ok(None);
     }
-    let value = parse_json_strict(&text, "plugins.json")?;
+    parse_json_strict(&text, label).map(Some)
+}
+
+fn write_pretty_json_atomic<T: Serialize>(path: &Path, value: &T, label: &str) -> Result<()> {
+    let mut encoded =
+        serde_json::to_vec_pretty(value).with_context(|| format!("serializing {label}"))?;
+    encoded.push(b'\n');
+    crate::atomic::atomic_write_private(path, &encoded)
+        .with_context(|| format!("committing {label}"))?;
+    Ok(())
+}
+
+pub(super) fn read_registry(path: &Path) -> Result<RegistryData> {
+    let Some(value) = read_strict_json_file(path, "plugins.json")? else {
+        return Ok(RegistryData::default());
+    };
     let data: RegistryData =
         serde_json::from_value(value).context("invalid plugins.json structure")?;
     ensure!(
@@ -217,9 +228,7 @@ pub(super) fn update_registry<T>(
     let _lock = StoreLock::acquire_plugins(&path, token)?;
     let mut data = read_registry(&path)?;
     let outcome = mutator(&mut data)?;
-    let mut encoded = serde_json::to_vec_pretty(&data).context("serializing plugins.json")?;
-    encoded.push(b'\n');
-    crate::atomic::atomic_write_private(&path, &encoded).context("committing plugins.json")?;
+    write_pretty_json_atomic(&path, &data, "plugins.json")?;
     Ok((data, outcome))
 }
 
@@ -228,24 +237,7 @@ pub(super) fn read_install_counts_cache(plugins_dir: &Path) -> InstallCountsCach
         return InstallCountsCache::default();
     }
     let path = install_counts_cache_path(plugins_dir);
-    let Ok(meta) = fs::symlink_metadata(&path) else {
-        return InstallCountsCache::default();
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return InstallCountsCache::default();
-    }
-    let Ok(mut file) = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(&path)
-    else {
-        return InstallCountsCache::default();
-    };
-    let mut text = String::new();
-    if std::io::Read::read_to_string(&mut file, &mut text).is_err() {
-        return InstallCountsCache::default();
-    }
-    let Ok(value) = parse_json_strict(&text, "install-counts-cache.json") else {
+    let Ok(Some(value)) = read_strict_json_file(&path, "install-counts-cache.json") else {
         return InstallCountsCache::default();
     };
     let Ok(cache) = serde_json::from_value::<InstallCountsCache>(value) else {
@@ -262,11 +254,9 @@ pub(super) fn write_install_counts_cache(
     cache: &InstallCountsCache,
 ) -> Result<()> {
     fs::create_dir_all(plugins_dir).context("creating plugins directory")?;
-    let path = install_counts_cache_path(plugins_dir);
-    let mut encoded =
-        serde_json::to_vec_pretty(cache).context("serializing install-counts-cache")?;
-    encoded.push(b'\n');
-    crate::atomic::atomic_write_private(&path, &encoded)
-        .context("committing install-counts-cache.json")?;
-    Ok(())
+    write_pretty_json_atomic(
+        &install_counts_cache_path(plugins_dir),
+        cache,
+        "install-counts-cache.json",
+    )
 }

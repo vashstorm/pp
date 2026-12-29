@@ -81,72 +81,79 @@ CREATE TABLE IF NOT EXISTS auth_credentials (
     device_id TEXT NULL
 );";
 
+fn unavailable<E>(_: E) -> anyhow::Error {
+    anyhow::anyhow!(UNAVAILABLE)
+}
+
+fn rebuild_table(
+    tx: &rusqlite::Transaction<'_>,
+    table: &str,
+    legacy: &str,
+    schema: &str,
+    cols: &str,
+) -> Result<()> {
+    tx.execute_batch(&format!("ALTER TABLE {table} RENAME TO {legacy};"))
+        .map_err(unavailable)?;
+    tx.execute_batch(schema).map_err(unavailable)?;
+    tx.execute_batch(&format!(
+        "INSERT INTO {table}({cols}) SELECT {cols} FROM {legacy}; DROP TABLE {legacy};"
+    ))
+    .map_err(unavailable)
+}
+
 impl AgentStore {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut conn = pp_core::sqlite::open(path).map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+        let mut conn = pp_core::sqlite::open(path).map_err(unavailable)?;
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+            .map_err(unavailable)?;
         ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
         if version < SCHEMA_VERSION {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                .map_err(unavailable)?;
             // Re-read the version under the write lock to avoid racing concurrent initialization.
             let version: i64 = tx
                 .pragma_query_value(None, "user_version", |row| row.get(0))
-                .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                .map_err(unavailable)?;
             ensure!((0..=SCHEMA_VERSION).contains(&version), UNSUPPORTED_VERSION);
             if version == 0 {
-                tx.execute_batch(SCHEMA)
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(AUTH_SCHEMA)
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                tx.execute_batch(SCHEMA).map_err(unavailable)?;
+                tx.execute_batch(AUTH_SCHEMA).map_err(unavailable)?;
             } else if (1..SCHEMA_VERSION).contains(&version) {
                 // SQLite cannot extend a CHECK constraint directly; rebuild the authorization table in the same transaction and keep every credential.
-                tx.execute_batch("ALTER TABLE auth_credentials RENAME TO auth_credentials_legacy;")
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(AUTH_SCHEMA)
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(
-                    "INSERT INTO auth_credentials(provider, generation, access_token, refresh_token,
-                                                  expires_at, account_id, api_endpoint, device_id)
-                     SELECT provider, generation, access_token, refresh_token,
-                            expires_at, account_id, api_endpoint, device_id FROM auth_credentials_legacy;
-                     DROP TABLE auth_credentials_legacy;",
-                )
-                .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                rebuild_table(
+                    &tx,
+                    "auth_credentials",
+                    "auth_credentials_legacy",
+                    AUTH_SCHEMA,
+                    "provider, generation, access_token, refresh_token, expires_at, account_id, api_endpoint, device_id",
+                )?;
             }
             if version == 1 || version == 2 {
-                tx.execute_batch("ALTER TABLE model_roles RENAME TO model_roles_v2;")
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(SCHEMA)
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(
-                    "INSERT INTO model_roles(role,enabled,model_reference,effort)
-                    SELECT role,enabled,model_reference,effort FROM model_roles_v2;
-                    DROP TABLE model_roles_v2;",
-                )
-                .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                rebuild_table(
+                    &tx,
+                    "model_roles",
+                    "model_roles_v2",
+                    SCHEMA,
+                    "role,enabled,model_reference,effort",
+                )?;
             }
             if version == 3 {
                 // SQLite cannot extend a CHECK constraint directly; rebuild the roles table and keep the primary/fallback configuration intact.
-                tx.execute_batch("ALTER TABLE model_roles RENAME TO model_roles_v3;")
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(SCHEMA)
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-                tx.execute_batch(
-                    "INSERT INTO model_roles(role,enabled,model_reference,effort,fallback_reference,fallback_effort)
-                    SELECT role,enabled,model_reference,effort,fallback_reference,fallback_effort FROM model_roles_v3;
-                    DROP TABLE model_roles_v3;",
-                )
-                .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                rebuild_table(
+                    &tx,
+                    "model_roles",
+                    "model_roles_v3",
+                    SCHEMA,
+                    "role,enabled,model_reference,effort,fallback_reference,fallback_effort",
+                )?;
             }
             if version < SCHEMA_VERSION {
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)
-                    .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+                    .map_err(unavailable)?;
             }
-            tx.commit().map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
+            tx.commit().map_err(unavailable)?;
         }
         Ok(Self { conn })
     }

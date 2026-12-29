@@ -6,8 +6,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
     ffi::OsString,
-    fs,
-    os::unix::fs::PermissionsExt,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -124,12 +122,7 @@ where
     out
 }
 
-pub(crate) fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
-}
+pub(crate) use pp_core::util::is_executable_file;
 
 fn apply_venv_env(
     base: &BTreeMap<String, String>,
@@ -161,17 +154,7 @@ fn detect_venv_for_python(python_path: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 pub(crate) fn expand_tilde(raw: &str, home: Option<&str>) -> PathBuf {
-    if raw == "~"
-        && let Some(home) = home
-    {
-        return PathBuf::from(home);
-    }
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = home
-    {
-        return PathBuf::from(home).join(rest);
-    }
-    PathBuf::from(raw)
+    pp_core::util::expand_tilde(raw, home.map(Path::new)).unwrap_or_else(|| PathBuf::from(raw))
 }
 
 fn resolve_explicit_runtime(

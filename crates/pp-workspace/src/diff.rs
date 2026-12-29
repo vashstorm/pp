@@ -128,7 +128,7 @@ pub fn build(before: Option<&str>, after: &str) -> FileDiff {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Original {
     Missing,
     Bytes(Vec<u8>),

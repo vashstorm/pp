@@ -15,7 +15,6 @@ use pp_core::plan::PLAN_MAX_BYTES;
 use pp_core::plan::PlanLocation;
 use pp_tools::plan_catalog::{PlanFileIdentity, PlanLease};
 use pp_workspace::save::Workspace;
-use rustix::io::Errno;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -109,13 +108,7 @@ fn plan_file_missing(workspace: &Workspace, path: &Path) -> Result<bool> {
 
 pub(crate) use pp_core::plan::plan_display_title;
 
-/// Whether the error chain is only "path does not exist"; a missing lifecycle directory means
-/// that category is empty.
-pub(super) fn is_missing(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<Errno>() == Some(&Errno::NOENT))
-}
+pub(super) use pp_core::util::is_missing;
 
 #[cfg(test)]
 mod fixtures {

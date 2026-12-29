@@ -18,7 +18,7 @@ pub use hooks::SUBCOMMANDS as HOOK_SUBCOMMANDS;
 pub use permissions::{PermissionCommand, SUBCOMMANDS as PERMISSION_SUBCOMMANDS};
 pub use plugin::{
     MARKETPLACE_SUBCOMMANDS as PLUGIN_MARKETPLACE_SUBCOMMANDS, PluginCommand, PluginTabArg,
-    SUBCOMMANDS as PLUGIN_SUBCOMMANDS, subcommand_arg_hint as plugin_subcommand_arg_hint,
+    SUBCOMMANDS as PLUGIN_SUBCOMMANDS,
 };
 pub use specs::{
     BASH_DISPLAY_INTRO, BASH_DISPLAY_ROWS, BASH_DISPLAY_TITLE, COMMANDS, CommandCategory,

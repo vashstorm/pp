@@ -28,15 +28,9 @@ pub(crate) fn sync_file_events(
         if events.is_empty() {
             continue;
         }
-        let mut deny = |request: crate::transport::ServerRequest| {
-            request.respond(serde_json::json!({
-                "applied": false,
-                "failureReason": crate::transport::UNAUTHORIZED_EDIT
-            }));
-        };
         // Per-file warnings (e.g. content that cannot be synced as UTF-8) and transport/cancellation failures merge into the same report;
         // ordinary tool failures are never swallowed, and never crowd out notifications for the other files in the batch.
-        match client.operation(deadline, cancellation, &mut deny, |op| {
+        match client.operation(deadline, cancellation, |op| {
             client.sync_file_events_in_operation(op, &events)
         }) {
             Ok(sync_warnings) => warnings.extend(sync_warnings),

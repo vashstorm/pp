@@ -427,17 +427,37 @@ impl super::Panel {
 
     fn handle_modal_key(&mut self, key: &KeyEvent) -> Action {
         let pressed = key.kind == KeyEventKind::Press;
-        let Some(modal) = self.modal.take() else {
+        let cycle_action = |idx: &mut usize, count: usize, code: KeyCode| -> bool {
+            if !pressed || count == 0 {
+                return false;
+            }
+            match code {
+                KeyCode::Up | KeyCode::Left | KeyCode::BackTab => {
+                    *idx = (*idx + count - 1) % count;
+                    true
+                }
+                KeyCode::Down | KeyCode::Right | KeyCode::Tab => {
+                    *idx = (*idx + 1) % count;
+                    true
+                }
+                _ => false,
+            }
+        };
+        let Some(modal) = self.modal.as_mut() else {
             return Action::None;
         };
-        match modal {
-            Modal::AddMarketplace { mut input } => {
+        let mut close_modal = false;
+        let mut next_modal: Option<Modal> = None;
+        let action = match modal {
+            Modal::AddMarketplace { input } => {
                 if !key.modifiers.is_empty() && key.modifiers != KeyModifiers::SHIFT {
-                    self.modal = Some(Modal::AddMarketplace { input });
                     return Action::None;
                 }
                 match key.code {
-                    KeyCode::Esc if pressed => Action::None,
+                    KeyCode::Esc if pressed => {
+                        close_modal = true;
+                        Action::None
+                    }
                     KeyCode::Enter if pressed => {
                         let trimmed = input.trim().to_owned();
                         if trimmed.is_empty() {
@@ -445,144 +465,101 @@ impl super::Panel {
                                 "Enter a marketplace GitHub repo, git URL, JSON URL, or directory."
                                     .to_owned(),
                             );
-                            self.modal = Some(Modal::AddMarketplace { input });
                             Action::None
                         } else {
                             self.error = None;
+                            close_modal = true;
                             Action::MarketplaceAdd { spec: trimmed }
                         }
                     }
                     KeyCode::Backspace => {
-                        pop_grapheme(&mut input);
-                        self.modal = Some(Modal::AddMarketplace { input });
+                        pop_grapheme(input);
                         Action::None
                     }
                     KeyCode::Char(ch) => {
                         input.push(ch);
-                        self.modal = Some(Modal::AddMarketplace { input });
                         Action::None
                     }
-                    _ => {
-                        self.modal = Some(Modal::AddMarketplace { input });
-                        Action::None
-                    }
+                    _ => Action::None,
                 }
             }
             Modal::ConfirmInstall {
-                batch_id,
-                items,
-                failed,
-                mut scroll,
+                batch_id, scroll, ..
             } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') if pressed => {
+                    let batch_id = *batch_id;
+                    close_modal = true;
                     Action::CommitInstall { batch_id }
                 }
                 KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') if pressed => {
+                    let batch_id = *batch_id;
+                    close_modal = true;
                     Action::CancelInstall { batch_id }
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
-                    scroll = scroll.saturating_sub(1);
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll,
-                    });
+                    *scroll = scroll.saturating_sub(1);
                     Action::None
                 }
                 KeyCode::Down | KeyCode::Char('j') => {
-                    scroll = scroll.saturating_add(1);
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll,
-                    });
+                    *scroll = scroll.saturating_add(1);
                     Action::None
                 }
                 KeyCode::PageUp => {
-                    scroll = scroll.saturating_sub(5);
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll,
-                    });
+                    *scroll = scroll.saturating_sub(5);
                     Action::None
                 }
                 KeyCode::PageDown => {
-                    scroll = scroll.saturating_add(5);
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll,
-                    });
+                    *scroll = scroll.saturating_add(5);
                     Action::None
                 }
                 KeyCode::Home => {
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll: 0,
-                    });
+                    *scroll = 0;
                     Action::None
                 }
                 KeyCode::End => {
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll: u16::MAX,
-                    });
+                    *scroll = u16::MAX;
                     Action::None
                 }
-                _ => {
-                    self.modal = Some(Modal::ConfirmInstall {
-                        batch_id,
-                        items,
-                        failed,
-                        scroll,
-                    });
-                    Action::None
-                }
+                _ => Action::None,
             },
             Modal::ConfirmAction { kind, target } => match key.code {
-                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') if pressed => match kind {
-                    ConfirmKind::UninstallPlugin => Action::UninstallPlugin { name: target },
-                    ConfirmKind::RemoveMarketplace => Action::MarketplaceRemove { name: target },
-                },
-                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') if pressed => Action::None,
-                _ => {
-                    self.modal = Some(Modal::ConfirmAction { kind, target });
+                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') if pressed => {
+                    let kind = *kind;
+                    let target = target.clone();
+                    close_modal = true;
+                    match kind {
+                        ConfirmKind::UninstallPlugin => Action::UninstallPlugin { name: target },
+                        ConfirmKind::RemoveMarketplace => {
+                            Action::MarketplaceRemove { name: target }
+                        }
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') if pressed => {
+                    close_modal = true;
                     Action::None
                 }
+                _ => Action::None,
             },
-            Modal::DiscoverDetail {
-                target,
-                mut action_idx,
-            } => {
+            Modal::DiscoverDetail { target, action_idx } => {
                 let can_install = self
                     .marketplace_plugins
                     .iter()
-                    .find(|p| marketplace_plugin_key(p) == target)
+                    .find(|p| marketplace_plugin_key(p) == *target)
                     .is_some_and(|p| !p.installed && p.unsupported_reason.is_none());
                 let action_count = if can_install { 2 } else { 1 };
+                if cycle_action(action_idx, action_count, key.code) {
+                    return Action::None;
+                }
                 match key.code {
-                    KeyCode::Esc if pressed => Action::None,
-                    KeyCode::Up | KeyCode::Left | KeyCode::BackTab if pressed => {
-                        action_idx = (action_idx + action_count - 1) % action_count;
-                        self.modal = Some(Modal::DiscoverDetail { target, action_idx });
-                        Action::None
-                    }
-                    KeyCode::Down | KeyCode::Right | KeyCode::Tab if pressed => {
-                        action_idx = (action_idx + 1) % action_count;
-                        self.modal = Some(Modal::DiscoverDetail { target, action_idx });
+                    KeyCode::Esc if pressed => {
+                        close_modal = true;
                         Action::None
                     }
                     KeyCode::Enter if pressed => {
-                        if can_install && action_idx == 0 {
+                        let chosen = *action_idx;
+                        let target = target.clone();
+                        close_modal = true;
+                        if can_install && chosen == 0 {
                             Action::PrepareInstall {
                                 targets: vec![target],
                             }
@@ -590,112 +567,113 @@ impl super::Panel {
                             Action::None
                         }
                     }
-                    _ => {
-                        self.modal = Some(Modal::DiscoverDetail { target, action_idx });
-                        Action::None
-                    }
+                    _ => Action::None,
                 }
             }
-            Modal::InstalledDetail {
-                name,
-                mut action_idx,
-            } => {
+            Modal::InstalledDetail { name, .. } => {
+                let name = name.clone();
                 let Some(plugin) = self.loaded.iter().find(|p| p.name == name).cloned() else {
+                    self.modal = None;
                     return Action::None;
                 };
                 let actions = self.installed_detail_actions(&plugin);
                 let count = actions.len();
-                action_idx = action_idx.min(count.saturating_sub(1));
+                let Some(Modal::InstalledDetail { action_idx, .. }) = self.modal.as_mut() else {
+                    unreachable!("checked modal variant");
+                };
+                *action_idx = (*action_idx).min(count.saturating_sub(1));
+                if cycle_action(action_idx, count, key.code) {
+                    return Action::None;
+                }
+                let chosen = actions[*action_idx];
                 match key.code {
-                    KeyCode::Esc if pressed => Action::None,
-                    KeyCode::Up | KeyCode::Left | KeyCode::BackTab if pressed => {
-                        action_idx = (action_idx + count - 1) % count;
-                        self.modal = Some(Modal::InstalledDetail { name, action_idx });
+                    KeyCode::Esc if pressed => {
+                        close_modal = true;
                         Action::None
                     }
-                    KeyCode::Down | KeyCode::Right | KeyCode::Tab if pressed => {
-                        action_idx = (action_idx + 1) % count;
-                        self.modal = Some(Modal::InstalledDetail { name, action_idx });
-                        Action::None
-                    }
-                    KeyCode::Enter if pressed => match actions[action_idx] {
-                        "Enable plugin" => Action::Toggle {
-                            name,
-                            enabled: true,
-                        },
-                        "Disable plugin" => Action::Toggle {
-                            name,
-                            enabled: false,
-                        },
-                        "Update plugin" => Action::UpdatePlugin { name },
-                        "Uninstall plugin" => {
-                            self.modal = Some(Modal::ConfirmAction {
-                                kind: ConfirmKind::UninstallPlugin,
-                                target: name,
-                            });
-                            Action::None
+                    KeyCode::Enter if pressed => {
+                        close_modal = true;
+                        match chosen {
+                            "Enable plugin" => Action::Toggle {
+                                name,
+                                enabled: true,
+                            },
+                            "Disable plugin" => Action::Toggle {
+                                name,
+                                enabled: false,
+                            },
+                            "Update plugin" => Action::UpdatePlugin { name },
+                            "Uninstall plugin" => {
+                                next_modal = Some(Modal::ConfirmAction {
+                                    kind: ConfirmKind::UninstallPlugin,
+                                    target: name,
+                                });
+                                Action::None
+                            }
+                            _ => Action::None,
                         }
-                        _ => Action::None,
-                    },
-                    _ => {
-                        self.modal = Some(Modal::InstalledDetail { name, action_idx });
-                        Action::None
                     }
+                    _ => Action::None,
                 }
             }
-            Modal::MarketplaceDetail {
-                name,
-                mut action_idx,
-            } => {
+            Modal::MarketplaceDetail { name, .. } => {
+                let name = name.clone();
                 let Some(mkt) = self.marketplaces.iter().find(|m| m.name == name).cloned() else {
+                    self.modal = None;
                     return Action::None;
                 };
                 let actions = self.marketplace_detail_actions(&mkt);
                 let count = actions.len();
-                action_idx = action_idx.min(count.saturating_sub(1));
+                let Some(Modal::MarketplaceDetail { action_idx, .. }) = self.modal.as_mut() else {
+                    unreachable!("checked modal variant");
+                };
+                *action_idx = (*action_idx).min(count.saturating_sub(1));
+                if cycle_action(action_idx, count, key.code) {
+                    return Action::None;
+                }
+                let chosen = actions[*action_idx];
                 match key.code {
-                    KeyCode::Esc if pressed => Action::None,
-                    KeyCode::Up | KeyCode::Left | KeyCode::BackTab if pressed => {
-                        action_idx = (action_idx + count - 1) % count;
-                        self.modal = Some(Modal::MarketplaceDetail { name, action_idx });
+                    KeyCode::Esc if pressed => {
+                        close_modal = true;
                         Action::None
                     }
-                    KeyCode::Down | KeyCode::Right | KeyCode::Tab if pressed => {
-                        action_idx = (action_idx + 1) % count;
-                        self.modal = Some(Modal::MarketplaceDetail { name, action_idx });
-                        Action::None
-                    }
-                    KeyCode::Enter if pressed => match actions[action_idx] {
-                        "Browse in Discover" => {
-                            self.tab = Tab::Discover;
-                            self.set_marketplace_filter(Some(name));
-                            Action::None
+                    KeyCode::Enter if pressed => {
+                        close_modal = true;
+                        match chosen {
+                            "Browse in Discover" => {
+                                self.tab = Tab::Discover;
+                                self.set_marketplace_filter(Some(name));
+                                Action::None
+                            }
+                            "Update marketplace" => Action::MarketplaceUpdate { name: Some(name) },
+                            "Enable auto-update" => Action::MarketplaceAutoUpdate {
+                                name,
+                                enabled: true,
+                            },
+                            "Disable auto-update" => Action::MarketplaceAutoUpdate {
+                                name,
+                                enabled: false,
+                            },
+                            "Remove marketplace" => {
+                                next_modal = Some(Modal::ConfirmAction {
+                                    kind: ConfirmKind::RemoveMarketplace,
+                                    target: name,
+                                });
+                                Action::None
+                            }
+                            _ => Action::None,
                         }
-                        "Update marketplace" => Action::MarketplaceUpdate { name: Some(name) },
-                        "Enable auto-update" => Action::MarketplaceAutoUpdate {
-                            name,
-                            enabled: true,
-                        },
-                        "Disable auto-update" => Action::MarketplaceAutoUpdate {
-                            name,
-                            enabled: false,
-                        },
-                        "Remove marketplace" => {
-                            self.modal = Some(Modal::ConfirmAction {
-                                kind: ConfirmKind::RemoveMarketplace,
-                                target: name,
-                            });
-                            Action::None
-                        }
-                        _ => Action::None,
-                    },
-                    _ => {
-                        self.modal = Some(Modal::MarketplaceDetail { name, action_idx });
-                        Action::None
                     }
+                    _ => Action::None,
                 }
             }
+        };
+        if let Some(modal) = next_modal {
+            self.modal = Some(modal);
+        } else if close_modal {
+            self.modal = None;
         }
+        action
     }
 
     fn switch_tab(&mut self, delta: isize) {

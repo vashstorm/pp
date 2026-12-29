@@ -5,19 +5,17 @@ use serde_json::Value;
 use std::sync::MutexGuard;
 use std::time::{Duration, Instant};
 
-use crate::transport::{Failure, ServerRequest};
+use crate::transport::Failure;
 use pp_core::cancellation::CancellationToken;
 
 use super::handshake::{convert, convert_unit};
-use super::lifecycle::ActiveOperation;
 use super::{Client, POLL, PROJECT_LOAD_TIMEOUT};
 
-/// Context of one high-level operation: absolute deadline, cancellation token and server-request handling.
+/// Context of one high-level operation: absolute deadline and cancellation token.
 pub(crate) struct Op<'a> {
     pub(super) client: &'a Client,
     pub(super) deadline: Instant,
     pub(super) cancellation: &'a CancellationToken,
-    pub(super) service: &'a mut dyn FnMut(ServerRequest),
 }
 
 impl<'a> Op<'a> {
@@ -33,13 +31,9 @@ impl<'a> Op<'a> {
 
     /// Raw request: keeps the failure classification for branches such as method-not-found.
     pub(crate) fn request_raw(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
-        self.client.transport.request(
-            method,
-            params,
-            self.deadline,
-            self.cancellation,
-            self.service,
-        )
+        self.client
+            .transport
+            .request(method, params, self.deadline, self.cancellation)
     }
 
     /// Regular request: converts the failure classification into a tool error. After a workspace root was appended, the server may
@@ -73,27 +67,21 @@ impl<'a> Op<'a> {
 }
 
 impl Client {
-    /// Run one high-level operation serially; server requests are handled while waiting.
+    /// Run one high-level operation serially.
     pub(crate) fn operation<T>(
         &self,
         deadline: Instant,
         cancellation: &CancellationToken,
-        service: &mut dyn FnMut(ServerRequest),
         body: impl FnOnce(&mut Op<'_>) -> Result<T>,
     ) -> Result<T> {
-        let guard = self.acquire(deadline, cancellation)?;
-        let _guard = guard;
+        let _guard = self.acquire(deadline, cancellation)?;
         self.touch();
-        let outcome = {
-            let _active = ActiveOperation::new(&self.transport);
-            let mut op = Op {
-                client: self,
-                deadline,
-                cancellation,
-                service,
-            };
-            body(&mut op)
+        let mut op = Op {
+            client: self,
+            deadline,
+            cancellation,
         };
+        let outcome = body(&mut op);
         self.touch();
         outcome
     }

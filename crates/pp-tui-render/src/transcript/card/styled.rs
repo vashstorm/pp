@@ -158,3 +158,109 @@ pub(super) fn text_target(
     }
     Some((m.left_gutter, area_width - pad))
 }
+
+fn with_bg(style: Style, bg: Option<Color>) -> Style {
+    match bg {
+        Some(bg) => style.bg(bg),
+        None => style,
+    }
+}
+
+pub(super) struct RowFrame<'a> {
+    pub row: u16,
+    pub area: Rect,
+    pub buffer: &'a mut Buffer,
+    pub right_gutter: u16,
+    pub bg: Option<Color>,
+}
+
+pub(super) fn render_header_row(
+    frame: RowFrame<'_>,
+    left: Vec<Span<'static>>,
+    meta: &str,
+    status_glyph: &'static str,
+    status_color: Color,
+) {
+    let mut right = Vec::new();
+    if !meta.is_empty() {
+        right.push(Span::styled(
+            format!("{meta}  "),
+            with_bg(Style::default().fg(palette::muted()), frame.bg),
+        ));
+    }
+    right.push(Span::styled(
+        status_glyph,
+        with_bg(
+            Style::default()
+                .fg(status_color)
+                .add_modifier(Modifier::BOLD),
+            frame.bg,
+        ),
+    ));
+    let content_w = usize::from(frame.area.width.saturating_sub(frame.right_gutter));
+    let composed = super::anatomy::compose_header(left, right, content_w, frame.bg);
+    Line::from(composed).render(
+        Rect::new(frame.area.x, frame.row, frame.area.width, 1),
+        frame.buffer,
+    );
+}
+
+pub(super) fn render_read_item_row(
+    frame: RowFrame<'_>,
+    lead: Vec<Span<'static>>,
+    path: String,
+    right: Vec<Span<'static>>,
+) {
+    let mut left = lead;
+    left.push(Span::styled(
+        path,
+        with_bg(Style::default().fg(palette::accent()), frame.bg),
+    ));
+    let content_w = usize::from(frame.area.width.saturating_sub(frame.right_gutter));
+    let composed = super::anatomy::compose_header(left, right, content_w, frame.bg);
+    Line::from(composed).render(
+        Rect::new(frame.area.x, frame.row, frame.area.width, 1),
+        frame.buffer,
+    );
+}
+
+pub(super) fn render_divider_row(
+    frame: RowFrame<'_>,
+    lead: Span<'static>,
+    rule: &str,
+    label_text: &str,
+    label_color: Color,
+) {
+    let lead_w = lead.width();
+    let avail =
+        usize::from(frame.area.width.saturating_sub(frame.right_gutter)).saturating_sub(lead_w);
+    let mut spans = vec![lead];
+    let dim_style = with_bg(Style::default().fg(palette::dim()), frame.bg);
+    if avail > 10 {
+        let label = format!("{}{label_text}", rule.repeat(2));
+        let rest = avail.saturating_sub(Line::raw(&label).width());
+        spans.push(Span::styled(
+            label,
+            with_bg(Style::default().fg(label_color), frame.bg),
+        ));
+        spans.push(Span::styled(rule.repeat(rest), dim_style));
+    } else {
+        spans.push(Span::styled(rule.repeat(avail), dim_style));
+    }
+    Line::from(spans).render(
+        Rect::new(frame.area.x, frame.row, frame.area.width, 1),
+        frame.buffer,
+    );
+}
+
+pub(super) fn render_footer_row(frame: RowFrame<'_>, lead: Span<'static>, entry: &TranscriptEntry) {
+    let lead_w = lead.width();
+    let avail =
+        usize::from(frame.area.width.saturating_sub(frame.right_gutter)).saturating_sub(lead_w);
+    let mut spans = vec![lead];
+    spans.extend(super::anatomy::footer_spans(entry, avail, frame.bg));
+    Line::from(spans).render(
+        Rect::new(frame.area.x, frame.row, frame.area.width, 1),
+        frame.buffer,
+    );
+}
