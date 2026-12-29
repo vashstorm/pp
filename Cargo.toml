@@ -131,8 +131,10 @@ portable-pty = { workspace = true }
 vt100 = { workspace = true }
 
 [profile.dev]
+# Keep TUI frame rendering responsive in debug binaries.
 opt-level = 1
-incremental = false
+# Speed up local crate rebuilds; Cargo still disables incremental compilation for registry dependencies.
+incremental = true
 strip = true
 debug = 0
 

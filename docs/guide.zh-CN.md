@@ -51,7 +51,7 @@ cargo build --release --locked  # 发布版 -> ./target/release/pp
 ```
 
 - `dev`、`test` 与 `release` 均使用默认 LLVM 后端，不依赖 Cranelift 或 nightly 参数。
-- 工作区在 `dev` 配置中关闭增量编译和调试信息，并剥离符号。`test` 继承这些设置，两者默认优化级别均为 `0`。若希望开发版运行更快，可执行 `CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked`。
+- `dev` 使用优化级别 `1`（保证 TUI 帧渲染响应速度），开启增量编译，关闭调试信息并剥离符号。Cargo 对 registry 依赖仍关闭增量编译。`test` 继承 `dev` 设置，使构建与测试共享依赖编译产物；`release` 关闭增量编译并使用 fat LTO。增量缓存会增大 `target/debug` 磁盘占用；如需临时关闭，可执行 `CARGO_PROFILE_DEV_INCREMENTAL=false cargo build --locked`。
 - Cargo 根据可用 CPU 自动选择编译并发度。内存紧张时，可执行 `cargo build --locked -j 4` 或设置 `CARGO_BUILD_JOBS=4`。
 - 发布打包时设置 `PCRE2_SYS_STATIC=1`，静态链接 PCRE2。
 - 将 `~/.local/bin` 加入 `PATH` 并验证：

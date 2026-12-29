@@ -51,7 +51,7 @@ cargo build --release --locked  # Release build -> ./target/release/pp
 ```
 
 - All profiles (`dev`, `test`, `release`) use the default LLVM backend (no Cranelift or nightly flags).
-- The workspace disables incremental compilation and debug info in `dev` and strips symbols. The `test` profile inherits these settings. Both use optimization level `0` by default. For a faster-running development binary, use `CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked`.
+- The `dev` profile uses optimization level `1` (keeps TUI frame rendering responsive), enables incremental compilation, disables debug info, and strips symbols. Cargo still disables incremental compilation for registry dependencies. The `test` profile inherits `dev` so builds and tests share compiled dependencies; `release` disables incremental compilation and uses fat LTO. Incremental caches increase `target/debug` disk usage; to opt out temporarily, run `CARGO_PROFILE_DEV_INCREMENTAL=false cargo build --locked`.
 - Cargo chooses build parallelism based on the available CPUs. To reduce memory use, run `cargo build --locked -j 4` or set `CARGO_BUILD_JOBS=4`.
 - Release packaging sets `PCRE2_SYS_STATIC=1` to link PCRE2 statically.
 - Ensure `~/.local/bin` is on your `PATH`:
