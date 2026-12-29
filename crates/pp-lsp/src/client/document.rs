@@ -367,6 +367,59 @@ pub(crate) fn read_document_text(path: &Path) -> Result<String> {
     Ok(text)
 }
 
+pub(super) enum CommittedDocument {
+    Text(String),
+    NotRegular,
+    ReadError(anyhow::Error),
+}
+
+/// Read a committed file for post-save synchronization without following symlinks,
+/// preventing a symlink replacement before `open` from syncing an unrelated target.
+pub(super) fn read_committed_document_text(path: &Path) -> CommittedDocument {
+    let fd = match rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR) => {
+            return CommittedDocument::NotRegular;
+        }
+        Err(errno) => {
+            return CommittedDocument::ReadError(
+                anyhow::Error::from(std::io::Error::from(errno)).context(format!(
+                    "reading {} for the language server",
+                    path.display()
+                )),
+            );
+        }
+    };
+    let mut file = File::from(fd);
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            return CommittedDocument::ReadError(
+                anyhow::Error::from(error).context(format!("inspecting {}", path.display())),
+            );
+        }
+    };
+    if !metadata.is_file() {
+        return CommittedDocument::NotRegular;
+    }
+    let mut bytes = Vec::new();
+    if let Err(error) = file.read_to_end(&mut bytes) {
+        return CommittedDocument::ReadError(
+            anyhow::Error::from(error).context(format!("reading {}", path.display())),
+        );
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => CommittedDocument::Text(text),
+        Err(error) => CommittedDocument::ReadError(
+            anyhow::Error::from(error).context(format!("{} is not valid UTF-8", path.display())),
+        ),
+    }
+}
+
 /// Language identifier: configuration wins, otherwise inferred from the extension.
 pub(crate) fn language_id(definition: &ServerDefinition, path: &Path) -> String {
     if let Some(language_id) = &definition.language_id {

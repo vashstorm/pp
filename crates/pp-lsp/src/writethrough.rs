@@ -466,7 +466,10 @@ fn worker(shared: Arc<Shared>) {
             continue;
         }
         let wait = job.registry.settings().request_timeout.max(12);
-        let deadline = Instant::now() + Duration::from_secs((wait + 10).max(25));
+        let budget = Duration::from_secs(wait.saturating_add(10).max(25));
+        let deadline = Instant::now()
+            .checked_add(budget)
+            .unwrap_or_else(Instant::now);
         let sync_warnings = sync_saved(
             &job.registry,
             &job.ticket.path,

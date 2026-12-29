@@ -10,7 +10,7 @@ use crate::uri::path_to_uri;
 #[cfg(test)]
 use pp_core::cancellation::CancellationToken;
 
-use super::document::read_document_text;
+use super::document::{CommittedDocument, read_committed_document_text};
 use super::{Client, Op};
 
 impl Client {
@@ -84,9 +84,16 @@ impl Client {
             let uri = path_to_uri(path);
             match std::fs::symlink_metadata(path) {
                 Ok(metadata) if metadata.is_file() => {
-                    let text = match read_document_text(path) {
-                        Ok(text) => text,
-                        Err(error) => {
+                    let text = match read_committed_document_text(path) {
+                        CommittedDocument::Text(text) => text,
+                        CommittedDocument::NotRegular => {
+                            // Swapped for a symlink, deleted, or turned into a non-regular entry
+                            // between symlink_metadata and open: close instead of syncing target.
+                            self.close_document(op, path)?;
+                            watched.push(json!({"uri": uri, "type": 3}));
+                            continue;
+                        }
+                        CommittedDocument::ReadError(error) => {
                             // Committed but not representable as UTF-8 text: leaving pending_write set
                             // would block later reconciliation forever, so clear the flag, invalidate diagnostics,
                             // then record the known change kind in watched; the error itself is downgraded to a
@@ -308,6 +315,56 @@ mod integration {
         })
         .unwrap();
         assert!(follow_up.is_empty(), "a readable batch reports no warnings");
+        client.shutdown().unwrap();
+    }
+
+    #[test]
+    fn lsp_client_sync_rejects_symlink_replacement_and_closes_document() {
+        let (dir, client) = fixture_client(&[]);
+        let secret = dir.path().join("secret.fixture");
+        let doc = dir.path().join("doc.fixture");
+        std::fs::write(&secret, "secret-target-content\n").unwrap();
+        std::fs::write(&doc, "original\n").unwrap();
+
+        with_client(&client, |op| client.open_or_refresh(op, &doc));
+        assert!(client.document(&doc).is_some());
+
+        // Replace the committed file with a symlink before post-save sync runs.
+        std::fs::remove_file(&doc).unwrap();
+        std::os::unix::fs::symlink(&secret, &doc).unwrap();
+
+        let warnings = with_client(&client, |op| {
+            client.sync_committed_in_operation(op, std::slice::from_ref(&doc))
+        });
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            client.document(&doc).is_none(),
+            "symlink-replaced document must be closed and removed from cache"
+        );
+
+        let events = wait_logged(&dir, Instant::now() + Duration::from_secs(5), |events| {
+            events
+                .iter()
+                .any(|event| event["method"] == "textDocument/didClose")
+        });
+        assert!(
+            events.iter().any(|event| {
+                event["method"] == "textDocument/didClose"
+                    && event["params"]["textDocument"]["uri"] == path_to_uri(&doc)
+            }),
+            "expected didClose for symlink-replaced path: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|event| {
+                matches!(
+                    event["method"].as_str(),
+                    Some("textDocument/didChange" | "textDocument/didSave")
+                ) && event["params"]
+                    .to_string()
+                    .contains("secret-target-content")
+            }),
+            "symlink target content must never be synced: {events:?}"
+        );
         client.shutdown().unwrap();
     }
 }
