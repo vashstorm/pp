@@ -1034,4 +1034,89 @@ mod integration {
             assert!(service.registry.reports().is_empty());
         }
     }
+
+    #[test]
+    fn first_turn_context_overflow_falls_back_when_cannot_compact() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Arc::new(TestServer::start().unwrap());
+        let addr = server.addr().to_string();
+        let mut agent = runtime_input_agent(dir.path(), "completion", &addr, "");
+        add_other_provider(dir.path(), "completion", &addr);
+        agent.reload_models().unwrap();
+        agent
+            .save_model_role(
+                ModelRole::Default,
+                Some(RoleAssignment {
+                    enabled: true,
+                    model: "fixture/one".into(),
+                    effort: ThinkLevel::None,
+                    fallback: Some(RoleModel {
+                        model: "other/two".into(),
+                        effort: ThinkLevel::None,
+                    }),
+                }),
+            )
+            .unwrap();
+
+        let worker = Arc::clone(&server);
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let server_thread = std::thread::spawn(move || {
+            let first = worker
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            let first_body: Value = first.json().unwrap();
+            tx.send(first_body["model"].as_str().unwrap().to_owned())
+                .unwrap();
+            first
+                .respond(
+                    axum::response::Response::builder()
+                        .status(400)
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(
+                            json!({
+                                "error": {
+                                    "message": "This model's maximum context length is exceeded",
+                                    "type": "invalid_request_error",
+                                    "code": "context_length_exceeded"
+                                }
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .unwrap();
+
+            let second = worker
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            let second_body: Value = second.json().unwrap();
+            tx.send(second_body["model"].as_str().unwrap().to_owned())
+                .unwrap();
+            final_for("completion", second, "recovered on fallback", true);
+        });
+
+        let mut events = Vec::new();
+        let outcome = agent
+            .run(
+                "first turn prompt",
+                &CancellationToken::new(),
+                None,
+                &mut |e| events.push(e),
+            )
+            .unwrap();
+        assert_eq!(outcome, RunOutcome::Completed);
+        assert_eq!(rx.recv().unwrap(), "one");
+        assert_eq!(rx.recv().unwrap(), "two");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ModelRouteChanged {
+                model,
+                source: ModelSource::Fallback,
+                ..
+            } if model == "other/two"
+        )));
+        server_thread.join().unwrap();
+    }
 }

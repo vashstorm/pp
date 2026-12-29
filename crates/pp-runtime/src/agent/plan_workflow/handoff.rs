@@ -213,7 +213,12 @@ impl Agent {
                 // the source session.
                 let mut source = self.workflow.clone();
                 source.plan.clone_from(&workflow.plan);
-                self.journal.write_workflow(&source)?;
+                if let Err(error) = self.journal.write_workflow(&source) {
+                    let created_id = fork.as_ref().and_then(|j| j.id()).unwrap_or("unknown");
+                    return Err(error.context(format!(
+                        "updating source planning session after creating fresh execution session `{created_id}`"
+                    )));
+                }
             }
             Ok(fork)
         })();

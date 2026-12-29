@@ -457,12 +457,24 @@ impl Agent {
             }
             if !recovered && state.overflow_stage == 1 {
                 state.overflow_stage = 2;
-                if matches!(
-                    self.compact_impl(true, cancellation, emit),
-                    Ok(super::context::CompactionOutcome::Compacted { .. })
-                ) {
-                    self.anchor_todos_after_compaction(&mut state.freshness)?;
-                    recovered = true;
+                match self.compact_impl(true, cancellation, emit) {
+                    Ok(super::context::CompactionOutcome::Compacted { .. }) => {
+                        self.anchor_todos_after_compaction(&mut state.freshness)?;
+                        recovered = true;
+                    }
+                    Ok(_) => {}
+                    Err(error) if pp_core::cancellation::is_control_error(&error) => {
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        // Only fall through to fallback/overflow reporting on model-layer failures
+                        // or non-compactable context; propagate persistence and I/O errors immediately.
+                        if !pp_llm::retry::model_request_failed(&error)
+                            && !super::context::is_compaction_unavailable(&error)
+                        {
+                            return Err(error);
+                        }
+                    }
                 }
             }
             if recovered {

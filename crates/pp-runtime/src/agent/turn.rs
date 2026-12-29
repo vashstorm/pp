@@ -351,14 +351,21 @@ fn run_protocol_turn<R: TurnProtocol>(
                 name: call_name,
                 arguments: call_arguments,
             } = call;
-            if mixed || hook_halt.is_some() {
+            if mixed || hook_halt.is_some() || stop_error.is_some() {
+                let fallback_halt = if hook_halt.is_none() && stop_error.is_some() {
+                    Some(HookHalt::Stop(
+                        "Skipped because an earlier tool call stopped execution.".to_owned(),
+                    ))
+                } else {
+                    None
+                };
                 let serialized = not_executed(
                     journal,
                     &mut *emit,
                     &call_id,
                     &call_name,
                     &call_arguments,
-                    hook_halt.as_ref(),
+                    hook_halt.as_ref().or(fallback_halt.as_ref()),
                 );
                 request.push_tool_output(call_id, serialized, Vec::new(), &mut attachments);
                 continue;

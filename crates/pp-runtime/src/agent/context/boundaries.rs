@@ -1,4 +1,5 @@
-use anyhow::{Result, bail, ensure};
+use super::CompactionUnavailable;
+use anyhow::Result;
 use async_openai::types::{
     chat::{ChatCompletionMessageToolCalls, ChatCompletionRequestMessage},
     responses::{InputItem, Item, MessageItem, Role},
@@ -8,6 +9,18 @@ use std::collections::HashSet;
 const UNSUPPORTED_HISTORY: &str = "cannot compact: unsupported or incomplete history";
 const RETAINED_SUFFIX_MAX_TOKENS: u64 = 16384;
 const SUMMARY_MAX_TOKENS: u64 = 2048;
+
+fn unsupported_history() -> anyhow::Error {
+    CompactionUnavailable(UNSUPPORTED_HISTORY).into()
+}
+
+fn ensure_history(cond: bool) -> Result<()> {
+    if cond {
+        Ok(())
+    } else {
+        Err(unsupported_history())
+    }
+}
 
 /// Token budget for the retained native suffix: `min(16384, window / 5)`, or
 /// 16384 when the current model has no explicit context window.
@@ -40,8 +53,7 @@ pub(super) fn summary_output_limit(summary_budget: u64) -> u32 {
 pub(in crate::agent) fn completion_boundaries(
     messages: &[ChatCompletionRequestMessage],
 ) -> Result<Vec<usize>> {
-    super::super::tool_images::validate_chat(messages)
-        .map_err(|_| anyhow::anyhow!(UNSUPPORTED_HISTORY))?;
+    super::super::tool_images::validate_chat(messages).map_err(|_| unsupported_history())?;
     let mut boundaries = Vec::new();
     let mut pending: HashSet<&str> = HashSet::new();
     let mut answered: HashSet<&str> = HashSet::new();
@@ -49,56 +61,50 @@ pub(in crate::agent) fn completion_boundaries(
         match message {
             ChatCompletionRequestMessage::System(_) if index == 0 => {}
             ChatCompletionRequestMessage::Developer(_) => {
-                ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+                ensure_history(pending.is_empty())?;
             }
             ChatCompletionRequestMessage::User(_) => {
-                ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+                ensure_history(pending.is_empty())?;
                 if super::super::tool_images::chat_id(message).is_some() {
                     // An image is part of the previous complete tool batch and must not land outside the retained suffix.
-                    let boundary = boundaries
-                        .last_mut()
-                        .ok_or_else(|| anyhow::anyhow!(UNSUPPORTED_HISTORY))?;
+                    let boundary = boundaries.last_mut().ok_or_else(unsupported_history)?;
                     *boundary = index + 1;
                 }
             }
             ChatCompletionRequestMessage::Assistant(message) => {
-                ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+                ensure_history(pending.is_empty())?;
                 #[allow(deprecated)]
                 let supported = message.audio.is_none() && message.function_call.is_none();
-                ensure!(supported, UNSUPPORTED_HISTORY);
+                ensure_history(supported)?;
                 let calls = message.tool_calls.as_deref().unwrap_or_default();
                 if calls.is_empty() {
-                    ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+                    ensure_history(pending.is_empty())?;
                     boundaries.push(index + 1);
                     continue;
                 }
                 for call in calls {
                     let ChatCompletionMessageToolCalls::Function(call) = call else {
-                        bail!(UNSUPPORTED_HISTORY);
+                        return Err(unsupported_history());
                     };
                     let id = call.id.as_str();
-                    ensure!(
+                    ensure_history(
                         !id.trim().is_empty() && !answered.contains(id) && pending.insert(id),
-                        UNSUPPORTED_HISTORY
-                    );
+                    )?;
                 }
             }
             ChatCompletionRequestMessage::Tool(message) => {
                 let id = message.tool_call_id.as_str();
-                ensure!(
-                    !id.trim().is_empty() && pending.remove(id),
-                    UNSUPPORTED_HISTORY
-                );
+                ensure_history(!id.trim().is_empty() && pending.remove(id))?;
                 answered.insert(id);
                 if pending.is_empty() {
                     answered.clear();
                     boundaries.push(index + 1);
                 }
             }
-            _ => bail!(UNSUPPORTED_HISTORY),
+            _ => return Err(unsupported_history()),
         }
     }
-    ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+    ensure_history(pending.is_empty())?;
     Ok(boundaries)
 }
 
@@ -118,9 +124,9 @@ pub(in crate::agent) fn response_boundaries(items: &[InputItem]) -> Result<Vec<u
         match item {
             InputItem::EasyMessage(message) => match message.role {
                 Role::User | Role::Developer => {
-                    ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+                    ensure_history(pending.is_empty())?;
                     if open {
-                        ensure!(has_output, UNSUPPORTED_HISTORY);
+                        ensure_history(has_output)?;
                         boundaries.push(index);
                         open = false;
                         has_output = false;
@@ -130,7 +136,7 @@ pub(in crate::agent) fn response_boundaries(items: &[InputItem]) -> Result<Vec<u
                     open = true;
                     has_output = true;
                 }
-                _ => bail!(UNSUPPORTED_HISTORY),
+                _ => return Err(unsupported_history()),
             },
             // Native multimodal user messages and deserialized developer messages may take the full Input shape.
             InputItem::Item(Item::Message(MessageItem::Input(message)))
@@ -140,9 +146,9 @@ pub(in crate::agent) fn response_boundaries(items: &[InputItem]) -> Result<Vec<u
                         | async_openai::types::responses::InputRole::Developer
                 ) =>
             {
-                ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+                ensure_history(pending.is_empty())?;
                 if open {
-                    ensure!(has_output, UNSUPPORTED_HISTORY);
+                    ensure_history(has_output)?;
                     boundaries.push(index);
                     open = false;
                     has_output = false;
@@ -150,26 +156,24 @@ pub(in crate::agent) fn response_boundaries(items: &[InputItem]) -> Result<Vec<u
             }
             InputItem::Item(Item::Reasoning(_)) => open = true,
             InputItem::Item(Item::Message(MessageItem::Output(message))) => {
-                ensure!(
+                ensure_history(
                     message.status == async_openai::types::responses::OutputStatus::Completed,
-                    UNSUPPORTED_HISTORY
-                );
+                )?;
                 open = true;
                 has_output = true;
             }
             InputItem::Item(Item::FunctionCall(call)) => {
                 let id = call.call_id.as_str();
-                ensure!(
+                ensure_history(
                     !id.trim().is_empty() && !answered.contains(id) && pending.insert(id),
-                    UNSUPPORTED_HISTORY
-                );
+                )?;
                 open = true;
             }
             InputItem::Item(Item::FunctionCallOutput(output)) => {
                 let Some(id) = output.call_id.as_deref().filter(|id| !id.trim().is_empty()) else {
-                    bail!(UNSUPPORTED_HISTORY);
+                    return Err(unsupported_history());
                 };
-                ensure!(pending.remove(id), UNSUPPORTED_HISTORY);
+                ensure_history(pending.remove(id))?;
                 answered.insert(id);
                 if pending.is_empty() {
                     answered.clear();
@@ -178,12 +182,12 @@ pub(in crate::agent) fn response_boundaries(items: &[InputItem]) -> Result<Vec<u
                     has_output = false;
                 }
             }
-            _ => bail!(UNSUPPORTED_HISTORY),
+            _ => return Err(unsupported_history()),
         }
     }
-    ensure!(pending.is_empty(), UNSUPPORTED_HISTORY);
+    ensure_history(pending.is_empty())?;
     if open {
-        ensure!(has_output, UNSUPPORTED_HISTORY);
+        ensure_history(has_output)?;
         boundaries.push(items.len());
     }
     Ok(boundaries)

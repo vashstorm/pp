@@ -9,7 +9,7 @@
 //! original native history and the stashed request controls first; no
 //! history or request is ever cloned, only moved.
 
-use anyhow::{Result, bail, ensure};
+use anyhow::Result;
 use async_openai::types::{
     chat::ChatCompletionRequestMessage,
     responses::{InputItem, InputParam, Role},
@@ -40,6 +40,25 @@ use super::{
 };
 
 const EMPTY_SUMMARY: &str = pp_llm::EMPTY_SUMMARY;
+
+/// Signals that context compaction cannot proceed or produced an unusable summary
+/// (as opposed to a local I/O, persistence, or control error).
+#[derive(Debug)]
+pub(super) struct CompactionUnavailable(pub(super) &'static str);
+
+impl std::fmt::Display for CompactionUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for CompactionUnavailable {}
+
+pub(super) fn is_compaction_unavailable(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<CompactionUnavailable>())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompactionOutcome {
@@ -111,7 +130,7 @@ fn summary_error(error: anyhow::Error) -> anyhow::Error {
             && !message.starts_with("Responses protocol: response.failed")
             && !message.starts_with("Responses protocol: error event"))
     {
-        return anyhow::anyhow!(EMPTY_SUMMARY);
+        return CompactionUnavailable(EMPTY_SUMMARY).into();
     }
     error
 }
@@ -214,10 +233,12 @@ fn ensure_summary_within_window<R: serde::Serialize>(
             Some(tokens) => tokens,
             None => estimate_tokens(request)?,
         };
-        ensure!(
-            u128::from(estimated) + u128::from(output_limit) <= u128::from(window),
-            "cannot compact: summary request exceeds context window"
-        );
+        if u128::from(estimated) + u128::from(output_limit) > u128::from(window) {
+            return Err(CompactionUnavailable(
+                "cannot compact: summary request exceeds context window",
+            )
+            .into());
+        }
     }
     Ok(())
 }
@@ -318,7 +339,10 @@ fn compact_request<R: CompactableRequest>(
     if !candidate_accepted(spec, after_tokens) {
         restore_removed(request, prefix, removed);
         if spec.automatic {
-            bail!("cannot compact: retained context exceeds automatic threshold");
+            return Err(CompactionUnavailable(
+                "cannot compact: retained context exceeds automatic threshold",
+            )
+            .into());
         }
         return Ok(CompactionOutcome::Unchanged);
     }
@@ -395,7 +419,10 @@ impl Agent {
         };
         let Some(cutoff) = cutoff else {
             if automatic {
-                bail!("cannot compact: retained context exceeds automatic threshold");
+                return Err(CompactionUnavailable(
+                    "cannot compact: retained context exceeds automatic threshold",
+                )
+                .into());
             }
             return Ok(CompactionOutcome::Unchanged);
         };
