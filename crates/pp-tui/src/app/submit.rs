@@ -46,7 +46,7 @@ impl App {
         // Submitting restores the conversation area so command results and later output are
         // visible.
         self.mcp_panel = None;
-        self.btw_panel = None;
+        self.clear_btw_panel();
         self.close_plugin_panel();
         self.help_panel = None;
         self.close_doctor();

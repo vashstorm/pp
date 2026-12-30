@@ -5,8 +5,8 @@ use crate::{AgentEvent, App, Duration, Instant, ModelSource, Selection};
 
 impl App {
     /// Main conversation progress: App caches usage and token speed, everything else goes to
-    /// Transcript.
-    pub(super) fn on_agent_event(&mut self, event: AgentEvent) -> bool {
+    /// Transcript. Returns `(any_change, immediate_visible_change)`.
+    pub(super) fn on_agent_event(&mut self, event: AgentEvent) -> (bool, bool) {
         // The usage snapshot is cached by App for status-line rendering and never enters
         // Transcript.
         match event {
@@ -14,17 +14,18 @@ impl App {
             | AgentEvent::ReasoningSummaryDelta { .. }
             | AgentEvent::AssistantDelta { .. }
             | AgentEvent::ToolArgumentsDelta { .. }) => {
-                if let Some(previous) = self.review_stream.take()
-                    && let Some(review) = &mut self.review_transcript
-                {
-                    review.progress(previous);
-                }
+                let mut visible = false;
                 if let Some(previous) = self.stream.push(event) {
                     self.conversation.progress(previous);
+                    visible = true;
                 }
                 if self.stream.is_full() {
-                    self.flush_stream();
+                    if let Some(full) = self.stream.take() {
+                        self.conversation.progress(full);
+                    }
+                    visible = true;
                 }
+                return (true, visible);
             }
             AgentEvent::TodoStateUpdated { state } => self.todo_panel.update(state),
             AgentEvent::ContextUpdated { usage } => self.usage = Some(usage),
@@ -139,17 +140,14 @@ impl App {
             } => self.apply_plan_progress(&plan_id, content, file_name, location, status),
             event => self.conversation.progress(event),
         }
-        true
+        (true, true)
     }
 
-    /// Review progress goes only to the standalone review transcript: a separate method keeps
-    /// the ordering of both stream buffers.
-    pub(super) fn on_review_progress(&mut self, event: AgentEvent) -> bool {
+    /// Review progress goes only to the standalone review transcript, keeping its pacing buffer
+    /// independent from the main conversation stream.
+    pub(super) fn on_review_progress(&mut self, event: AgentEvent) -> (bool, bool) {
         // Review progress goes only to the standalone review transcript: no usage/main
         // conversation/dispatch updates.
-        if let Some(event) = self.stream.take() {
-            self.conversation.progress(event);
-        }
         if matches!(
             &event,
             AgentEvent::ThinkingDelta { .. }
@@ -157,17 +155,32 @@ impl App {
                 | AgentEvent::AssistantDelta { .. }
                 | AgentEvent::ToolArgumentsDelta { .. }
         ) {
+            let mut visible = false;
             if let Some(previous) = self.review_stream.push(event)
                 && let Some(review) = &mut self.review_transcript
             {
                 review.progress(previous);
+                visible = true;
             }
             if self.review_stream.is_full() {
-                self.flush_stream();
+                if let Some(full) = self.review_stream.take()
+                    && let Some(review) = &mut self.review_transcript
+                {
+                    review.progress(full);
+                }
+                visible = true;
             }
-        } else if let Some(review) = &mut self.review_transcript {
-            review.progress(event);
+            return (true, visible);
+        } else {
+            if let Some(previous) = self.review_stream.take()
+                && let Some(review) = &mut self.review_transcript
+            {
+                review.progress(previous);
+            }
+            if let Some(review) = &mut self.review_transcript {
+                review.progress(event);
+            }
         }
-        true
+        (true, true)
     }
 }

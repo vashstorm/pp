@@ -188,7 +188,7 @@ impl App {
                         self.state = State::Cancelling;
                     }
                 } else {
-                    self.btw_panel = None;
+                    self.clear_btw_panel();
                     self.menu_dismissed = true;
                     self.refresh_candidates(false);
                 }

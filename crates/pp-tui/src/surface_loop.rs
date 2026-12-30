@@ -108,43 +108,51 @@ pub(crate) fn next_poll_timeout(
     if content_dirty {
         return clock.remaining(now);
     }
-    if app
+    let stream_wait = app
+        .next_stream_delay(now, clock)
+        .map(|delay| delay.max(clock.remaining(now)));
+    let mut wait = if app
         .renderer
         .as_ref()
         .is_some_and(render_worker::Worker::pending)
     {
-        return Duration::from_millis(5);
-    }
-    let active = !matches!(app.state, State::Ready | State::Unavailable)
-        || app.conversation.has_live_activity()
-        || app
-            .review_transcript
-            .as_ref()
-            .is_some_and(Transcript::has_live_activity)
-        || app.token_speed.is_active()
-        || app.retry_notice.is_active()
-        || app.image_view.has_pending_or_hover()
-        || app.resources.job.is_some()
-        || app.files_pending
-        || app.skills_pending
-        || app.auth_pending
-        || app.clipboard_copy_reply.is_some()
-        || app.stats_worker.is_some()
-        || app.subagent_panel.is_some()
-        || app
-            .hub_bound
-            .as_ref()
-            .is_some_and(pp_runtime::subagent::Binding::has_agents)
-        || (app.show_welcome && !app.mcp_tip_dismissed && !app.mcp_tip_settled)
-        || app.active_settings_tab().is_some()
-        || app.session_panel.is_some()
-        || app.model_refresh_pending
-        || app.history_page_pending.is_some();
-    if active {
-        Duration::from_millis(10)
+        Duration::from_millis(5)
     } else {
-        Duration::from_millis(50)
+        let active = !matches!(app.state, State::Ready | State::Unavailable)
+            || app.conversation.has_live_activity()
+            || app
+                .review_transcript
+                .as_ref()
+                .is_some_and(Transcript::has_live_activity)
+            || app.token_speed.is_active()
+            || app.retry_notice.is_active()
+            || app.image_view.has_pending_or_hover()
+            || app.resources.job.is_some()
+            || app.files_pending
+            || app.skills_pending
+            || app.auth_pending
+            || app.clipboard_copy_reply.is_some()
+            || app.stats_worker.is_some()
+            || app.subagent_panel.is_some()
+            || app
+                .hub_bound
+                .as_ref()
+                .is_some_and(pp_runtime::subagent::Binding::has_agents)
+            || (app.show_welcome && !app.mcp_tip_dismissed && !app.mcp_tip_settled)
+            || app.active_settings_tab().is_some()
+            || app.session_panel.is_some()
+            || app.model_refresh_pending
+            || app.history_page_pending.is_some();
+        if active {
+            Duration::from_millis(10)
+        } else {
+            Duration::from_millis(50)
+        }
+    };
+    if let Some(stream_wait) = stream_wait {
+        wait = wait.min(stream_wait);
     }
+    wait
 }
 
 pub(crate) struct TerminalGuard;
@@ -394,6 +402,28 @@ mod exit_wait_tests {
         assert_eq!(
             next_poll_timeout(&app, false, true, &clock, now),
             Duration::ZERO
+        );
+        app.receive_saturated = false;
+
+        // Buffered stream text wakes at the scheduled reveal time instead of sleeping for the
+        // idle 50 ms poll interval.
+        app.stream.push_at(
+            pp_core::events::AgentEvent::AssistantDelta {
+                text: "smooth".into(),
+                refusal: false,
+            },
+            now,
+        );
+        let ready_clock = frame_clock::FrameClock::new(60);
+        assert_eq!(
+            next_poll_timeout(&app, false, false, &ready_clock, now),
+            Duration::ZERO
+        );
+        assert!(app.advance_stream(now, &ready_clock));
+        let sub_frame_wait = next_poll_timeout(&app, false, false, &ready_clock, now);
+        assert!(
+            sub_frame_wait > Duration::ZERO && sub_frame_wait < Duration::from_millis(50),
+            "expected bounded sub-frame wake wait, got {sub_frame_wait:?}"
         );
     }
 }

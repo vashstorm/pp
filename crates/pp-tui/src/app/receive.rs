@@ -6,40 +6,75 @@ mod progress;
 mod run;
 
 use crate::{
-    AgentEvent, App, Instant, Level, Receiver, State, TryRecvError, WorkerEvent,
+    AgentEvent, App, Duration, Instant, Level, Receiver, State, TryRecvError, WorkerEvent,
     frame_clock::FrameClock, skills, stream_buffer::StreamBuffer,
 };
 
 impl App {
+    pub(crate) fn clear_btw_panel(&mut self) {
+        self.btw_panel = None;
+        self.btw_stream.take();
+    }
+
     pub(crate) fn has_pending_stream(&self) -> bool {
-        !self.stream.is_empty() || !self.review_stream.is_empty()
+        !self.stream.is_empty() || !self.review_stream.is_empty() || !self.btw_stream.is_empty()
+    }
+
+    pub(crate) fn next_stream_delay(&self, now: Instant, clock: &FrameClock) -> Option<Duration> {
+        if !self.has_pending_stream() {
+            return None;
+        }
+        if self
+            .active_cancellation
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
+            return Some(Duration::ZERO);
+        }
+        [
+            self.stream.next_reveal_delay(now, clock),
+            self.review_stream.next_reveal_delay(now, clock),
+            self.btw_stream.next_reveal_delay(now, clock),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub(crate) fn flush_stream(&mut self) {
         self.drain_streams(StreamBuffer::take);
     }
 
-    pub(crate) fn advance_stream(&mut self, now: Instant, clock: &FrameClock) {
+    pub(crate) fn advance_stream(&mut self, now: Instant, clock: &FrameClock) -> bool {
         if self
             .active_cancellation
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
         {
-            self.flush_stream();
-            return;
+            return self.drain_streams(StreamBuffer::take);
         }
-        self.drain_streams(|stream| stream.take_frame(now, clock));
+        self.drain_streams(|stream| stream.take_frame(now, clock))
     }
 
-    fn drain_streams(&mut self, take: impl Fn(&mut StreamBuffer) -> Option<AgentEvent>) {
+    fn drain_streams(&mut self, take: impl Fn(&mut StreamBuffer) -> Option<AgentEvent>) -> bool {
+        let mut advanced = false;
         if let Some(event) = take(&mut self.review_stream)
             && let Some(review) = &mut self.review_transcript
         {
             review.progress(event);
+            advanced = true;
         }
         if let Some(event) = take(&mut self.stream) {
             self.conversation.progress(event);
+            advanced = true;
         }
+        if let Some(AgentEvent::AssistantDelta { text, .. }) = take(&mut self.btw_stream)
+            && let Some(panel) = &mut self.btw_panel
+        {
+            panel.push_delta(&text);
+            advanced = true;
+        }
+        advanced
     }
 
     /// The normal worker takes priority; the mock channel exists separately and progress
@@ -80,7 +115,16 @@ impl App {
         None
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn receive(&mut self) -> bool {
+        self.receive_with_visibility().0
+    }
+
+    /// Drains background channels and returns `(any_change, immediate_visible_change)`.
+    /// Buffered stream deltas report `any_change = true` while leaving `immediate_visible_change`
+    /// false unless they also flushed visible text, so the main loop avoids painting empty frames
+    /// between sub-frame grapheme slots.
+    pub(crate) fn receive_with_visibility(&mut self) -> (bool, bool) {
         let mut changed = self.receive_resources();
         let available = self.resource_input_available() && self.menu.is_none();
         changed |= self.image_view.poll(Instant::now(), available);
@@ -231,6 +275,7 @@ impl App {
                 changed = true;
             }
         }
+        let mut visible_changed = changed;
         let mut refresh_candidates = changed;
         let receive_started = Instant::now();
         let mut drained = 0usize;
@@ -248,25 +293,30 @@ impl App {
             };
             drained += 1;
             let is_delta = incoming.as_ref().is_ok_and(Self::is_streaming_delta);
-            if !is_delta {
+            let preserves_pacing = incoming.as_ref().is_ok_and(Self::preserves_stream_pacing);
+            if !preserves_pacing {
+                let had_pending = self.has_pending_stream();
                 self.flush_stream();
+                visible_changed |= had_pending;
             }
             match incoming {
                 Ok(event) => {
-                    let event_changed = self.apply_worker_event(event);
+                    let (event_changed, event_visible) = self.apply_worker_event(event);
                     changed |= event_changed;
+                    visible_changed |= event_visible;
                     refresh_candidates |= event_changed && !is_delta;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.fail_worker();
-                    return true;
+                    return (true, true);
                 }
             }
         }
         self.receive_saturated = hit_time_budget || drained == 64;
         let queue_changed = self.refresh_queue() | self.dispatch_next(false);
         changed |= queue_changed;
+        visible_changed |= queue_changed;
         refresh_candidates |= queue_changed;
         if self.reopen_plan_after_discussion
             && matches!(self.state, State::Ready)
@@ -276,6 +326,7 @@ impl App {
             if self.plan_panel.is_none() && self.has_saved_plan() {
                 self.request_plan_read();
                 changed = true;
+                visible_changed = true;
                 refresh_candidates = true;
             }
         }
@@ -285,7 +336,7 @@ impl App {
                 self.refresh_candidates(false);
             }
         }
-        changed
+        (changed, visible_changed)
     }
 
     fn is_streaming_delta(event: &WorkerEvent) -> bool {
@@ -307,12 +358,34 @@ impl App {
         )
     }
 
-    /// Dispatches worker events to their per-family handlers; returns whether anything became
-    /// visible.
-    fn apply_worker_event(&mut self, event: WorkerEvent) -> bool {
+    /// Out-of-band status updates that do not affect transcript entry ordering and therefore
+    /// must not cut short an active typewriter reveal by force-flushing `StreamBuffer`.
+    fn preserves_stream_pacing(event: &WorkerEvent) -> bool {
+        Self::is_streaming_delta(event)
+            || matches!(
+                event,
+                WorkerEvent::Progress(
+                    AgentEvent::ContextUpdated { .. }
+                        | AgentEvent::TodoStateUpdated { .. }
+                        | AgentEvent::PlanProgressUpdated { .. }
+                ) | WorkerEvent::ModelState { .. }
+                    | WorkerEvent::ModelRolesSaved(_)
+                    | WorkerEvent::DefaultThinkLevelSaved(_)
+                    | WorkerEvent::DefaultModelSaved(_)
+                    | WorkerEvent::DefaultModelApplyFailed(_)
+                    | WorkerEvent::FavoriteModelsSaved(_)
+                    | WorkerEvent::SubagentsEnsured(_)
+                    | WorkerEvent::LspWarmupFailed { .. }
+                    | WorkerEvent::LspPollFailed(_)
+            )
+    }
+
+    /// Dispatches worker events to their per-family handlers; returns `(changed, immediate_visible)`.
+    fn apply_worker_event(&mut self, event: WorkerEvent) -> (bool, bool) {
         match event {
             WorkerEvent::DialogFinished { .. } | WorkerEvent::Ask { .. } => {
-                self.on_ask_event(event)
+                let c = self.on_ask_event(event);
+                (c, c)
             }
             WorkerEvent::Progress(event) => self.on_agent_event(event),
             WorkerEvent::ReviewProgress(event) => self.on_review_progress(event),
@@ -323,7 +396,10 @@ impl App {
             | WorkerEvent::DefaultThinkLevelSaved(_)
             | WorkerEvent::DefaultModelSaved(_)
             | WorkerEvent::DefaultModelApplyFailed(_)
-            | WorkerEvent::FavoriteModelsSaved(_) => self.on_model_event(event),
+            | WorkerEvent::FavoriteModelsSaved(_) => {
+                let c = self.on_model_event(event);
+                (c, c)
+            }
             WorkerEvent::ShellCompleted(_)
             | WorkerEvent::Completed { .. }
             | WorkerEvent::Compacted(_)
@@ -353,7 +429,10 @@ impl App {
             | WorkerEvent::CopiedText(_)
             | WorkerEvent::SessionRenamed { .. }
             | WorkerEvent::LspWarmupFailed { .. }
-            | WorkerEvent::LspPollFailed(_) => self.on_panel_event(event),
+            | WorkerEvent::LspPollFailed(_) => {
+                let c = self.on_panel_event(event);
+                (c, c)
+            }
             WorkerEvent::PlansListed(_)
             | WorkerEvent::ListedPlanRead(_)
             | WorkerEvent::ListedPlanOpened(_)
@@ -363,7 +442,10 @@ impl App {
             | WorkerEvent::PlanRead(_)
             | WorkerEvent::PlanReviewed(_)
             | WorkerEvent::Workflow(_)
-            | WorkerEvent::ExecutionPrepared { .. } => self.on_plan_event(event),
+            | WorkerEvent::ExecutionPrepared { .. } => {
+                let c = self.on_plan_event(event);
+                (c, c)
+            }
         }
     }
 }

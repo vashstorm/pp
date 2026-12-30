@@ -177,7 +177,7 @@ impl App {
         self.replace_settings_view(None);
         self.context_panel = None;
         self.close_doctor();
-        self.btw_panel = None;
+        self.clear_btw_panel();
         self.help_panel = None;
     }
 

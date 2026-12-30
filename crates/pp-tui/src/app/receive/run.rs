@@ -1,12 +1,13 @@
 //! Run terminal events: shell, mock, task completion, compaction and reset.
 
 use crate::{
-    App, CompactionOutcome, Level, RunOutcome, State, WorkerEvent, desktop_notifications::Kind,
+    AgentEvent, App, CompactionOutcome, Level, RunOutcome, State, WorkerEvent,
+    desktop_notifications::Kind,
 };
 
 impl App {
     /// Run event family; `MockPrepared`/`MockCompleted` exist only in dev/test builds.
-    pub(super) fn on_run_event(&mut self, event: WorkerEvent) -> bool {
+    pub(super) fn on_run_event(&mut self, event: WorkerEvent) -> (bool, bool) {
         let mut changed = false;
         match event {
             WorkerEvent::ShellCompleted(result) => {
@@ -117,12 +118,33 @@ impl App {
                 changed = true;
             }
             WorkerEvent::BtwDelta(delta) => {
-                if let Some(panel) = &mut self.btw_panel {
-                    panel.push_delta(&delta);
-                    changed = true;
+                if self.btw_panel.is_some() && !delta.is_empty() {
+                    let event = AgentEvent::AssistantDelta {
+                        text: delta,
+                        refusal: false,
+                    };
+                    let mut visible = false;
+                    if let Some(AgentEvent::AssistantDelta { text, .. }) =
+                        self.btw_stream.push(event)
+                        && let Some(panel) = &mut self.btw_panel
+                    {
+                        panel.push_delta(&text);
+                        visible = true;
+                    }
+                    if self.btw_stream.is_full() {
+                        if let Some(AgentEvent::AssistantDelta { text, .. }) =
+                            self.btw_stream.take()
+                            && let Some(panel) = &mut self.btw_panel
+                        {
+                            panel.push_delta(&text);
+                        }
+                        visible = true;
+                    }
+                    return (true, visible);
                 }
             }
             WorkerEvent::BtwCompleted(result) => {
+                self.btw_stream.take();
                 self.active_cancellation = None;
                 self.secondary_status = None;
                 self.state = State::Ready;
@@ -133,7 +155,7 @@ impl App {
                         }
                     }
                     Ok(pp_runtime::agent::BtwOutcome::Cancelled) => {
-                        self.btw_panel = None;
+                        self.clear_btw_panel();
                         self.notify(Level::Normal, "Side question cancelled.".into());
                     }
                     Err(error) => {
@@ -170,6 +192,6 @@ impl App {
             }
             _ => {}
         }
-        changed
+        (changed, changed)
     }
 }

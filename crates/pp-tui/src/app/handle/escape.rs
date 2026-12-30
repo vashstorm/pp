@@ -49,7 +49,7 @@ impl App {
             {
                 cancellation.cancel();
             }
-            self.btw_panel = None;
+            self.clear_btw_panel();
             self.menu_dismissed = true;
             self.refresh_candidates(false);
             return false;

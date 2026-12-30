@@ -208,7 +208,8 @@ pub fn run(
     loop {
         // Adopt background results that already arrived first, then interpret the next
         // key batch against the newest state.
-        content_dirty |= app.receive();
+        let (_, visible) = app.receive_with_visibility();
+        content_dirty |= visible;
         if !app.auth_pending
             && !app.model_refresh_pending
             && model_refresh
@@ -283,7 +284,8 @@ pub fn run(
         }
         // When user input needs immediate echo, paint it before draining another worker batch.
         if ran_external_edit || (processed_events > 0 && !input_dirty) {
-            content_dirty |= app.receive();
+            let (_, visible) = app.receive_with_visibility();
+            content_dirty |= visible;
         }
         // Use the focus updated by this terminal input batch and drop conversations
         // closed within the same batch.
@@ -364,48 +366,54 @@ pub fn run(
             )
             .context("drawing terminal")?;
             input_dirty = false;
-            content_dirty |= more_native || app.has_pending_stream();
+            content_dirty |= more_native;
             if !first_frame {
                 first_frame = true;
                 pp_core::logging::perf::mark("first_frame");
             }
-        } else if (resized || (content_dirty && clock.ready(Instant::now())))
-            && !event::poll(Duration::ZERO).context("polling terminal input")?
-        {
-            let paint_start = Instant::now();
-            app.advance_stream(paint_start, &clock);
-            if generation != app.conversation.native_generation() {
-                surface.reset_history();
-                generation = app.conversation.native_generation();
-                rebuilding_history = true;
-                app.history_browser = false;
-            }
-            content_dirty = paint_surface(
-                &mut app,
-                &workspace.context,
-                &mut canvas,
-                &mut surface,
-                &mut rebuilding_history,
-                PaintMode::Normal,
-            )
-            .context("drawing terminal")?;
-            input_dirty = false;
-            let paint_end = Instant::now();
-            let typing_active = matches!(app.state, State::Running | State::ReviewingPlan)
-                && !content_dirty
-                && last_input_at.is_some_and(|last| {
-                    paint_end.saturating_duration_since(last) < TYPING_YIELD_WINDOW
-                });
-            clock.complete(
-                paint_end,
-                paint_end.saturating_duration_since(paint_start),
-                typing_active,
-            );
-            // A single network chunk can span several frames without another worker event.
-            content_dirty |= app.has_pending_stream();
-            if !first_frame {
-                first_frame = true;
-                pp_core::logging::perf::mark("first_frame");
+        } else {
+            let paint_now = Instant::now();
+            let stream_ready = app
+                .next_stream_delay(paint_now, &clock)
+                .is_some_and(|delay| delay.is_zero());
+            if (resized || ((content_dirty || stream_ready) && clock.ready(paint_now)))
+                && !event::poll(Duration::ZERO).context("polling terminal input")?
+            {
+                let paint_start = Instant::now();
+                let stream_advanced = app.advance_stream(paint_start, &clock);
+                if resized || content_dirty || stream_advanced {
+                    if generation != app.conversation.native_generation() {
+                        surface.reset_history();
+                        generation = app.conversation.native_generation();
+                        rebuilding_history = true;
+                        app.history_browser = false;
+                    }
+                    content_dirty = paint_surface(
+                        &mut app,
+                        &workspace.context,
+                        &mut canvas,
+                        &mut surface,
+                        &mut rebuilding_history,
+                        PaintMode::Normal,
+                    )
+                    .context("drawing terminal")?;
+                    input_dirty = false;
+                    let paint_end = Instant::now();
+                    let typing_active = matches!(app.state, State::Running | State::ReviewingPlan)
+                        && !content_dirty
+                        && last_input_at.is_some_and(|last| {
+                            paint_end.saturating_duration_since(last) < TYPING_YIELD_WINDOW
+                        });
+                    clock.complete(
+                        paint_end,
+                        paint_end.saturating_duration_since(paint_start),
+                        typing_active,
+                    );
+                    if !first_frame {
+                        first_frame = true;
+                        pp_core::logging::perf::mark("first_frame");
+                    }
+                }
             }
         }
         let wait = next_poll_timeout(&app, input_dirty, content_dirty, &clock, Instant::now());
@@ -586,6 +594,7 @@ struct Toast {
 struct App {
     stream: stream_buffer::StreamBuffer,
     review_stream: stream_buffer::StreamBuffer,
+    btw_stream: stream_buffer::StreamBuffer,
     receive_saturated: bool,
     renderer: Option<render_worker::Worker>,
     model_control: Option<pp_runtime::model_control::Service>,

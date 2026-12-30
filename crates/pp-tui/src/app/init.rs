@@ -69,6 +69,7 @@ impl App {
         let mut app = Self {
             stream: Default::default(),
             review_stream: Default::default(),
+            btw_stream: Default::default(),
             receive_saturated: false,
             renderer: None,
             model_control: None,

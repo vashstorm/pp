@@ -830,6 +830,7 @@ impl App {
             State::AskingBtw,
         ) {
             self.active_cancellation = Some(cancellation);
+            self.btw_stream.take();
             self.btw_panel = Some(crate::btw::Panel::loading(question));
             self.menu = None;
             self.clear_input();

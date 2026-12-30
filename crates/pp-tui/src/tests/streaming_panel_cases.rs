@@ -986,3 +986,73 @@ fn high_rate_streaming_keeps_input_priority_diff_minimal_and_coalesces_tool_delt
     let screen = draw(&mut app, 100, 30);
     assert!(screen.contains("demo.rs") && screen.contains("line2"));
 }
+
+#[test]
+fn out_of_band_events_preserve_typewriter_pacing_and_btw_streams_smoothly() {
+    let mut app = App::new(Err(anyhow::anyhow!("fixture"))).unwrap();
+    app.show_welcome = false;
+    let (sender, receiver) = mpsc::sync_channel(64);
+    app.events = Some(receiver);
+    // Settle initial startup snapshots (e.g. task status) before testing delta visibility.
+    let _ = app.receive_with_visibility();
+
+    // Buffering a delta marks a change for receive(), while deferring visible paint until
+    // the stream scheduler reveals a slice.
+    let main_reply = "Smooth streaming across multiple frames";
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::AssistantDelta {
+            text: main_reply.into(),
+            refusal: false,
+        }))
+        .unwrap();
+    let (any_changed, immediate_visible) = app.receive_with_visibility();
+    assert!(any_changed);
+    assert!(!immediate_visible);
+    assert!(app.has_pending_stream());
+
+    // Out-of-band status updates must not force-flush the buffered typewriter text.
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::ContextUpdated {
+            usage: pp_core::context::ContextUsage {
+                estimated_tokens: 100,
+                context_window: Some(40_000),
+                last_request: None,
+                session_output_tokens: 0,
+                auto_compact: false,
+                threshold_percent: 80,
+            },
+        }))
+        .unwrap();
+    let (any_changed, immediate_visible) = app.receive_with_visibility();
+    assert!(any_changed && immediate_visible);
+    assert!(app.has_pending_stream());
+
+    let clock = frame_clock::FrameClock::new(60);
+    let now = Instant::now();
+    assert!(app.advance_stream(now, &clock));
+    let first = draw(&mut app, 100, 30);
+    assert!(first.contains("Smooth") && !first.contains(main_reply));
+
+    // Structural control events still flush remaining buffered text in order.
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::AssistantFinished {
+            text: main_reply.into(),
+        }))
+        .unwrap();
+    app.receive();
+    assert!(!app.has_pending_stream());
+    assert!(draw(&mut app, 100, 30).contains(main_reply));
+
+    // `/btw` deltas share the same paced reveal and clean up when dismissed.
+    app.btw_panel = Some(crate::btw::Panel::loading("check pacing".into()));
+    let reply = "Paced side question answer text";
+    sender.send(WorkerEvent::BtwDelta(reply.into())).unwrap();
+    let (any_changed, immediate_visible) = app.receive_with_visibility();
+    assert!(any_changed && !immediate_visible);
+    assert!(app.has_pending_stream());
+    assert!(app.advance_stream(now, &clock));
+    let btw_first = draw(&mut app, 100, 24);
+    assert!(btw_first.contains("Paced") && !btw_first.contains(reply));
+    app.clear_btw_panel();
+    assert!(!app.has_pending_stream());
+}
