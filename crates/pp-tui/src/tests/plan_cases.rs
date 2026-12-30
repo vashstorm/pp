@@ -577,7 +577,8 @@ fn cancelling_review_reveals_the_pending_tail_without_waiting_for_completion() {
     let clock = frame_clock::FrameClock::new(60);
     app.advance_stream(now, &clock);
     let first = draw(&mut app, 100, 30);
-    assert!(first.contains("Audit") && !first.contains(reply));
+    assert!(first.contains('A') && !first.contains(reply));
+    assert!(app.has_pending_stream());
 
     app.handle(key(KeyCode::Esc), &mut false);
     app.advance_stream(now + clock.interval(), &clock);

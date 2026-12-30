@@ -1,30 +1,46 @@
-//! Coalesce adjacent deltas and pace visible text smoothly across frames.
+//! Coalesce adjacent deltas and pace visible text smoothly across frames using a
+//! dual-watermark reservoir, cruise deadband, fixed-cadence frame grid, and per-frame
+//! step slew-rate limiting.
 use crate::frame_clock::FrameClock;
 use pp_core::events::AgentEvent;
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Hard memory cap for buffered text (bytes) to keep memory bounded on runaway streams.
 const LIMIT: usize = 64 * 1024;
-// Bound Unicode work when the provider sends a whole document in one go.
-const REVEAL_LIMIT: usize = 4096;
-// Minimum comfortable reveal speed (graphemes/sec) so short bursts finish promptly
-// while still allowing smooth sub-frame pacing for slow streams.
-const MIN_REVEAL_RATE: f64 = 18.0;
-// Cap upstream arrival samples to avoid outliers from tiny OS scheduling intervals.
-const MAX_ARRIVAL_RATE: f64 = 20_000.0;
-// Asymmetric velocity smoothing: accelerate quickly for bursts, decelerate gently for smoothness.
-const RATE_ATTACK_TAU_SECS: f64 = 0.04;
-const RATE_DECAY_TAU_SECS: f64 = 0.18;
-// EMA time constant for estimating the upstream provider's true arrival rate.
-const ARRIVAL_EMA_TAU_SECS: f64 = 0.25;
-// Minimum elapsed window between arrival-rate samples to filter packet-level jitter.
-const MIN_ARRIVAL_SAMPLE_SECS: f64 = 0.050;
-// Idle gap beyond which pacing resets as a fresh burst.
-const IDLE_RESET_SECS: f64 = 0.5;
-// Maximum leading whitespace graphemes coalesced onto the next visible grapheme so
-// indentation and blank lines never create empty-looking stall frames.
+/// Idle gap beyond which pacing resets as a fresh burst.
+const IDLE_RESET_SECS: f64 = 0.6;
+/// Target backlog reservoir (seconds) held to absorb upstream SSE jitter.
+const TARGET_RESERVOIR_SECS: f64 = 1.0;
+/// Below this runway (seconds), gently decelerate to preserve the reservoir.
+const LOW_WATERMARK_SECS: f64 = 0.65;
+/// Above this runway (seconds), gently accelerate to keep latency bounded.
+const HIGH_WATERMARK_SECS: f64 = 1.35;
+/// Above this runway (seconds), enter flood protection with a faster (still ramped) climb.
+const FLOOD_WATERMARK_SECS: f64 = 2.4;
+/// Time constants (seconds) for exponential rate adjustments outside the cruise deadband.
+const DECEL_TAU_SECS: f64 = 0.55;
+const ACCEL_TAU_SECS: f64 = 0.35;
+const FLOOD_TAU_SECS: f64 = 0.16;
+const DRAIN_TAU_SECS: f64 = 0.14;
+/// Steady reveal speed bounds (graphemes per second).
+const MIN_DISPLAY_RATE: f64 = 18.0;
+const STARTUP_RATE: f64 = 24.0;
+const MAX_DISPLAY_RATE: f64 = 24_000.0;
+/// Soft-drain parameters when a structural event (e.g. Finished / ToolStarted) is queued.
+const DRAIN_TARGET_SECS: f64 = 0.45;
+const DRAIN_MIN_RATE: f64 = 60.0;
+const MAX_DRAIN_SECS: f64 = 1.2;
+/// Small timing tolerance so `FrameClock` wakeups never miss a frame edge by microseconds.
+const FRAME_TOLERANCE: Duration = Duration::from_micros(500);
+/// Maximum catch-up multiplier (in nominal frame slots) when the terminal itself stalls.
+const MAX_STALL_SLOTS: f64 = 2.5;
+/// Maximum leading whitespace graphemes coalesced onto the next visible grapheme so
+/// indentation and blank lines never create empty-looking stall frames.
 const MAX_WHITESPACE_COALESCE: usize = 32;
-// Floating-point slack to avoid leaving 1 grapheme behind due to 1-ULP rounding.
+/// Maximum backward scan (bytes) when locating a guaranteed grapheme boundary at a push seam.
+const SEAM_SCAN_LIMIT: usize = 128;
+/// Floating-point slack to avoid leaving 1 grapheme behind due to rounding.
 const EPS: f64 = 1e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,12 +69,28 @@ impl StreamKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PacingMode {
+    /// Normal streaming: maintain the ~1s reservoir inside the cruise deadband.
+    #[default]
+    Cruise,
+    /// Soft-drain: a structural boundary is waiting; smoothly accelerate to empty the buffer.
+    Draining { started_at: Instant },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WatermarkZone {
+    Low,
+    Cruise,
+    CatchUp,
+    Flood,
+    Draining,
+}
+
 struct StepPlan {
-    overdue: usize,
     frame_budget: usize,
     next_carry: f64,
     next_rate: f64,
-    next_burst_floor: f64,
     wait: Duration,
 }
 
@@ -67,25 +99,21 @@ pub struct StreamBuffer {
     pending: Option<AgentEvent>,
     /// Byte offset of the unrevealed suffix inside `pending`'s text buffer.
     offset: usize,
+    /// Cached grapheme count of `pending[offset..]` for O(1) backlog queries (paced kinds only).
+    pending_graphemes: usize,
     last_kind: Option<StreamKind>,
-    /// Timestamp of the last frame that actually revealed text; kept across natural drains
+    /// Timestamp of the last frame that revealed text; preserved across natural drains
     /// so back-to-back streaming chunks maintain an unbroken rhythm.
     last_frame: Option<Instant>,
-    /// Fractional grapheme credit carried across frames for sub-frame pacing.
+    /// Fractional grapheme accumulator (`0.0..1.0`) for Bresenham frame-grid pacing.
     carry: f64,
-    /// Smoothed reveal speed in graphemes per second.
+    /// Current reveal speed in graphemes per second.
     display_rate: f64,
-    /// Uniform speed floor committed for the currently draining burst so a single
-    /// burst finishes evenly instead of decaying into a slow exponential tail.
-    burst_floor: f64,
-    /// Unrevealed graphemes remaining immediately after the previous reveal frame.
-    prev_pending: usize,
-    /// Smoothed upstream arrival speed in graphemes per second.
-    arrival_rate: Option<f64>,
-    /// Timestamp of the most recent arrival-rate sample boundary.
-    last_arrival: Option<Instant>,
-    /// Graphemes accumulated since `last_arrival` (coalesces chunks arriving in one batch).
-    arrival_accum: usize,
+    /// Planned (pre-whitespace-expansion) grapheme budget emitted on the previous reveal frame.
+    last_frame_budget: usize,
+    /// Configured FPS of the previous reveal frame so FPS switches rescale slew bounds cleanly.
+    last_fps: u16,
+    mode: PacingMode,
 }
 
 impl StreamBuffer {
@@ -97,8 +125,38 @@ impl StreamBuffer {
         self.pending_slice().is_some_and(|text| text.len() >= LIMIT)
     }
 
-    /// Drain all buffered text immediately and reset pacing state (used for control events,
-    /// stream kind switches, cancellation, and exit).
+    pub fn has_paced_pending(&self) -> bool {
+        !self.is_empty()
+            && self
+                .pending
+                .as_ref()
+                .and_then(StreamKind::of)
+                .is_some_and(StreamKind::is_paced)
+    }
+
+    pub fn is_draining(&self) -> bool {
+        matches!(self.mode, PacingMode::Draining { .. })
+    }
+
+    pub fn pending_graphemes(&self) -> usize {
+        self.pending_graphemes
+    }
+
+    /// Whether pushing `event` would replace a non-empty paced buffer of a different stream kind.
+    pub fn would_switch_stream(&self, event: &AgentEvent) -> bool {
+        self.has_paced_pending() && !events_compatible(self.pending.as_ref(), event)
+    }
+
+    /// Switch a non-empty paced buffer into soft-drain mode so it empties smoothly before a
+    /// queued structural event is delivered.
+    pub fn begin_drain(&mut self, now: Instant) {
+        if self.has_paced_pending() && !self.is_draining() {
+            self.mode = PacingMode::Draining { started_at: now };
+        }
+    }
+
+    /// Drain all buffered text immediately and reset pacing state (used for cancellation,
+    /// urgent interactive dialogs, errors, and exit).
     pub fn take(&mut self) -> Option<AgentEvent> {
         let event = self.take_remaining_event();
         self.reset_pacing();
@@ -113,74 +171,63 @@ impl StreamBuffer {
         if remaining.is_empty() {
             return None;
         }
-        if !kind.is_paced() || remaining.len() > REVEAL_LIMIT {
+        if !kind.is_paced() {
             return Some(Duration::ZERO);
         }
-        let pending = grapheme_count(remaining);
-        if pending == 0 {
+        if self.pending_graphemes == 0 {
             return None;
         }
-        let plan = self.plan_step(now, clock, pending);
-        if plan.overdue + plan.frame_budget > 0 {
+        let plan = self.plan_step(now, clock, self.pending_graphemes);
+        if plan.frame_budget > 0 {
             Some(Duration::ZERO)
         } else {
             Some(plan.wait)
         }
     }
 
-    /// Reveal the next smoothly paced slice of buffered text, or `None` when waiting for the
-    /// next sub-frame grapheme slot (leaving the buffer intact for a later frame).
+    /// Reveal the next smoothly paced slice of buffered text aligned to `clock.fps()`, or `None`
+    /// when waiting for the next scheduled frame slot.
     pub fn take_frame(&mut self, now: Instant, clock: &FrameClock) -> Option<AgentEvent> {
         let kind = self.pending.as_ref().and_then(StreamKind::of)?;
         if !kind.is_paced() {
             return self.take();
         }
         let remaining_len = self.pending_slice()?.len();
-        if remaining_len == 0 {
+        if remaining_len == 0 || self.pending_graphemes == 0 {
             self.pending = None;
             self.offset = 0;
-            self.prev_pending = 0;
+            self.pending_graphemes = 0;
             return None;
         }
-        if remaining_len > REVEAL_LIMIT {
-            return self.take();
+
+        let pending = self.pending_graphemes;
+        let plan = self.plan_step(now, clock, pending);
+        if plan.frame_budget == 0 {
+            return None;
         }
 
         let remaining = self.pending_slice().expect("pending slice exists");
-        let pending = grapheme_count(remaining);
-        if pending == 0 {
-            self.pending = None;
-            self.offset = 0;
-            self.prev_pending = 0;
-            return None;
-        }
-
-        let plan = self.plan_step(now, clock, pending);
-        let planned_budget = plan.overdue + plan.frame_budget;
-        if planned_budget == 0 {
-            return None;
-        }
-
-        let actual_budget = if planned_budget >= pending {
+        let actual_budget = if plan.frame_budget >= pending {
             pending
         } else {
-            expand_leading_whitespace(remaining, planned_budget).min(pending)
+            expand_leading_whitespace(remaining, plan.frame_budget).min(pending)
         };
 
         if actual_budget >= pending {
             let event = self.take_remaining_event();
-            self.finish_natural_drain(now, plan.next_rate);
+            self.finish_natural_drain(now, plan.next_rate, plan.frame_budget, clock.fps());
             return event;
         }
 
         let split = grapheme_byte_end(remaining, actual_budget)?;
         let chunk = remaining[..split].to_owned();
         self.offset += split;
+        self.pending_graphemes = pending.saturating_sub(actual_budget);
         self.last_frame = Some(now);
         self.carry = plan.next_carry;
         self.display_rate = plan.next_rate;
-        self.burst_floor = plan.next_burst_floor;
-        self.prev_pending = pending - actual_budget;
+        self.last_frame_budget = plan.frame_budget;
+        self.last_fps = clock.fps();
 
         Some(match self.pending.as_ref().expect("pending event exists") {
             AgentEvent::ThinkingDelta { .. } => AgentEvent::ThinkingDelta { text: chunk },
@@ -199,46 +246,16 @@ impl StreamBuffer {
         self.push_at(event, Instant::now())
     }
 
-    pub fn push_at(&mut self, event: AgentEvent, now: Instant) -> Option<AgentEvent> {
+    pub fn push_at(&mut self, event: AgentEvent, _now: Instant) -> Option<AgentEvent> {
         let incoming_kind = StreamKind::of(&event);
-        let compatible = matches!(
-            (&self.pending, &event),
-            (
-                Some(AgentEvent::ThinkingDelta { .. }),
-                AgentEvent::ThinkingDelta { .. }
-            ) | (
-                Some(AgentEvent::ReasoningSummaryDelta { .. }),
-                AgentEvent::ReasoningSummaryDelta { .. }
-            )
-        ) || matches!(
-            (&self.pending, &event),
-            (
-                Some(AgentEvent::AssistantDelta { refusal: a, .. }),
-                AgentEvent::AssistantDelta { refusal: b, .. }
-            ) if a == b
-        ) || matches!(
-            (&self.pending, &event),
-            (
-                Some(AgentEvent::ToolArgumentsDelta { tool: ta, index: ia, .. }),
-                AgentEvent::ToolArgumentsDelta { tool: tb, index: ib, .. }
-            ) if ia == ib && ta == tb
-        );
-
-        if compatible {
+        if events_compatible(self.pending.as_ref(), &event) {
             let paced = incoming_kind.is_some_and(StreamKind::is_paced);
-            let added = if paced {
-                event_text(&event)
-                    .filter(|text| text.len() <= REVEAL_LIMIT)
-                    .map_or(0, grapheme_count)
-            } else {
-                0
-            };
             let pending = self
                 .pending
                 .as_mut()
                 .expect("there is already text of the same kind");
             let offset = self.offset;
-            let full = match (pending, event) {
+            let (full, added_delta) = match (pending, event) {
                 (AgentEvent::ThinkingDelta { text: a }, AgentEvent::ThinkingDelta { text: b })
                 | (
                     AgentEvent::ReasoningSummaryDelta { text: a },
@@ -256,13 +273,18 @@ impl StreamBuffer {
                         a.drain(..offset);
                         self.offset = 0;
                     }
-                    a.push_str(&b);
-                    a.len() - self.offset >= LIMIT
+                    let delta = if paced {
+                        push_and_count_delta(a, self.offset, &b)
+                    } else {
+                        a.push_str(&b);
+                        0
+                    };
+                    (a.len() - self.offset >= LIMIT, delta)
                 }
                 _ => unreachable!(),
             };
             if paced {
-                self.record_arrival(added, now);
+                self.pending_graphemes = self.pending_graphemes.saturating_add_signed(added_delta);
             }
             if full {
                 return self.take();
@@ -279,12 +301,11 @@ impl StreamBuffer {
                 self.reset_pacing();
                 return Some(event);
             }
-            if incoming_kind.is_some_and(StreamKind::is_paced) {
-                let added = event_text(&event)
-                    .filter(|text| text.len() <= REVEAL_LIMIT)
-                    .map_or(0, grapheme_count);
-                self.record_arrival(added, now);
-            }
+            self.pending_graphemes = if incoming_kind.is_some_and(StreamKind::is_paced) {
+                event_text(&event).map_or(0, grapheme_count)
+            } else {
+                0
+            };
             self.offset = 0;
             self.pending = Some(event);
             return None;
@@ -292,16 +313,13 @@ impl StreamBuffer {
 
         let previous = self.take();
         self.last_kind = incoming_kind;
-        if event_text(&event).is_some_and(|text| text.len() >= LIMIT) {
-            self.reset_pacing();
-            // Caller can only receive one returned event; flush previous first and retain none.
-            // Existing contract returns `previous` and buffers `event`, which `is_full()` catches.
-        } else if incoming_kind.is_some_and(StreamKind::is_paced) {
-            let added = event_text(&event)
-                .filter(|text| text.len() <= REVEAL_LIMIT)
-                .map_or(0, grapheme_count);
-            self.record_arrival(added, now);
-        }
+        self.pending_graphemes = if incoming_kind.is_some_and(StreamKind::is_paced)
+            && !event_text(&event).is_some_and(|text| text.len() >= LIMIT)
+        {
+            event_text(&event).map_or(0, grapheme_count)
+        } else {
+            0
+        };
         self.offset = 0;
         self.pending = Some(event);
         previous
@@ -315,6 +333,7 @@ impl StreamBuffer {
     fn take_remaining_event(&mut self) -> Option<AgentEvent> {
         let mut event = self.pending.take()?;
         let offset = std::mem::take(&mut self.offset);
+        self.pending_graphemes = 0;
         if offset > 0 {
             let text = event_text_mut(&mut event)?;
             if offset >= text.len() {
@@ -330,246 +349,244 @@ impl StreamBuffer {
         self.last_frame = None;
         self.carry = 0.0;
         self.display_rate = 0.0;
-        self.burst_floor = 0.0;
-        self.prev_pending = 0;
-        self.arrival_rate = None;
-        self.last_arrival = None;
-        self.arrival_accum = 0;
+        self.last_frame_budget = 0;
+        self.last_fps = 0;
+        self.mode = PacingMode::Cruise;
     }
 
-    fn finish_natural_drain(&mut self, now: Instant, rate: f64) {
+    fn finish_natural_drain(&mut self, now: Instant, rate: f64, budget: usize, fps: u16) {
+        if self.is_draining() {
+            // Completing a soft-drain ends this segment cleanly so the next segment starts fresh.
+            self.reset_pacing();
+            return;
+        }
         self.last_frame = Some(now);
         self.carry = 0.0;
         self.display_rate = rate;
-        self.burst_floor = 0.0;
-        self.prev_pending = 0;
-    }
-
-    fn record_arrival(&mut self, added: usize, now: Instant) {
-        if added == 0 {
-            return;
-        }
-        match self.last_arrival {
-            None => {
-                // First chunk sets the time origin; wait for the next arrival to measure a rate.
-                self.last_arrival = Some(now);
-                self.arrival_accum = 0;
-            }
-            Some(last) => {
-                let dt = now.saturating_duration_since(last).as_secs_f64();
-                if dt >= IDLE_RESET_SECS {
-                    self.arrival_rate = None;
-                    self.last_arrival = Some(now);
-                    self.arrival_accum = 0;
-                } else if dt < MIN_ARRIVAL_SAMPLE_SECS {
-                    self.arrival_accum = self.arrival_accum.saturating_add(added);
-                } else {
-                    let count = self.arrival_accum.saturating_add(added);
-                    let sample = (count as f64 / dt).clamp(MIN_REVEAL_RATE, MAX_ARRIVAL_RATE);
-                    let alpha = 1.0 - (-dt / ARRIVAL_EMA_TAU_SECS).exp();
-                    self.arrival_rate = Some(match self.arrival_rate {
-                        Some(prev) => prev + (sample - prev) * alpha,
-                        None => sample,
-                    });
-                    self.last_arrival = Some(now);
-                    self.arrival_accum = 0;
-                }
-            }
-        }
+        self.last_frame_budget = budget;
+        self.last_fps = fps;
     }
 
     fn plan_step(&self, now: Instant, clock: &FrameClock, pending: usize) -> StepPlan {
-        let interval = clock.interval().as_secs_f64();
-        let window = clock.reveal_frames as f64 * interval;
-        let backlog_rate = (pending as f64 / window).max(MIN_REVEAL_RATE);
+        let fps = f64::from(clock.fps());
+        let interval = clock.interval();
+        let interval_secs = interval.as_secs_f64();
 
-        let dt = self
+        let elapsed = self
             .last_frame
-            .map(|last| now.saturating_duration_since(last).as_secs_f64());
-        let fresh = dt.is_none_or(|dt| dt >= IDLE_RESET_SECS) || self.display_rate <= 0.0;
+            .map(|last| now.saturating_duration_since(last));
+        let fresh = elapsed.is_none_or(|dt| dt.as_secs_f64() >= IDLE_RESET_SECS)
+            || self.display_rate <= 0.0;
 
         if fresh {
-            let rate = backlog_rate.max(self.arrival_rate.unwrap_or(0.0));
-            let share = rate * interval;
-            let (frame_budget, next_carry) = if share >= 1.0 - EPS {
-                let budget = (share + EPS).floor() as usize;
-                (budget, (share - budget as f64).max(0.0))
-            } else {
-                // Zero first-character latency on a fresh burst.
-                (1, 0.0)
-            };
-            return StepPlan {
-                overdue: 0,
-                frame_budget,
-                next_carry,
-                next_rate: rate,
-                next_burst_floor: if self.arrival_rate.is_none() {
-                    rate
-                } else {
-                    0.0
-                },
-                wait: Duration::ZERO,
-            };
-        }
-
-        let dt = dt.expect("non-fresh pacing has last_frame");
-
-        // Resuming from a naturally drained buffer within the continuous stream window.
-        if self.prev_pending == 0 {
-            let target_rate = backlog_rate
-                .max(self.arrival_rate.unwrap_or(0.0))
-                .max(MIN_REVEAL_RATE);
-            let next_rate = smooth_rate(self.display_rate, target_rate, dt);
-            // Cap credit accumulated while waiting for the network so a late chunk isn't dumped all at once.
-            let max_resume_credit = (next_rate * interval).max(1.0);
-            let credit = (next_rate * dt).min(max_resume_credit);
-            let frame_budget = (credit + EPS).floor() as usize;
-            let (next_carry, wait) = if frame_budget >= 1 {
-                ((credit - frame_budget as f64).max(0.0), Duration::ZERO)
-            } else {
-                let wait_secs = wait_until_credit(credit, next_rate, target_rate);
-                (credit, wait_duration(wait_secs))
-            };
-            let next_burst_floor = if self.arrival_rate.is_none() {
-                backlog_rate
-            } else {
-                0.0
-            };
-            return StepPlan {
-                overdue: 0,
-                frame_budget,
-                next_carry,
-                next_rate,
-                next_burst_floor,
-                wait,
-            };
-        }
-
-        // Continuing an active queue: isolate overdue catch-up from stalls so only pre-stall
-        // queued graphemes are caught up without rushing newly arrived text.
-        let (overdue, caught_up_all_old, active_dt, carry_after_overdue, rate_base, floor_base) =
-            if dt > interval * 1.5 {
-                let missed = (dt - interval).max(0.0);
-                let missed_credit = self.carry + self.display_rate * missed;
-                let raw_overdue = (missed_credit + EPS).floor() as usize;
-                let overdue = raw_overdue.min(self.prev_pending);
-                if overdue == self.prev_pending {
-                    let remaining_after = pending.saturating_sub(overdue);
-                    let new_backlog_rate = (remaining_after as f64 / window).max(MIN_REVEAL_RATE);
-                    let new_rate = new_backlog_rate.max(self.arrival_rate.unwrap_or(0.0));
-                    let new_floor = if self.arrival_rate.is_none() {
-                        new_backlog_rate
-                    } else {
-                        0.0
-                    };
-                    (overdue, true, interval, 0.0, new_rate, new_floor)
-                } else {
-                    let carry_rem = (missed_credit - overdue as f64).max(0.0);
-                    (
-                        overdue,
-                        false,
-                        interval,
-                        carry_rem,
-                        self.display_rate,
-                        self.burst_floor,
-                    )
+            // Zero first-character latency on a fresh burst; start at a gentle rate so the
+            // ~1s reservoir builds naturally unless a large burst is already buffered.
+            let initial_rate = match self.mode {
+                PacingMode::Draining { .. } => {
+                    (pending as f64 / DRAIN_TARGET_SECS).clamp(DRAIN_MIN_RATE, fps)
                 }
-            } else {
-                (
-                    0,
-                    false,
-                    dt,
-                    self.carry,
-                    self.display_rate,
-                    self.burst_floor,
-                )
+                PacingMode::Cruise => {
+                    (pending as f64 / TARGET_RESERVOIR_SECS).clamp(STARTUP_RATE, fps)
+                }
             };
-
-        let remaining_after = pending.saturating_sub(overdue);
-        if remaining_after == 0 {
             return StepPlan {
-                overdue,
-                frame_budget: 0,
+                frame_budget: 1,
                 next_carry: 0.0,
-                next_rate: rate_base,
-                next_burst_floor: 0.0,
+                next_rate: initial_rate,
                 wait: Duration::ZERO,
             };
         }
 
-        let rem_backlog_rate = (remaining_after as f64 / window).max(MIN_REVEAL_RATE);
-        let next_burst_floor = if self.arrival_rate.is_none() {
-            floor_base.max(rem_backlog_rate)
+        // Safety valve: if soft-drain has exceeded its maximum wall-clock ceiling (e.g. a
+        // severely stalled terminal), finish remaining text cleanly on this frame.
+        if let PacingMode::Draining { started_at } = self.mode
+            && now.saturating_duration_since(started_at).as_secs_f64() >= MAX_DRAIN_SECS
+        {
+            return StepPlan {
+                frame_budget: pending,
+                next_carry: 0.0,
+                next_rate: self.display_rate,
+                wait: Duration::ZERO,
+            };
+        }
+
+        let elapsed = elapsed.expect("non-fresh pacing has last_frame");
+        let (probe_rate, _) = self.compute_next_rate(now, pending, interval_secs);
+        let per_frame = (probe_rate * interval_secs).max(EPS);
+        let max_ticks = (IDLE_RESET_SECS * fps).ceil().max(1.0) as u32;
+        let ticks_needed = if self.carry + per_frame >= 1.0 - EPS {
+            1
         } else {
-            0.0
-        };
-        let target_rate = rem_backlog_rate
-            .max(self.arrival_rate.unwrap_or(0.0))
-            .max(next_burst_floor)
-            .max(MIN_REVEAL_RATE);
-        let next_rate = if caught_up_all_old {
-            target_rate
-        } else {
-            smooth_rate(rate_base, target_rate, active_dt)
+            ((1.0 - self.carry - EPS) / per_frame)
+                .ceil()
+                .clamp(1.0, f64::from(max_ticks)) as u32
         };
 
-        let credit = carry_after_overdue + next_rate * active_dt;
-        let (frame_budget, next_carry, wait) = if caught_up_all_old && credit < 1.0 - EPS {
-            // Reveal the first grapheme of the post-stall tail alongside caught-up text.
-            (1, 0.0, Duration::ZERO)
+        let ready_delay = interval.saturating_mul(ticks_needed);
+        if elapsed + FRAME_TOLERANCE < ready_delay {
+            let remaining = ready_delay
+                .saturating_sub(elapsed)
+                .max(Duration::from_millis(1));
+            return StepPlan {
+                frame_budget: 0,
+                next_carry: self.carry,
+                next_rate: self.display_rate,
+                wait: remaining,
+            };
+        }
+
+        // Nominal fixed-cadence stepping: absorb normal OS sleep jitter as exactly `ticks_needed`
+        // frames, and only scale up modestly when the terminal genuinely stalled across multiple
+        // frame periods (e.g. slow terminal backpressure or typing yield).
+        let elapsed_secs = elapsed.as_secs_f64();
+        let ready_secs = ready_delay.as_secs_f64();
+        let frame_ticks = if ticks_needed == 1 && elapsed_secs > ready_secs + interval_secs * 0.8 {
+            (elapsed_secs / interval_secs).clamp(1.0, MAX_STALL_SLOTS)
         } else {
-            let budget = (credit + EPS).floor() as usize;
-            if overdue + budget >= 1 {
-                (budget, (credit - budget as f64).max(0.0), Duration::ZERO)
-            } else {
-                let wait_secs = wait_until_credit(credit, next_rate, target_rate);
-                (0, credit, wait_duration(wait_secs))
-            }
+            f64::from(ticks_needed)
+        };
+        let step_secs = frame_ticks * interval_secs;
+
+        let (next_rate, zone) = self.compute_next_rate(now, pending, step_secs);
+        let credit = self.carry + next_rate * step_secs;
+        let raw_budget = ((credit + EPS).floor() as usize).max(1);
+
+        let clamped_budget = self.clamp_step_budget(raw_budget, zone, clock.fps(), frame_ticks);
+        let frame_budget = clamped_budget.min(pending);
+        let next_carry = if clamped_budget != raw_budget {
+            // Avoid integral windup when the slew-rate limiter caps this frame's jump.
+            0.0
+        } else {
+            (credit - raw_budget as f64).clamp(0.0, 1.0 - EPS)
         };
 
         StepPlan {
-            overdue,
             frame_budget,
             next_carry,
             next_rate,
-            next_burst_floor,
-            wait,
+            wait: Duration::ZERO,
         }
+    }
+
+    fn compute_next_rate(
+        &self,
+        now: Instant,
+        pending: usize,
+        step_secs: f64,
+    ) -> (f64, WatermarkZone) {
+        let current = self.display_rate.max(MIN_DISPLAY_RATE);
+        if let PacingMode::Draining { started_at } = self.mode {
+            let drain_elapsed = now.saturating_duration_since(started_at).as_secs_f64();
+            let remaining_window = (DRAIN_TARGET_SECS - drain_elapsed).max(0.08);
+            let target = (pending as f64 / remaining_window)
+                .max(DRAIN_MIN_RATE)
+                .max(current)
+                .min(MAX_DISPLAY_RATE);
+            let next = exp_approach(current, target, step_secs, DRAIN_TAU_SECS);
+            return (
+                next.clamp(MIN_DISPLAY_RATE, MAX_DISPLAY_RATE),
+                WatermarkZone::Draining,
+            );
+        }
+
+        let runway_secs = pending as f64 / current;
+        if (LOW_WATERMARK_SECS..=HIGH_WATERMARK_SECS).contains(&runway_secs) {
+            // Inside the cruise deadband: lock reveal velocity completely for metronome smoothness.
+            return (current, WatermarkZone::Cruise);
+        }
+
+        if runway_secs < LOW_WATERMARK_SECS {
+            let target = (pending as f64 / TARGET_RESERVOIR_SECS).max(MIN_DISPLAY_RATE);
+            let next = exp_approach(current, target, step_secs, DECEL_TAU_SECS);
+            return (
+                next.clamp(MIN_DISPLAY_RATE, MAX_DISPLAY_RATE),
+                WatermarkZone::Low,
+            );
+        }
+
+        let target = (pending as f64 / TARGET_RESERVOIR_SECS).clamp(current, MAX_DISPLAY_RATE);
+        if runway_secs <= FLOOD_WATERMARK_SECS {
+            let next = exp_approach(current, target, step_secs, ACCEL_TAU_SECS);
+            (
+                next.clamp(MIN_DISPLAY_RATE, MAX_DISPLAY_RATE),
+                WatermarkZone::CatchUp,
+            )
+        } else {
+            let next = exp_approach(current, target, step_secs, FLOOD_TAU_SECS);
+            (
+                next.clamp(MIN_DISPLAY_RATE, MAX_DISPLAY_RATE),
+                WatermarkZone::Flood,
+            )
+        }
+    }
+
+    fn clamp_step_budget(
+        &self,
+        raw_budget: usize,
+        zone: WatermarkZone,
+        fps: u16,
+        frame_ticks: f64,
+    ) -> usize {
+        if self.last_frame_budget == 0 {
+            return raw_budget;
+        }
+        // Rescale previous frame budget when the user switches `tui.max_fps` mid-stream so the
+        // physical reveal velocity remains seamless across refresh-rate changes.
+        let baseline = if self.last_fps > 0 && self.last_fps != fps {
+            ((self.last_frame_budget as f64 * f64::from(self.last_fps) / f64::from(fps)).round()
+                as usize)
+                .max(1)
+        } else {
+            self.last_frame_budget
+        };
+
+        let max_up = if frame_ticks > 1.5 {
+            ((baseline as f64 * frame_ticks).ceil() as usize).max(baseline + 1)
+        } else {
+            let step = match zone {
+                WatermarkZone::Flood | WatermarkZone::Draining => (baseline / 4).max(1),
+                WatermarkZone::Low | WatermarkZone::Cruise | WatermarkZone::CatchUp => {
+                    (baseline / 5).max(1)
+                }
+            };
+            baseline.saturating_add(step)
+        };
+        let max_down = baseline.saturating_sub((baseline / 5).max(1)).max(1);
+        raw_budget.clamp(max_down, max_up)
     }
 }
 
-fn smooth_rate(current: f64, target: f64, dt: f64) -> f64 {
-    if dt <= 0.0 {
+fn exp_approach(current: f64, target: f64, dt: f64, tau: f64) -> f64 {
+    if dt <= 0.0 || tau <= 0.0 {
         return current;
     }
-    let tau = if target >= current {
-        RATE_ATTACK_TAU_SECS
-    } else {
-        RATE_DECAY_TAU_SECS
-    };
     let alpha = 1.0 - (-dt / tau).exp();
     current + (target - current) * alpha
 }
 
-fn wait_until_credit(credit: f64, current_rate: f64, target_rate: f64) -> f64 {
-    let need = (1.0 - credit).max(0.0);
-    if need <= 0.0 || current_rate <= 0.0 {
-        return 0.0;
-    }
-    let est = need / current_rate;
-    // Account for rate decay during the sleep window so the woken frame reliably crosses 1.0.
-    let floor_rate = smooth_rate(current_rate, target_rate, est)
-        .min(current_rate)
-        .max(MIN_REVEAL_RATE);
-    need / floor_rate
-}
-
-fn wait_duration(secs: f64) -> Duration {
-    if !secs.is_finite() || secs <= 0.0 {
-        return Duration::ZERO;
-    }
-    // Small cushion ensures the woken frame crosses `credit >= 1.0` without an extra 1 ms spin.
-    Duration::from_secs_f64((secs + 0.0001).min(IDLE_RESET_SECS)).max(Duration::from_millis(1))
+fn events_compatible(existing: Option<&AgentEvent>, incoming: &AgentEvent) -> bool {
+    matches!(
+        (existing, incoming),
+        (
+            Some(AgentEvent::ThinkingDelta { .. }),
+            AgentEvent::ThinkingDelta { .. }
+        ) | (
+            Some(AgentEvent::ReasoningSummaryDelta { .. }),
+            AgentEvent::ReasoningSummaryDelta { .. }
+        )
+    ) || matches!(
+        (existing, incoming),
+        (
+            Some(AgentEvent::AssistantDelta { refusal: a, .. }),
+            AgentEvent::AssistantDelta { refusal: b, .. }
+        ) if a == b
+    ) || matches!(
+        (existing, incoming),
+        (
+            Some(AgentEvent::ToolArgumentsDelta { tool: ta, index: ia, .. }),
+            AgentEvent::ToolArgumentsDelta { tool: tb, index: ib, .. }
+        ) if ia == ib && ta == tb
+    )
 }
 
 fn is_plain_ascii(text: &str) -> bool {
@@ -582,6 +599,45 @@ fn grapheme_count(text: &str) -> usize {
     } else {
         text.graphemes(true).count()
     }
+}
+
+/// Append `chunk` to `buf` and return the exact signed change in grapheme count for `buf[offset..]`
+/// without rescanning the entire buffered prefix.
+fn push_and_count_delta(buf: &mut String, offset: usize, chunk: &str) -> isize {
+    if chunk.is_empty() {
+        return 0;
+    }
+    let existing = &buf[offset..];
+    if is_plain_ascii(chunk) && !(existing.ends_with('\r') && chunk.starts_with('\n')) {
+        buf.push_str(chunk);
+        return chunk.len() as isize;
+    }
+    let seam_rel = find_seam_boundary(existing);
+    let seam_abs = offset + seam_rel;
+    let before = grapheme_count(&buf[seam_abs..]);
+    buf.push_str(chunk);
+    let after = grapheme_count(&buf[seam_abs..]);
+    after as isize - before as isize
+}
+
+/// Locate a byte index in `text` guaranteed to start a fresh UAX #29 grapheme cluster so
+/// re-counting from that seam across an append produces the exact delta.
+fn find_seam_boundary(text: &str) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let floor = text.len().saturating_sub(SEAM_SCAN_LIMIT);
+    for (idx, ch) in text.char_indices().rev() {
+        if idx < floor {
+            break;
+        }
+        // Printable ASCII (0x20..=0x7E) and CJK Unified Ideographs never extend a preceding
+        // grapheme cluster under UAX #29, so a grapheme break is guaranteed right before them.
+        if matches!(ch, ' '..='~' | '\u{4E00}'..='\u{9FFF}') {
+            return idx;
+        }
+    }
+    0
 }
 
 fn grapheme_byte_end(text: &str, count: usize) -> Option<usize> {
@@ -663,50 +719,101 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paced_frames_distribute_a_burst_evenly_at_the_configured_fps() {
-        for (fps, frames) in [(60, 6), (75, 8), (90, 9), (120, 12)] {
+    fn fast_jittery_stream_builds_reservoir_and_cruises_with_stable_per_frame_output() {
+        for fps in [60u16, 90, 120] {
             let clock = FrameClock::new(fps);
             let mut buffer = StreamBuffer::default();
             let start = Instant::now();
-            let body = "0123456789".repeat(10);
-            buffer.push_at(
-                AgentEvent::ReasoningSummaryDelta { text: body.clone() },
-                start,
-            );
-            let mut output = String::new();
-            let mut sizes = Vec::new();
-            for i in 0..frames {
-                let Some(AgentEvent::ReasoningSummaryDelta { text }) =
-                    buffer.take_frame(start + clock.interval() * i, &clock)
-                else {
-                    panic!("missing frame {i} at {fps} FPS");
-                };
-                sizes.push(text.len());
-                output.push_str(&text);
+            // Simulate a 240 graphemes/sec upstream arriving in jittery 125 ms lumps (30 chars
+            // every 125 ms) for 4 seconds = 960 graphemes total.
+            let chunk_interval = Duration::from_millis(125);
+            let mut next_chunk_at = start;
+            let mut chunks_sent = 0usize;
+            let total_chunks = 32usize;
+            let mut expected = String::new();
+            let mut revealed = String::new();
+            let mut cruise_sizes = Vec::new();
+            let mut cruise_backlogs = Vec::new();
+
+            let total_frames = usize::from(fps) * 6;
+            for frame in 0..total_frames {
+                let now = start + clock.interval() * frame as u32;
+                while chunks_sent < total_chunks && now >= next_chunk_at {
+                    let text = format!("{:030}", chunks_sent);
+                    expected.push_str(&text);
+                    buffer.push_at(
+                        AgentEvent::AssistantDelta {
+                            text,
+                            refusal: false,
+                        },
+                        next_chunk_at,
+                    );
+                    chunks_sent += 1;
+                    next_chunk_at += chunk_interval;
+                }
+                if chunks_sent == total_chunks && !buffer.is_empty() && !buffer.is_draining() {
+                    buffer.begin_drain(now);
+                }
+                if let Some(AgentEvent::AssistantDelta { text, .. }) =
+                    buffer.take_frame(now, &clock)
+                {
+                    let elapsed_secs = now.duration_since(start).as_secs_f64();
+                    if (2.0..=3.8).contains(&elapsed_secs) {
+                        cruise_sizes.push(text.len());
+                        cruise_backlogs.push(buffer.pending_graphemes());
+                    }
+                    revealed.push_str(&text);
+                }
+                if chunks_sent == total_chunks && buffer.is_empty() {
+                    break;
+                }
             }
-            assert_eq!(output, body);
-            assert!(sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1);
+
+            assert_eq!(revealed, expected);
             assert!(buffer.is_empty());
+            // During steady cruise (t = 2.0s..3.8s), every frame should emit without stalling,
+            // adjacent frames should never jump sharply, and the reservoir should stay healthy.
+            let expected_cruise_frames = (f64::from(fps) * 1.6) as usize;
+            assert!(
+                cruise_sizes.len() >= expected_cruise_frames,
+                "expected continuous per-frame output at {fps} FPS, got {} frames",
+                cruise_sizes.len()
+            );
+            for pair in cruise_sizes.windows(2) {
+                let diff = pair[0].abs_diff(pair[1]);
+                assert!(
+                    diff <= 2,
+                    "per-frame step jumped too sharply at {fps} FPS: {pair:?} in {cruise_sizes:?}"
+                );
+            }
+            let min_backlog = *cruise_backlogs.iter().min().unwrap();
+            assert!(
+                min_backlog >= 80,
+                "expected healthy ~1s reservoir during cruise at {fps} FPS, min backlog={min_backlog}"
+            );
         }
     }
 
     #[test]
-    fn slow_stream_paces_evenly_across_sub_frame_intervals_at_high_fps() {
-        // Simulate a 40-grapheme/sec CJK stream (2 chars every 50 ms) on a 120 FPS display:
-        // sub-frame pacing should spread reveals evenly instead of dumping 2 chars in 16 ms
-        // and stalling for 34 ms.
+    fn slow_stream_paces_evenly_on_high_fps_frame_grid_without_clumping() {
+        // Simulate a 40-grapheme/sec CJK stream (2 chars every 50 ms) over 2.5 seconds on a
+        // 120 FPS display: uniform frame-grid error diffusion should emit 1 grapheme per reveal
+        // at steady intervals without clumping or stalling.
         let clock = FrameClock::new(120);
         let mut buffer = StreamBuffer::default();
         let start = Instant::now();
-        let chunks = [
-            "我们", "正在", "优化", "终端", "打字", "效果", "确保", "丝滑",
+        let phrase = [
+            "我们", "正在", "优化", "终端", "打字", "效果", "确保", "每帧", "节奏", "均匀",
         ];
+        let total_chunks = 50usize;
         let mut chunk_idx = 0usize;
         let mut now = start;
+        let mut expected = String::new();
         let mut revealed = String::new();
         let mut reveal_times = Vec::new();
+        let mut reveal_lens = Vec::new();
 
-        for step in 0..80 {
+        for step in 0..160 {
             let target = start + Duration::from_millis(step * 50);
             while now < target && !buffer.is_empty() {
                 let delay = buffer
@@ -717,41 +824,52 @@ mod tests {
                 if let Some(AgentEvent::AssistantDelta { text, .. }) =
                     buffer.take_frame(now, &clock)
                 {
+                    reveal_lens.push(text.graphemes(true).count());
                     revealed.push_str(&text);
                     reveal_times.push(now.duration_since(start));
                 }
             }
             now = target;
-            if chunk_idx < chunks.len() {
+            if chunk_idx < total_chunks {
+                let chunk = phrase[chunk_idx % phrase.len()];
+                expected.push_str(chunk);
                 buffer.push_at(
                     AgentEvent::AssistantDelta {
-                        text: chunks[chunk_idx].into(),
+                        text: chunk.into(),
                         refusal: false,
                     },
                     now,
                 );
                 chunk_idx += 1;
+            } else if !buffer.is_empty() && !buffer.is_draining() {
+                buffer.begin_drain(now);
             }
             if let Some(AgentEvent::AssistantDelta { text, .. }) = buffer.take_frame(now, &clock) {
+                reveal_lens.push(text.graphemes(true).count());
                 revealed.push_str(&text);
                 reveal_times.push(now.duration_since(start));
             }
-            if chunk_idx == chunks.len() && buffer.is_empty() {
+            if chunk_idx == total_chunks && buffer.is_empty() {
                 break;
             }
         }
 
-        let expected: String = chunks.concat();
         assert_eq!(revealed, expected);
-        // After the initial warm-up, consecutive reveals should be well-spaced without 35ms+ stalls.
-        let gaps: Vec<u128> = reveal_times
+        assert!(
+            reveal_lens.iter().all(|&n| n == 1),
+            "expected 1 grapheme per emitted frame on slow stream, got {reveal_lens:?}"
+        );
+        // Once past the opening frame and before soft-drain, consecutive reveals should remain
+        // evenly spaced on the 120 Hz grid with no large jitter spikes.
+        let cruise_gaps: Vec<u128> = reveal_times
             .windows(2)
             .skip(2)
+            .take(55)
             .map(|w| w[1].saturating_sub(w[0]).as_millis())
             .collect();
         assert!(
-            gaps.iter().all(|&g| (15..=40).contains(&g)),
-            "expected steady 15..=40 ms reveal cadence for 40 chars/s stream, got gaps={gaps:?}"
+            cruise_gaps.iter().all(|&g| (16..=60).contains(&g)),
+            "expected steady 16..=60 ms cadence for 40 chars/s stream at 120 FPS, got gaps={cruise_gaps:?}"
         );
     }
 
@@ -760,7 +878,6 @@ mod tests {
         let clock = FrameClock::new(60);
         let mut buffer = StreamBuffer::default();
         let start = Instant::now();
-        // Indented code line: first frame should reveal indentation + first visible char together.
         buffer.push_at(
             AgentEvent::AssistantDelta {
                 text: "        let x = 1;".into(),
@@ -776,7 +893,6 @@ mod tests {
             "expected indentation coalesced with 'l', got {text:?}"
         );
 
-        // Pure-whitespace buffer still drains cleanly without stalling.
         let mut ws_only = StreamBuffer::default();
         ws_only.push_at(
             AgentEvent::AssistantDelta {
@@ -793,55 +909,92 @@ mod tests {
     }
 
     #[test]
-    fn a_late_frame_catches_up_old_text_without_rushing_the_next_burst() {
+    fn soft_drain_finishes_smoothly_without_dumping_the_reservoir_at_once() {
         let clock = FrameClock::new(60);
-        let start = Instant::now();
         let mut buffer = StreamBuffer::default();
+        let start = Instant::now();
+        let body = "a".repeat(240);
         buffer.push_at(
-            AgentEvent::ThinkingDelta {
-                text: "x".repeat(120),
+            AgentEvent::AssistantDelta {
+                text: body.clone(),
+                refusal: false,
             },
             start,
         );
-        assert!(matches!(buffer.take_frame(start, &clock),
-            Some(AgentEvent::ThinkingDelta { text }) if text == "x".repeat(20)));
-        let late = start + Duration::from_millis(150);
-        buffer.push_at(
-            AgentEvent::ThinkingDelta {
-                text: "tail".into(),
-            },
-            late,
+        // Opening frame reveals first char immediately (0 ms latency).
+        let Some(AgentEvent::AssistantDelta { text: first, .. }) = buffer.take_frame(start, &clock)
+        else {
+            panic!("expected immediate opening char");
+        };
+        assert_eq!(first.len(), 1);
+
+        // Trigger soft-drain (as when AssistantFinished arrives).
+        buffer.begin_drain(start);
+        assert!(buffer.is_draining());
+
+        let mut output = first;
+        let mut drain_steps = Vec::new();
+        for i in 1..=90 {
+            let now = start + clock.interval() * i;
+            if let Some(AgentEvent::AssistantDelta { text, .. }) = buffer.take_frame(now, &clock) {
+                drain_steps.push(text.len());
+                output.push_str(&text);
+            }
+            if buffer.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(output, body);
+        assert!(!buffer.is_draining());
+        assert!(
+            drain_steps.len() >= 10 && drain_steps.len() <= 45,
+            "expected smooth multi-frame soft drain (~0.2..0.75 s), got {} frames: {drain_steps:?}",
+            drain_steps.len()
         );
-        assert!(matches!(buffer.take_frame(late, &clock),
-            Some(AgentEvent::ThinkingDelta { text }) if text == format!("{}t", "x".repeat(100))));
-        let delay = buffer
-            .next_reveal_delay(late, &clock)
-            .expect("remaining tail has scheduled delay");
-        assert!(delay > Duration::ZERO);
-        assert!(matches!(buffer.take_frame(late + delay, &clock),
-            Some(AgentEvent::ThinkingDelta { text }) if text == "a"));
-        assert!(matches!(buffer.take(), Some(AgentEvent::ThinkingDelta { text }) if text == "il"));
+        for pair in drain_steps.windows(2) {
+            let allowed = (pair[0] / 4).max(1) + 1;
+            assert!(
+                pair[1] <= pair[0] + allowed,
+                "soft drain jumped too abruptly: {pair:?} in {drain_steps:?}"
+            );
+        }
     }
 
     #[test]
-    fn changing_fps_keeps_physical_reveal_speed_smooth() {
+    fn changing_fps_mid_stream_scales_per_frame_budget_proportionally() {
         let mut buffer = StreamBuffer::default();
         let start = Instant::now();
-        buffer.push_at(
-            AgentEvent::ThinkingDelta {
-                text: "x".repeat(144),
-            },
-            start,
-        );
-        // 60 FPS: 144 graphemes over 100 ms = 1440/s -> 24 graphemes in the opening frame.
-        assert!(matches!(buffer.take_frame(start, &FrameClock::new(60)),
-            Some(AgentEvent::ThinkingDelta { text }) if text.len() == 24));
-        // Switching to 120 FPS halves the frame interval -> 12 graphemes per frame at the same 1440/s velocity.
-        let fast = FrameClock::new(120);
-        assert!(matches!(buffer.take_frame(start + fast.interval(), &fast),
-            Some(AgentEvent::ThinkingDelta { text }) if text.len() == 12));
+        let clock_60 = FrameClock::new(60);
+        let clock_120 = FrameClock::new(120);
+        let body = "x".repeat(600);
+        buffer.push_at(AgentEvent::ThinkingDelta { text: body }, start);
+
+        // Warm up at 60 FPS until per-frame output reaches >= 4 chars/frame.
+        let mut last_frame_at = start;
+        let mut last_60 = 0usize;
+        for i in 0..45u32 {
+            let now = start + clock_60.interval() * i;
+            if let Some(AgentEvent::ThinkingDelta { text }) = buffer.take_frame(now, &clock_60) {
+                last_60 = text.len();
+                last_frame_at = now;
+            }
+        }
         assert!(
-            matches!(buffer.take(), Some(AgentEvent::ThinkingDelta { text }) if text.len() == 108)
+            last_60 >= 4,
+            "expected warmed-up 60 FPS budget >= 4, got {last_60}"
+        );
+
+        // Switching to 120 FPS should roughly halve the per-frame budget cleanly on the very next
+        // 120 Hz tick.
+        let Some(AgentEvent::ThinkingDelta { text: first_120 }) =
+            buffer.take_frame(last_frame_at + clock_120.interval(), &clock_120)
+        else {
+            panic!("expected 120 FPS frame");
+        };
+        assert!(
+            first_120.len() <= last_60.div_ceil(2) + 1 && !first_120.is_empty(),
+            "expected 120 FPS budget (~half of {last_60}), got {}",
+            first_120.len()
         );
     }
 
@@ -854,12 +1007,15 @@ mod tests {
             text: text.into(),
             refusal,
         };
-        // Wide CJK, a joined emoji, and a combining mark exercise grapheme boundaries.
+        // Wide CJK, a joined emoji, and a combining mark split across appends exercise exact
+        // seam-based grapheme accounting.
         buffer.push_at(reply("中👩‍💻e", true), start);
+        assert_eq!(buffer.pending_graphemes(), 3);
         let mut now = start;
         for (i, expected) in ["中", "👩‍💻", "e\u{301}"].into_iter().enumerate() {
             if i == 1 {
                 buffer.push_at(reply("\u{301}nd", true), now);
+                assert_eq!(buffer.pending_graphemes(), 4);
             }
             if i > 0 {
                 let wait = buffer
@@ -872,6 +1028,7 @@ mod tests {
                 Some(AgentEvent::AssistantDelta { text, refusal: true }) if text == expected
             ));
         }
+        assert_eq!(buffer.pending_graphemes(), 2);
         assert!(matches!(
             buffer.push_at(reply("ok", false), now),
             Some(AgentEvent::AssistantDelta { text, refusal: true }) if text == "nd"
@@ -886,68 +1043,42 @@ mod tests {
     }
 
     #[test]
-    fn paced_frames_accelerate_smoothly_for_backlog_and_catch_up_after_a_stall() {
-        let mut buffer = StreamBuffer::default();
-        let start = Instant::now();
-        let clock = FrameClock::new(60);
-        let step = clock.interval();
-        let thinking = |text: String| AgentEvent::ThinkingDelta { text };
-        buffer.push_at(thinking("begin".into()), start);
-        let mut visible = String::new();
-        let mut frame_lens = Vec::new();
-        for i in 0..4 {
-            let now = start + step * i;
-            if i == 1 {
-                buffer.push_at(thinking("x".repeat(96)), now);
-            }
-            let Some(AgentEvent::ThinkingDelta { text }) = buffer.take_frame(now, &clock) else {
-                panic!("missing thinking frame {i}");
-            };
-            frame_lens.push(text.len());
-            visible.push_str(&text);
-        }
-        assert_eq!(frame_lens[0], 1);
-        // Velocity ramps up smoothly rather than jumping abruptly to full burst speed on frame 1.
-        assert!(
-            frame_lens[1] > frame_lens[0] && frame_lens[2] >= frame_lens[1],
-            "expected smooth ramp-up, got {frame_lens:?}"
-        );
-        let Some(AgentEvent::ThinkingDelta { text }) =
-            buffer.take_frame(start + Duration::from_millis(250), &clock)
-        else {
-            panic!("missing thinking tail");
-        };
-        visible.push_str(&text);
-        assert_eq!(visible, format!("begin{}", "x".repeat(96)));
-        assert!(buffer.is_empty());
-    }
-
-    #[test]
-    fn large_bursts_and_tool_arguments_skip_pacing() {
+    fn large_bursts_remain_paced_while_tool_arguments_skip_pacing() {
         let mut buffer = StreamBuffer::default();
         let clock = FrameClock::new(120);
+        let start = Instant::now();
+        // 8 KiB burst no longer hits a 4 KiB dump cliff; it opens smoothly and paces cleanly.
         let text = "s".repeat(8192);
-        buffer.push(AgentEvent::ReasoningSummaryDelta { text: text.clone() });
-        assert_eq!(
-            buffer.next_reveal_delay(Instant::now(), &clock),
-            Some(Duration::ZERO)
+        buffer.push_at(
+            AgentEvent::ReasoningSummaryDelta { text: text.clone() },
+            start,
         );
-        assert!(matches!(
-            buffer.take_frame(Instant::now(), &clock),
-            Some(AgentEvent::ReasoningSummaryDelta { text: actual }) if actual == text
-        ));
+        assert_eq!(buffer.pending_graphemes(), 8192);
+        let Some(AgentEvent::ReasoningSummaryDelta { text: first }) =
+            buffer.take_frame(start, &clock)
+        else {
+            panic!("expected opening frame");
+        };
+        assert_eq!(first.len(), 1);
+        assert_eq!(buffer.pending_graphemes(), 8191);
+        let _ = buffer.take();
+
         let json = r#"{"path":"demo.rs"}"#;
-        buffer.push(AgentEvent::ToolArgumentsDelta {
-            tool: "write".into(),
-            index: 1,
-            text: json.into(),
-        });
+        buffer.push_at(
+            AgentEvent::ToolArgumentsDelta {
+                tool: "write".into(),
+                index: 1,
+                text: json.into(),
+            },
+            start,
+        );
+        assert!(!buffer.has_paced_pending());
         assert_eq!(
-            buffer.next_reveal_delay(Instant::now(), &clock),
+            buffer.next_reveal_delay(start, &clock),
             Some(Duration::ZERO)
         );
         assert!(matches!(
-            buffer.take_frame(Instant::now(), &clock),
+            buffer.take_frame(start, &clock),
             Some(AgentEvent::ToolArgumentsDelta { index: 1, text, .. }) if text == json
         ));
     }
@@ -968,6 +1099,7 @@ mod tests {
             );
         }
         assert!(!buffer.is_empty());
+        assert_eq!(buffer.pending_graphemes(), 3);
         assert!(
             matches!(buffer.push(AgentEvent::AssistantDelta { text: "ok".into(), refusal: false }), Some(AgentEvent::ThinkingDelta { text }) if text == "中文🙂")
         );

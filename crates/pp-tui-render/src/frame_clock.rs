@@ -8,19 +8,21 @@ const TYPING_STREAM_INTERVAL: Duration = Duration::from_millis(40);
 const MAX_BACKPRESSURE_INTERVAL: Duration = Duration::from_millis(100);
 
 pub struct FrameClock {
+    fps: u16,
     interval: Duration,
-    pub(crate) reveal_frames: usize,
     next: Option<Instant>,
 }
 impl FrameClock {
     pub fn new(fps: u16) -> Self {
         let fps = fps.clamp(TuiSettings::MIN_FPS, TuiSettings::MAX_FPS);
         Self {
+            fps,
             interval: Duration::from_secs_f64(1.0 / f64::from(fps)),
-            // With the first frame visible immediately, the last is less than 0.1 s away.
-            reveal_frames: usize::from(fps).div_ceil(10),
             next: None,
         }
+    }
+    pub fn fps(&self) -> u16 {
+        self.fps
     }
     pub fn interval(&self) -> Duration {
         self.interval

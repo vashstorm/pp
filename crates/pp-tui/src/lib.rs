@@ -76,7 +76,7 @@ use shortcuts::FUNCTION_MODIFIER;
 use shortcuts::platform_text;
 use statusline::{StatusContext, WorkspaceStatus};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     io,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
@@ -595,6 +595,8 @@ struct App {
     stream: stream_buffer::StreamBuffer,
     review_stream: stream_buffer::StreamBuffer,
     btw_stream: stream_buffer::StreamBuffer,
+    deferred_events: VecDeque<WorkerEvent>,
+    deferred_bytes: usize,
     receive_saturated: bool,
     renderer: Option<render_worker::Worker>,
     model_control: Option<pp_runtime::model_control::Service>,

@@ -621,11 +621,20 @@ fn scenario_streaming_receive_resize_batches_and_failure() {
     assert!(app.receive());
     assert!(matches!(app.state, State::Running) && app.input.lines() == ["draft-中"]);
     let mut batches = 0;
-    while matches!(app.state, State::Running) && batches < 257 {
-        assert!(app.receive());
+    while app.receive() && batches < 257 {
         batches += 1;
     }
-    assert!(batches >= 4 && matches!(app.state, State::Ready));
+    assert!(batches >= 3 && matches!(app.state, State::Running));
+    // Soft-drain completes smoothly over subsequent frames and then delivers Completed.
+    let clock = frame_clock::FrameClock::new(60);
+    let start = Instant::now();
+    for frame in 0..90u32 {
+        app.advance_stream(start + clock.interval() * frame, &clock);
+        if matches!(app.state, State::Ready) {
+            break;
+        }
+    }
+    assert!(matches!(app.state, State::Ready));
     assert_eq!(app.input.lines(), &["draft-中"]);
     assert!(draw(&mut app, 100, 30).contains("draft-中"));
 
@@ -706,11 +715,27 @@ fn scenario_streaming_receive_resize_batches_and_failure() {
                 }))
                 .unwrap();
         }
+        let cancelled = matches!(outcome, RunOutcome::Cancelled);
         sender
             .send(WorkerEvent::completed(Instant::now(), Ok(outcome)))
             .unwrap();
         batch.receive();
-        assert!(batch.stream.take().is_none());
+        if cancelled {
+            // Cancellation bypasses soft-drain and flushes immediately.
+            assert!(batch.stream.take().is_none());
+        } else {
+            // Normal completion soft-drains smoothly before delivering Completed.
+            assert!(batch.has_pending_stream());
+            let clock = frame_clock::FrameClock::new(60);
+            let start = Instant::now();
+            for frame in 0..90u32 {
+                batch.advance_stream(start + clock.interval() * frame, &clock);
+                if !batch.has_pending_stream() {
+                    break;
+                }
+            }
+            assert!(!batch.has_pending_stream());
+        }
         let screen = draw(&mut batch, 100, 30);
         assert!(
             screen.contains("partpartpartpartpartpartpartpartpartpart"),
@@ -1031,15 +1056,31 @@ fn out_of_band_events_preserve_typewriter_pacing_and_btw_streams_smoothly() {
     let now = Instant::now();
     assert!(app.advance_stream(now, &clock));
     let first = draw(&mut app, 100, 30);
-    assert!(first.contains("Smooth") && !first.contains(main_reply));
+    assert!(first.contains('S') && !first.contains(main_reply));
 
-    // Structural control events still flush remaining buffered text in order.
+    // Structural control events enter soft-drain instead of dumping the reservoir in one frame,
+    // then deliver in order once the typewriter finishes smoothly.
     sender
         .send(WorkerEvent::Progress(AgentEvent::AssistantFinished {
             text: main_reply.into(),
         }))
         .unwrap();
     app.receive();
+    assert!(app.has_pending_stream());
+    assert!(!draw(&mut app, 100, 30).contains(main_reply));
+    let mut drain_frames = 0usize;
+    for step in 1..=90u32 {
+        if app.advance_stream(now + clock.interval() * step, &clock) {
+            drain_frames += 1;
+        }
+        if !app.has_pending_stream() {
+            break;
+        }
+    }
+    assert!(
+        drain_frames >= 3,
+        "expected multi-frame soft-drain, got {drain_frames} frames"
+    );
     assert!(!app.has_pending_stream());
     assert!(draw(&mut app, 100, 30).contains(main_reply));
 
@@ -1052,7 +1093,104 @@ fn out_of_band_events_preserve_typewriter_pacing_and_btw_streams_smoothly() {
     assert!(app.has_pending_stream());
     assert!(app.advance_stream(now, &clock));
     let btw_first = draw(&mut app, 100, 24);
-    assert!(btw_first.contains("Paced") && !btw_first.contains(reply));
+    assert!(btw_first.contains('P') && !btw_first.contains(reply));
     app.clear_btw_panel();
     assert!(!app.has_pending_stream());
+}
+
+#[test]
+fn soft_drain_orders_segment_switches_and_urgent_ask_flushes_immediately() {
+    let mut app = App::new(Err(anyhow::anyhow!("fixture"))).unwrap();
+    app.show_welcome = false;
+    app.state = State::Running;
+    app.active_cancellation = Some(CancellationToken::new());
+    let (sender, receiver) = mpsc::sync_channel(64);
+    app.events = Some(receiver);
+    let _ = app.receive_with_visibility();
+
+    // Thinking -> Assistant switch soft-drains Thinking first and queues Assistant deltas in order.
+    let thinking = "Inspecting workspace files carefully";
+    let answer = "Here is the final answer after thinking";
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::ThinkingDelta {
+            text: thinking.into(),
+        }))
+        .unwrap();
+    let _ = app.receive_with_visibility();
+    let clock = frame_clock::FrameClock::new(60);
+    let start = Instant::now();
+    assert!(app.advance_stream(start, &clock));
+
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::AssistantDelta {
+            text: answer.into(),
+            refusal: false,
+        }))
+        .unwrap();
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::AssistantFinished {
+            text: answer.into(),
+        }))
+        .unwrap();
+    // Trailing post-run snapshots (SessionStarted / Workflow / McpSnapshot) must not prematurely
+    // hard-flush an active soft-drain.
+    sender
+        .send(WorkerEvent::SessionStarted("soft-drain-session".into()))
+        .unwrap();
+    sender
+        .send(WorkerEvent::Workflow(app.workflow.clone()))
+        .unwrap();
+    sender
+        .send(WorkerEvent::McpSnapshot(pp_mcp::View::default()))
+        .unwrap();
+    app.receive();
+    assert!(app.has_pending_stream());
+    assert!(!draw(&mut app, 100, 30).contains(answer));
+
+    // Step frames until Thinking soft-drains and hands off to Assistant, then Assistant soft-drains.
+    for step in 1..=160u32 {
+        app.advance_stream(start + clock.interval() * step, &clock);
+        if !app.has_pending_stream() {
+            break;
+        }
+    }
+    assert!(!app.has_pending_stream());
+    let finished = draw(&mut app, 100, 30);
+    assert!(finished.contains(answer), "{finished}");
+
+    // Urgent Ask arriving behind a queued ToolStarted("ask") must immediately hard-flush both
+    // buffered text and the deferred ToolStarted so the Ask dialog opens without delay.
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::AssistantDelta {
+            text: "Need clarification before proceeding.".into(),
+            refusal: false,
+        }))
+        .unwrap();
+    sender
+        .send(WorkerEvent::Progress(AgentEvent::ToolStarted {
+            id: "ask-call-1".into(),
+            name: "ask".into(),
+            arguments: r#"{"questions":[]}"#.into(),
+        }))
+        .unwrap();
+    let (reply_tx, _reply_rx) = mpsc::sync_channel(1);
+    let ask_args = pp_core::interaction::AskArgs::parse(
+        r#"{"questions":[{"id":"q1","question":"Proceed with changes?","options":[{"label":"Yes"},{"label":"No"}]}]}"#,
+    )
+    .unwrap();
+    sender
+        .send(WorkerEvent::Ask {
+            origin: crate::worker_bridge::DialogOrigin::Ask,
+            request: pp_core::interaction::AskRequest {
+                call_id: "ask-call-1".into(),
+                args: std::sync::Arc::new(ask_args),
+            },
+            reply: reply_tx,
+            cancellation: CancellationToken::new(),
+        })
+        .unwrap();
+    app.receive();
+    assert!(!app.has_pending_stream());
+    assert!(app.ask_panel.is_some());
+    assert!(draw(&mut app, 100, 30).contains("Need clarification before proceeding."));
 }

@@ -70,6 +70,8 @@ impl App {
             stream: Default::default(),
             review_stream: Default::default(),
             btw_stream: Default::default(),
+            deferred_events: Default::default(),
+            deferred_bytes: 0,
             receive_saturated: false,
             renderer: None,
             model_control: None,
