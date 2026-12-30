@@ -39,7 +39,7 @@ Building from source requires a stable Rust toolchain supporting **Edition 2024*
 
 ```sh
 make                    # Default: same as make install-dev
-make install            # Build release binary and install to ~/.local/bin/pp (same as make install-release)
+make install            # Keep release binary at target/release/pp and copy it to ~/.local/bin/pp (same as make install-release)
 make install-dev        # Build dev binary and install to ~/.local/bin/pp (cargo build, no release packaging)
 ```
 

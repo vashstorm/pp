@@ -172,11 +172,16 @@ if [ "$action:$profile" = install:dev ]; then
         | if length == 1 then .[0] else empty end
     ') || fail 'Expected exactly one pp executable from Cargo.'
 else
-    # Release builds pin the verified host target explicitly and link PCRE2 statically.
-    set -- --locked -p pp --bin pp --target "$rust_host" --target-dir "$target_dir"
+    # Release builds link PCRE2 statically; install keeps the native binary at target/release/pp.
+    set -- --locked -p pp --bin pp --target-dir "$target_dir"
+    if [ "$action" != install ]; then set -- "$@" --target "$rust_host"; fi
     if [ "$profile" = release ]; then set -- "$@" --release; fi
     RUSTC="$compiler" PCRE2_SYS_STATIC=1 cargo build "$@"
-    binary="$target_dir/$rust_host/$cargo_dir/pp"
+    if [ "$action" = install ]; then
+        binary="$target_dir/$cargo_dir/pp"
+    else
+        binary="$target_dir/$rust_host/$cargo_dir/pp"
+    fi
 fi
 
 if [ "$action" = install ]; then

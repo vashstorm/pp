@@ -39,7 +39,7 @@
 
 ```sh
 make                    # 默认目标，等价于 make install-dev
-make install            # 发布版构建并安装到 ~/.local/bin/pp（等价于 make install-release）
+make install            # 发布版保留在 target/release/pp，并复制到 ~/.local/bin/pp（等价于 make install-release）
 make install-dev        # 开发版构建并安装到 ~/.local/bin/pp（cargo build，不走发布打包）
 ```
 

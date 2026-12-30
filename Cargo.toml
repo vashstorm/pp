@@ -139,8 +139,8 @@ strip = true
 debug = 0
 
 [profile.release]
-incremental = false
-codegen-units = 4
-opt-level = 2
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
 strip = true
-lto = "fat"
+panic = "abort"
