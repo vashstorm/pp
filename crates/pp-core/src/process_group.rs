@@ -86,18 +86,98 @@ pub fn group_present(group: Pid) -> io::Result<bool> {
     }
 }
 
-/// Whether the process group has no runnable members left (`ESRCH`, or macOS `EPERM` once the
-/// leader has exited and only zombies remain). Callers must still reap the root child before
-/// considering cleanup complete.
+/// Whether the process group has no runnable members left (`ESRCH`, macOS `EPERM` once the
+/// leader has exited and only zombies remain, or on Linux an unreaped zombie leader with no live
+/// members in `/proc`). Callers must still reap the root child before considering cleanup complete.
 pub fn group_settled(group: Pid) -> io::Result<bool> {
     match test_kill_process_group(group) {
-        Ok(()) => Ok(false),
+        Ok(()) => {
+            #[cfg(target_os = "linux")]
+            {
+                // Linux `kill(-pgid, 0)` still succeeds while an unreaped zombie leader remains in
+                // the process group; once the leader has exited, check `/proc` for any live member.
+                if leader_exited(group)? {
+                    return Ok(!linux_group_has_live_members(group)?);
+                }
+            }
+            Ok(false)
+        }
         Err(Errno::SRCH) => Ok(true),
         // Only treat macOS EPERM as settled when the leader has actually exited;
         // otherwise live members may still be running.
         Err(Errno::PERM) if cfg!(target_os = "macos") => leader_exited(group),
         Err(error) => Err(error.into()),
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_proc_vanished(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) || Errno::from_io_error(error) == Some(Errno::SRCH)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn proc_stat_is_live_in_group(stat: &str, pgid: i32) -> bool {
+    // Field 2 (comm) may contain spaces and parentheses; parse after the last ')' to reach
+    // field 3 (state), field 4 (ppid), field 5 (pgrp), ..., field 20 (num_threads).
+    let Some(end) = stat.rfind(')') else {
+        return false;
+    };
+    let mut fields = stat[end + 1..].split_whitespace();
+    let Some(state) = fields.next() else {
+        return false;
+    };
+    let _ppid = fields.next();
+    let Some(pgrp) = fields.next().and_then(|value| value.parse::<i32>().ok()) else {
+        return false;
+    };
+    if pgrp != pgid {
+        return false;
+    }
+    match state {
+        "X" | "x" => false,
+        // A multithreaded process whose main thread called pthread_exit() reports state 'Z' on the
+        // thread group leader while worker threads are still running (num_threads > 1).
+        "Z" => fields
+            .nth(14)
+            .and_then(|value| value.parse::<i64>().ok())
+            .is_some_and(|threads| threads > 1),
+        _ => true,
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn proc_root_has_live_members(proc_root: &std::path::Path, pgid: i32) -> io::Result<bool> {
+    for entry in std::fs::read_dir(proc_root)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if is_proc_vanished(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|value| value.parse::<i32>().ok()) else {
+            continue;
+        };
+        if pid <= 0 {
+            continue;
+        }
+        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
+            Ok(stat) => stat,
+            Err(error) if is_proc_vanished(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        if proc_stat_is_live_in_group(&stat, pgid) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_group_has_live_members(group: Pid) -> io::Result<bool> {
+    proc_root_has_live_members(std::path::Path::new("/proc"), group.as_raw_nonzero().get())
 }
 
 /// Send a signal to a process group, tolerating `ESRCH` and macOS zombie-group `EPERM` once the
@@ -185,28 +265,24 @@ pub fn terminate_child_group(child: &mut Child, opts: TerminateOptions<'_>) -> R
         let _ = wait_leader_exited(group, opts.grace, opts.poll)
             .with_context(|| format!("checking {} process", opts.label))?;
 
-        if let Some(term_grace) = opts.term_grace
-            && group_present(group)
-                .with_context(|| format!("checking {} process group", opts.label))?
-        {
+        let mut settled = group_settled(group)
+            .with_context(|| format!("checking {} process group", opts.label))?;
+
+        if !settled && let Some(term_grace) = opts.term_grace {
             signal_group(group, Signal::TERM)
                 .with_context(|| format!("terminating {} process group", opts.label))?;
-            let _ = wait_group(child, group, term_grace, opts.poll)
+            settled = wait_group(child, group, term_grace, opts.poll)
                 .with_context(|| format!("checking {} process", opts.label))?;
         }
 
-        if !group_settled(group)
-            .with_context(|| format!("checking {} process group", opts.label))?
-        {
+        if !settled {
             signal_group(group, Signal::KILL)
                 .with_context(|| format!("terminating {} process group", opts.label))?;
-            let _ = wait_group(child, group, opts.kill_grace, opts.poll)
+            settled = wait_group(child, group, opts.kill_grace, opts.poll)
                 .with_context(|| format!("checking {} process", opts.label))?;
         }
 
-        if !group_settled(group)
-            .with_context(|| format!("checking {} process group", opts.label))?
-        {
+        if !settled {
             bail!("{} process group {raw_id} did not exit", opts.label);
         }
     }
@@ -222,8 +298,137 @@ pub fn terminate_child_group(child: &mut Child, opts: TerminateOptions<'_>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+
+    fn fake_stat(pid: i32, comm: &str, state: &str, pgrp: i32, num_threads: i64) -> String {
+        // Fields 1..=22 of Linux `/proc/<pid>/stat` (enough to include field 20 `num_threads`).
+        format!(
+            "{pid} ({comm}) {state} 1 {pgrp} 1 0 -1 4194308 0 0 0 0 0 0 0 0 20 0 {num_threads} 0 12345"
+        )
+    }
+
+    #[test]
+    fn proc_stat_parser_distinguishes_live_members_from_zombies() {
+        let cases = [
+            (
+                "single-thread zombie leader in same pgid is settled",
+                fake_stat(22284, "codebase-memory", "Z", 22284, 1),
+                false,
+            ),
+            (
+                "dead process in same pgid is settled",
+                fake_stat(22285, "worker", "X", 22284, 1),
+                false,
+            ),
+            (
+                "sleeping descendant in same pgid is live",
+                fake_stat(22286, "sleep", "S", 22284, 1),
+                true,
+            ),
+            (
+                "uninterruptible descendant with parens and spaces in comm is live",
+                fake_stat(22287, "my (worker) 1", "D", 22284, 1),
+                true,
+            ),
+            (
+                "multithreaded zombie leader with live worker threads is live",
+                fake_stat(22288, "threaded-child", "Z", 22284, 3),
+                true,
+            ),
+            (
+                "live process in another pgid is ignored",
+                fake_stat(22289, "other", "R", 99999, 1),
+                false,
+            ),
+            (
+                "malformed stat without closing paren is ignored",
+                "22284 (broken".into(),
+                false,
+            ),
+        ];
+        for (name, stat, expected) in cases {
+            assert_eq!(
+                proc_stat_is_live_in_group(&stat, 22284),
+                expected,
+                "case: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn proc_root_scan_ignores_zombie_leader_and_vanished_entries_but_detects_live_descendant() {
+        let root = tempfile::tempdir().expect("tempdir");
+        fs::write(root.path().join("cpuinfo"), "not a pid").unwrap();
+        // Vanished process directory whose `stat` file disappeared before read.
+        fs::create_dir(root.path().join("22280")).unwrap();
+        // Unreaped zombie leader in pgid 22284.
+        fs::create_dir(root.path().join("22284")).unwrap();
+        fs::write(
+            root.path().join("22284/stat"),
+            fake_stat(22284, "codebase-memory", "Z", 22284, 1),
+        )
+        .unwrap();
+        // Unrelated live process in another pgid.
+        fs::create_dir(root.path().join("30000")).unwrap();
+        fs::write(
+            root.path().join("30000/stat"),
+            fake_stat(30000, "other", "S", 30000, 1),
+        )
+        .unwrap();
+
+        assert!(
+            !proc_root_has_live_members(root.path(), 22284).unwrap(),
+            "only zombie leader in pgid should count as settled"
+        );
+
+        // Add a live descendant in pgid 22284.
+        fs::create_dir(root.path().join("22285")).unwrap();
+        fs::write(
+            root.path().join("22285/stat"),
+            fake_stat(22285, "child (bg)", "S", 22284, 1),
+        )
+        .unwrap();
+
+        assert!(
+            proc_root_has_live_members(root.path(), 22284).unwrap(),
+            "live descendant in pgid must keep the group unsettled"
+        );
+    }
+
+    #[test]
+    fn terminate_child_group_reaps_unreaped_zombie_leader_without_descendants() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("spawn shell");
+        let pid = Pid::from_raw(child.id() as i32).expect("valid pid");
+        assert!(
+            wait_leader_exited(pid, Duration::from_secs(5), Duration::from_millis(10)).unwrap()
+        );
+        // The leader is still an unreaped zombie; the group has no live members left.
+        assert!(group_settled(pid).unwrap());
+
+        terminate_child_group(
+            &mut child,
+            TerminateOptions {
+                grace: Duration::ZERO,
+                term_grace: None,
+                kill_grace: Duration::from_secs(2),
+                poll: Duration::from_millis(10),
+                label: "test",
+            },
+        )
+        .expect("terminate zombie leader");
+
+        assert!(group_settled(pid).unwrap());
+        assert!(child.try_wait().unwrap().is_some());
+    }
 
     #[test]
     fn terminate_child_group_reaps_leader_and_descendants() {
@@ -240,6 +445,7 @@ mod tests {
             wait_leader_exited(pid, Duration::from_secs(5), Duration::from_millis(10)).unwrap()
         );
         assert!(group_present(pid).unwrap());
+        assert!(!group_settled(pid).unwrap());
 
         terminate_child_group(
             &mut child,
