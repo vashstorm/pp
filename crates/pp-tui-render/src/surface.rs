@@ -17,7 +17,6 @@ use crossterm::{
     },
 };
 use ratatui::{
-    backend::{Backend, CrosstermBackend},
     buffer::{Buffer, Cell, CellDiffOption},
     layout::{Position, Rect},
     style::{Color, Modifier},
@@ -276,14 +275,46 @@ fn cell_display_width(cell: &Cell) -> usize {
     }
     let symbol = cell.symbol();
     if symbol.len() == 1 {
-        1
-    } else {
-        let base = Span::raw(symbol).width();
+        return 1;
+    }
+    // Fast path for single-column box-drawing and common UI punctuation glyphs so unchanged
+    // borders and chrome never construct a temporary `Span` on every frame.
+    let mut chars = symbol.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        if matches!(
+            ch,
+            '\u{2500}'
+                ..='\u{257F}'
+                    | '·'
+                    | '•'
+                    | '…'
+                    | '❯'
+                    | '▸'
+                    | '▾'
+                    | '▶'
+                    | '▼'
+                    | '✓'
+                    | '✗'
+                    | '×'
+                    | '—'
+                    | '–'
+        ) {
+            return 1;
+        }
+        if matches!(ch, '\u{FF9E}' | '\u{FF9F}') {
+            return Span::raw(symbol).width().saturating_add(1);
+        }
+        return Span::raw(symbol).width();
+    }
+    let base = Span::raw(symbol).width();
+    if symbol.as_bytes().contains(&0xEF) {
         let sound_marks = symbol
             .chars()
             .filter(|&c| matches!(c, '\u{FF9E}' | '\u{FF9F}'))
             .count();
         base.saturating_add(sound_marks)
+    } else {
+        base
     }
 }
 
@@ -356,6 +387,16 @@ fn diff_shifted_into(
                 }
                 continue;
             }
+            // Fast path for unchanged single-byte ASCII cells (majority of every frame).
+            if current.symbol().len() == 1
+                && matches!(current.diff_option, CellDiffOption::None)
+                && !force_all
+                && !trim_empty
+                && current == previous
+            {
+                x += 1;
+                continue;
+            }
             let cell_width = cell_display_width(current);
             if !force_all
                 && !trim_empty
@@ -407,6 +448,228 @@ fn diff_shifted_into(
             }
         }
     }
+}
+
+/// Append a decimal `u16` directly into `out` without `std::fmt` overhead.
+#[inline]
+fn push_u16(out: &mut Vec<u8>, mut value: u16) {
+    let mut buf = [0u8; 5];
+    let mut len = 0;
+    loop {
+        buf[len] = b'0' + (value % 10) as u8;
+        len += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    while len > 0 {
+        len -= 1;
+        out.push(buf[len]);
+    }
+}
+
+#[inline]
+fn push_u8(out: &mut Vec<u8>, value: u8) {
+    push_u16(out, u16::from(value));
+}
+
+#[inline]
+fn write_move_to(out: &mut Vec<u8>, x: u16, y: u16) {
+    out.extend_from_slice(b"\x1b[");
+    push_u16(out, y.saturating_add(1));
+    out.push(b';');
+    push_u16(out, x.saturating_add(1));
+    out.push(b'H');
+}
+
+#[inline]
+fn push_sgr_sep(out: &mut Vec<u8>, started: &mut bool) {
+    if *started {
+        out.push(b';');
+    } else {
+        out.extend_from_slice(b"\x1b[");
+        *started = true;
+    }
+}
+
+fn push_color_sgr(out: &mut Vec<u8>, color: Color, foreground: bool, started: &mut bool) {
+    push_sgr_sep(out, started);
+    match color {
+        Color::Reset => out.extend_from_slice(if foreground { b"39" } else { b"49" }),
+        Color::Black => out.extend_from_slice(if foreground { b"30" } else { b"40" }),
+        Color::Red => out.extend_from_slice(if foreground { b"31" } else { b"41" }),
+        Color::Green => out.extend_from_slice(if foreground { b"32" } else { b"42" }),
+        Color::Yellow => out.extend_from_slice(if foreground { b"33" } else { b"43" }),
+        Color::Blue => out.extend_from_slice(if foreground { b"34" } else { b"44" }),
+        Color::Magenta => out.extend_from_slice(if foreground { b"35" } else { b"45" }),
+        Color::Cyan => out.extend_from_slice(if foreground { b"36" } else { b"46" }),
+        Color::Gray => out.extend_from_slice(if foreground { b"37" } else { b"47" }),
+        Color::DarkGray => out.extend_from_slice(if foreground { b"90" } else { b"100" }),
+        Color::LightRed => out.extend_from_slice(if foreground { b"91" } else { b"101" }),
+        Color::LightGreen => out.extend_from_slice(if foreground { b"92" } else { b"102" }),
+        Color::LightYellow => out.extend_from_slice(if foreground { b"93" } else { b"103" }),
+        Color::LightBlue => out.extend_from_slice(if foreground { b"94" } else { b"104" }),
+        Color::LightMagenta => out.extend_from_slice(if foreground { b"95" } else { b"105" }),
+        Color::LightCyan => out.extend_from_slice(if foreground { b"96" } else { b"106" }),
+        Color::White => out.extend_from_slice(if foreground { b"97" } else { b"107" }),
+        Color::Indexed(index) => {
+            out.extend_from_slice(if foreground { b"38;5;" } else { b"48;5;" });
+            push_u8(out, index);
+        }
+        Color::Rgb(r, g, b) => {
+            out.extend_from_slice(if foreground { b"38;2;" } else { b"48;2;" });
+            push_u8(out, r);
+            out.push(b';');
+            push_u8(out, g);
+            out.push(b';');
+            push_u8(out, b);
+        }
+    }
+}
+
+/// Compact ANSI diff emitter: advances `expected_pos` by each cell's actual display width so wide
+/// CJK/emoji cells do not force a `MoveTo` before the next glyph, emits `fg`/`bg`/modifier channels
+/// independently in one combined SGR sequence, and resets tracking around graphics escapes, VS16,
+/// forced-width cells, and right-margin wraps.
+fn write_diff_cells(out: &mut Vec<u8>, cells: &[(u16, u16, usize)], buffer: &Buffer) {
+    let area_right = buffer.area.right();
+    let mut cur_fg: Option<Color> = Some(Color::Reset);
+    let mut cur_bg: Option<Color> = Some(Color::Reset);
+    let mut cur_mod: Option<Modifier> = Some(Modifier::empty());
+    let mut expected_pos: Option<(u16, u16)> = None;
+
+    for &(x, y, idx) in cells {
+        let cell = &buffer.content[idx];
+        let symbol = cell.symbol();
+        let has_escape = symbol.contains('\x1b');
+        if expected_pos != Some((x, y)) {
+            write_move_to(out, x, y);
+        }
+        let target_mod = cell.modifier;
+        let target_fg = cell.fg;
+        let target_bg = cell.bg;
+        let mut sgr_started = false;
+        let prev_mod = match cur_mod {
+            Some(m) => m,
+            None => {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'0');
+                cur_fg = Some(Color::Reset);
+                cur_bg = Some(Color::Reset);
+                Modifier::empty()
+            }
+        };
+        if target_mod != prev_mod {
+            let removed = prev_mod - target_mod;
+            let mut added = target_mod - prev_mod;
+            if removed.intersects(Modifier::BOLD | Modifier::DIM) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"22");
+                if target_mod.contains(Modifier::BOLD) {
+                    added.insert(Modifier::BOLD);
+                }
+                if target_mod.contains(Modifier::DIM) {
+                    added.insert(Modifier::DIM);
+                }
+            }
+            if removed.contains(Modifier::ITALIC) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"23");
+            }
+            if removed.contains(Modifier::UNDERLINED) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"24");
+            }
+            if removed.intersects(Modifier::SLOW_BLINK | Modifier::RAPID_BLINK) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"25");
+                if target_mod.contains(Modifier::SLOW_BLINK) {
+                    added.insert(Modifier::SLOW_BLINK);
+                }
+                if target_mod.contains(Modifier::RAPID_BLINK) {
+                    added.insert(Modifier::RAPID_BLINK);
+                }
+            }
+            if removed.contains(Modifier::REVERSED) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"27");
+            }
+            if removed.contains(Modifier::HIDDEN) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"28");
+            }
+            if removed.contains(Modifier::CROSSED_OUT) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.extend_from_slice(b"29");
+            }
+            if added.contains(Modifier::BOLD) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'1');
+            }
+            if added.contains(Modifier::DIM) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'2');
+            }
+            if added.contains(Modifier::ITALIC) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'3');
+            }
+            if added.contains(Modifier::UNDERLINED) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'4');
+            }
+            if added.contains(Modifier::SLOW_BLINK) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'5');
+            }
+            if added.contains(Modifier::RAPID_BLINK) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'6');
+            }
+            if added.contains(Modifier::REVERSED) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'7');
+            }
+            if added.contains(Modifier::HIDDEN) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'8');
+            }
+            if added.contains(Modifier::CROSSED_OUT) {
+                push_sgr_sep(out, &mut sgr_started);
+                out.push(b'9');
+            }
+            cur_mod = Some(target_mod);
+        }
+        if cur_fg != Some(target_fg) {
+            push_color_sgr(out, target_fg, true, &mut sgr_started);
+            cur_fg = Some(target_fg);
+        }
+        if cur_bg != Some(target_bg) {
+            push_color_sgr(out, target_bg, false, &mut sgr_started);
+            cur_bg = Some(target_bg);
+        }
+        if sgr_started {
+            out.push(b'm');
+        }
+        out.extend_from_slice(symbol.as_bytes());
+        if has_escape {
+            // Graphics escapes can alter cursor position and SGR state arbitrarily.
+            expected_pos = None;
+            cur_fg = None;
+            cur_bg = None;
+            cur_mod = None;
+        } else if matches!(cell.diff_option, CellDiffOption::ForcedWidth(_))
+            || symbol.contains('\u{FE0F}')
+        {
+            expected_pos = None;
+        } else {
+            let w = cell_display_width(cell) as u16;
+            let next_x = x.saturating_add(w);
+            expected_pos = (w > 0 && next_x < area_right).then_some((next_x, y));
+        }
+    }
+    out.extend_from_slice(b"\x1b[0m");
 }
 
 /// A width change only clips frozen rows still on screen; rows already in native scrollback are not resent.
@@ -676,43 +939,19 @@ impl<W: Write> Surface<W> {
                     )?;
                     writer.write_all(b"\r\n")?;
                 }
-                let mut backend = CrosstermBackend::new(writer);
                 if redraw {
-                    if graphics.is_empty() && !clear_graphics {
-                        backend.draw(
-                            diff_scratch
-                                .iter()
-                                .map(|&(x, y, idx)| (x, y, &buffer.content[idx])),
-                        )?;
-                    } else {
-                        // The graphics protocol may move the cursor or change styles; the next text batch must reposition explicitly.
-                        let mut text = Vec::new();
-                        for &(x, y, idx) in &diff_scratch {
-                            let cell = &buffer.content[idx];
-                            if cell.symbol().contains('\x1b') {
-                                if !text.is_empty() {
-                                    backend.draw(text.drain(..))?;
-                                }
-                                backend.draw(std::iter::once((x, y, cell)))?;
-                            } else {
-                                text.push((x, y, cell));
-                            }
-                        }
-                        if !text.is_empty() {
-                            backend.draw(text.into_iter())?;
-                        }
-                    }
+                    write_diff_cells(writer, &diff_scratch, &buffer);
                 }
                 if let Some(cursor) = cursor {
                     // Writing body text also moves the physical cursor, so it must be restored even when the input position did not change.
                     if structural || redraw || !cursor_known || self.cursor != Some(cursor) {
-                        backend.set_cursor_position(cursor)?;
+                        write_move_to(writer, cursor.x, cursor.y);
                     }
                     if visibility_changed || structural_hide {
-                        backend.show_cursor()?;
+                        writer.extend_from_slice(b"\x1b[?25h");
                     }
                 }
-                Backend::flush(&mut backend)
+                Ok(())
             });
             self.row_scratch = row_scratch;
             let result = (|| -> io::Result<()> {

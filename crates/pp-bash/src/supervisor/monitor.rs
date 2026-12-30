@@ -102,6 +102,8 @@ pub(super) fn monitor(
     // Wakeup counter observed at the end of the last round; comparing across rounds covers the window where
     // a wakeup happens after sampling and before waiting, which would not signal the condition variable again.
     let mut seen = shared.generation();
+    #[cfg(target_os = "macos")]
+    let mut watched_pids = BTreeSet::<i32>::new();
     loop {
         let mut state = lock(&shared.state);
         let progressed = reap(&mut state);
@@ -185,7 +187,14 @@ pub(super) fn monitor(
         seen = generation;
         let interval = poll_interval(active, changed, &mut backoff);
         let interval = clamp_to_pending_deadline(&state, Instant::now(), interval);
-        state = wait_timeout(&shared, state, interval);
+        #[cfg(target_os = "macos")]
+        {
+            wait_kqueue_or_condvar(&shared, state, interval, seen, &mut watched_pids);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            drop(wait_timeout(&shared, state, interval));
+        }
     }
 }
 
@@ -650,6 +659,117 @@ fn raw_kill_group(pgid: i32, signal: i32) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn wait_kqueue_or_condvar<'a>(
+    shared: &'a Shared,
+    state: MutexGuard<'a, State>,
+    interval: Duration,
+    seen_generation: u64,
+    watched_pids: &mut BTreeSet<i32>,
+) {
+    use std::os::fd::AsRawFd;
+
+    let Some(kq) = &shared.kqueue else {
+        drop(wait_timeout(shared, state, interval));
+        return;
+    };
+    watched_pids.retain(|pid| state.procs.get(pid).is_some_and(|record| !record.observed));
+    let mut new_changes = Vec::new();
+    for (&pid, record) in &state.procs {
+        if !record.observed && watched_pids.insert(pid) {
+            new_changes.push(libc::kevent {
+                ident: pid as usize,
+                filter: libc::EVFILT_PROC,
+                flags: libc::EV_ADD | libc::EV_ONESHOT,
+                fflags: libc::NOTE_EXIT,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            });
+        }
+    }
+    if !new_changes.is_empty() {
+        let mut errors = vec![
+            libc::kevent {
+                ident: 0,
+                filter: 0,
+                flags: 0,
+                fflags: 0,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            };
+            new_changes.len()
+        ];
+        let zero = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let n = unsafe {
+            libc::kevent(
+                kq.as_raw_fd(),
+                new_changes.as_ptr(),
+                new_changes.len() as libc::c_int,
+                errors.as_mut_ptr(),
+                errors.len() as libc::c_int,
+                &zero,
+            )
+        };
+        if n > 0 {
+            let mut wake_now = false;
+            for ev in &errors[..n as usize] {
+                if ev.filter == libc::EVFILT_PROC {
+                    watched_pids.remove(&(ev.ident as i32));
+                    wake_now = true;
+                } else if ev.filter == libc::EVFILT_USER {
+                    wake_now = true;
+                } else if (ev.flags & libc::EV_ERROR) != 0 && ev.data == libc::ESRCH as isize {
+                    watched_pids.remove(&(ev.ident as i32));
+                    wake_now = true;
+                }
+            }
+            if wake_now {
+                return;
+            }
+        }
+    }
+    // Check generation before releasing the lock so a concurrent notify cannot be missed.
+    if shared.generation() != seen_generation {
+        return;
+    }
+    drop(state);
+    if shared.generation() != seen_generation {
+        return;
+    }
+    let timeout = libc::timespec {
+        tv_sec: interval.as_secs() as libc::time_t,
+        tv_nsec: interval.subsec_nanos() as libc::c_long,
+    };
+    let mut events = [libc::kevent {
+        ident: 0,
+        filter: 0,
+        flags: 0,
+        fflags: 0,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    }; 8];
+    let n = unsafe {
+        libc::kevent(
+            kq.as_raw_fd(),
+            std::ptr::null(),
+            0,
+            events.as_mut_ptr(),
+            events.len() as libc::c_int,
+            &timeout,
+        )
+    };
+    if n > 0 {
+        for ev in &events[..n as usize] {
+            if ev.filter == libc::EVFILT_PROC {
+                watched_pids.remove(&(ev.ident as i32));
+            }
+        }
     }
 }
 

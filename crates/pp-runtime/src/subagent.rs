@@ -196,6 +196,13 @@ struct McpTools {
     read_only: Vec<String>,
 }
 
+struct CustomRolesCache {
+    cwd: PathBuf,
+    plugin_sources: Vec<(String, PathBuf, PathBuf)>,
+    fingerprint: catalog::CustomRolesFingerprint,
+    definitions: Vec<catalog::Definition>,
+}
+
 struct Inner {
     // In-process observation revision: drives incremental UI refresh only, never persisted.
     revision: AtomicU64,
@@ -220,6 +227,7 @@ struct Inner {
     dir: Mutex<PathBuf>,
     user: PathBuf,
     plugin_agent_sources: Mutex<Vec<(String, PathBuf, PathBuf)>>,
+    custom_roles_cache: Mutex<Option<CustomRolesCache>>,
     factory: Mutex<Option<Arc<Factory>>>,
     validate: Arc<Validator>,
     write_lock: Mutex<Option<Arc<Mutex<()>>>>,

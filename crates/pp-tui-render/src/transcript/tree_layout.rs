@@ -1,5 +1,5 @@
 use super::{
-    Frame, Line, Rect, Span, Style, Transcript, TreeBlock, TreeGroup, TreeLayout, Widget, palette,
+    Frame, Line, Rect, Style, Transcript, TreeBlock, TreeGroup, TreeLayout, Widget, palette,
 };
 
 impl Transcript {
@@ -88,7 +88,13 @@ impl Transcript {
         }
         let viewport_end = self.offset + self.viewport_height;
         let buffer = frame.buffer_mut();
-        for group in &layout.groups {
+        let first_visible = layout
+            .groups
+            .partition_point(|group| group.rows.end <= self.offset);
+        for group in &layout.groups[first_visible..] {
+            if group.rows.start >= viewport_end {
+                break;
+            }
             let start = group.rows.start.max(self.offset);
             let end = group.rows.end.min(viewport_end);
             if start >= end {
@@ -99,8 +105,10 @@ impl Transcript {
             if chosen {
                 for row in start..end {
                     let y = area.y + (row - self.offset) as u16;
-                    Span::styled("╎", style).render(Rect::new(area.x, y, 1, 1), buffer);
-                    Span::styled("╎", style).render(Rect::new(area.right() - 1, y, 1, 1), buffer);
+                    buffer[(area.x, y)].set_symbol("╎").set_style(style);
+                    buffer[(area.right() - 1, y)]
+                        .set_symbol("╎")
+                        .set_style(style);
                 }
             }
             for (row, left, right) in [(group.rows.start, "╭", "╮"), (group.rows.end - 1, "╰", "╯")]
@@ -111,10 +119,12 @@ impl Transcript {
                 let y = area.y + (row - self.offset) as u16;
                 if chosen {
                     for x in area.x + 1..area.right() - 1 {
-                        Span::styled("╌", style).render(Rect::new(x, y, 1, 1), buffer);
+                        buffer[(x, y)].set_symbol("╌").set_style(style);
                     }
-                    Span::styled(left, style).render(Rect::new(area.x, y, 1, 1), buffer);
-                    Span::styled(right, style).render(Rect::new(area.right() - 1, y, 1, 1), buffer);
+                    buffer[(area.x, y)].set_symbol(left).set_style(style);
+                    buffer[(area.right() - 1, y)]
+                        .set_symbol(right)
+                        .set_style(style);
                 }
                 if row == group.rows.start {
                     (&blocks[group.index].label)

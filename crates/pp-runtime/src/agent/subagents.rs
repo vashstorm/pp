@@ -49,7 +49,6 @@ impl Agent {
                 if self.runtime_models.is_none() {
                     binding.set_model_roles(self.catalog.subagent_roles());
                 }
-                binding.set_runtime_models(self.runtime_models.clone());
                 binding.model = self.current_model.reference.clone();
                 binding.thinking = self.think_level;
             }
@@ -611,15 +610,16 @@ pub(super) fn injected_run_id(text: &str) -> Option<&str> {
 }
 
 fn consumed_results(session: &Session) -> Result<std::collections::BTreeSet<String>> {
-    let value = serde_json::to_value(session)?;
-    let request = &value["request"];
-    let items = request
-        .get("messages")
-        .or_else(|| request.get("input"))
-        .and_then(serde_json::Value::as_array);
+    use async_openai::types::{
+        chat::{
+            ChatCompletionMessageToolCalls, ChatCompletionRequestDeveloperMessageContent,
+            ChatCompletionRequestMessage, ChatCompletionRequestToolMessageContent,
+        },
+        responses::{EasyInputContent, FunctionCallOutput, InputItem, InputParam, Item, Role},
+    };
     let mut consumed = std::collections::BTreeSet::new();
-    let mut calls = std::collections::BTreeMap::new();
-    let mut accept = |result: &serde_json::Value| {
+    let mut calls: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let accept = |consumed: &mut std::collections::BTreeSet<String>, result: &serde_json::Value| {
         let lists = std::iter::once(result).chain(
             result["tasks"]
                 .as_array()
@@ -635,49 +635,86 @@ fn consumed_results(session: &Session) -> Result<std::collections::BTreeSet<Stri
             }
         }
     };
-    if let Some(items) = items {
-        for item in items {
-            for call in item["tool_calls"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(name)) =
-                    (call["id"].as_str(), call["function"]["name"].as_str())
-                {
-                    calls.insert(id.to_owned(), name.to_owned());
+    match session {
+        Session::Completion(request) => {
+            for message in &request.messages {
+                match message {
+                    ChatCompletionRequestMessage::Assistant(assistant) => {
+                        for call in assistant.tool_calls.iter().flatten() {
+                            if let ChatCompletionMessageToolCalls::Function(func) = call {
+                                calls.insert(func.id.as_str(), func.function.name.as_str());
+                            }
+                        }
+                    }
+                    ChatCompletionRequestMessage::Tool(tool) => {
+                        if calls
+                            .get(tool.tool_call_id.as_str())
+                            .is_some_and(|&name| matches!(name, "wait" | "task"))
+                            && let ChatCompletionRequestToolMessageContent::Text(text) =
+                                &tool.content
+                            && let Ok(result) = serde_json::from_str::<serde_json::Value>(text)
+                        {
+                            accept(&mut consumed, &result);
+                        }
+                    }
+                    // The opening marker is read only from locally injected developer envelopes,
+                    // never by scanning arbitrary tool or subagent bodies.
+                    ChatCompletionRequestMessage::Developer(dev) => {
+                        let text = match &dev.content {
+                            ChatCompletionRequestDeveloperMessageContent::Text(text) => {
+                                Some(text.as_str())
+                            }
+                            ChatCompletionRequestDeveloperMessageContent::Array(parts) => {
+                                parts.first().map(|part| match part {
+                                    async_openai::types::chat::ChatCompletionRequestDeveloperMessageContentPart::Text(p) => p.text.as_str(),
+                                })
+                            }
+                        };
+                        if let Some(id) = text.and_then(injected_run_id) {
+                            consumed.insert(format!("pp-subagent-result:{id}"));
+                        }
+                    }
+                    _ => {}
                 }
             }
-            if item["type"] == "function_call"
-                && let (Some(id), Some(name)) = (item["call_id"].as_str(), item["name"].as_str())
-            {
-                calls.insert(id.to_owned(), name.to_owned());
-            }
-            let id = item["tool_call_id"]
-                .as_str()
-                .or_else(|| item["call_id"].as_str());
-            if id
-                .and_then(|id| calls.get(id))
-                .is_some_and(|name| matches!(name.as_str(), "wait" | "task"))
-                && let Some(text) = item["content"].as_str().or_else(|| item["output"].as_str())
-                && let Ok(result) = serde_json::from_str(text)
-            {
-                accept(&result);
-            }
         }
-    }
-    // The opening marker is read only from locally injected developer envelopes, never by scanning arbitrary tool or subagent bodies.
-    if let Some(items) = items {
-        for item in items.iter().filter(|i| i["role"] == "developer") {
-            let text = item["content"]
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| {
-                    item["content"]
-                        .as_array()
-                        .and_then(|p| p.first())
-                        .and_then(|p| p["text"].as_str())
-                        .map(str::to_owned)
-                })
-                .unwrap_or_default();
-            if let Some(id) = injected_run_id(&text) {
-                consumed.insert(format!("pp-subagent-result:{id}"));
+        Session::Response(request) => {
+            if let InputParam::Items(items) = &request.input {
+                for item in items {
+                    match item {
+                        InputItem::Item(Item::FunctionCall(call)) => {
+                            calls.insert(call.call_id.as_str(), call.name.as_str());
+                        }
+                        InputItem::Item(Item::FunctionCallOutput(output)) => {
+                            if output
+                                .call_id
+                                .as_deref()
+                                .and_then(|id| calls.get(id))
+                                .is_some_and(|&name| matches!(name, "wait" | "task"))
+                                && let FunctionCallOutput::Text(text) = &output.output
+                                && let Ok(result) = serde_json::from_str::<serde_json::Value>(text)
+                            {
+                                accept(&mut consumed, &result);
+                            }
+                        }
+                        InputItem::EasyMessage(msg) if msg.role == Role::Developer => {
+                            let text = match &msg.content {
+                                EasyInputContent::Text(text) => Some(text.as_str()),
+                                EasyInputContent::ContentList(parts) => parts.first().and_then(|p| {
+                                    if let async_openai::types::responses::InputContent::InputText(t) = p {
+                                        Some(t.text.as_str())
+                                    } else {
+                                        None
+                                    }
+                                }),
+                            };
+                            if let Some(id) = text.and_then(injected_run_id) {
+                                consumed.insert(format!("pp-subagent-result:{id}"));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
     }

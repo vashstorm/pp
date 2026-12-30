@@ -88,6 +88,7 @@ impl Tools {
         ensure!(!words.is_empty(), "Provide search keywords");
         let mut best = BTreeSet::new();
         let mut omitted = false;
+        let mut lower_buf = String::new();
         let truncated = self.scan_candidates(
             call,
             policy,
@@ -104,10 +105,16 @@ impl Tools {
                         pp_core::cancellation::check(call.cancellation)?;
                     }
                     if i + 1 > last_end && line.len() <= 8192 {
-                        let lower = line.to_lowercase();
-                        let hits = words.iter().filter(|w| lower.contains(*w)).count();
+                        lower_buf.clear();
+                        if line.is_ascii() {
+                            lower_buf.push_str(line);
+                            lower_buf.make_ascii_lowercase();
+                        } else {
+                            lower_buf.extend(line.chars().flat_map(char::to_lowercase));
+                        }
+                        let hits = words.iter().filter(|w| lower_buf.contains(*w)).count();
                         if hits > 0 {
-                            let exact = lower
+                            let exact = lower_buf
                                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                                 .filter(|w| words.contains(*w))
                                 .count()

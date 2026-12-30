@@ -68,6 +68,7 @@ enum CachedBlock {
     },
     Code {
         width: u16,
+        source_lines: Arc<Vec<Arc<Vec<Span<'static>>>>>,
         top: Line<'static>,
         lines: Vec<(Arc<Vec<Span<'static>>>, Vec<Line<'static>>)>,
         closed: bool,
@@ -340,38 +341,43 @@ impl MarkdownDocument {
                     Block::Code(cb),
                     Some(CachedBlock::Code {
                         width: cached_width,
+                        source_lines,
                         top,
                         lines,
                         closed,
                         bottom,
                     }),
                 ) if *cached_width == width => {
-                    let rest = fit_prefix(&cb.rest, width_usize);
-                    let body_width = width_usize.saturating_sub(spans_width(&rest)).max(1);
-                    let mut old_iter = std::mem::take(lines).into_iter();
-                    let mut rebuilt = Vec::with_capacity(cb.lines.len());
-                    for line_spans in cb.lines.iter() {
-                        let reused = old_iter.next().and_then(|(old_spans, old_rows)| {
-                            (Arc::ptr_eq(&old_spans, line_spans) || *old_spans == **line_spans)
-                                .then_some(old_rows)
-                        });
-                        let rows = match reused {
-                            Some(rows) => rows,
-                            None => {
-                                let mut rows = Vec::new();
-                                wrap_code_line(
-                                    line_spans,
-                                    &rest,
-                                    width_usize,
-                                    body_width,
-                                    &mut rows,
-                                );
-                                rows
-                            }
-                        };
-                        rebuilt.push((line_spans.clone(), rows));
+                    // O(1) short-circuit when the highlighted code block lines are unchanged.
+                    if !Arc::ptr_eq(source_lines, &cb.lines) {
+                        let rest = fit_prefix(&cb.rest, width_usize);
+                        let body_width = width_usize.saturating_sub(spans_width(&rest)).max(1);
+                        let mut old_iter = std::mem::take(lines).into_iter();
+                        let mut rebuilt = Vec::with_capacity(cb.lines.len());
+                        for line_spans in cb.lines.iter() {
+                            let reused = old_iter.next().and_then(|(old_spans, old_rows)| {
+                                (Arc::ptr_eq(&old_spans, line_spans) || *old_spans == **line_spans)
+                                    .then_some(old_rows)
+                            });
+                            let rows = match reused {
+                                Some(rows) => rows,
+                                None => {
+                                    let mut rows = Vec::new();
+                                    wrap_code_line(
+                                        line_spans,
+                                        &rest,
+                                        width_usize,
+                                        body_width,
+                                        &mut rows,
+                                    );
+                                    rows
+                                }
+                            };
+                            rebuilt.push((line_spans.clone(), rows));
+                        }
+                        *lines = rebuilt;
+                        *source_lines = cb.lines.clone();
                     }
-                    *lines = rebuilt;
                     if *closed != cb.closed {
                         *closed = cb.closed;
                         *bottom = cb.closed.then(|| code_bottom_line(cb, width_usize));
@@ -404,6 +410,7 @@ impl MarkdownDocument {
                     }
                     *slot = Some(CachedBlock::Code {
                         width,
+                        source_lines: cb.lines.clone(),
                         top,
                         lines,
                         closed: cb.closed,

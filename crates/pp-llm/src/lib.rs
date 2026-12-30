@@ -230,7 +230,7 @@ impl OpenAiClient {
             return;
         }
         if let UsageStore::Pending(path) = &self.usage_store {
-            self.usage_store = match pp_config::agent_store::AgentStore::open(path) {
+            self.usage_store = match pp_config::agent_store::AgentStore::open_for_usage(path) {
                 Ok(store) => UsageStore::Ready(store),
                 Err(_) => UsageStore::Unavailable,
             };

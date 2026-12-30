@@ -51,6 +51,17 @@ pub struct DenialMetadata {
     pub hint: String,
 }
 
+/// Per-policy cached wrapper prefix; cloning a `Policy` resets the cache so mutating a cloned
+/// copy (e.g. `with_extra_writable`) never reuses a stale compiled profile.
+#[derive(Debug, Default)]
+struct WrapperCache(std::sync::OnceLock<(String, Vec<OsString>)>);
+
+impl Clone for WrapperCache {
+    fn clone(&self) -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+}
+
 /// Immutable policy snapshot: taken before a single command or tool dispatch, so switching modes mid-run does not affect already started processes.
 #[derive(Clone, Debug)]
 pub struct Policy {
@@ -77,6 +88,7 @@ pub struct Policy {
     pub(crate) docker_user_sock: Option<PathBuf>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) docker_sockets: Vec<PathBuf>,
+    wrapper_cache: WrapperCache,
 }
 
 impl Policy {
@@ -505,6 +517,15 @@ impl Policy {
     }
 
     pub fn command_wrapper_prefix(&self) -> Result<(String, Vec<OsString>)> {
+        if let Some(cached) = self.wrapper_cache.0.get() {
+            return Ok(cached.clone());
+        }
+        let built = self.build_command_wrapper_prefix()?;
+        let _ = self.wrapper_cache.0.set(built.clone());
+        Ok(built)
+    }
+
+    fn build_command_wrapper_prefix(&self) -> Result<(String, Vec<OsString>)> {
         #[cfg(target_os = "macos")]
         {
             let spec = seatbelt::SeatbeltSpec {
@@ -952,5 +973,6 @@ pub(crate) fn build_policy(state: &SandboxState, mode: EffectiveMode) -> Policy 
         session_read_parent_metadata: Vec::new(),
         docker_user_sock,
         docker_sockets,
+        wrapper_cache: WrapperCache::default(),
     }
 }

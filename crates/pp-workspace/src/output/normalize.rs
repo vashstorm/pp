@@ -1,5 +1,6 @@
 //! Terminal escape and CR normalization: keep only displayable text and collapse in-place overwritten progress frames.
 use crate::stream_text::StreamText;
+use std::borrow::Cow;
 
 /// Safety cap for a single `\r` overwrite buffer, preventing unbounded memory growth from huge lines without newlines.
 const CR_LINE_CAP: usize = 32 * 1024;
@@ -32,19 +33,22 @@ pub struct Normalizer {
 }
 
 impl Normalizer {
-    pub fn feed(&mut self, bytes: &[u8], finish: bool) -> String {
+    pub fn feed<'a>(&mut self, bytes: &'a [u8], finish: bool) -> Cow<'a, str> {
         let decoded = if finish {
-            self.decoder.finish_delta()
+            Cow::Owned(self.decoder.finish_delta())
         } else {
             self.decoder.append_delta(bytes)
         };
+        // Fast path: regular printable ASCII and multibyte UTF-8 (including CJK and emoji) pass
+        // straight through without allocation. Only C0 controls (except `\n`/`\t`), DEL (0x7f),
+        // and 0xC2 (UTF-8 lead byte of C1 controls U+0080..=U+009F) require slow-path inspection.
         if matches!(self.escape, EscapeState::Text)
             && !self.cr_pending
             && !self.cr_active
             && !finish
             && !decoded
                 .bytes()
-                .any(|b| (b < 0x20 && b != b'\n' && b != b'\t') || b >= 0x7f)
+                .any(|b| (b < 0x20 && b != b'\n' && b != b'\t') || b == 0x7f || b == 0xc2)
         {
             if let Some(last) = decoded.as_bytes().last() {
                 self.mid_line = *last != b'\n';
@@ -175,7 +179,7 @@ impl Normalizer {
             }
             self.cr_pending = false;
         }
-        text
+        Cow::Owned(text)
     }
 
     fn flush_cr(&mut self, out: &mut String, newline: bool) {
@@ -207,10 +211,12 @@ mod tests {
     #[test]
     fn carriage_return_progress_frames_collapse_to_final_line() {
         let mut normalizer = Normalizer::default();
-        let mut out = normalizer.feed(
-            b"Downloading 10%\rDownloading 50%\rDownloading 100%\n",
-            false,
-        );
+        let mut out = normalizer
+            .feed(
+                b"Downloading 10%\rDownloading 50%\rDownloading 100%\n",
+                false,
+            )
+            .into_owned();
         out.push_str(&normalizer.feed(&[], true));
         assert_eq!(out, "Downloading 100%\n");
 
@@ -228,7 +234,7 @@ mod tests {
         assert_eq!(acc, "Compiling 100/100\nFinished\n");
 
         let mut tail = Normalizer::default();
-        let mut tail_out = tail.feed(b"\rStep 1\rStep 2", false);
+        let mut tail_out = tail.feed(b"\rStep 1\rStep 2", false).into_owned();
         tail_out.push_str(&tail.feed(&[], true));
         assert_eq!(tail_out, "Step 2");
     }

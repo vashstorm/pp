@@ -97,7 +97,9 @@ impl SessionJournal {
         if !success {
             self.pending_stats = None;
         }
-        if success && key.is_some() {
+        // Only queue a deferred `pp_stats::link` when no session file existed yet at request time;
+        // once the session file is active, `stats_context` already records `session_file` on insert.
+        if success && key.is_some() && self.active_session_path().is_none() {
             self.pending_stats = key;
         }
     }

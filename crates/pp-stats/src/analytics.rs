@@ -163,8 +163,10 @@ impl Group {
         self.buckets.entry(bucket).or_default().push(r, cost);
         self.daily.entry(day).or_default().push(r, cost);
         self.hours.entry(hour).or_default().push(r, cost);
-        self.models
-            .insert(r.model_reference.clone(), r.model.clone());
+        if !self.models.contains_key(r.model_reference.as_str()) {
+            self.models
+                .insert(r.model_reference.clone(), r.model.clone());
+        }
     }
 }
 pub(super) fn series(buckets: &BTreeMap<i64, Aggregate>) -> Value {
@@ -214,20 +216,20 @@ impl Store {
             } else {
                 main_agent.push(&r, cost.as_ref());
             }
-            models.entry(r.model_reference.clone()).or_default().push(
-                &r,
-                cost.as_ref(),
-                bucket,
-                day,
-                hour,
-            );
-            providers.entry(r.provider.clone()).or_default().push(
-                &r,
-                cost.as_ref(),
-                bucket,
-                day,
-                hour,
-            );
+            if let Some(group) = models.get_mut(r.model_reference.as_str()) {
+                group.push(&r, cost.as_ref(), bucket, day, hour);
+            } else {
+                let mut group = Group::default();
+                group.push(&r, cost.as_ref(), bucket, day, hour);
+                models.insert(r.model_reference.clone(), group);
+            }
+            if let Some(group) = providers.get_mut(r.provider.as_str()) {
+                group.push(&r, cost.as_ref(), bucket, day, hour);
+            } else {
+                let mut group = Group::default();
+                group.push(&r, cost.as_ref(), bucket, day, hour);
+                providers.insert(r.provider.clone(), group);
+            }
             let rate = r.rates();
             // The same config reference may have pointed at different actual models historically or may
             // lack a rate snapshot, so only consistent rates are shown.

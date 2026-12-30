@@ -330,17 +330,26 @@ fn head(
     style: Style,
     more: MoreHint,
 ) -> Vec<Line<'static>> {
-    let lines: Vec<_> = logical(text)
-        .into_iter()
-        .filter(|line| !clipped || !line.trim().is_empty())
-        .collect();
-    let count = lines.len();
+    let mut kept = Vec::with_capacity(limit.min(64));
+    let mut count = 0usize;
+    if !text.is_empty() {
+        let body = text.strip_suffix('\n').unwrap_or(text);
+        for line in body.split('\n') {
+            if clipped && line.trim().is_empty() {
+                continue;
+            }
+            if kept.len() < limit {
+                kept.push(line);
+            }
+            count += 1;
+        }
+    }
     let shown = if count > limit && reserve {
         limit.saturating_sub(1)
     } else {
         count.min(limit)
     };
-    let mut output: Vec<_> = lines[..shown]
+    let mut output: Vec<_> = kept[..shown]
         .iter()
         .map(|line| {
             if clipped {

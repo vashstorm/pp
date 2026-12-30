@@ -177,6 +177,60 @@ pub(super) fn task_roles() -> impl Iterator<Item = (ModelRole, &'static Definiti
     })
 }
 
+/// Stat-only fingerprint of custom role markdown files across project, plugin and user roots.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct CustomRolesFingerprint {
+    files: Vec<(PathBuf, u64, u64, u64, u64, u32)>,
+}
+
+pub(super) fn fingerprint_sources(
+    cwd: &Path,
+    user: &Path,
+    plugin_sources: &[(String, PathBuf, PathBuf)],
+) -> CustomRolesFingerprint {
+    use std::os::unix::fs::MetadataExt;
+
+    let project = cwd
+        .ancestors()
+        .map(|p| p.join(".pp/agents"))
+        .find(|p| p.is_dir());
+    let mut files = Vec::new();
+    let roots = project
+        .into_iter()
+        .chain(plugin_sources.iter().map(|(_, _, path)| path.clone()))
+        .chain(std::iter::once(user.join("agents")));
+    for entry in roots {
+        let mut candidates: Vec<PathBuf> =
+            if entry.is_file() && entry.extension().is_some_and(|e| e == "md") {
+                vec![entry]
+            } else {
+                fs::read_dir(&entry)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "md"))
+                    .collect()
+            };
+        candidates.sort();
+        for path in candidates {
+            let meta = fs::metadata(&path).ok();
+            let (dev, ino, len, sec, nsec) = meta
+                .map(|m| {
+                    let (sec, nsec) = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+                    (m.dev(), m.ino(), m.len(), sec, nsec)
+                })
+                .unwrap_or((0, 0, 0, 0, 0));
+            files.push((path, dev, ino, len, sec, nsec));
+        }
+    }
+    CustomRolesFingerprint { files }
+}
+
 pub(super) fn discover(
     cwd: &Path,
     user: &Path,

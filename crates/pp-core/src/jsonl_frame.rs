@@ -184,6 +184,7 @@ pub struct LineReader<R> {
     reader: R,
     compressed_block: Vec<u8>,
     decoded_block: Vec<u8>,
+    spare_pending: Vec<u8>,
     logical_offset: u64,
     physical_offset: u64,
     committed_physical_offset: u64,
@@ -197,6 +198,7 @@ impl<R: BufRead> LineReader<R> {
             reader,
             compressed_block: Vec::new(),
             decoded_block: Vec::new(),
+            spare_pending: Vec::new(),
             logical_offset: 0,
             physical_offset: 0,
             committed_physical_offset: 0,
@@ -271,13 +273,15 @@ impl<R: BufRead> LineReader<R> {
             let block_max = header.block_size_max() as usize;
             self.decoded_block
                 .resize(self.decoded_block.len().max(block_max), 0);
+            let mut pending = std::mem::take(&mut self.spare_pending);
+            pending.clear();
             self.active_frame = Some(ActiveFrame {
                 start_physical,
                 header,
                 decoder,
                 block_max,
                 frame_finished: false,
-                pending: Vec::new(),
+                pending,
                 pending_pos: 0,
                 yielded_lines: false,
                 logical_yielded: 0,
@@ -380,7 +384,12 @@ impl<R: BufRead> LineReader<R> {
         self.logical_offset += len as u64;
         if frame.frame_finished && frame.pending_pos >= frame.pending.len() {
             self.committed_physical_offset = self.physical_offset;
-            self.active_frame = None;
+            if let Some(mut finished) = self.active_frame.take()
+                && finished.pending.capacity() <= 256 * 1024
+            {
+                finished.pending.clear();
+                self.spare_pending = finished.pending;
+            }
         }
         len
     }

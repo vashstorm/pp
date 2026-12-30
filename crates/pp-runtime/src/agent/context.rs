@@ -26,10 +26,11 @@ use pp_llm::OpenAiClient;
 mod boundaries;
 mod protocol;
 
+#[cfg(test)]
+use boundaries::select_cutoff;
 use boundaries::summary_output_limit;
 pub(super) use boundaries::{
-    completion_boundaries, response_boundaries, retained_suffix_budget, select_cutoff,
-    summary_budget,
+    completion_boundaries, response_boundaries, retained_suffix_budget, summary_budget,
 };
 use protocol::{CompactableRequest, completion_summary_text, response_summary_text};
 
@@ -567,21 +568,52 @@ impl Agent {
         match &self.session {
             Session::Completion(request) => {
                 let boundaries = completion_boundaries(&request.messages)?;
-                select_cutoff(&boundaries, budget, |cutoff| {
-                    estimate_tokens(&&request.messages[cutoff..])
-                })
+                select_cutoff_reverse(&boundaries, &request.messages, budget)
             }
             Session::Response(request) => {
                 let InputParam::Items(items) = &request.input else {
                     unreachable!("agent always uses an item array for Responses history");
                 };
                 let boundaries = response_boundaries(items)?;
-                select_cutoff(&boundaries, budget, |cutoff| {
-                    estimate_tokens(&&items[cutoff..])
-                })
+                select_cutoff_reverse(&boundaries, items, budget)
             }
         }
     }
+}
+
+/// Linear reverse suffix scan: accumulates `estimate_bytes` from the tail once instead of
+/// binary-searching and re-serializing overlapping suffixes O(log N) times.
+fn select_cutoff_reverse<T: serde::Serialize>(
+    boundaries: &[usize],
+    items: &[T],
+    budget: u64,
+) -> Result<Option<usize>> {
+    let Some(&mandatory) = boundaries
+        .len()
+        .checked_sub(2)
+        .map(|last| &boundaries[last])
+    else {
+        return Ok(None);
+    };
+    let candidates = &boundaries[..boundaries.len() - 1];
+    let mut acc = pp_core::context::MessageBytes::default();
+    let mut cursor = items.len();
+    let mut selected = mandatory;
+    for &cutoff in candidates.iter().rev() {
+        for item in &items[cutoff..cursor] {
+            let entry = pp_core::context::estimate_bytes(item)?;
+            acc.push(entry);
+        }
+        cursor = cutoff;
+        // JSON array brackets `[]` add 2 bytes over the comma-separated element sum.
+        let tokens = pp_core::context::estimate_tokens_from_bytes(2 + acc.total());
+        if tokens <= budget {
+            selected = cutoff;
+        } else {
+            break;
+        }
+    }
+    Ok(Some(selected))
 }
 
 #[cfg(test)]

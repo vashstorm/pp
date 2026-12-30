@@ -23,8 +23,19 @@ const MAX_SEQUENCE: usize = 1024;
 pub(super) fn detect() -> (Picker, Vec<Event>, Vec<u8>) {
     let tmux = std::env::var("TERM")
         .is_ok_and(|term| term.starts_with("tmux") || term.starts_with("screen"));
-    let query = Parser::query(tmux, QueryStdioOptions::default());
-    let mut parser = Probe::default();
+    let mut query = Parser::query(tmux, QueryStdioOptions::default());
+    // Outside tmux, append a standard DSR status query (`CSI 5 n`) as an end-of-reply sentinel.
+    // Terminals answer queries in FIFO order, so seeing `CSI 0 n` proves all preceding capability
+    // replies have already arrived and avoids waiting the full 40 ms quiet window on local terminals.
+    // Inside tmux, passthrough replies can arrive after tmux's own DSR reply, so keep the quiet window.
+    let use_dsr_sentinel = !tmux;
+    if use_dsr_sentinel {
+        query.push_str("\x1b[5n");
+    }
+    let mut parser = Probe {
+        stop_on_dsr: use_dsr_sentinel,
+        ..Probe::default()
+    };
     if io::stdout()
         .write_all(query.as_bytes())
         .and_then(|_| io::stdout().flush())
@@ -32,7 +43,7 @@ pub(super) fn detect() -> (Picker, Vec<Event>, Vec<u8>) {
     {
         let deadline = Instant::now() + PROBE_WINDOW;
         let mut quiet_until = deadline;
-        // Read until the quiet window: tmux and real terminals deliver replies in batches, so stopping early is not allowed.
+        // Read until the DSR sentinel arrives (non-tmux) or the quiet window elapses.
         while let Some(timeout) = quiet_until
             .min(deadline)
             .checked_duration_since(Instant::now())
@@ -55,7 +66,7 @@ pub(super) fn detect() -> (Picker, Vec<Event>, Vec<u8>) {
             }
             let mut byte = 0u8;
             let count = unsafe { libc::read(libc::STDIN_FILENO, (&mut byte as *mut u8).cast(), 1) };
-            // Once the user starts typing, the remaining bytes belong to crossterm; reading further would swallow key presses.
+            // Once the user starts typing or the trailing DSR sentinel completes, stop immediately.
             if count != 1 || parser.push(byte) {
                 break;
             }
@@ -122,6 +133,7 @@ struct Probe {
     input: Vec<u8>,
     protocol: Option<ProtocolType>,
     font: Option<(u16, u16)>,
+    stop_on_dsr: bool,
 }
 
 impl Probe {
@@ -155,9 +167,13 @@ impl Probe {
             }
             return false;
         }
+        let completed = std::mem::take(&mut self.sequence);
+        if self.stop_on_dsr && completed.as_slice() == b"\x1b[0n" {
+            return true;
+        }
         let mut parser = Parser::new();
         let mut responses = Vec::new();
-        for byte in std::mem::take(&mut self.sequence) {
+        for byte in completed {
             responses.extend(parser.push(char::from(byte)));
         }
         for response in responses {

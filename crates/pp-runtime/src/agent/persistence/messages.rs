@@ -68,54 +68,79 @@ impl SessionJournal {
             let model_reference = std::mem::take(&mut self.model_reference);
             let thinking = std::mem::take(&mut self.thinking);
             let result = (|| -> Result<()> {
-                let timestamp = now_ms()?;
-                let provider = model_reference
-                    .split_once('/')
-                    .map_or(model_reference.as_str(), |(provider, _)| provider);
-                let (messages, append) = match session {
-                    SessionRef::Completion(request) => {
-                        let slice = &request.messages[self.committed..];
-                        (
-                            format::completion(
-                                slice,
-                                provider,
-                                &request.model,
-                                &thinking,
-                                timestamp,
-                            ),
-                            NativeAppendRef::Completion { messages: slice },
-                        )
-                    }
+                let captured = self.capture.active();
+                let append = match session {
+                    SessionRef::Completion(request) => NativeAppendRef::Completion {
+                        messages: &request.messages[self.committed..],
+                    },
                     SessionRef::Response(request) => {
                         let InputParam::Items(items) = &request.input else {
                             unreachable!()
                         };
-                        let slice = &items[self.committed..];
-                        (
+                        NativeAppendRef::Response {
+                            items: &items[self.committed..],
+                        }
+                    }
+                };
+                if captured {
+                    // Fast path: when display capture is active, we only need `stopReason` and
+                    // skip formatting/JSON-parsing every tool call and tool output into `Message`s.
+                    let has_tool_result =
+                        match session {
+                            SessionRef::Completion(request) => {
+                                request.messages[self.committed..].iter().any(|m| {
+                                    matches!(
+                                    m,
+                                    async_openai::types::chat::ChatCompletionRequestMessage::Tool(_)
+                                )
+                                })
+                            }
+                            SessionRef::Response(request) => {
+                                let InputParam::Items(items) = &request.input else {
+                                    unreachable!()
+                                };
+                                items[self.committed..].iter().any(|item| {
+                                matches!(
+                                    item,
+                                    async_openai::types::responses::InputItem::Item(
+                                        async_openai::types::responses::Item::FunctionCallOutput(
+                                            output
+                                        )
+                                    ) if output.call_id.as_deref().is_some_and(|id| !id.is_empty())
+                                )
+                            })
+                            }
+                        };
+                    let reason = if has_tool_result { "toolUse" } else { "stop" };
+                    self.write_display(reason, Some(&model_reference))?;
+                } else {
+                    let timestamp = now_ms()?;
+                    let provider = model_reference
+                        .split_once('/')
+                        .map_or(model_reference.as_str(), |(provider, _)| provider);
+                    let messages = match session {
+                        SessionRef::Completion(request) => format::completion(
+                            &request.messages[self.committed..],
+                            provider,
+                            &request.model,
+                            &thinking,
+                            timestamp,
+                        ),
+                        SessionRef::Response(request) => {
+                            let InputParam::Items(items) = &request.input else {
+                                unreachable!()
+                            };
                             format::response(
-                                slice,
+                                &items[self.committed..],
                                 provider,
                                 request.model.as_deref().unwrap_or_default(),
                                 timestamp,
-                            ),
-                            NativeAppendRef::Response { items: slice },
-                        )
-                    }
-                };
-                let captured = self.capture.active();
-                if captured {
-                    let reason = if messages
-                        .iter()
-                        .any(|m| matches!(m, Message::ToolResult { .. }))
-                    {
-                        "toolUse"
-                    } else {
-                        "stop"
+                            )
+                        }
                     };
-                    self.write_display(reason, Some(&model_reference))?;
-                }
-                for message in messages.iter().filter(|_| !captured) {
-                    self.record(PayloadRef::Message { message }, false)?;
+                    for message in &messages {
+                        self.record(PayloadRef::Message { message }, false)?;
+                    }
                 }
                 self.custom(CustomRef::NativeAppend(append), true)?;
                 self.committed = end;

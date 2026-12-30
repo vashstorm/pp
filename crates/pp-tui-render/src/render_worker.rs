@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
         Arc, Condvar, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
 };
@@ -39,11 +39,13 @@ impl Pending {
         }
         None
     }
-    fn push(&mut self, job: Job) {
+    /// Returns `true` when a brand-new job slot was added (vs coalescing over an existing queued job).
+    fn push(&mut self, job: Job) -> bool {
         if self.jobs.is_empty() {
             self.order.clear();
         }
-        if !self.jobs.contains_key(&job.id) {
+        let inserted = !self.jobs.contains_key(&job.id);
+        if inserted {
             if job.streaming {
                 self.order.push_front(job.id);
             } else {
@@ -51,6 +53,7 @@ impl Pending {
             }
         }
         self.jobs.insert(job.id, job);
+        inserted
     }
 }
 struct Shared {
@@ -58,6 +61,7 @@ struct Shared {
     wake: Condvar,
     stopped: AtomicBool,
     changed: AtomicBool,
+    pending_jobs: AtomicUsize,
     #[cfg(any(test, feature = "test-support"))]
     gate: Mutex<Option<TestGate>>,
 }
@@ -135,6 +139,7 @@ impl Worker {
             wake: Condvar::new(),
             stopped: AtomicBool::new(false),
             changed: AtomicBool::new(false),
+            pending_jobs: AtomicUsize::new(0),
             #[cfg(any(test, feature = "test-support"))]
             gate: Mutex::new(None),
         });
@@ -142,11 +147,23 @@ impl Worker {
         let join = thread::Builder::new()
             .name("pp-layout".into())
             .spawn(move || {
-                crate::markdown::prewarm_highlight();
+                struct PendingGuard<'a>(&'a AtomicUsize);
+                impl Drop for PendingGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                let mut prewarmed = false;
                 let mut documents: VecDeque<CachedDocument> = VecDeque::new();
                 loop {
                     let job = {
                         let mut jobs = state.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                        if jobs.is_empty() && !prewarmed && !state.stopped.load(Ordering::Acquire) {
+                            drop(jobs);
+                            crate::markdown::prewarm_highlight();
+                            prewarmed = true;
+                            continue;
+                        }
                         while jobs.is_empty() && !state.stopped.load(Ordering::Acquire) {
                             jobs = state.wake.wait(jobs).unwrap_or_else(|e| e.into_inner());
                         }
@@ -155,6 +172,7 @@ impl Worker {
                         }
                         jobs.pop_front().expect("the layout job is ready")
                     };
+                    let _pending_guard = PendingGuard(&state.pending_jobs);
                     let Some(slot) = job.slot.upgrade() else {
                         continue;
                     };
@@ -277,12 +295,7 @@ impl Worker {
         }
     }
     pub fn pending(&self) -> bool {
-        !self
-            .shared
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
+        self.shared.pending_jobs.load(Ordering::Acquire) > 0
     }
 }
 impl Drop for Worker {
@@ -352,13 +365,16 @@ impl Default for Ticket {
 impl Drop for Ticket {
     fn drop(&mut self) {
         CURRENT.with(|current| {
-            if let Some(shared) = current.borrow().as_ref() {
-                shared
+            if let Some(shared) = current.borrow().as_ref()
+                && shared
                     .jobs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .jobs
-                    .remove(&self.id);
+                    .remove(&self.id)
+                    .is_some()
+            {
+                shared.pending_jobs.fetch_sub(1, Ordering::AcqRel);
             }
         });
         crate::markdown::release_highlight_context(self.id);
@@ -439,23 +455,28 @@ impl Ticket {
                 // reflows from its cached document, preventing white-flash or height collapse on resize.
                 Arc::new(EntryLayout::with_width(result.layout.clone(), width))
             }
-            Some(result) if result.width == width && is_streaming_table_tail(result, text) => {
-                // The table layout holds only fully collected rows; the preview always occupies a separate row.
-                let start = result.table_tail_start.unwrap_or(result.source.len());
-                match table_tail_preview(&text[start..], width, muted) {
-                    Some(line) => Arc::new(EntryLayout::appended(
-                        result.layout.clone(),
-                        false,
-                        vec![LayoutLine {
-                            content: LayoutContent::Styled(line),
-                            height: 1,
-                        }],
-                    )),
-                    None => result.layout.clone(),
+            Some(result)
+                if result.width == width
+                    && text.len() >= result.source.len()
+                    && text.starts_with(result.source.as_ref()) =>
+            {
+                if is_streaming_table_tail_prefix(result, text) {
+                    // The table layout holds only fully collected rows; the preview always occupies a separate row.
+                    let start = result.table_tail_start.unwrap_or(result.source.len());
+                    match table_tail_preview(&text[start..], width, muted) {
+                        Some(line) => Arc::new(EntryLayout::appended(
+                            result.layout.clone(),
+                            false,
+                            vec![LayoutLine {
+                                content: LayoutContent::Styled(line),
+                                height: 1,
+                            }],
+                        )),
+                        None => result.layout.clone(),
+                    }
+                } else {
+                    append_preview(result, text, width, muted, streaming)
                 }
-            }
-            Some(result) if result.width == width && text.starts_with(result.source.as_ref()) => {
-                append_preview(result, text, width, muted, streaming)
             }
             _ if text.len() <= PREVIEW_MARKDOWN_LIMIT => Arc::new(prepared(
                 preview_markdown_lines(text, width, muted, streaming),
@@ -526,7 +547,9 @@ impl Ticket {
             let shared = current.borrow();
             let shared = shared.as_ref()?;
             let mut jobs = shared.jobs.lock().unwrap_or_else(|e| e.into_inner());
-            jobs.push(job);
+            if jobs.push(job) {
+                shared.pending_jobs.fetch_add(1, Ordering::AcqRel);
+            }
             shared.wake.notify_one();
             Some(version)
         });
@@ -539,10 +562,7 @@ fn is_single_tail_line(text: &str) -> bool {
     !trimmed.contains('\n')
 }
 
-fn is_streaming_table_tail(result: &Rendered, text: &str) -> bool {
-    if !text.starts_with(result.source.as_ref()) {
-        return false;
-    }
+fn is_streaming_table_tail_prefix(result: &Rendered, text: &str) -> bool {
     if let Some(start) = result.table_tail_start {
         return is_single_tail_line(&text[start..]);
     }

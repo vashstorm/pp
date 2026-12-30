@@ -194,6 +194,23 @@ fn grapheme_spans(
     regions: Vec<(syntect::highlighting::Style, &str)>,
 ) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
+    if line.is_ascii() {
+        for (style, text) in regions {
+            let text = text.trim_end_matches('\n');
+            if text.is_empty() {
+                continue;
+            }
+            let style = ratatui_style(style);
+            if let Some(last) = spans.last_mut()
+                && last.style == style
+            {
+                last.content.to_mut().push_str(text);
+            } else {
+                spans.push(Span::styled(text.to_owned(), style));
+            }
+        }
+        return spans;
+    }
     let mut graphemes = line.grapheme_indices(true).peekable();
     let mut region_end = 0;
     for (style, text) in regions {
@@ -230,7 +247,15 @@ fn grapheme_spans(
 /// No language, unknown token, over-limit or parse failure all return `None` (the caller falls back to solid color).
 pub(super) fn highlight(lang: Option<&str>, code: &str) -> Option<Arc<HighlightedLines>> {
     let lang = lang.filter(|l| !l.is_empty())?;
-    if code.len() > MAX_BYTES || code.split('\n').count() > MAX_LINES {
+    if code.len() > MAX_BYTES
+        || code
+            .as_bytes()
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .take(MAX_LINES)
+            .count()
+            >= MAX_LINES
+    {
         return None;
     }
     let syntaxes = syntaxes();
@@ -251,10 +276,10 @@ pub(super) fn highlight(lang: Option<&str>, code: &str) -> Option<Arc<Highlighte
     let cached = {
         let mut cache = cache().lock().unwrap_or_else(|e| e.into_inner());
         let exact = cache.iter().position(|item| {
-            item.theme == active_theme
+            item.context == context
+                && item.theme == active_theme
                 && item.lang == lang
                 && item.code == code
-                && item.context == context
         });
         if let Some(index) = exact {
             let item = cache.remove(index)?;
@@ -263,9 +288,9 @@ pub(super) fn highlight(lang: Option<&str>, code: &str) -> Option<Arc<Highlighte
             return Some(result);
         }
         let index = cache.iter().rposition(|item| {
-            item.theme == active_theme
+            item.context == context
+                && item.theme == active_theme
                 && item.lang == lang
-                && item.context == context
                 && item.stable > 0
                 && code.starts_with(&item.code[..item.stable])
         });
@@ -280,8 +305,11 @@ pub(super) fn highlight(lang: Option<&str>, code: &str) -> Option<Arc<Highlighte
         None => (HighlightLines::new(syntax, theme), Vec::new(), 0),
     };
     let stable = code.rfind('\n').map_or(0, |index| index + 1);
+    let mut fed = String::new();
     for line in code[offset..stable].split_terminator('\n') {
-        let fed = format!("{line}\n");
+        fed.clear();
+        fed.push_str(line);
+        fed.push('\n');
         lines.push(Arc::new(grapheme_spans(
             line,
             highlighter.highlight_line(&fed, syntaxes).ok()?,
@@ -291,7 +319,9 @@ pub(super) fn highlight(lang: Option<&str>, code: &str) -> Option<Arc<Highlighte
     let prefix = lines.clone();
     let mut highlighter = HighlightLines::from_state(theme, state.0.clone(), state.1.clone());
     let last = &code[stable..];
-    let fed = format!("{last}\n");
+    fed.clear();
+    fed.push_str(last);
+    fed.push('\n');
     lines.push(Arc::new(grapheme_spans(
         last,
         highlighter.highlight_line(&fed, syntaxes).ok()?,

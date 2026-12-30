@@ -74,21 +74,37 @@ fn boundary_cutoff(boundaries: &[usize], keep_exchanges: usize) -> usize {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct PruneArtifactMeta {
+    #[serde(default)]
+    uri: Option<String>,
+}
+
+/// Lightweight metadata extractor for oversized tool outputs: validates full JSON syntax while
+/// letting serde skip huge `content`/`output` payloads without constructing a `Value` DOM.
+#[derive(serde::Deserialize)]
+struct PruneOutputMeta {
+    #[serde(default)]
+    ok: Option<bool>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    artifact: Option<PruneArtifactMeta>,
+}
+
 /// Compress oversized old tool output into a lightweight stub, keeping `ok`, the tool name, the path/command and the `artifact://` reference.
 fn prune_tool_output_text(raw: &str, hint: Option<&mut CallHint<'_>>) -> Option<String> {
     if raw.len() < MIN_PRUNE_OUTPUT_BYTES || raw.contains(PRUNED_OUTPUT_MARKER) {
         return None;
     }
-    let parsed = serde_json::from_str::<Value>(raw).ok();
+    let parsed = serde_json::from_str::<PruneOutputMeta>(raw).ok();
     let artifact_uri = parsed
         .as_ref()
-        .and_then(|v| v.get("artifact"))
-        .and_then(|a| a.get("uri"))
-        .and_then(Value::as_str);
-    let source = parsed
-        .as_ref()
-        .and_then(|v| v.get("source"))
-        .and_then(Value::as_str);
+        .and_then(|v| v.artifact.as_ref())
+        .and_then(|a| a.uri.as_deref());
+    let source = parsed.as_ref().and_then(|v| v.source.as_deref());
     let mut note = format!("{PRUNED_OUTPUT_MARKER} {} bytes", raw.len());
     if let Some(hint) = hint {
         note.push_str("; tool=");
@@ -110,12 +126,12 @@ fn prune_tool_output_text(raw: &str, hint: Option<&mut CallHint<'_>>) -> Option<
     note.push_str(". Re-read or re-run if needed.]");
 
     let replacement = if let Some(val) = parsed.as_ref() {
-        let ok = val.get("ok").and_then(Value::as_bool).unwrap_or(true);
+        let ok = val.ok.unwrap_or(true);
         let mut obj = serde_json::Map::new();
         obj.insert("ok".into(), Value::Bool(ok));
         obj.insert("pruned".into(), Value::Bool(true));
         obj.insert("original_bytes".into(), json!(raw.len()));
-        if let Some(kind) = val.get("kind").and_then(Value::as_str) {
+        if let Some(kind) = val.kind.as_deref() {
             obj.insert("kind".into(), Value::String(kind.to_owned()));
         }
         if let Some(src) = source {

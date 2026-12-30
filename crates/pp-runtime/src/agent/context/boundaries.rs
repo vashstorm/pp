@@ -202,6 +202,7 @@ pub(in crate::agent) fn response_boundaries(items: &[InputItem]) -> Result<Vec<u
 /// `suffix_cost` must be non-increasing over ascending boundaries: the suffix
 /// of a later boundary is a sub-suffix of an earlier one, so binary search
 /// finds the earliest fitting boundary without estimating every candidate.
+#[cfg(test)]
 pub(in crate::agent) fn select_cutoff(
     boundaries: &[usize],
     budget: u64,

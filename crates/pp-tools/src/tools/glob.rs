@@ -129,34 +129,112 @@ struct Results {
     entries: Vec<Entry>,
     limit: usize,
     more: bool,
-    worst_mtime: Option<SystemTime>,
+    worst: Option<(SystemTime, String)>,
 }
+
+/// Compare candidate display path (`prefix` + `rel` + optional trailing `/`) against `worst_path`
+/// without allocating a `String`.
+fn cmp_candidate_path(
+    prefix: &str,
+    rel: &str,
+    is_dir: bool,
+    worst_path: &str,
+) -> std::cmp::Ordering {
+    let mut rem = worst_path.as_bytes();
+    for part in [
+        prefix.as_bytes(),
+        rel.as_bytes(),
+        if is_dir && !rel.ends_with('/') && !(rel.is_empty() && prefix.ends_with('/')) {
+            b"/"
+        } else {
+            b""
+        },
+    ] {
+        let take = part.len().min(rem.len());
+        match part[..take].cmp(&rem[..take]) {
+            std::cmp::Ordering::Equal => {
+                if part.len() > rem.len() {
+                    return std::cmp::Ordering::Greater;
+                }
+                rem = &rem[take..];
+            }
+            other => return other,
+        }
+    }
+    if rem.is_empty() {
+        std::cmp::Ordering::Equal
+    } else {
+        std::cmp::Ordering::Less
+    }
+}
+
 impl Results {
     fn new(limit: usize) -> Self {
         Self {
             entries: Vec::with_capacity(limit.saturating_add(1)),
             limit,
             more: false,
-            worst_mtime: None,
+            worst: None,
         }
     }
-    fn may_enter(&mut self, mtime: SystemTime) -> bool {
+    fn may_enter(&mut self, mtime: SystemTime, prefix: &str, rel: &str, is_dir: bool) -> bool {
+        if self.limit == 0 {
+            self.more = true;
+            return false;
+        }
         if self.entries.len() < self.limit {
             return true;
         }
-        if self.worst_mtime.is_none() {
-            self.reduce();
+        if self.worst.is_none() {
+            self.reduce_partial();
         }
-        if self.worst_mtime.is_some_and(|worst| mtime < worst) {
-            self.more = true;
-            return false;
+        if let Some((worst_mtime, worst_path)) = &self.worst {
+            match mtime.cmp(worst_mtime) {
+                std::cmp::Ordering::Less => {
+                    self.more = true;
+                    return false;
+                }
+                std::cmp::Ordering::Equal
+                    if cmp_candidate_path(prefix, rel, is_dir, worst_path)
+                        != std::cmp::Ordering::Less =>
+                {
+                    self.more = true;
+                    return false;
+                }
+                _ => {}
+            }
         }
         true
     }
     fn push(&mut self, item: Entry) {
         self.entries.push(item);
         if self.entries.len() > self.limit.saturating_mul(2) {
-            self.reduce();
+            self.reduce_partial();
+        }
+    }
+    /// Partition around the `limit`-th element in linear time instead of full sorting on every
+    /// spill; final ordering is applied once in `finish()`.
+    fn reduce_partial(&mut self) {
+        if self.entries.len() > self.limit {
+            self.more = true;
+            if self.limit > 0 {
+                self.entries.select_nth_unstable_by(self.limit - 1, rank);
+            }
+            self.entries.truncate(self.limit);
+        }
+        if self.entries.len() == self.limit
+            && self.limit > 0
+            && let Some(worst) = self.entries.iter().max_by(|a, b| rank(a, b))
+        {
+            self.worst = Some((worst.mtime, worst.path.clone()));
+        }
+    }
+    fn merge(&mut self, other: Self) {
+        self.more |= other.more;
+        for entry in other.entries {
+            if self.may_enter(entry.mtime, &entry.path, "", false) {
+                self.push(entry);
+            }
         }
     }
     /// Sort by `rank` (front is best) and truncate to `limit`; dropping anything sets `more`.
@@ -167,7 +245,10 @@ impl Results {
             self.entries.truncate(self.limit);
         }
         if self.entries.len() == self.limit {
-            self.worst_mtime = self.entries.last().map(|entry| entry.mtime);
+            self.worst = self
+                .entries
+                .last()
+                .map(|entry| (entry.mtime, entry.path.clone()));
         }
     }
     fn finish(mut self) -> (Vec<Entry>, bool) {
@@ -294,7 +375,6 @@ fn run_with_timeout(
         !args.pattern.trim().is_empty() && !args.pattern.contains('\0'),
         "pattern must be non-empty and contain no NUL bytes"
     );
-    let compiled = compile(&args.pattern)?;
     let path = args.path.as_deref().unwrap_or(".");
     ensure!(
         !path.trim().is_empty() && !path.contains('\0'),
@@ -306,22 +386,32 @@ fn run_with_timeout(
         "path must be an existing directory; put the glob in pattern"
     );
     let target = parse_target(&directory, &args.pattern);
-    let precompiled = (target.pattern == args.pattern).then_some(compiled);
+    let compiled = compile(&target.pattern)?;
+    if target.pattern != args.pattern {
+        // Validate original pattern syntax as well when target rewriting normalized a bare pattern.
+        let _ = compile(&args.pattern)?;
+    }
     let deadline = Instant::now() + timeout;
-    search_with_matcher(
+    search_parallel_or_serial(
         SearchConfig {
             cwd,
             args,
             target,
-            precompiled,
+            precompiled: Some(compiled),
             token,
             requested,
             limit,
             policy,
             plan_scope,
         },
-        || Instant::now() >= deadline,
+        Expiry::Instant(deadline),
     )
+}
+
+enum Expiry<'a> {
+    Instant(Instant),
+    #[allow(dead_code)]
+    Custom(&'a mut dyn FnMut() -> bool),
 }
 
 struct SearchConfig<'a> {
@@ -336,10 +426,15 @@ struct SearchConfig<'a> {
     plan_scope: Option<&'a Path>,
 }
 
+#[cfg(test)]
 fn search_with_matcher(
     config: SearchConfig<'_>,
     mut expired: impl FnMut() -> bool,
 ) -> Result<Value> {
+    search_parallel_or_serial(config, Expiry::Custom(&mut expired))
+}
+
+fn search_parallel_or_serial(config: SearchConfig<'_>, expiry: Expiry<'_>) -> Result<Value> {
     let SearchConfig {
         cwd,
         args,
@@ -437,49 +532,211 @@ fn search_with_matcher(
                             entry,
                         ))
             });
-        for result in builder.build() {
-            cancellation::check(token)?;
-            if expired() {
-                timed_out = true;
-                break;
-            }
-            let entry = match result {
-                Ok(entry) => entry,
-                Err(error) => {
-                    if warnings.len() < 10 {
-                        warnings.push(format!("Skipped entry: {error}"));
-                    }
-                    continue;
+        match expiry {
+            Expiry::Instant(deadline) => {
+                use std::sync::{
+                    Arc, Mutex,
+                    atomic::{AtomicBool, Ordering},
+                };
+
+                struct SharedState {
+                    results: Results,
+                    warnings: Vec<String>,
                 }
-            };
-            if entry.depth() == 0 {
-                continue;
+
+                struct Builder<'a> {
+                    shared: Arc<Mutex<SharedState>>,
+                    timed_out: Arc<AtomicBool>,
+                    cancelled: Arc<AtomicBool>,
+                    walk_root: &'a Path,
+                    display_prefix: &'a str,
+                    matcher: &'a GlobMatcher,
+                    token: &'a CancellationToken,
+                    deadline: Instant,
+                    limit: usize,
+                }
+
+                struct Worker<'a> {
+                    shared: Arc<Mutex<SharedState>>,
+                    timed_out: Arc<AtomicBool>,
+                    cancelled: Arc<AtomicBool>,
+                    walk_root: &'a Path,
+                    display_prefix: &'a str,
+                    matcher: &'a GlobMatcher,
+                    token: &'a CancellationToken,
+                    deadline: Instant,
+                    local_results: Results,
+                    local_warnings: Vec<String>,
+                    checked: usize,
+                }
+
+                impl<'s> ignore::ParallelVisitorBuilder<'s> for Builder<'s> {
+                    fn build(&mut self) -> Box<dyn ignore::ParallelVisitor + 's> {
+                        Box::new(Worker {
+                            shared: Arc::clone(&self.shared),
+                            timed_out: Arc::clone(&self.timed_out),
+                            cancelled: Arc::clone(&self.cancelled),
+                            walk_root: self.walk_root,
+                            display_prefix: self.display_prefix,
+                            matcher: self.matcher,
+                            token: self.token,
+                            deadline: self.deadline,
+                            local_results: Results::new(self.limit),
+                            local_warnings: Vec::new(),
+                            checked: 0,
+                        })
+                    }
+                }
+
+                impl Drop for Worker<'_> {
+                    fn drop(&mut self) {
+                        if let Ok(mut guard) = self.shared.lock() {
+                            let local = std::mem::replace(&mut self.local_results, Results::new(0));
+                            guard.results.merge(local);
+                            guard.warnings.append(&mut self.local_warnings);
+                        }
+                    }
+                }
+
+                impl ignore::ParallelVisitor for Worker<'_> {
+                    fn visit(
+                        &mut self,
+                        result: std::result::Result<ignore::DirEntry, ignore::Error>,
+                    ) -> ignore::WalkState {
+                        if self.checked & 0xff == 0 {
+                            if self.token.is_cancelled() {
+                                self.cancelled.store(true, Ordering::Relaxed);
+                                return ignore::WalkState::Quit;
+                            }
+                            if Instant::now() >= self.deadline {
+                                self.timed_out.store(true, Ordering::Relaxed);
+                                return ignore::WalkState::Quit;
+                            }
+                        }
+                        self.checked = self.checked.wrapping_add(1);
+                        let entry = match result {
+                            Ok(entry) => entry,
+                            Err(error) => {
+                                if self.local_warnings.len() < 10 {
+                                    self.local_warnings.push(format!("Skipped entry: {error}"));
+                                }
+                                return ignore::WalkState::Continue;
+                            }
+                        };
+                        if entry.depth() == 0 {
+                            return ignore::WalkState::Continue;
+                        }
+                        let relative = entry
+                            .path()
+                            .strip_prefix(self.walk_root)
+                            .unwrap_or(entry.path());
+                        if !self.matcher.is_match(relative) {
+                            return ignore::WalkState::Continue;
+                        }
+                        let mtime = entry
+                            .metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .unwrap_or(SystemTime::UNIX_EPOCH);
+                        let dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+                        let rel_str = relative.to_string_lossy();
+                        if !self
+                            .local_results
+                            .may_enter(mtime, self.display_prefix, &rel_str, dir)
+                        {
+                            return ignore::WalkState::Continue;
+                        }
+                        let mut path = String::with_capacity(
+                            self.display_prefix.len() + rel_str.len() + usize::from(dir),
+                        );
+                        path.push_str(self.display_prefix);
+                        path.push_str(&rel_str);
+                        if dir && !path.ends_with('/') {
+                            path.push('/');
+                        }
+                        self.local_results.push(Entry { path, mtime });
+                        ignore::WalkState::Continue
+                    }
+                }
+
+                let threads =
+                    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
+                builder.threads(threads);
+                let shared = Arc::new(Mutex::new(SharedState {
+                    results: Results::new(limit),
+                    warnings: Vec::new(),
+                }));
+                let timed_out_flag = Arc::new(AtomicBool::new(false));
+                let cancelled_flag = Arc::new(AtomicBool::new(false));
+                let mut visitor_builder = Builder {
+                    shared: Arc::clone(&shared),
+                    timed_out: Arc::clone(&timed_out_flag),
+                    cancelled: Arc::clone(&cancelled_flag),
+                    walk_root: &walk_root,
+                    display_prefix: &display_prefix,
+                    matcher: &matcher,
+                    token,
+                    deadline,
+                    limit,
+                };
+                builder.build_parallel().visit(&mut visitor_builder);
+                if cancelled_flag.load(Ordering::Relaxed) {
+                    cancellation::check(token)?;
+                }
+                timed_out = timed_out_flag.load(Ordering::Relaxed);
+                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                results = std::mem::replace(&mut guard.results, Results::new(0));
+                warnings = std::mem::take(&mut guard.warnings);
+                warnings.sort();
+                warnings.truncate(10);
             }
-            let relative = entry
-                .path()
-                .strip_prefix(&walk_root)
-                .unwrap_or(entry.path());
-            if !matcher.is_match(relative) {
-                continue;
+            Expiry::Custom(expired) => {
+                for result in builder.build() {
+                    cancellation::check(token)?;
+                    if expired() {
+                        timed_out = true;
+                        break;
+                    }
+                    let entry = match result {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            if warnings.len() < 10 {
+                                warnings.push(format!("Skipped entry: {error}"));
+                            }
+                            continue;
+                        }
+                    };
+                    if entry.depth() == 0 {
+                        continue;
+                    }
+                    let relative = entry
+                        .path()
+                        .strip_prefix(&walk_root)
+                        .unwrap_or(entry.path());
+                    if !matcher.is_match(relative) {
+                        continue;
+                    }
+                    let mtime = entry
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .unwrap_or(SystemTime::UNIX_EPOCH);
+                    let dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+                    let rel_str = relative.to_string_lossy();
+                    if !results.may_enter(mtime, &display_prefix, &rel_str, dir) {
+                        continue;
+                    }
+                    let mut path = String::with_capacity(
+                        display_prefix.len() + rel_str.len() + usize::from(dir),
+                    );
+                    path.push_str(&display_prefix);
+                    path.push_str(&rel_str);
+                    if dir && !path.ends_with('/') {
+                        path.push('/');
+                    }
+                    results.push(Entry { path, mtime });
+                }
             }
-            let mtime = entry
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            if !results.may_enter(mtime) {
-                continue;
-            }
-            let dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-            let rel_str = relative.to_string_lossy();
-            let mut path =
-                String::with_capacity(display_prefix.len() + rel_str.len() + usize::from(dir));
-            path.push_str(&display_prefix);
-            path.push_str(&rel_str);
-            if dir && !path.ends_with('/') {
-                path.push('/');
-            }
-            results.push(Entry { path, mtime });
         }
     }
     let (matches, more) = results.finish();

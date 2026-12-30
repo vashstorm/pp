@@ -168,11 +168,14 @@ impl Store {
             let r = r?;
             let cost = r.cost();
             summary.push(&r, cost.as_ref());
-            projects.entry(r.cwd.clone()).or_default().push(
-                &r,
-                cost.as_ref(),
-                buckets.bucket(range, r.timestamp)?,
-            )?;
+            let bucket = buckets.bucket(range, r.timestamp)?;
+            if let Some(project) = projects.get_mut(r.cwd.as_str()) {
+                project.push(&r, cost.as_ref(), bucket)?;
+            } else {
+                let mut project = Project::default();
+                project.push(&r, cost.as_ref(), bucket)?;
+                projects.insert(r.cwd.clone(), project);
+            }
         }
         Ok(
             json!({"summary":summary.value(),"projects":projects.iter().map(|(k, p)| p.value(k)).collect::<Vec<_>>(),
@@ -209,21 +212,24 @@ impl Store {
                     r.provider.clone(),
                 ),
             );
-            model_meta
-                .entry(r.model_reference.clone())
-                .or_insert_with(|| (r.model.clone(), r.provider.clone()));
+            if !model_meta.contains_key(r.model_reference.as_str()) {
+                model_meta.insert(
+                    r.model_reference.clone(),
+                    (r.model.clone(), r.provider.clone()),
+                );
+            }
             partial += u64::from(r.status != "ok");
             let timestamp = bucket_cache.bucket(range, r.timestamp)?;
             let cost = r.cost().map(|c| c.total());
             for (name, args_chars) in calls {
                 all.push(&r, *args_chars, count, timestamp, cost);
-                tools.entry(name.clone()).or_default().push(
-                    &r,
-                    *args_chars,
-                    count,
-                    timestamp,
-                    cost,
-                );
+                if let Some(tool) = tools.get_mut(name.as_str()) {
+                    tool.push(&r, *args_chars, count, timestamp, cost);
+                } else {
+                    let mut tool = Tool::default();
+                    tool.push(&r, *args_chars, count, timestamp, cost);
+                    tools.insert(name.clone(), tool);
+                }
                 models
                     .entry((name.clone(), r.model_reference.clone()))
                     .or_insert_with(|| (r.model.clone(), r.provider.clone(), Tool::default()))

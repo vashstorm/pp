@@ -59,20 +59,25 @@ impl Budget {
             self.body_bytes = json_body_bytes(content);
             self.has_image_prefix = content.starts_with("data:image/") && content.len() <= 80;
         }
-        let fits = if (content.len() < 11 && may_contain_data_image_prefix(content))
+        let text_bytes = if (content.len() < 11 && may_contain_data_image_prefix(content))
             || self.has_image_prefix
         {
-            estimate_tokens(&format!("{content}{text}\n\n{NOTICE}"))? <= limit
+            None
         } else {
-            // Outer quotes (2) + body + text + "\n\n" (4 bytes escaped) + NOTICE (pure ASCII).
-            let candidate_bytes =
-                2 + self.body_bytes + json_body_bytes(text) + 4 + NOTICE.len() as u64;
-            estimate_tokens_from_bytes(candidate_bytes) <= limit
+            Some(json_body_bytes(text))
+        };
+        let fits = match text_bytes {
+            None => estimate_tokens(&format!("{content}{text}\n\n{NOTICE}"))? <= limit,
+            Some(tb) => {
+                // Outer quotes (2) + body + text + "\n\n" (4 bytes escaped) + NOTICE (pure ASCII).
+                let candidate_bytes = 2 + self.body_bytes + tb + 4 + NOTICE.len() as u64;
+                estimate_tokens_from_bytes(candidate_bytes) <= limit
+            }
         };
         if fits {
             content.push_str(text);
             self.tracked_len = content.len();
-            self.body_bytes += json_body_bytes(text);
+            self.body_bytes += text_bytes.unwrap_or_else(|| json_body_bytes(text));
             self.has_image_prefix = content.starts_with("data:image/") && content.len() <= 80;
         } else {
             self.reached = true;

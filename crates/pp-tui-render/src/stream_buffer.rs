@@ -640,9 +640,17 @@ fn find_seam_boundary(text: &str) -> usize {
     0
 }
 
+fn prefix_is_plain_ascii(bytes: &[u8], limit: usize) -> bool {
+    let end = limit.min(bytes.len());
+    bytes[..end].iter().all(|&b| b < 0x80 && b != b'\r')
+}
+
 fn grapheme_byte_end(text: &str, count: usize) -> Option<usize> {
-    if is_plain_ascii(text) {
-        (count <= text.len()).then_some(count)
+    let bytes = text.as_bytes();
+    // Checking `count + 1` bytes (with lookahead) guarantees the final ASCII byte is not followed
+    // by a combining mark or `\r\n` seam, avoiding an O(buffer_len) scan on every frame.
+    if count <= bytes.len() && prefix_is_plain_ascii(bytes, count.saturating_add(1)) {
+        Some(count)
     } else {
         text.grapheme_indices(true).nth(count).map(|(idx, _)| idx)
     }
@@ -655,8 +663,11 @@ fn expand_leading_whitespace(text: &str, budget: usize) -> usize {
     if budget == 0 {
         return 0;
     }
-    if is_plain_ascii(text) {
-        let bytes = text.as_bytes();
+    let bytes = text.as_bytes();
+    let max_probe = budget
+        .saturating_add(MAX_WHITESPACE_COALESCE)
+        .saturating_add(1);
+    if prefix_is_plain_ascii(bytes, max_probe) {
         let prefix = &bytes[..budget.min(bytes.len())];
         if prefix.iter().any(|b| !b.is_ascii_whitespace()) {
             return budget;

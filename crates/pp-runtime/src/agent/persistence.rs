@@ -190,6 +190,25 @@ pub(super) struct SessionJournal {
     first_request: Arc<AtomicBool>,
 }
 
+fn write_physical_to_active(
+    file: &mut File,
+    truncate_to: &mut Option<u64>,
+    physical: &[u8],
+    sync: bool,
+) -> std::io::Result<()> {
+    if let Some(offset) = *truncate_to {
+        file.set_len(offset)?;
+        file.seek(SeekFrom::End(0))?;
+        *truncate_to = None;
+    }
+    file.write_all(physical)?;
+    if sync {
+        file.flush()?;
+        file.sync_data()?;
+    }
+    Ok(())
+}
+
 impl SessionJournal {
     pub(super) fn directory(&self) -> &Path {
         &self.dir
@@ -308,29 +327,30 @@ impl SessionJournal {
                 timestamp: &timestamp,
                 payload,
             };
-            let physical = {
-                let active = self.active.as_mut().expect("active journal checked");
-                let mut line = if active.header_written {
-                    // Single serialization: the record value enters the shared value table
-                    // directly instead of re-reading bytes into a Value.
-                    let value =
-                        serde_json::to_value(&entry).context("serializing session record")?;
-                    active
-                        .storage
-                        .encode(&value)
-                        .context("serializing session record")?
-                } else {
-                    serde_json::to_vec(&entry).context("serializing session record")?
-                };
-                line.push(b'\n');
-                active
-                    .encoder
-                    .encode(&line)
-                    .context("encoding session record")?
-                    .to_vec()
-            };
-            self.append_physical(&physical, sync)?;
             let active = self.active.as_mut().expect("active journal checked");
+            let mut line = if active.header_written {
+                // Single serialization: the record value enters the shared value table
+                // directly instead of re-reading bytes into a Value.
+                let value = serde_json::to_value(&entry).context("serializing session record")?;
+                active
+                    .storage
+                    .encode(&value)
+                    .context("serializing session record")?
+            } else {
+                serde_json::to_vec(&entry).context("serializing session record")?
+            };
+            line.push(b'\n');
+            let physical = active
+                .encoder
+                .encode(&line)
+                .context("encoding session record")?;
+            let write_result =
+                write_physical_to_active(&mut active.file, &mut active.truncate_to, physical, sync);
+            if let Err(error) = write_result {
+                let message = format!("persisting session {}: {error:#}", active.id);
+                self.first_error = Some(message.clone());
+                bail!("{message}");
+            }
             active.used_ids.insert(id.clone());
             active.tail = Some(id);
             Ok(())
@@ -366,46 +386,25 @@ impl SessionJournal {
     fn custom(&mut self, custom: CustomRef<'_>, sync: bool) -> Result<()> {
         self.record(PayloadRef::Custom { custom }, sync)
     }
-    /// Persist one encoded record: handle a pending incomplete tail first, then fsync as
-    /// requested.
-    fn append_physical(&mut self, physical: &[u8], sync: bool) -> Result<()> {
-        let result = (|| -> Result<()> {
-            let active = self.active.as_mut().expect("active journal checked");
-            if let Some(offset) = active.truncate_to {
-                active.file.set_len(offset)?;
-                active.file.seek(SeekFrom::End(0))?;
-                active.truncate_to = None;
-            }
-            active.file.write_all(physical)?;
-            if sync {
-                active.file.flush()?;
-                active.file.sync_data()?;
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let id = self.active.as_ref().map_or("", |active| active.id.as_str());
-            let message = format!("persisting session {id}: {error:#}");
-            self.first_error = Some(message.clone());
-            bail!("{message}");
-        }
-        Ok(())
-    }
     /// The header record is written verbatim: the first line is not a shared value table
     /// record.
     fn append_serialized(&mut self, serialized: serde_json::Result<()>, sync: bool) -> Result<()> {
         serialized.context("serializing session record")?;
         self.buffer.push(b'\n');
         let line = std::mem::take(&mut self.buffer);
-        let physical = {
-            let active = self.active.as_mut().expect("active journal checked");
-            active
-                .encoder
-                .encode(&line)
-                .context("encoding session header")?
-                .to_vec()
-        };
-        self.append_physical(&physical, sync)
+        let active = self.active.as_mut().expect("active journal checked");
+        let physical = active
+            .encoder
+            .encode(&line)
+            .context("encoding session header")?;
+        if let Err(error) =
+            write_physical_to_active(&mut active.file, &mut active.truncate_to, physical, sync)
+        {
+            let message = format!("persisting session {}: {error:#}", active.id);
+            self.first_error = Some(message.clone());
+            bail!("{message}");
+        }
+        Ok(())
     }
 
     /// The new context reuses the session and lock directories and holds the new

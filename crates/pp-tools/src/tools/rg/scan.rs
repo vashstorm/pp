@@ -18,9 +18,14 @@ use super::{MAX_FILE, MAX_LINE};
 use pp_core::cancellation;
 use pp_core::cancellation::CancellationToken;
 
-pub(super) fn build_searcher(multiline: bool, before: usize, after: usize) -> Searcher {
+pub(super) fn build_searcher(
+    multiline: bool,
+    before: usize,
+    after: usize,
+    line_number: bool,
+) -> Searcher {
     SearcherBuilder::new()
-        .line_number(true)
+        .line_number(line_number)
         .multi_line(multiline)
         .binary_detection(BinaryDetection::quit(b'\0'))
         .before_context(before)
@@ -221,10 +226,24 @@ struct CheckedReader<'a> {
 }
 impl Read for CheckedReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.token.is_cancelled() || Instant::now() >= self.deadline {
+        if self.token.is_cancelled() {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "rg interrupted"));
         }
-        self.file.read(buf)
+        let n = self.file.read(buf)?;
+        if n >= 64 * 1024 && Instant::now() >= self.deadline {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "rg interrupted"));
+        }
+        Ok(n)
+    }
+}
+fn resolve_display(target: &mut Target, cwd: &std::path::Path) {
+    if target.display.is_empty() {
+        target.display = target
+            .path
+            .strip_prefix(cwd)
+            .unwrap_or(&target.path)
+            .to_string_lossy()
+            .into_owned();
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -232,7 +251,8 @@ pub(super) fn run_file<M: Matcher>(
     matcher: &M,
     searcher: &mut Searcher,
     buffer: &mut Vec<u8>,
-    target: Target,
+    mut target: Target,
+    cwd: &std::path::Path,
     context_before: usize,
     context_after: usize,
     multiline: bool,
@@ -247,16 +267,22 @@ pub(super) fn run_file<M: Matcher>(
 where
     M::Error: std::fmt::Display,
 {
-    check(token, deadline)?;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc_nofollow())
         .open(&target.path)
-        .with_context(|| format!("opening {}", target.display))?;
+        .with_context(|| {
+            resolve_display(&mut target, cwd);
+            format!("opening {}", target.display)
+        })?;
     let metadata = file.metadata()?;
     ensure!(metadata.is_file(), "rg requires a regular file");
-    let large_warning = (metadata.len() > MAX_FILE && (multiline || !target.explicit))
-        .then(|| format!("{}: searched only the first 4 MiB", target.display));
+    let large_warning = if metadata.len() > MAX_FILE && (multiline || !target.explicit) {
+        resolve_display(&mut target, cwd);
+        Some(format!("{}: searched only the first 4 MiB", target.display))
+    } else {
+        None
+    };
     let mut collector = Collector {
         matcher,
         rows: BTreeMap::new(),
@@ -295,7 +321,9 @@ where
             &mut collector,
         )
     };
-    check(token, deadline)?;
+    if token.is_cancelled() {
+        check(token, deadline)?;
+    }
     found.map_err(|e| anyhow::anyhow!("rg search failed: {e}"))?;
     if collector.matches == 0 {
         return Ok((None, large_warning));
@@ -313,19 +341,22 @@ where
             .filter(|r| r.matched)
             .map(|r| r.number)
             .collect();
+        // Both `collector.rows` (BTreeMap) and `matched` are sorted ascending: sweep in O(rows + matches).
+        let mut mi = 0usize;
         collector
             .rows
             .into_values()
             .filter(|r| {
-                matched.iter().any(|n| {
-                    r.number >= n.saturating_sub(context_before)
-                        && r.number <= n.saturating_add(context_after)
-                })
+                while mi < matched.len() && matched[mi].saturating_add(context_after) < r.number {
+                    mi += 1;
+                }
+                mi < matched.len() && r.number >= matched[mi].saturating_sub(context_before)
             })
             .collect()
     } else {
         Vec::new()
     };
+    resolve_display(&mut target, cwd);
     Ok((
         Some(Found {
             target,

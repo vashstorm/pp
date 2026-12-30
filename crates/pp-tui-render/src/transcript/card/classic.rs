@@ -177,12 +177,15 @@ pub(super) fn paint_chrome(
             Some(Source::Top | Source::Divider | Source::Bottom)
         );
         if horizontal {
-            Span::styled("─".repeat(usize::from(area.width)), style)
-                .render(Rect::new(area.x, row, area.width, 1), buffer);
+            for x in area.x..area.right() {
+                buffer[(x, row)].set_symbol("─").set_style(style);
+            }
         }
-        Span::styled(left, style).render(Rect::new(area.x, row, 1, 1), buffer);
+        buffer[(area.x, row)].set_symbol(left).set_style(style);
         if area.width > 1 {
-            Span::styled(right, style).render(Rect::new(area.right() - 1, row, 1, 1), buffer);
+            buffer[(area.right() - 1, row)]
+                .set_symbol(right)
+                .set_style(style);
         }
         if !label.is_empty() && area.width > 4 {
             let label_color = if bash || eval {
@@ -321,12 +324,15 @@ pub(super) fn paint_chrome(
         };
         let style = Style::default().fg(border_color).bg(theme.bg);
         if horizontal {
-            Span::styled("─".repeat(usize::from(area.width)), style)
-                .render(Rect::new(area.x, row, area.width, 1), buffer);
+            for x in area.x..area.right() {
+                buffer[(x, row)].set_symbol("─").set_style(style);
+            }
         }
-        Span::styled(left, style).render(Rect::new(area.x, row, 1, 1), buffer);
+        buffer[(area.x, row)].set_symbol(left).set_style(style);
         if area.width > 1 {
-            Span::styled(right, style).render(Rect::new(area.right() - 1, row, 1, 1), buffer);
+            buffer[(area.right() - 1, row)]
+                .set_symbol(right)
+                .set_style(style);
         }
         let title_inset = classic2_inset(area.width);
         if tool_style == ToolStyle::Classic2

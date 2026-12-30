@@ -285,16 +285,28 @@ impl Transcript {
                     } else {
                         palette::text()
                     };
-                    let paragraph =
-                        Paragraph::new(entry.line(line)).style(Style::default().fg(text_color));
-                    let paragraph = if matches!(line.content, LayoutContent::Source { .. }) {
-                        paragraph.wrap(Wrap { trim: false })
+                    // Fast path for pre-wrapped single-row `Styled` lines: render directly without
+                    // allocating a cloned `Vec<Span>` or wrapping in a `Paragraph` widget.
+                    if skip == 0
+                        && height == 1
+                        && !entry.has_file_header()
+                        && let LayoutContent::Styled(styled) = &line.content
+                    {
+                        let base_style = Style::default().fg(text_color).patch(styled.style);
+                        buffer.set_style(target, base_style);
+                        styled.render(target, buffer);
                     } else {
+                        let paragraph =
+                            Paragraph::new(entry.line(line)).style(Style::default().fg(text_color));
+                        let paragraph = if matches!(line.content, LayoutContent::Source { .. }) {
+                            paragraph.wrap(Wrap { trim: false })
+                        } else {
+                            paragraph
+                        };
                         paragraph
-                    };
-                    paragraph
-                        .scroll((u16::try_from(skip).expect("bounded logical window"), 0))
-                        .render(target, buffer);
+                            .scroll((u16::try_from(skip).expect("bounded logical window"), 0))
+                            .render(target, buffer);
+                    }
                 }
                 y += height;
                 skip = 0;

@@ -95,6 +95,7 @@ impl McpManager {
                 self.lock_state()
                     .connect
                     .fail("failed to start the MCP connect worker");
+                self.connect_wake.notify_all();
             }
         }
     }
@@ -117,12 +118,17 @@ impl McpManager {
 
     /// Task entry barrier: waits for the startup connect to finish. Instances that never started (tests, mocks) return immediately.
     pub fn await_connect(&self, cancellation: &CancellationToken) -> Result<()> {
+        let mut state = self.lock_state();
         loop {
             cancellation::check(cancellation)?;
-            if self.lock_state().connect.is_finished() {
+            if state.connect.is_finished() {
                 return Ok(());
             }
-            std::thread::sleep(POLL);
+            let (next, _) = self
+                .connect_wake
+                .wait_timeout(state, POLL)
+                .unwrap_or_else(|error| error.into_inner());
+            state = next;
         }
     }
 
@@ -157,6 +163,7 @@ impl McpManager {
                 let mut state = self.lock_state();
                 state.connect.fail(&format!("{error:#}"));
                 state.connect_token = None;
+                self.connect_wake.notify_all();
                 return;
             }
         };
@@ -234,6 +241,7 @@ impl McpManager {
         }
         state.connect.finish();
         state.connect_token = None;
+        self.connect_wake.notify_all();
     }
 
     // The caller must already hold control.

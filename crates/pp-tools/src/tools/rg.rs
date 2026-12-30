@@ -164,23 +164,35 @@ pub(in crate::tools) fn run_with_policy(
     let mut warnings = Vec::new();
     let mut page_searcher = None;
     let mut skip_searcher = None;
+    let mut skip_searcher_lines = None;
     let mut buffer = Vec::new();
+    let mut files_checked = 0usize;
     for target in targets {
         let mut target = target?;
         if let Some(uri) = &uri {
             target.display = uri.clone();
         }
-        check(token, deadline)?;
+        if token.is_cancelled() || (files_checked & 0x3f == 0 && Instant::now() >= deadline) {
+            check(token, deadline)?;
+        }
+        files_checked = files_checked.wrapping_add(1);
         let in_page =
             single || (found.len() >= skip && found.len() < skip.saturating_add(FILE_LIMIT));
         let collect_rows = output_mode == OutputMode::Content && in_page;
         let capture_snapshot = collect_rows && mode == EditMode::Hashline && artifact.is_none();
         let searcher = if collect_rows {
             page_searcher.get_or_insert_with(|| {
-                build_searcher(multiline, settings.context_before, settings.context_after)
+                build_searcher(
+                    multiline,
+                    settings.context_before,
+                    settings.context_after,
+                    true,
+                )
             })
+        } else if !target.ranges.is_empty() || multiline {
+            skip_searcher_lines.get_or_insert_with(|| build_searcher(multiline, 0, 0, true))
         } else {
-            skip_searcher.get_or_insert_with(|| build_searcher(multiline, 0, 0))
+            skip_searcher.get_or_insert_with(|| build_searcher(false, 0, 0, false))
         };
         let result = match &compiled {
             Compiled::Rust(m) => run_file(
@@ -188,6 +200,7 @@ pub(in crate::tools) fn run_with_policy(
                 searcher,
                 &mut buffer,
                 target,
+                cwd,
                 settings.context_before,
                 settings.context_after,
                 multiline,
@@ -204,6 +217,7 @@ pub(in crate::tools) fn run_with_policy(
                 searcher,
                 &mut buffer,
                 target,
+                cwd,
                 settings.context_before,
                 settings.context_after,
                 multiline,

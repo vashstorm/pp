@@ -286,9 +286,10 @@ impl Skills {
                 });
             }
         }
+        let mut seen_names: HashSet<String> = HashSet::new();
         for root in roots {
             let mut candidates = Vec::new();
-            next.scan(&root.path, &mut visited, &mut candidates);
+            next.scan(&root.path, None, &mut visited, &mut candidates);
             candidates.sort_by(|(a, _), (b, _)| a.cmp(b));
             for (candidate, canonical_dir) in candidates {
                 let result = (|| -> Result<_> {
@@ -312,7 +313,7 @@ impl Skills {
                     }
                     let text = fs::read_to_string(&path).context("Failed to read SKILL.md")?;
                     let meta = metadata(&text)?;
-                    if next.entries.iter().any(|skill| skill.name == meta.name) {
+                    if !seen_names.insert(meta.name.clone()) {
                         anyhow::bail!(
                             "Skill {} is already defined; keeping the first definition",
                             meta.name
@@ -349,14 +350,18 @@ impl Skills {
     fn scan(
         &mut self,
         path: &Path,
+        known_canonical: Option<PathBuf>,
         visited: &mut HashSet<PathBuf>,
         files: &mut Vec<(PathBuf, PathBuf)>,
     ) {
         let result = (|| -> Result<()> {
-            let canonical = match fs::canonicalize(path) {
-                Ok(canonical) => canonical,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(error) => return Err(error).context("Unable to access skill directory"),
+            let canonical = match known_canonical {
+                Some(canonical) => canonical,
+                None => match fs::canonicalize(path) {
+                    Ok(canonical) => canonical,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(error) => return Err(error).context("Unable to access skill directory"),
+                },
             };
             if !visited.insert(canonical.clone()) {
                 return Ok(());
@@ -374,18 +379,19 @@ impl Skills {
             let mut children = Vec::new();
             for child in fs::read_dir(path)? {
                 let child = child?;
-                let is_dir = match child.file_type() {
-                    Ok(ft) if ft.is_symlink() => child.path().is_dir(),
-                    Ok(ft) => ft.is_dir(),
-                    Err(_) => child.path().is_dir(),
+                let (is_dir, known) = match child.file_type() {
+                    Ok(ft) if ft.is_symlink() => (child.path().is_dir(), None),
+                    Ok(ft) if ft.is_dir() => (true, Some(canonical.join(child.file_name()))),
+                    Ok(_) => (false, None),
+                    Err(_) => (child.path().is_dir(), None),
                 };
                 if is_dir {
-                    children.push(child.path());
+                    children.push((child.path(), known));
                 }
             }
-            children.sort();
-            for child in children {
-                self.scan(&child, visited, files);
+            children.sort_by(|(a, _), (b, _)| a.cmp(b));
+            for (child, known) in children {
+                self.scan(&child, known, visited, files);
             }
             Ok(())
         })();

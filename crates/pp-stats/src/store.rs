@@ -41,23 +41,31 @@ impl Store {
 
     pub(super) fn session_usage(&self, session: &Path) -> Result<super::SessionUsage> {
         let session_path = session.to_string_lossy();
-        let mut statement = self.conn.prepare(
+        let total_output: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN output_tokens >= 0 THEN output_tokens ELSE 0 END), 0) \
+             FROM requests \
+             WHERE session_file=?1 AND purpose='task' AND status='ok'",
+            params![session_path.as_ref()],
+            |row| row.get(0),
+        )?;
+        let mut usage = super::SessionUsage {
+            session_output_tokens: u64::try_from(total_output).unwrap_or(0),
+            last_request: None,
+        };
+        let mut last_stmt = self.conn.prepare(
             "SELECT input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens \
              FROM requests \
              WHERE session_file=?1 AND purpose='task' AND status='ok' \
-             ORDER BY id ASC",
+               AND input_tokens >= 0 AND output_tokens >= 0 \
+             ORDER BY id DESC LIMIT 1",
         )?;
-        let mut rows = statement.query(params![session_path.as_ref()])?;
-        let mut usage = super::SessionUsage::default();
-        while let Some(row) = rows.next()? {
+        let mut rows = last_stmt.query(params![session_path.as_ref()])?;
+        if let Some(row) = rows.next()? {
             let input: Option<i64> = row.get(0)?;
             let output: Option<i64> = row.get(1)?;
             let cached: Option<i64> = row.get(2)?;
             let cache_write: Option<i64> = row.get(3)?;
             let reasoning: Option<i64> = row.get(4)?;
-            if let Some(out) = output.and_then(|v| u64::try_from(v).ok()) {
-                usage.session_output_tokens = usage.session_output_tokens.saturating_add(out);
-            }
             if let (Some(input_tokens), Some(output_tokens)) = (
                 input.and_then(|v| u64::try_from(v).ok()),
                 output.and_then(|v| u64::try_from(v).ok()),
@@ -135,15 +143,18 @@ impl Store {
         let inserted = tx.execute("INSERT INTO requests (request_key,timestamp,model,provider,model_reference,api,project,cwd,purpose,session_file,duration_ms,ttft_ms,input_tokens,output_tokens,cached_tokens,status,stop_reason,error_message,cache_write_tokens,cost_json,rate_json,reasoning_tokens) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22) ON CONFLICT(request_key) DO NOTHING",params![record.request_key,record.timestamp,record.model,record.provider,record.model_reference,record.api,record.project,record.cwd,record.purpose,record.session_file,record.duration_ms,record.ttft_ms,record.input_tokens,record.output_tokens,record.cached_tokens,record.status,record.stop_reason,record.error_message,record.cache_write_tokens,cost_json,rate_json,record.reasoning_tokens])?;
         if inserted != 0 {
             let request_id = tx.last_insert_rowid();
-            for (tool, chars) in call_tools(output) {
-                tx.execute(
+            let tools = call_tools(output);
+            if !tools.is_empty() {
+                let mut tool_stmt = tx.prepare(
                     "INSERT INTO request_tools(request_id,tool,args_chars) VALUES (?1,?2,?3)",
-                    params![
+                )?;
+                for (tool, chars) in tools {
+                    tool_stmt.execute(params![
                         request_id,
                         tool,
                         i64::try_from(chars).context("tool argument length exceeds i64")?
-                    ],
-                )?;
+                    ])?;
+                }
             }
             if let Some(context) = context {
                 tx.execute(

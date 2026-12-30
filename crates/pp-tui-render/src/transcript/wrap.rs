@@ -29,38 +29,65 @@ pub fn visit_wrapped_rows(
     let mut used = 0;
     let mut has_content = false;
     let mut ended_newline = false;
+    let push_slice = |spans: &mut Vec<Span<'static>>, slice: &str, style: Style| {
+        if let Some(previous) = spans.last_mut().filter(|previous| previous.style == style) {
+            previous.content.to_mut().push_str(slice);
+        } else {
+            spans.push(Span::styled(slice.to_owned(), style));
+        }
+    };
     for span in line.spans {
         let safe = pp_core::text::display_text(&span.content);
         let style = line.style.patch(span.style);
         for part in safe.split_inclusive(['\n', '\t']) {
             let (plain, separator) = if let Some(text) = part.strip_suffix('\n') {
-                (text, Some("\n"))
+                (text, Some('\n'))
             } else if let Some(text) = part.strip_suffix('\t') {
-                (text, Some("\t"))
+                (text, Some('\t'))
             } else {
                 (part, None)
             };
-            let text = Span::raw(plain);
-            for (symbol, style) in text
-                .styled_graphemes(style)
-                .map(|grapheme| (grapheme.symbol, grapheme.style))
-                .chain(separator.map(|symbol| (symbol, style)))
+            // Printable ASCII fast path: every byte has display width 1 and forms its own grapheme
+            // cluster, so whole slices up to the remaining row width can be pushed without UAX #29.
+            if !plain.is_empty()
+                && plain
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic() || byte == b' ')
             {
-                if symbol == "\n" {
-                    if !visit(Line::from(std::mem::take(&mut spans))) {
-                        return;
+                let mut rest = plain;
+                while !rest.is_empty() {
+                    if has_content && used >= width {
+                        if !visit(Line::from(std::mem::take(&mut spans))) {
+                            return;
+                        }
+                        emitted = true;
+                        let (prefix, prefix_width) = if continuation_width < width {
+                            (continuation, continuation_width)
+                        } else {
+                            ("", 0)
+                        };
+                        if !prefix.is_empty() {
+                            spans.push(Span::styled(
+                                prefix.to_owned(),
+                                Style::default().fg(palette::dim()),
+                            ));
+                        }
+                        used = prefix_width;
                     }
-                    emitted = true;
-                    used = 0;
-                    has_content = false;
-                    ended_newline = true;
-                    continue;
+                    let take = (width - used).max(1).min(rest.len());
+                    let (chunk, tail) = rest.split_at(take);
+                    push_slice(&mut spans, chunk, style);
+                    used += chunk.len();
+                    has_content = true;
+                    ended_newline = false;
+                    rest = tail;
                 }
-                ended_newline = false;
-                let repeats = if symbol == "\t" { 4 - used % 4 } else { 1 };
-                let value = if symbol == "\t" { " " } else { symbol };
-                let columns = Span::raw(value).width();
-                for _ in 0..repeats {
+            } else if !plain.is_empty() {
+                let text = Span::raw(plain);
+                for grapheme in text.styled_graphemes(style) {
+                    let value = grapheme.symbol;
+                    ended_newline = false;
+                    let columns = Span::raw(value).width();
                     if has_content && used + columns > width {
                         if !visit(Line::from(std::mem::take(&mut spans))) {
                             return;
@@ -81,14 +108,50 @@ pub fn visit_wrapped_rows(
                     }
                     used += columns;
                     has_content = true;
-                    if let Some(previous) =
-                        spans.last_mut().filter(|previous| previous.style == style)
-                    {
-                        previous.content.to_mut().push_str(value);
-                    } else {
-                        spans.push(Span::styled(value.to_owned(), style));
+                    push_slice(&mut spans, value, style);
+                }
+            }
+            match separator {
+                Some('\n') => {
+                    if !visit(Line::from(std::mem::take(&mut spans))) {
+                        return;
+                    }
+                    emitted = true;
+                    used = 0;
+                    has_content = false;
+                    ended_newline = true;
+                }
+                Some('\t') => {
+                    ended_newline = false;
+                    let mut remaining_spaces = 4 - used % 4;
+                    const SPACES: &str = "    ";
+                    while remaining_spaces > 0 {
+                        if has_content && used >= width {
+                            if !visit(Line::from(std::mem::take(&mut spans))) {
+                                return;
+                            }
+                            emitted = true;
+                            let (prefix, prefix_width) = if continuation_width < width {
+                                (continuation, continuation_width)
+                            } else {
+                                ("", 0)
+                            };
+                            if !prefix.is_empty() {
+                                spans.push(Span::styled(
+                                    prefix.to_owned(),
+                                    Style::default().fg(palette::dim()),
+                                ));
+                            }
+                            used = prefix_width;
+                        }
+                        let take = (width - used).max(1).min(remaining_spaces);
+                        push_slice(&mut spans, &SPACES[..take], style);
+                        used += take;
+                        has_content = true;
+                        remaining_spaces -= take;
                     }
                 }
+                _ => {}
             }
         }
     }

@@ -703,6 +703,10 @@ impl ModelCatalog {
         &self.default_reference
     }
 
+    pub fn disabled_hooks(&self) -> &std::collections::BTreeSet<String> {
+        &self.settings.disabled_hooks
+    }
+
     pub fn choices(&self) -> Vec<ModelChoice> {
         self.providers
             .iter()

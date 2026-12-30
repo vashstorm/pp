@@ -54,11 +54,17 @@ impl Agent {
         cwd: &Path,
         plugins: &pp_config::plugins::SharedPlugins,
     ) -> Result<std::sync::Arc<crate::hooks::Runner>> {
-        Ok(std::sync::Arc::new(load_hooks(
-            &catalog.hooks_path(),
-            cwd,
-            plugins,
-        )?))
+        let guard = plugins
+            .lock()
+            .map_err(|_| anyhow::anyhow!("plugin registry unavailable"))?;
+        Ok(std::sync::Arc::new(
+            crate::hooks::Runner::load_with_plugins_and_disabled(
+                &catalog.hooks_path(),
+                &cwd.join(".pp/hooks.yml"),
+                &guard,
+                catalog.disabled_hooks().clone(),
+            )?,
+        ))
     }
 
     /// Recompiles plugin hooks and refreshes subagent plugin discovery after `/plugins` changes.

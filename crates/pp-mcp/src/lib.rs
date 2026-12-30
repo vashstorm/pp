@@ -146,6 +146,7 @@ pub struct McpManager {
     // Serializes config loading, connection set changes and shutdown; a single tool call does not take it.
     control: Mutex<()>,
     state: Mutex<State>,
+    connect_wake: std::sync::Condvar,
     // Startup background connect thread: cancel it before reaping on exit so services are not started again after shutdown.
     connect_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -260,6 +261,7 @@ impl McpManager {
                 loaded,
                 ..State::default()
             }),
+            connect_wake: std::sync::Condvar::new(),
             connect_thread: Mutex::new(None),
         }
     }

@@ -70,18 +70,27 @@ impl Tools {
                     "Symlink in search path"
                 );
             }
+            let can_contain_denied = policy
+                .as_ref()
+                .is_some_and(|p| p.can_contain_denied_read(&root));
             let filter = policy.clone();
             let walk = rg::walk_builder(&root, true)
                 .hidden(true)
                 .sort_by_file_path(|a, b| a.cmp(b))
-                .filter_entry(move |entry| !sandbox_denied_entry(filter.as_deref(), true, entry))
+                .filter_entry(move |entry| {
+                    !sandbox_denied_entry(filter.as_deref(), can_contain_denied, entry)
+                })
                 .build();
+            let mut checked = 0usize;
             for entry in walk {
-                pp_core::cancellation::check(call.cancellation)?;
-                if Instant::now() >= deadline {
-                    truncated = true;
-                    break 'roots;
+                if checked & 0x3f == 0 {
+                    pp_core::cancellation::check(call.cancellation)?;
+                    if Instant::now() >= deadline {
+                        truncated = true;
+                        break 'roots;
+                    }
                 }
+                checked = checked.wrapping_add(1);
                 let entry = match entry {
                     Ok(e) => e,
                     Err(e) if edit => return Err(e.into()),
@@ -98,12 +107,13 @@ impl Tools {
                     ensure!(!edit, "Non UTF-8 path");
                     continue;
                 };
-                if let Some(p) = &policy
-                    && p.check_read(entry.path()).is_err()
-                {
+                if !include(path) {
                     continue;
                 }
-                if !include(path) {
+                if can_contain_denied
+                    && let Some(p) = &policy
+                    && p.check_read(entry.path()).is_err()
+                {
                     continue;
                 }
                 if paths.len() == 2000 && !paths.contains(path) {
@@ -120,9 +130,6 @@ impl Tools {
                 break;
             }
             let abs = self.cwd.join(&path);
-            if let Some(p) = &policy {
-                p.check_read(&abs)?;
-            }
             let bytes = match self
                 .workspace
                 .target(Path::new(&path), false)

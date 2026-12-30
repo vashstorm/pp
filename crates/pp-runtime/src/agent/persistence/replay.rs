@@ -108,13 +108,14 @@ impl Capture {
                 });
             }
             AgentEvent::AssistantFinished { text } => {
-                if self.text().is_empty() && !text.is_empty() {
+                let mut displayed = self.text();
+                if displayed.is_empty() && !text.is_empty() {
                     self.part(Part::Text {
                         text: text.clone(),
                         refusal: false,
                     });
+                    displayed = text.clone();
                 }
-                let displayed = self.text();
                 self.order.push(Step::Finish {
                     text: (displayed != *text).then(|| text.clone()),
                 });

@@ -8,7 +8,7 @@
 use std::{
     fs::{self, DirBuilder, File},
     io::{self, Write},
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::PathBuf,
     sync::Arc,
 };
@@ -41,10 +41,20 @@ impl Drop for FileLock {
     }
 }
 
+struct OpenVolume {
+    namespace: Namespace,
+    date: NaiveDate,
+    number: u64,
+    dev: u64,
+    ino: u64,
+    file: File,
+}
+
 pub(super) struct RotatingFile {
     pub(super) dir: PathBuf,
     pub(super) lock: Arc<File>,
     current: Option<(NaiveDate, u64)>,
+    cached: Option<OpenVolume>,
     retention_days: Option<u32>,
     last_pruned: Option<NaiveDate>,
 }
@@ -65,6 +75,7 @@ impl RotatingFile {
             lock: Arc::new(open_regular(&dir.join(".lock"), false, true)?),
             dir,
             current: None,
+            cached: None,
             retention_days: None,
             last_pruned: None,
         })
@@ -151,13 +162,41 @@ impl RotatingFile {
             number = Some(latest);
         }
         if let Some(number) = number {
-            let (mut file, length) =
-                open_regular_with_len(&self.path_for(namespace, today, number), false, false)?;
+            let path = self.path_for(namespace, today, number);
+            // Reuse the open fd when it still points to the same regular inode under .lock.
+            if let Some(open) = self.cached.as_mut()
+                && open.namespace == namespace
+                && open.date == today
+                && open.number == number
+                && let Ok(path_meta) = fs::symlink_metadata(&path)
+                && !path_meta.file_type().is_symlink()
+                && path_meta.dev() == open.dev
+                && path_meta.ino() == open.ino
+            {
+                let length = path_meta.len();
+                if length <= MAX_LOG_BYTES && record.len() as u64 <= MAX_LOG_BYTES - length {
+                    self.current = Some((today, number));
+                    return open.file.write_all(record);
+                }
+            }
+            let (mut file, length) = open_regular_with_len(&path, false, false)?;
             if length <= MAX_LOG_BYTES && record.len() as u64 <= MAX_LOG_BYTES - length {
                 self.current = Some((today, number));
-                return file.write_all(record);
+                let write_res = file.write_all(record);
+                if let Ok(meta) = file.metadata() {
+                    self.cached = Some(OpenVolume {
+                        namespace,
+                        date: today,
+                        number,
+                        dev: meta.dev(),
+                        ino: meta.ino(),
+                        file,
+                    });
+                }
+                return write_res;
             }
         }
+        self.cached = None;
         loop {
             let next = match number {
                 Some(number) => number
@@ -168,7 +207,18 @@ impl RotatingFile {
             match open_regular(&self.path_for(namespace, today, next), true, false) {
                 Ok(mut file) => {
                     self.current = Some((today, next));
-                    return file.write_all(record);
+                    let write_res = file.write_all(record);
+                    if let Ok(meta) = file.metadata() {
+                        self.cached = Some(OpenVolume {
+                            namespace,
+                            date: today,
+                            number: next,
+                            dev: meta.dev(),
+                            ino: meta.ino(),
+                            file,
+                        });
+                    }
+                    return write_res;
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     // Validate conflicts rather than skipping unsafe paths.
@@ -208,7 +258,7 @@ impl RotatingFile {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Namespace {
     Pp,
     Debug,

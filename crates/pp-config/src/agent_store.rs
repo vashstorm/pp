@@ -185,6 +185,15 @@ impl AgentStore {
         Ok(Self { conn })
     }
 
+    /// Opens `agent.db` for best-effort `model_usage` counter updates: uses `synchronous = NORMAL`
+    /// on this dedicated WAL connection (matching `stats.db`), while leaving `AgentStore::open`
+    /// and all credential/preference writes on `synchronous = FULL`.
+    pub fn open_for_usage(path: &Path) -> Result<Self> {
+        let store = Self::open(path)?;
+        let _ = store.conn.pragma_update(None, "synchronous", "NORMAL");
+        Ok(store)
+    }
+
     pub(crate) fn preferences(&self) -> Result<ModelPreferences> {
         read_preferences(&self.conn)
     }

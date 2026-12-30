@@ -38,6 +38,7 @@ pub(super) struct Capture {
     id: u64,
     path: PathBuf,
     file: File,
+    max_bytes: usize,
     window: Option<Window>,
     metadata: Metadata,
     dropped_bytes: u64,
@@ -159,7 +160,10 @@ impl Store {
             id,
             path,
             file,
-            window: (max != 0).then(|| Window::new(max, 3 * 1024 * 1024)),
+            max_bytes: max,
+            // Lazily allocated only if spilled bytes actually exceed `max_bytes`; avoids duplicating
+            // multi-megabyte outputs in RAM when the artifact fits under the cap.
+            window: None,
             metadata: Metadata::default(),
             dropped_bytes: 0,
             error: false,
@@ -305,7 +309,41 @@ fn copy(reader: &mut impl Read, writer: &mut impl Write, token: &CancellationTok
 }
 
 impl Capture {
+    fn ensure_window_on_overflow(&mut self, incoming: usize) {
+        if self.window.is_some() || self.max_bytes == 0 {
+            return;
+        }
+        let persisted = self.metadata.total_bytes.saturating_sub(self.dropped_bytes);
+        if persisted.saturating_add(incoming as u64) <= self.max_bytes as u64 {
+            return;
+        }
+        let mut window = Window::new(self.max_bytes, 3 * 1024 * 1024);
+        if persisted > 0 {
+            let seeded = (|| -> Result<()> {
+                let mut reader = regular(&self.path)?.take(persisted);
+                let mut buf = [0u8; 8192];
+                loop {
+                    let count = reader.read(&mut buf)?;
+                    if count == 0 {
+                        break;
+                    }
+                    window.append(&buf[..count]);
+                }
+                Ok(())
+            })();
+            if seeded.is_err() {
+                self.error = true;
+                return;
+            }
+        }
+        self.window = Some(window);
+    }
+
     pub(super) fn append(&mut self, bytes: &[u8]) {
+        if self.error {
+            return;
+        }
+        self.ensure_window_on_overflow(bytes.len());
         if self.error {
             return;
         }

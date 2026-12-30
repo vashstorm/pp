@@ -139,25 +139,30 @@ impl Storage {
         &self,
         id: usize,
         depth: usize,
-        visited: &mut std::collections::HashSet<usize>,
+        marks: &mut Vec<u32>,
+        generation: u32,
     ) -> io::Result<()> {
         if depth > 128 {
             return Err(invalid());
         }
-        if !visited.insert(id) {
+        if id >= self.nodes.len() {
+            return Err(invalid());
+        }
+        if marks[id] == generation {
             return Ok(());
         }
-        match self.nodes.get(id).ok_or_else(invalid)? {
+        marks[id] = generation;
+        match &self.nodes[id] {
             Node::Scalar(_) => Ok(()),
             Node::Array(ids) => {
                 for &child in ids {
-                    self.validate_tree(child, depth + 1, visited)?;
+                    self.validate_tree(child, depth + 1, marks, generation)?;
                 }
                 Ok(())
             }
             Node::Object(ids) => {
                 for &child in ids.values() {
-                    self.validate_tree(child, depth + 1, visited)?;
+                    self.validate_tree(child, depth + 1, marks, generation)?;
                 }
                 Ok(())
             }
@@ -252,6 +257,8 @@ pub struct Reader<R> {
     reader: LineReader<R>,
     storage: Storage,
     header: bool,
+    visited_marks: Vec<u32>,
+    visited_gen: u32,
 }
 
 impl<R: BufRead> Reader<R> {
@@ -260,6 +267,8 @@ impl<R: BufRead> Reader<R> {
             reader: LineReader::new(reader),
             storage: Storage::default(),
             header: false,
+            visited_marks: Vec::new(),
+            visited_gen: 0,
         }
     }
 
@@ -295,13 +304,24 @@ impl<R: BufRead> Reader<R> {
                 value,
             })
         } else {
+            let marks = &mut self.visited_marks;
+            self.visited_gen = self.visited_gen.wrapping_add(1);
+            if self.visited_gen == 0 {
+                marks.fill(0);
+                self.visited_gen = 1;
+            }
+            let generation = self.visited_gen;
             let value = self.storage.decode_with(line, |storage, root| {
                 if should_expand(storage, root) {
                     let mut remaining = MAX_EXPANDED_NODES;
                     storage.expand(root, 0, &mut remaining).map(Some)
                 } else {
-                    let mut visited = std::collections::HashSet::new();
-                    storage.validate_tree(root, 0, &mut visited).map(|()| None)
+                    if marks.len() < storage.nodes.len() {
+                        marks.resize(storage.nodes.len(), 0);
+                    }
+                    storage
+                        .validate_tree(root, 0, marks, generation)
+                        .map(|()| None)
                 }
             })?;
             Ok(DecodedRecord::Entry {
@@ -533,8 +553,8 @@ mod tests {
         assert!(
             storage
                 .decode_with(bad, |s, r| {
-                    let mut visited = std::collections::HashSet::new();
-                    s.validate_tree(r, 0, &mut visited)
+                    let mut marks = vec![0u32; s.nodes.len()];
+                    s.validate_tree(r, 0, &mut marks, 1)
                 })
                 .is_err()
         );
@@ -555,8 +575,8 @@ mod tests {
         assert!(
             storage
                 .decode_with(&dag_json, |s, r| {
-                    let mut visited = std::collections::HashSet::new();
-                    s.validate_tree(r, 0, &mut visited)
+                    let mut marks = vec![0u32; s.nodes.len()];
+                    s.validate_tree(r, 0, &mut marks, 1)
                 })
                 .is_ok()
         );

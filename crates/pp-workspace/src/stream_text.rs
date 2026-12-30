@@ -1,5 +1,7 @@
 //! Incremental UTF-8 streaming byte decoder that keeps incomplete multibyte prefixes across read boundaries.
 
+use std::borrow::Cow;
+
 #[derive(Default)]
 pub struct StreamText {
     tail: [u8; 4],
@@ -7,7 +9,12 @@ pub struct StreamText {
 }
 
 impl StreamText {
-    pub fn append_delta(&mut self, mut bytes: &[u8]) -> String {
+    pub fn append_delta<'a>(&mut self, mut bytes: &'a [u8]) -> Cow<'a, str> {
+        if self.tail_len == 0
+            && let Ok(text) = std::str::from_utf8(bytes)
+        {
+            return Cow::Borrowed(text);
+        }
         let mut delta = String::with_capacity(bytes.len() + self.tail_len);
         while self.tail_len > 0 && !bytes.is_empty() {
             let count = (self.tail.len() - self.tail_len).min(bytes.len());
@@ -24,7 +31,7 @@ impl StreamText {
             self.tail[..tail.len()].copy_from_slice(tail);
             self.tail_len = tail.len();
         }
-        delta
+        Cow::Owned(delta)
     }
 
     pub fn finish_delta(&mut self) -> String {

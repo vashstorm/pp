@@ -59,11 +59,11 @@ use super::super::sandbox_denied_entry;
 pub(super) struct LazyWalk {
     walk: ignore::Walk,
     root: PathBuf,
-    cwd: PathBuf,
     matcher: Option<GlobMatcher>,
     raw_plain: bool,
     token: CancellationToken,
     deadline: Instant,
+    checked: usize,
     aborted: bool,
 }
 
@@ -75,10 +75,14 @@ impl Iterator for LazyWalk {
             return None;
         }
         for item in self.walk.by_ref() {
-            if let Err(error) = check(&self.token, self.deadline) {
+            if (self.token.is_cancelled()
+                || (self.checked & 0x3f == 0 && Instant::now() >= self.deadline))
+                && let Err(error) = check(&self.token, self.deadline)
+            {
                 self.aborted = true;
                 return Some(Err(error));
             }
+            self.checked = self.checked.wrapping_add(1);
             let Ok(item) = item else { continue };
             if !item.file_type().is_some_and(|f| f.is_file()) {
                 continue;
@@ -91,14 +95,10 @@ impl Iterator for LazyWalk {
             {
                 continue;
             }
-            let display = path
-                .strip_prefix(&self.cwd)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .into_owned();
             return Some(Ok(Target {
                 path: path.to_owned(),
-                display,
+                // Populated lazily in `run_file` only when the file matches, warns, or errors.
+                display: String::new(),
                 ranges: vec![],
                 explicit: false,
             }));
@@ -563,11 +563,11 @@ pub(super) fn parse_paths(
         let stream = LazyWalk {
             walk: builder.build(),
             root,
-            cwd: cwd.to_owned(),
             matcher,
             raw_plain: !raw.contains('/'),
             token: token.clone(),
             deadline,
+            checked: 0,
             aborted: false,
         };
         if one_entry {

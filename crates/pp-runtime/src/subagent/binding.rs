@@ -132,6 +132,7 @@ impl Binding {
             dir: Mutex::new(dir),
             user,
             plugin_agent_sources: Mutex::new(Vec::new()),
+            custom_roles_cache: Mutex::new(None),
             factory: Mutex::new(Some(factory)),
             validate,
             write_lock: Mutex::new(None),
@@ -242,12 +243,31 @@ impl Binding {
     }
     pub(super) fn custom_roles(&self) -> Vec<Definition> {
         let plugin_sources = lock(&self.inner.plugin_agent_sources).clone();
-        catalog::discover(
+        let fingerprint =
+            catalog::fingerprint_sources(&self.cwd, &self.inner.user, &plugin_sources);
+        {
+            let cache = lock(&self.inner.custom_roles_cache);
+            if let Some(entry) = cache.as_ref()
+                && entry.cwd == self.cwd
+                && entry.plugin_sources == plugin_sources
+                && entry.fingerprint == fingerprint
+            {
+                return entry.definitions.clone();
+            }
+        }
+        let definitions = catalog::discover(
             &self.cwd,
             &self.inner.user,
             &plugin_sources,
             &self.inner.settings,
-        )
+        );
+        *lock(&self.inner.custom_roles_cache) = Some(super::CustomRolesCache {
+            cwd: self.cwd.clone(),
+            plugin_sources,
+            fingerprint,
+            definitions: definitions.clone(),
+        });
+        definitions
     }
     pub(super) fn available_roles<'a>(
         &'a self,

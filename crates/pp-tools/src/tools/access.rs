@@ -221,17 +221,22 @@ impl Tools {
         self.eval_interpreter.clone_from(&settings.interpreter);
         self.eval_js_runtime.clone_from(&settings.js_runtime);
         if settings.enabled && self.allows_eval() {
-            let probe_policy = match self
-                .sandbox
-                .view(self.permission.sandbox_mode())
-                .policy()
-                .and_then(|active| match active {
+            let active_view = self.sandbox.view(self.permission.sandbox_mode());
+            let active_status = active_view.status();
+            let probe_policy = if active_status.effective == pp_sandbox::EffectiveMode::Off
+                && active_status.warning().is_none()
+            {
+                Ok(None)
+            } else {
+                active_view.policy().and_then(|active| match active {
                     Some(_) => self
                         .sandbox
                         .view(Some(pp_config::config::SandboxMode::ReadOnly))
                         .policy(),
                     None => Ok(None),
-                }) {
+                })
+            };
+            let probe_policy = match probe_policy {
                 Ok(policy) => policy,
                 Err(error) => {
                     tracing::warn!(
@@ -245,20 +250,23 @@ impl Tools {
                     return;
                 }
             };
-            self.eval_py_available = pp_eval::probe_python_with_options(
-                &self.cwd,
-                self.eval_interpreter.as_deref(),
-                probe_policy.as_deref(),
-                false,
-            )
-            .is_ok();
-            self.eval_js_available = pp_eval::probe_js_with_sandbox(
-                &self.cwd,
-                self.eval_js_runtime.as_deref(),
-                probe_policy.as_deref(),
-            )
-            .ok()
-            .map(|rt| rt.kind);
+            let cwd = &self.cwd;
+            let py_interp = self.eval_interpreter.as_deref();
+            let js_rt = self.eval_js_runtime.as_deref();
+            let policy_ref = probe_policy.as_deref();
+            let (py_ok, js_kind) = std::thread::scope(|scope| {
+                let js_handle = scope.spawn(move || {
+                    pp_eval::probe_js_with_sandbox(cwd, js_rt, policy_ref)
+                        .ok()
+                        .map(|rt| rt.kind)
+                });
+                let py_ok =
+                    pp_eval::probe_python_with_options(cwd, py_interp, policy_ref, false).is_ok();
+                let js_kind = js_handle.join().unwrap_or(None);
+                (py_ok, js_kind)
+            });
+            self.eval_py_available = py_ok;
+            self.eval_js_available = js_kind;
         } else {
             self.eval_py_available = false;
             self.eval_js_available = None;

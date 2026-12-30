@@ -401,55 +401,61 @@ impl PluginRegistry {
             }
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name));
-        let counts_cache = store::read_install_counts_cache(&self.plugins_dir);
         let mut marketplace_plugins = Vec::new();
-        for (mkt_name, record) in &data.marketplaces {
-            if let Some(last_err) = &record.last_error {
-                diagnostics.push(format!("marketplace `{mkt_name}`: {last_err}"));
-                structured_diagnostics.push(PluginDiagnostic {
-                    source: format!("marketplace:{mkt_name}"),
-                    message: last_err.clone(),
-                });
-            }
-            match manifest::read_marketplace_manifest(&record.path) {
-                Ok(manifest) => {
-                    for entry in manifest.plugins {
-                        let installed_entry =
-                            entries.iter().find(|plugin| plugin.name == entry.name);
-                        let installed = installed_entry.is_some();
-                        let enabled = installed_entry.is_some_and(|plugin| plugin.enabled);
-                        let full_key = format!("{}@{mkt_name}", entry.name);
-                        let install_count = entry
-                            .install_count
-                            .or_else(|| counts_cache.counts.get(&full_key).copied())
-                            .or_else(|| counts_cache.counts.get(&entry.name).copied());
-                        let tags = entry.all_tags();
-                        let unsupported_reason = entry.source.unsupported_reason();
-                        marketplace_plugins.push(MarketplacePlugin {
-                            name: entry.name,
-                            display_name: entry.display_name,
-                            marketplace: mkt_name.clone(),
-                            version: entry.version,
-                            description: entry.description,
-                            author: entry.author.map(|a| a.name().to_owned()),
-                            category: entry.category,
-                            homepage: entry.homepage,
-                            tags,
-                            source: entry.source.display(),
-                            unsupported_reason,
-                            install_count,
-                            installed,
-                            enabled,
-                        });
-                    }
-                }
-                Err(error) => {
-                    let msg = format!("{error:#}");
-                    diagnostics.push(format!("marketplace `{mkt_name}`: {msg}"));
+        if !data.marketplaces.is_empty() {
+            let counts_cache = store::read_install_counts_cache(&self.plugins_dir);
+            let installed_by_name: std::collections::HashMap<&str, bool> = entries
+                .iter()
+                .map(|plugin| (plugin.name.as_str(), plugin.enabled))
+                .collect();
+            for (mkt_name, record) in &data.marketplaces {
+                if let Some(last_err) = &record.last_error {
+                    diagnostics.push(format!("marketplace `{mkt_name}`: {last_err}"));
                     structured_diagnostics.push(PluginDiagnostic {
                         source: format!("marketplace:{mkt_name}"),
-                        message: msg,
+                        message: last_err.clone(),
                     });
+                }
+                match manifest::read_marketplace_manifest(&record.path) {
+                    Ok(manifest) => {
+                        for entry in manifest.plugins {
+                            let installed_state =
+                                installed_by_name.get(entry.name.as_str()).copied();
+                            let installed = installed_state.is_some();
+                            let enabled = installed_state.unwrap_or(false);
+                            let full_key = format!("{}@{mkt_name}", entry.name);
+                            let install_count = entry
+                                .install_count
+                                .or_else(|| counts_cache.counts.get(&full_key).copied())
+                                .or_else(|| counts_cache.counts.get(&entry.name).copied());
+                            let tags = entry.all_tags();
+                            let unsupported_reason = entry.source.unsupported_reason();
+                            marketplace_plugins.push(MarketplacePlugin {
+                                name: entry.name,
+                                display_name: entry.display_name,
+                                marketplace: mkt_name.clone(),
+                                version: entry.version,
+                                description: entry.description,
+                                author: entry.author.map(|a| a.name().to_owned()),
+                                category: entry.category,
+                                homepage: entry.homepage,
+                                tags,
+                                source: entry.source.display(),
+                                unsupported_reason,
+                                install_count,
+                                installed,
+                                enabled,
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        let msg = format!("{error:#}");
+                        diagnostics.push(format!("marketplace `{mkt_name}`: {msg}"));
+                        structured_diagnostics.push(PluginDiagnostic {
+                            source: format!("marketplace:{mkt_name}"),
+                            message: msg,
+                        });
+                    }
                 }
             }
         }

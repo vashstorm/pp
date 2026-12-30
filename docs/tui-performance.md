@@ -111,6 +111,24 @@ Completions provider、隔离 HOME、release 二进制）：进程 CPU 0.84–0.
 
 > 说明：微基准临时探针已在验证后移除；工作区全量 `nextest`（975 项）通过 972 项，仅有的 3 项失败均源于未推送的上游局部提交（`9bee522` 引入 `/setup` 导致 `setting_general_tabs_persist_revert_and_geometry` 命中两项、`605cde1`/`f6188a4` 引入工具卡片背景与色相调整导致 `tool_folding_omp_read_default_summary_resume_and_native_scrollback` 与 `transcript_blocks_diff_replace_edit_and_write_cards` 颜色断言失效）。
 
+## 第五轮改动与复测
+
+本轮面向 Surface 输出带宽、预折行绘制、文本折行、流式缓冲与高频面板做了系统优化（同机 release 中位数，详见 `docs/perf.md` 第 6 节）：
+
+- **Surface 紧凑直写 ANSI 发射器**：`Surface::paint_images` 替代 `CrosstermBackend::draw`，按 `cell_display_width` 推进 `expected_cursor`（宽字符后不再每格发送 `MoveTo`），独立跟踪 `fg`/`bg`/modifier 并在图形转义 `\x1b`、VS16 `\u{FE0F}`、`ForcedWidth` 与行末重置状态；`diff_shifted_into` 与 `cell_display_width` 为单字节 ASCII 与常用框线符号增加快路径。
+- **零分配折行与行渲染**：`transcript::wrap::visit_wrapped_rows` 补齐可打印 ASCII 切片与静态 tab 切片快路径；`Transcript::render_entry_layouts` 对预折行 `LayoutContent::Styled` 直接渲染跳过每行 `Vec<Span>` + `Paragraph` 分配；`classic::paint_chrome` 直接填充单元格替代 `"─".repeat(width)`。
+- **Markdown、高亮、流式缓冲与异步排版**：`CachedBlock::Code` 增加 `Arc::ptr_eq` 短路；`highlight::grapheme_spans` 增加 ASCII 快路径并复用 `fed` 缓冲区；`StreamBuffer` 改为有界前缀 ASCII 检测；`render_worker` 改为队列空闲时预热 `SYNTAXES` 并引入无锁 `pending_jobs: AtomicUsize` 覆盖在飞任务；`image_terminal::detect` 在非 `tmux` 终端通过 `\x1b[5n` → `\x1b[0n` DSR 哨兵提前结束 40 ms 静默等待。
+- **高频面板**：`files::entries` 改用零分配 ASCII 大小写不敏感匹配 + `select_nth_unstable_by`（20k 文件 `@` 搜索排序 **44.79 ms → 1.06 ms，−97.6%**）；`tree_layout::draw_tree` 使用 `partition_point` 二分视口裁剪；`context_panel::draw_grid` 直接按 `&Line` 逐行渲染零克隆；`tool_display::head` 惰性收集前 N 行。
+
+| 用例 / 探针 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `Surface::paint_images` 160×48 CJK+代码 30 帧耗时 / 输出字节 | 4,272 µs / 627,978 B | 3,197 µs / 358,782 B | −25.2% / −42.9% |
+| `transcript::wrap::visit_wrapped_rows`（5k 行 ASCII） | 6,303 µs | 1,137 µs | −82.0% |
+| `MarkdownDocument` 增量排版 × 100 | 2,206 µs | 2,084 µs | −5.5% |
+| `files::entries`（20k 文件 `@` 搜索排序） | 44,787 µs | 1,060 µs | −97.6% |
+| `tui_runtime_responsiveness`（`protocol=response code=false`）`input_p95` / `esc` | 0 / 20 ms | 0 / 20 ms | 持平 |
+| `tui_runtime_responsiveness`（`protocol=response code=true`）`input_p95` / `esc` | 0 / 38 ms | 0 / 23 ms | Esc −39.5% |
+
 ## 本机测量
 
 使用 release 构建、160×48 PTY、隔离 HOME 和回环模拟模型服务。负载为 400 段含中文和样式的文本、100 行 Rust 代码，随后发送 1500 个分片，分片间隔约 2ms。优化前使用既有 33ms 刷新间隔，优化后设为 30 FPS；交替运行三组，取中位数。CPU 时间包含进程启动及取消收尾，输出量覆盖流式阶段及退出。

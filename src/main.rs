@@ -1124,15 +1124,22 @@ fn run(
                 )?;
             }
         }
-        let model_refresh = global_dir
-            .as_ref()
-            .ok()
-            .filter(|_| migrated)
-            .and_then(|dir| {
-                pp_config::auth::refresh::Worker::start(dir.clone(), models)
-                    .inspect_err(|_| tracing::warn!("Could not start subscription model refresh"))
+        // Non-interactive `-p` exits after a single task and never consumes background refresh notifications.
+        let model_refresh = (use_tui || non_interactive_prompt.is_none())
+            .then(|| {
+                global_dir
+                    .as_ref()
                     .ok()
-            });
+                    .filter(|_| migrated)
+                    .and_then(|dir| {
+                        pp_config::auth::refresh::Worker::start(dir.clone(), models)
+                            .inspect_err(|_| {
+                                tracing::warn!("Could not start subscription model refresh")
+                            })
+                            .ok()
+                    })
+            })
+            .flatten();
         if use_tui {
             if let Ok(agent) = agent.as_mut()
                 && startup_permission == Some(pp_config::config::PermissionMode::Plan)

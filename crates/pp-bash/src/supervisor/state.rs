@@ -1,6 +1,8 @@
 //! Supervisor shared state, stop reasons and process group leases.
 
 use brush_core::ManagedGroup;
+#[cfg(target_os = "macos")]
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -13,9 +15,49 @@ use std::{
 use super::Permit;
 use super::process::ProcessRecord;
 
+#[cfg(target_os = "macos")]
+pub(super) const KQ_WAKE_IDENT: usize = 1;
+
+#[cfg(target_os = "macos")]
+fn create_kqueue() -> Option<OwnedFd> {
+    let fd = unsafe { libc::kqueue() };
+    if fd < 0 {
+        return None;
+    }
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFD) };
+    if flags >= 0 {
+        unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    }
+    let change = libc::kevent {
+        ident: KQ_WAKE_IDENT,
+        filter: libc::EVFILT_USER,
+        flags: libc::EV_ADD | libc::EV_CLEAR,
+        fflags: 0,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    let rc = unsafe {
+        libc::kevent(
+            owned.as_raw_fd(),
+            &change,
+            1,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    if rc < 0 {
+        return None;
+    }
+    Some(owned)
+}
+
 pub(super) struct Shared {
     pub(super) state: Mutex<State>,
     pub(super) wake: Condvar,
+    #[cfg(target_os = "macos")]
+    pub(super) kqueue: Option<OwnedFd>,
     /// Monitor wakeup counter: incremented on every wakeup trigger. The monitor uses it to distinguish "woken
     /// by an event" from "poll timeout" so a state change returns to the 5ms baseline instead of backing off
     /// further.
@@ -27,6 +69,8 @@ impl Shared {
         Self {
             state: Mutex::new(State::new(deadline)),
             wake: Condvar::new(),
+            #[cfg(target_os = "macos")]
+            kqueue: create_kqueue(),
             generation: AtomicU64::new(0),
         }
     }
@@ -37,6 +81,27 @@ impl Shared {
     pub(super) fn notify(&self) {
         self.generation.fetch_add(1, Ordering::Release);
         self.wake.notify_all();
+        #[cfg(target_os = "macos")]
+        if let Some(kq) = &self.kqueue {
+            let trigger = libc::kevent {
+                ident: KQ_WAKE_IDENT,
+                filter: libc::EVFILT_USER,
+                flags: 0,
+                fflags: libc::NOTE_TRIGGER,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            };
+            unsafe {
+                libc::kevent(
+                    kq.as_raw_fd(),
+                    &trigger,
+                    1,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null(),
+                );
+            }
+        }
     }
 
     pub(super) fn generation(&self) -> u64 {

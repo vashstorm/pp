@@ -168,7 +168,7 @@ fn rewrite(
     );
     edits.sort_by_key(|e| e.position);
     let count = edits.len();
-    let mut out = String::new();
+    let mut out = String::with_capacity(source.len());
     let mut cursor = 0;
     for e in edits {
         ensure!(

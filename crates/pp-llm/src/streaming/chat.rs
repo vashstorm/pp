@@ -138,7 +138,12 @@ impl ChatChunk {
                 .entry("object")
                 .or_insert_with(|| "chat.completion.chunk".into());
         }
-        let native = serde_path_to_error::deserialize(value).map_err(chat_decode_error)?;
+        // Fast path: deserialize directly from `&value` without serde_path_to_error path tracking;
+        // only fall back to `serde_path_to_error` when decoding actually fails so error diagnostics remain identical.
+        let native = match CreateChatCompletionStreamResponse::deserialize(&value) {
+            Ok(native) => native,
+            Err(_) => serde_path_to_error::deserialize(value).map_err(chat_decode_error)?,
+        };
         Ok(Self {
             native,
             thinking,

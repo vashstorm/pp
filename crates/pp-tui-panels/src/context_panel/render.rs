@@ -506,7 +506,9 @@ fn draw_grid(
         }
         lines
     });
-    frame.render_widget(Paragraph::new(lines.clone()), area);
+    for (i, line) in lines.iter().enumerate().take(usize::from(area.height)) {
+        frame.render_widget(line, Rect::new(area.x, area.y + i as u16, area.width, 1));
+    }
 }
 
 fn build_grid_cells(report: &ContextReport) -> [GridCell; GRID_CELLS] {

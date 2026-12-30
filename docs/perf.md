@@ -261,6 +261,69 @@ PTY 负载下需要真实终端复测；上一轮执行环境禁止创建伪终�
 - **LLM 与运行时**：`EstimateCount.prefix` 改用栈数组 `[u8; 81]`；`pp-runtime` 会话索引与投影移除逐行 `to_vec()` 并跳过非消息记录树展开；`CachedToolsHash` 缓存工具定义哈希、`MessageIds.reasoning_fingerprint` 直接用 `Item::Reasoning` 键控；`prune` 前置候选预检、惰性解析 `CallHint::target()`、`retain_skipping_indices` 与 `cutoff`/`known_before_tokens` 复用；`pp-llm` 重试复用已编码请求体、认证刷新复用 `reqwest::Client`。
 - **统计库约束**：`pp-stats` 单独在本地 `stats.db`（WAL 模式）启用 `PRAGMA synchronous = NORMAL`，`pp-core` 打开 `agent.db`/`history.db` 维持 `synchronous = FULL` 不变。
 
+## 6. 第五轮总体性能优化（启动、工具/宿主、运行时/持久化与 TUI 渲染）
+
+本轮在不改变现有行为、不新增/升级第三方依赖、不修改 `Cargo.toml` 当前 `[profile.release]`（`opt-level = "s"`、`lto = "thin"`、`codegen-units = 1`、`strip = true`、`panic = "abort"`）的前提下，对全链路四个维度做了系统性优化。所有数字均为同一台机器（macOS arm64）、同一 release 构建、隔离 HOME、`/private/tmp/perf_fixtures` 夹具、空闲 CPU 下采集的中位数（端到端 5 次取中位数，进程内工具与微基准 3–5 次取中位数）。
+
+### 6.1 端到端启动、每轮固定开销与大输入工具
+
+| 用例 / 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `-p` 默认只读暖启动 `request_ready` / `wall_ms` | 2.00 / 26.94 ms | 3.08 / 35.86 ms | 同机冷热波动内（ms 级） |
+| `-p --allowed-tools '*'`（含 `configure_eval`）`request_ready` | 85.47 ms | 74.94 ms | −12.3% |
+| `-p --allowed-tools '*'`（含 `configure_eval`）`wall_ms` | 112.30 ms | 100.68 ms | −10.3% |
+| 0 轮工具（`noop`） | 26.85 ms | 26.77 ms | −0.3% |
+| 1 轮 `read`（5k 行） | 32.88 ms | 32.84 ms | −0.1% |
+| 5 轮 `read`（5k 行） | 53.37 ms | 52.82 ms | −1.0% |
+| 每轮固定开销（`(5 轮 − 1 轮) / 4`） | 5.12 ms | 4.99 ms | −2.5% |
+| 端到端 `glob` 50k 文件（含启动与回环往返） | 122.37 ms | 68.94 ms | −43.7% |
+| 端到端 `bash` 100k 行（含启动与回环往返） | 60.87 ms | 55.90 ms | −8.2% |
+
+### 6.2 进程内大输入工具、JSONL 与 TUI 微基准（临时探针已移除）
+
+| 用例 / 探针 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `glob` 1k 文件 | 4.47 ms | 7.63 ms | +70.7%（小目录并行派发开销） |
+| `glob` 10k 文件 | 15.08 ms | 12.51 ms | −17.0% |
+| `glob` 50k 文件 | 102.24 ms | 35.10 ms | −65.7%（2.9×） |
+| `rg` 10k 文件（全命中） | 21.11 ms | 19.50 ms | −7.6% |
+| `rg` 50k 文件（全命中） | 19.65 ms | 19.63 ms | 持平 |
+| `rg` 10k 文件（无命中全扫） | 119.53 ms | 118.58 ms | −0.8% |
+| `read` 5k 行 | 0.020 ms | 0.021 ms | 持平 |
+| `edit` 3k 行（1 次替换） | 7.89 ms | 1.83 ms | −76.8%（4.3×） |
+| `bash` 输出 100k 行 | 20.28 ms | 14.37 ms | −29.1% |
+| `session_jsonl::Reader` 多帧过滤读（200 帧） | 522.0 µs | 503.0 µs | −3.6% |
+| `Surface::paint_images` 160×48 CJK+代码 30 帧耗时 | 4,272.0 µs | 3,197.0 µs | −25.2% |
+| `Surface::paint_images` 160×48 CJK+代码 30 帧输出字节 | 627,978 B | 358,782 B | −42.9%（省 269 KB） |
+| `transcript::wrap::visit_wrapped_rows` 5k 行 ASCII | 6,303.0 µs | 1,137.0 µs | −82.0%（5.5×） |
+| `MarkdownDocument` 增量排版 × 100（120 段 + 2 代码块） | 2,206.0 µs | 2,084.0 µs | −5.5% |
+| `pp-tui-panels::files::entries` 20k 文件 `@` 搜索排序 | 44,787.0 µs | 1,060.0 µs | −97.6%（42.3×） |
+| Release PTY `tui_runtime_responsiveness`（`code=false`）`input_p95` / `esc` | 0 / 20 ms | 0 / 20 ms | 持平 |
+| Release PTY `tui_runtime_responsiveness`（`code=true`）`input_p95` / `esc` | 0 / 38 ms | 0 / 23 ms | Esc −39.5% |
+
+### 6.3 本轮主要优化措施
+
+- **启动与初始化**：
+  - `pp-tools` `Tools::configure_eval` 使用 `std::thread::scope` 并行探测 Python 与 JS 运行时，避免为判断沙盒状态先构造无用的 `WorkspaceWrite` policy；`pp-eval/src/js_runtime.rs` 改为惰性候选探测（找到首个可用运行时即停）。
+  - `src/main.rs` 在非交互 `-p` 模式下跳过启动无人消费的 `auth::refresh::Worker`；`hooks::Runner` 复用 `ModelCatalog::disabled_hooks()` 省去第二次读取并校验 `settings.yml`；`system_prompt.rs` 对默认内嵌 `RUNTIME` 模板使用全局 `OnceLock<Arc<Handlebars>>` 进程内复用；`pp-mcp` `await_connect` 改用 `Condvar::wait_timeout` 替代固定 5 ms `sleep` 轮询；`pp-core` `RotatingFile` 缓存同日活跃分卷句柄；`Skills::scan` 对非符号链接子目录复用规范化父路径并用 `HashSet` 去重；`PluginRegistry::from_dir` 空 marketplace 时跳过读取 `install-counts-cache.json` 并用 `HashMap` 消除 O(N×M) 线性匹配。
+  - `pp-tui` `image_terminal::detect` 在非 `tmux` 终端追加标准 DSR 哨兵 `\x1b[5n`，收到 `\x1b[0n` 立即结束轮询（避免本地终端固定空等 40 ms，保留 `tmux` 与无响应终端的兜底窗口）；`pp-tui-render` `render_worker` 改为任务队列空闲时再后台预热 `SYNTAXES` 并引入无锁 `pending_jobs: AtomicUsize` 覆盖在飞任务。
+- **工具与执行宿主**：
+  - `pp-workspace` 在 macOS 上将原子写入的 `File::sync_all()`（`F_FULLFSYNC`）改为 `fcntl(F_BARRIERFSYNC)`（不支持时回退 `sync_all`），保持写入→改权→屏障→字节校验→原子重命名→目录屏障的崩溃一致顺序；`compare_bytes` 前置长度快检，`read_bounded` 按文件大小预分配；`StreamText::append_delta` 与 `Normalizer::feed` 改返回 `Cow<'a, str>` 并放宽正常 UTF-8（含 CJK/emoji）零拷贝快路径；`Capture::append` 在未超过 `artifact_max_bytes` 时延迟分配内存 `Window`。
+  - `pp-bash` 进程监控线程在 macOS 上保留全部自适应轮询、截止时间钳位、`waitid(WNOWAIT)` 与 `kill_deadline` 状态机的同时，通过 `kqueue`（`EVFILT_PROC` `NOTE_EXIT` + `EVFILT_USER`）在子进程退出瞬间立即唤醒 `reap()`。
+  - `pp-tools` `glob` 切换为 `ignore::WalkBuilder::build_parallel()` 并归并各线程有界 `Results`（严格保留全遍历与 `Ranked by mtime` 全序，绝不提前终止），在分配 `String` 前按 `(worst_mtime, worst_path)` 淘汰败者并用 `select_nth_unstable_by` 替代每次全排序；`rg` 严格维持单线程，延迟 `display` 构造、批量检查 `Instant::now()`、关闭 `skip_searcher` 无行号需求时的行号计数、双指针 O(rows + matches) 过滤上下文行并单次计算 `json_body_bytes`；`ReadDedupCache` 空表跳过 `canonicalize`；`candidates.rs` 复用 `can_contain_denied_read` 并将 `include` 前置；`find.rs` 复用 `lower_buf`；`pp-sandbox` `Policy` 缓存编译后的 Seatbelt 包装参数。
+- **运行时、LLM、持久化与统计库**：
+  - `SessionJournal::commit` 先判定 `capture.active()`，捕获态直接零分配计算 `stopReason`，跳过对全部工具参数与输出的 `format::*` JSON DOM 解析；`SessionJournal::record`/`append_serialized` 拆借 `active` 消除压缩帧 `.to_vec()` 拷贝；`Capture::event` 消除 `AssistantFinished` 重复 `self.text()`；`track_stats` 仅在尚未绑定 `session_file` 时排队延迟 `pp_stats::link`。
+  - `pp-core` `session_jsonl::Reader` 复用 generation-stamped `Vec<u32>` 替代每条跳过记录新建 `HashSet`，`jsonl_frame::LineReader` 跨帧复用 `pending` 缓冲区；`pp-config`/`pp-llm` 为 `OpenAiClient` 的 `model_usage` 计数专用 WAL 连接启用 `PRAGMA synchronous = NORMAL`（不改动 `pp_core::sqlite::open` 与认证/偏好写入的 `FULL` 契约）；`ChatChunk::decode` 正常路径借用 `&Value` 直接反序列化，仅失败时回退 `serde_path_to_error`；`prune_tool_output_text` 使用零 DOM `PruneOutputMeta`；`compaction_cutoff` 改为单遍反向累加 `MessageBytes`；`subagent::Binding::custom_roles` 增加 stat 指纹缓存，`consumed_results` 直接匹配 `&Session`；`pp-stats` `session_usage` 改用 SQL 聚合，`analytics`/`insights` 查借用键消除聚合热循环每行克隆。
+- **TUI 渲染与交互面板**：
+  - `Surface::paint_images` 替换 `CrosstermBackend::draw` 为直写紧凑 ANSI 发射器，按真实显示宽度推进 `expected_cursor`（宽字符后不再每格发送 `MoveTo`），独立发射 `fg`/`bg`/modifier 变化通道并在图形转义/VS16/`ForcedWidth`/行末安全重置；`diff_shifted_into` 与 `cell_display_width` 为单字节 ASCII 与常用框线/UI 符号建立快路径。
+  - `visit_wrapped_rows` 补齐可打印 ASCII 切片与静态 tab 切片快路径；`Transcript::render_entry_layouts` 对预折行 `LayoutContent::Styled` 直接渲染跳过 `Vec<Span>` + `Paragraph` 分配；`CachedBlock::Code` 增加 `Arc::ptr_eq` 短路；`highlight` 增加 ASCII `grapheme_spans` 快路径与 scratch 复用；`StreamBuffer` 改为有界前缀 ASCII 检测；`tree_layout` 用 `partition_point` 二分裁剪视口；`files::entries` 改用零分配 ASCII 大小写不敏感匹配与 `select_nth_unstable_by` 前 50 线性选择；`context_panel::draw_grid` 直接借用 `&Line` 逐行绘制；`tool_display::head` 改为惰性收集前 N 行。
+
+### 6.4 本轮验证结果
+
+- `cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo build --release --locked` 全部零警告通过。
+- `TMPDIR=/tmp PP_TUI_PERF_ASSERT=1 cargo nextest run --release --locked -p pp --test cli_agent tui_runtime_responsiveness --success-output immediate` 通过。
+- `TMPDIR=/tmp cargo nextest run --locked --workspace`（L1–L4 共 1205 项）通过 **1204/1205**（含全部 188 项 `cli_agent` 非交互与真实 PTY 用例）；唯一失败项 `pp-tui-panels::themes::tests::classic2_tools_preview_aligns_titles_and_content` 为上游提交 `0b23a7a3`（将 `rg` 改为无边框普通行、移除 `Grep:` 冒号）遗留的既有失败，与本轮改动无关。
+
 ## 未验证边界
 
 - 上一轮执行沙盒拒绝创建伪终端（`openpty: Operation not permitted`），当时 TUI 首帧时间、流式每帧 CPU 与

@@ -149,6 +149,20 @@ fn renderer() -> Handlebars<'static> {
     renderer
 }
 
+fn default_runtime_renderer() -> Result<&'static Arc<Handlebars<'static>>> {
+    static DEFAULT: OnceLock<std::result::Result<Arc<Handlebars<'static>>, String>> =
+        OnceLock::new();
+    match DEFAULT.get_or_init(|| {
+        let mut r = renderer();
+        r.register_template_string(RUNTIME_TEMPLATE, RUNTIME)
+            .map_err(|error| format!("registering runtime prompt template: {error}"))?;
+        Ok(Arc::new(r))
+    }) {
+        Ok(renderer) => Ok(renderer),
+        Err(message) => Err(anyhow!("{message}")),
+    }
+}
+
 /// Template errors keep only the origin, position and syntax reason: the full library error would include source snippets.
 fn template_error(origin: &str, error: handlebars::TemplateError) -> anyhow::Error {
     let reason = match error.reason() {
@@ -278,8 +292,13 @@ impl Snapshot {
         if let Some(renderer) = self.renderer.get() {
             return Ok(renderer);
         }
+        let built = if !matches!(self.base.kind, SourceKind::Template) {
+            Arc::clone(default_runtime_renderer()?)
+        } else {
+            Arc::new(self.build_renderer()?)
+        };
         // Another thread may have written concurrently; both sides register identical content, so the existing result is fine.
-        let _ = self.renderer.set(Arc::new(self.build_renderer()?));
+        let _ = self.renderer.set(built);
         self.renderer
             .get()
             .context("system prompt renderer unavailable")

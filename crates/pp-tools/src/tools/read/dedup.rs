@@ -97,6 +97,9 @@ impl ReadDedupCache {
     }
 
     pub(crate) fn invalidate_path(&mut self, path: &Path) {
+        if self.entries.is_empty() {
+            return;
+        }
         let canonical = fs::canonicalize(path).ok();
         self.entries.retain(|key, entry| {
             let matches_canonical = canonical

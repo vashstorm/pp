@@ -127,14 +127,31 @@ enum MatchRank {
     Descendant,
 }
 
+/// Zero-allocation substring search (ASCII case-insensitive when `case_sensitive == false`).
 fn contains_match(haystack: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
-    if case_sensitive {
-        haystack.find(needle)
-    } else {
-        haystack
-            .to_ascii_lowercase()
-            .find(&needle.to_ascii_lowercase())
+    if needle.is_empty() {
+        return Some(0);
     }
+    if case_sensitive {
+        return haystack.find(needle);
+    }
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.len() > hb.len() {
+        return None;
+    }
+    let first = nb[0].to_ascii_lowercase();
+    let first_upper = first.to_ascii_uppercase();
+    let end = hb.len() - nb.len();
+    let mut i = 0;
+    while i <= end {
+        let b = hb[i];
+        if (b == first || b == first_upper) && hb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 fn match_rank(label: &str, prefix: &str, case_sensitive: bool) -> MatchRank {
@@ -158,9 +175,9 @@ fn match_rank(label: &str, prefix: &str, case_sensitive: bool) -> MatchRank {
 // Smart-case: all-lowercase queries match case-insensitively.
 pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<Entry<'a>> {
     let case_sensitive = prefix.chars().any(char::is_uppercase);
-    let mut entries: Vec<Entry<'a>> = Vec::new();
     let deep_file_search = !prefix.is_empty() && !prefix.ends_with(std::path::MAIN_SEPARATOR);
     if deep_file_search {
+        let mut ranked: Vec<((u8, usize), usize, &'a str, Entry<'a>)> = Vec::new();
         for (index, path) in paths.iter().enumerate() {
             let Some(relative) = path.strip_prefix(directory) else {
                 continue;
@@ -168,14 +185,6 @@ pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<En
             if relative.is_empty() || contains_match(relative, prefix, case_sensitive).is_none() {
                 continue;
             }
-            entries.push(Entry {
-                index,
-                path,
-                directory: false,
-            });
-        }
-        entries.sort_unstable_by_key(|entry| {
-            let relative = &entry.path[directory.len()..];
             let basename = relative
                 .rsplit(std::path::MAIN_SEPARATOR)
                 .next()
@@ -195,11 +204,25 @@ pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<En
             };
             let exact_case_bonus =
                 usize::from(!(relative.contains(prefix) || basename.contains(prefix)));
-            (rank, exact_case_bonus, relative)
-        });
-        entries.truncate(50);
-        return entries;
+            ranked.push((
+                rank,
+                exact_case_bonus,
+                relative,
+                Entry {
+                    index,
+                    path,
+                    directory: false,
+                },
+            ));
+        }
+        if ranked.len() > 50 {
+            ranked.select_nth_unstable_by(49, |a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+            ranked.truncate(50);
+        }
+        ranked.sort_unstable_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
+        return ranked.into_iter().map(|(_, _, _, entry)| entry).collect();
     }
+    let mut entries: Vec<Entry<'a>> = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         let Some(relative) = path.strip_prefix(directory) else {
             continue;
@@ -219,15 +242,20 @@ pub fn entries<'a>(paths: &'a [String], directory: &str, prefix: &str) -> Vec<En
             directory,
         });
     }
-    entries.sort_unstable_by_key(|entry| {
-        let label = &entry.path[directory.len()..];
-        (
-            match_rank(label, prefix, case_sensitive),
-            !entry.directory,
-            label,
-        )
-    });
-    entries
+    let mut ranked: Vec<(MatchRank, bool, &'a str, Entry<'a>)> = entries
+        .into_iter()
+        .map(|entry| {
+            let label = &entry.path[directory.len()..];
+            (
+                match_rank(label, prefix, case_sensitive),
+                !entry.directory,
+                label,
+                entry,
+            )
+        })
+        .collect();
+    ranked.sort_unstable_by(|a, b| (&a.0, a.1, a.2).cmp(&(&b.0, b.1, b.2)));
+    ranked.into_iter().map(|(_, _, _, entry)| entry).collect()
 }
 
 pub fn child<'a>(path: &'a str, directory: &str) -> Option<(&'a str, bool)> {

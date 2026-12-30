@@ -64,6 +64,10 @@ fn layout_paragraph(lines: &[WrapLine], width: usize, out: &mut Vec<Line<'static
         } else {
             for (i, mut line) in content.into_iter().enumerate() {
                 let pre = if i == 0 { &first } else { &rest };
+                if pre.is_empty() {
+                    out.push(Line::from(line));
+                    continue;
+                }
                 let mut spans = fit_prefix(
                     pre,
                     width.saturating_sub(spans_width(&line)).saturating_add(1),
@@ -104,6 +108,10 @@ pub(super) fn wrap_code_line(
         return;
     }
     for line in wrapped {
+        if rest.is_empty() {
+            out.push(Line::from(line));
+            continue;
+        }
         let mut spans = fit_prefix(
             rest,
             width.saturating_sub(spans_width(&line)).saturating_add(1),

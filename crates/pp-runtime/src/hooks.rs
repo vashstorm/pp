@@ -149,9 +149,19 @@ impl Runner {
         project: &Path,
         plugins: &PluginRegistry,
     ) -> Result<Self> {
-        let mut runner = Self::empty();
         let settings = pp_config::config::read_settings(&user.with_file_name("settings.yml"))?;
-        runner.disabled = RwLock::new(settings.disabled_hooks);
+        Self::load_with_plugins_and_disabled(user, project, plugins, settings.disabled_hooks)
+    }
+
+    /// Variant that reuses already-parsed `disabled_hooks` from `ModelCatalog` instead of re-reading `settings.yml`.
+    pub(crate) fn load_with_plugins_and_disabled(
+        user: &Path,
+        project: &Path,
+        plugins: &PluginRegistry,
+        disabled_hooks: std::collections::BTreeSet<String>,
+    ) -> Result<Self> {
+        let mut runner = Self::empty();
+        runner.disabled = RwLock::new(disabled_hooks);
         for (path, project) in [(user, false), (project, true)] {
             let settings = pp_config::config::read_hooks(path)?;
             let groups = Self::compile_groups(

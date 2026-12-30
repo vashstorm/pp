@@ -103,40 +103,80 @@ fn resolve_explicit_candidate(
     vec![cwd.join(expanded)]
 }
 
-fn collect_candidates(
+/// Probe candidates lazily in priority order, returning as soon as the first working runtime is
+/// found instead of stating every remaining `PATH` directory up front.
+fn probe_candidates_lazy(
     cwd: &Path,
     runtime_override: Option<&str>,
     base_env: &BTreeMap<String, String>,
-) -> Vec<PathBuf> {
-    if let Some(explicit) = runtime_override.map(str::trim).filter(|s| !s.is_empty()) {
-        return resolve_explicit_candidate(explicit, cwd, base_env);
-    }
-
-    let mut out = Vec::new();
+    sandbox: Option<&pp_sandbox::Policy>,
+) -> Result<(JsRuntimeKind, PathBuf)> {
     let mut seen = HashSet::new();
-    let mut push_if_exec = |candidate: PathBuf| {
-        if is_executable_file(&candidate) && seen.insert(candidate.clone()) {
-            out.push(candidate);
+    let mut tried_any = false;
+    let mut failures = Vec::new();
+    let mut try_one =
+        |candidate: PathBuf, require_exec: bool| -> Option<(JsRuntimeKind, PathBuf)> {
+            if require_exec && !is_executable_file(&candidate) {
+                return None;
+            }
+            if !seen.insert(candidate.clone()) {
+                return None;
+            }
+            tried_any = true;
+            match probe_candidate(&candidate, cwd, base_env, sandbox) {
+                Ok(kind) => Some((kind, candidate)),
+                Err(error) => {
+                    failures.push(format!("{error:#}"));
+                    None
+                }
+            }
+        };
+
+    if let Some(explicit) = runtime_override.map(str::trim).filter(|s| !s.is_empty()) {
+        for candidate in resolve_explicit_candidate(explicit, cwd, base_env) {
+            if let Some(found) = try_one(candidate, false) {
+                return Ok(found);
+            }
         }
-    };
+    } else {
+        // 1. Bun first: $BUN_INSTALL/bin/bun -> bun on PATH -> $HOME/.bun/bin/bun
+        if let Some(bun_install) = base_env.get("BUN_INSTALL").filter(|s| !s.is_empty())
+            && let Some(found) = try_one(PathBuf::from(bun_install).join("bin/bun"), true)
+        {
+            return Ok(found);
+        }
+        let path_env = base_env.get("PATH").map(String::as_str);
+        if let Some(path_env) = path_env {
+            for dir in env::split_paths(path_env) {
+                if let Some(found) = try_one(dir.join("bun"), true) {
+                    return Ok(found);
+                }
+            }
+        }
+        if let Some(home) = base_env.get("HOME").filter(|s| !s.is_empty())
+            && let Some(found) = try_one(PathBuf::from(home).join(".bun/bin/bun"), true)
+        {
+            return Ok(found);
+        }
+        // 2. Node.js fallback (>= 18): node on PATH
+        if let Some(path_env) = path_env {
+            for dir in env::split_paths(path_env) {
+                if let Some(found) = try_one(dir.join("node"), true) {
+                    return Ok(found);
+                }
+            }
+        }
+    }
 
-    // 1. Bun first: $BUN_INSTALL/bin/bun → bun on PATH → $HOME/.bun/bin/bun
-    if let Some(bun_install) = base_env.get("BUN_INSTALL").filter(|s| !s.is_empty()) {
-        push_if_exec(PathBuf::from(bun_install).join("bin/bun"));
+    if !tried_any {
+        bail!(
+            "Bun or Node.js >= 18 executable not found on PATH; configure eval.js_runtime if needed"
+        );
     }
-    for candidate in find_on_path("bun", base_env.get("PATH").map(String::as_str)) {
-        push_if_exec(candidate);
-    }
-    if let Some(home) = base_env.get("HOME").filter(|s| !s.is_empty()) {
-        push_if_exec(PathBuf::from(home).join(".bun/bin/bun"));
-    }
-
-    // 2. Node.js fallback (>= 18): node on PATH
-    for candidate in find_on_path("node", base_env.get("PATH").map(String::as_str)) {
-        push_if_exec(candidate);
-    }
-
-    out
+    bail!(
+        "No working Bun or Node.js >= 18 runtime found ({})",
+        failures.join("; ")
+    )
 }
 
 fn probe_candidate(
@@ -222,35 +262,14 @@ pub(crate) fn probe_js_with_env(
         return Ok(cached.clone());
     }
 
-    let candidates = collect_candidates(cwd, runtime_override, &base_env);
-    if candidates.is_empty() {
-        bail!(
-            "Bun or Node.js >= 18 executable not found on PATH; configure eval.js_runtime if needed"
-        );
+    let (kind, executable) = probe_candidates_lazy(cwd, runtime_override, &base_env, sandbox)?;
+    let runtime = JsRuntime {
+        kind,
+        executable,
+        env: base_env,
+    };
+    if use_cache && let Ok(mut guard) = js_probe_cache().lock() {
+        guard.insert(key, runtime.clone());
     }
-
-    let mut failures = Vec::new();
-    for executable in candidates {
-        match probe_candidate(&executable, cwd, &base_env, sandbox) {
-            Ok(kind) => {
-                let runtime = JsRuntime {
-                    kind,
-                    executable,
-                    env: base_env,
-                };
-                if use_cache && let Ok(mut guard) = js_probe_cache().lock() {
-                    guard.insert(key, runtime.clone());
-                }
-                return Ok(runtime);
-            }
-            Err(error) => {
-                failures.push(format!("{error:#}"));
-            }
-        }
-    }
-
-    bail!(
-        "No working Bun or Node.js >= 18 runtime found ({})",
-        failures.join("; ")
-    )
+    Ok(runtime)
 }

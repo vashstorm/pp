@@ -161,7 +161,12 @@ impl Target {
     /// Shared exact comparison; callers supply the redacted error appropriate to the operation.
     pub(super) fn compare_bytes(&self, expected: &[u8]) -> Result<()> {
         let mut file = self.open_read()?;
-        ensure!(file.metadata()?.is_file(), "target must be a regular file");
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "target must be a regular file");
+        ensure!(
+            metadata.len() == expected.len() as u64,
+            "target content length mismatch"
+        );
         let mut buffer = [0_u8; 8192];
         for chunk in expected.chunks(buffer.len()) {
             file.read_exact(&mut buffer[..chunk.len()])?;
@@ -346,11 +351,12 @@ impl Target {
         let mut file = self
             .open_read()
             .context("opening plan file without symlinks")?;
-        ensure!(
-            file.metadata()?.is_file(),
-            "plan file must be a regular file"
-        );
-        let mut bytes = Vec::new();
+        let metadata = file.metadata()?;
+        ensure!(metadata.is_file(), "plan file must be a regular file");
+        let reserve = usize::try_from(metadata.len())
+            .unwrap_or(max_bytes.saturating_add(1))
+            .min(max_bytes.saturating_add(1));
+        let mut bytes = Vec::with_capacity(reserve);
         (&mut file)
             .take(max_bytes as u64 + 1)
             .read_to_end(&mut bytes)
@@ -432,12 +438,34 @@ impl Drop for Temporary<'_> {
     }
 }
 
+/// Ordering barrier for atomic workspace saves: on macOS, `F_BARRIERFSYNC` orders the write ahead
+/// of `renameat`/`linkat` across OS crashes without the ~7 ms NVMe cache flush of `F_FULLFSYNC`,
+/// falling back to `sync_all` if the filesystem does not support barriers.
+#[cfg(target_os = "macos")]
+fn sync_barrier(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+        return file.sync_all();
+    }
+    Err(error)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_barrier(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 pub(super) trait SaveOperations {
     fn write(&self, file: &mut File, content: &[u8]) -> io::Result<()> {
         file.write_all(content)
     }
     fn sync_file(&self, file: &File) -> io::Result<()> {
-        file.sync_all()
+        sync_barrier(file)
     }
     fn commit(&self, parent: &File, temporary: &OsStr, target: &OsStr) -> io::Result<()> {
         Ok(fs::renameat(parent, temporary, parent, target)?)
@@ -455,7 +483,7 @@ pub(super) trait SaveOperations {
         )?)
     }
     fn sync_directory(&self, parent: &File) -> io::Result<()> {
-        parent.sync_all()
+        sync_barrier(parent)
     }
 }
 pub(super) struct SystemSave;
