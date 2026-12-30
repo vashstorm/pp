@@ -130,7 +130,6 @@ pub enum Source {
 
 enum EntryBody {
     Plain,
-    ArgumentsPreview(Box<preview::PreviewState>),
     Markdown(crate::markdown::MarkdownDocument),
     Diff(FileDiff),
     Ask(AskBlock),
@@ -177,6 +176,12 @@ struct TranscriptEntry {
     display_title: Option<Vec<Line<'static>>>,
     read_group: Vec<card::ReadItem>,
     hidden: bool,
+    /// Incremental streaming argument state while a built-in call is generating (or while an
+    /// adopted `edit` awaits its committed `FileChanged` diff).
+    preview: Option<Box<preview::PreviewState>>,
+    /// True only while this entry is still tracked in `Transcript::argument_previews` and has not
+    /// been adopted by `ToolStarted`.
+    unadopted_preview: bool,
 }
 
 struct Activity {
@@ -421,6 +426,7 @@ impl Transcript {
             .iter()
             .map(|(_, index)| index)
             .chain(self.background_bash.values())
+            .chain(self.argument_previews.values())
         {
             let entry = &mut self.entries[*index];
             let file_read = entry.tool.as_deref() == Some("read");
@@ -691,6 +697,7 @@ impl Transcript {
         self.finish_thinking();
         for (_, index) in self.running_tools.drain(..) {
             self.read_groups_key = None;
+            self.entries[index].preview = None;
             self.entries[index].status = EntryStatus::Failed;
             if self.entries[index].kind == EntryKind::Bash {
                 let entry = &mut self.entries[index];

@@ -471,9 +471,9 @@ Configured via `tui.desktop_notifications` (`background` default, `always`, or `
 
 #### Live tool previews
 
-While a model streams built-in tool arguments, the activity line shows the tool name, bytes received for that call and elapsed time. A temporary card shows selected fields such as a command, code, search pattern or question. The tool still needs a complete call and the usual permission checks. A question becomes interactive only when the answer panel opens.
+While a model streams built-in tool arguments, the activity line shows the tool name, bytes received for that call and elapsed time. Selected fields stream directly into the tool's regular card across all tool styles and transition in-place when execution starts. The tool still needs a complete call and the usual permission checks. A question becomes interactive only when the answer panel opens.
 
-Main chat, Plan, Review and subagent details show their own previews. Long previews follow the last 16 screen lines by default. New field previews retain up to 64 KiB per call. For MCP proxy calls, only the server and tool names appear. Dynamic MCP tools have no argument preview. Providers that send only a completed call skip the preview.
+Main chat, Plan, Review and subagent details show their own live cards. Long previews follow the last 16 screen lines by default. Non-`write` argument streams retain up to 64 KiB per call. For MCP proxy calls, only the server and tool names appear. Dynamic MCP tools have no argument preview. Providers that send only a completed call skip streaming and render when the tool starts.
 
 Token speed includes argument bytes. When bytes continue arriving without visible text, the activity line can show `Receiving model output`. After 15 seconds without new output, it shows `waiting for response`.
 

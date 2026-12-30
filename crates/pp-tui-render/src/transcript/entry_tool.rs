@@ -28,6 +28,174 @@ pub(super) fn display_path<'a>(cwd: Option<&std::path::Path>, path: &'a str) -> 
         .unwrap_or(path)
 }
 
+pub(super) fn tool_entry_kind(name: &str, arguments: Option<&Value>) -> EntryKind {
+    let applying_ast = name == "ast_edit" && arguments.is_some_and(|v| v["action"] == "apply");
+    if matches!(name, "bash" | "bash_task") {
+        EntryKind::Bash
+    } else if name == "eval" {
+        EntryKind::Eval
+    } else if name == "rg" {
+        EntryKind::Rg
+    } else if matches!(name, "edit" | "write") {
+        EntryKind::Diff
+    } else if name == "ask" {
+        EntryKind::Ask
+    } else if name == "lsp" || applying_ast {
+        EntryKind::Lsp
+    } else {
+        EntryKind::Data
+    }
+}
+
+pub(super) fn tool_entry_title(
+    name: &str,
+    kind: EntryKind,
+    arguments: Option<&Value>,
+    cwd: Option<&std::path::Path>,
+    previewing: bool,
+) -> String {
+    let detail = arguments.and_then(|args| {
+        args.get(match name {
+            "bash" => "command",
+            _ => "path",
+        })
+        .and_then(Value::as_str)
+        .or_else(|| {
+            (name == "edit")
+                .then(|| pp_tools::edit_path(args))
+                .flatten()
+        })
+    });
+    let search_args = arguments
+        .and_then(|args| args.get("args"))
+        .and_then(Value::as_array)
+        .filter(|args| args.iter().all(Value::is_string));
+    let label = palette::mcp_display_parts(name, arguments.unwrap_or(&Value::Null))
+        .map(|(server, tool)| palette::mcp_label(&server, &tool).into())
+        .unwrap_or_else(|| palette::tool_label(name));
+    let title = if name == "lsp" {
+        crate::lsp::tool_title(arguments.unwrap_or(&Value::Null))
+    } else if name == "eval" {
+        let lang = tool_display::EvalLang::from_raw(arguments.and_then(|a| a["language"].as_str()));
+        let label = arguments
+            .and_then(|a| a["title"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match label {
+            Some(label) => format!("{} · {label}", lang.label()),
+            None => lang.label().to_owned(),
+        }
+    } else if palette::is_mcp_tool(name) {
+        if name == "mcp_call"
+            && palette::mcp_display_parts(name, arguments.unwrap_or(&Value::Null)).is_none()
+            && let Some(server) = arguments
+                .and_then(|args| args["server"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            format!("{label} · {}", pp_core::text::display_text(server))
+        } else {
+            label.into_owned()
+        }
+    } else if name == "bash_task" {
+        let action = arguments
+            .and_then(|args| args["action"].as_str())
+            .filter(|s| !s.is_empty());
+        let task_id = arguments
+            .and_then(|args| args["task_id"].as_str())
+            .filter(|s| !s.is_empty());
+        if previewing {
+            match (action, task_id) {
+                (Some(action), Some(task_id)) => format!("{label} · {action} · {task_id}"),
+                (Some(part), None) | (None, Some(part)) => format!("{label} · {part}"),
+                (None, None) => label.into_owned(),
+            }
+        } else {
+            format!(
+                "{label} · {} · {}",
+                action.unwrap_or("unknown"),
+                task_id.unwrap_or("unknown")
+            )
+        }
+    } else if name == "todo" {
+        // Keep Todo when op is missing; infer the operation from the result correction once it completes.
+        match arguments.and_then(|args| args["op"].as_str()) {
+            Some(op) => format!("Todo · {}", pp_core::text::display_text(op)),
+            None => "Todo".to_owned(),
+        }
+    } else if matches!(
+        name,
+        "ast_grep" | "ast_edit" | "checkpoint" | "rewind" | "mcp_search"
+    ) || (name == "find" && search_args.is_none())
+    {
+        let field = match name {
+            "ast_grep" => "pattern",
+            "ast_edit" => "action",
+            "checkpoint" => "goal",
+            "rewind" => "report",
+            _ => "query",
+        };
+        let text = arguments
+            .and_then(|v| v[field].as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                (name == "mcp_search")
+                    .then(|| arguments.and_then(|v| v["server"].as_str()))
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default();
+        if text.is_empty() && (previewing || name == "mcp_search") {
+            label.into_owned()
+        } else {
+            format!(
+                "{label} · {}",
+                pp_core::text::display_text(&text[..text.floor_char_boundary(128)])
+            )
+        }
+    } else if matches!(name, "rg" | "find") {
+        search_args.map_or_else(
+            || {
+                if name == "rg" {
+                    let pattern = arguments.and_then(|a| a["pattern"].as_str()).unwrap_or("");
+                    let path = arguments.and_then(|a| a["path"].as_str()).unwrap_or(".");
+                    format!("{label} · {pattern} · {path}")
+                } else {
+                    label.to_string()
+                }
+            },
+            |args| {
+                format!(
+                    "{label} · {}",
+                    serde_json::to_string(args).expect("JSON values serialize")
+                )
+            },
+        )
+    } else {
+        match detail {
+            Some(command) if name == "bash" && !command.is_empty() => format!("$ {command}"),
+            Some(_) if name == "bash" && previewing => String::new(),
+            None if name == "bash" && previewing => String::new(),
+            Some(path) if matches!(name, "read" | "write" | "edit") && !path.is_empty() => {
+                let path = display_path(cwd, path);
+                format!("{label} · {path}")
+            }
+            Some(path) if !path.is_empty() => format!("{label} · {path}"),
+            _ => label.into_owned(),
+        }
+    };
+    let title = if matches!(kind, EntryKind::Diff | EntryKind::Ask) {
+        pp_core::text::display_text(&title).into_owned()
+    } else {
+        title
+    };
+    if matches!(name, "bash" | "lsp" | "eval") {
+        title
+    } else {
+        format!("{} {title}", palette::tool_icon(name))
+    }
+}
+
 impl TranscriptEntry {
     /// Tool key used for colors, icons and labels; differs from `tool` only for manual shell cards.
     pub(super) fn appearance_tool(&self) -> Option<&str> {
@@ -169,15 +337,15 @@ impl TranscriptEntry {
         self.tool.as_deref() == Some("edit")
     }
 
-    /// The body is a temporary projection of the uncommitted argument stream.
+    /// True only while this entry is still an unadopted argument preview in `Transcript::argument_previews`.
     pub(super) fn is_argument_preview(&self) -> bool {
-        matches!(self.body, EntryBody::ArgumentsPreview(_))
+        self.unadopted_preview
     }
 
-    /// A committed `edit` card and an in-progress `write` preview share the file card title;
-    /// a committed `write` card still uses the generic tool title.
+    /// Only `edit` cards use the boxed file header; `write` consistently uses the standard tool header
+    /// across streaming, running, and completed states.
     pub(super) fn has_file_header(&self) -> bool {
-        self.is_edit() || (self.tool.as_deref() == Some("write") && self.is_argument_preview())
+        self.is_edit()
     }
 
     pub(super) fn is_search(&self) -> bool {
@@ -208,13 +376,16 @@ impl TranscriptEntry {
     }
 
     pub(super) fn edit_path(&self) -> &str {
-        self.arguments["path"]
-            .as_str()
+        self.preview
+            .as_deref()
+            .map(preview::PreviewState::path)
+            .filter(|path| !path.is_empty())
+            .or_else(|| self.arguments["path"].as_str())
             .or_else(|| pp_tools::edit_path(&self.arguments))
             .unwrap_or_default()
     }
 
-    /// File card title shared by the argument preview and the committed `edit` card.
+    /// File card title shared across streaming, running, and committed `edit` cards.
     pub(super) fn file_header(&self) -> Line<'static> {
         let tool = self.tool.as_deref().unwrap_or_default();
         let style = card::surface_style(
@@ -223,11 +394,7 @@ impl TranscriptEntry {
         );
         let meta = style.fg(palette::edit_meta());
         let label = if tool == "write" { "Write" } else { "Edit" };
-        let path = match &self.body {
-            EntryBody::ArgumentsPreview(state) => state.path(),
-            _ => self.edit_path(),
-        };
-        let path = display_path(self.cwd.as_deref(), path);
+        let path = display_path(self.cwd.as_deref(), self.edit_path());
         let icons = crate::theme::current_icons();
         let [icon, title] = card::classic_title_spans(tool, format!("{label}: "), style);
         let mut spans = vec![
@@ -246,9 +413,7 @@ impl TranscriptEntry {
             ]);
         } else if self.status != EntryStatus::Complete {
             spans.push(Span::styled(
-                if self.is_argument_preview() {
-                    " · preview · not saved "
-                } else if self.status == EntryStatus::Failed {
+                if self.status == EntryStatus::Failed {
                     " · failed "
                 } else {
                     " · running "

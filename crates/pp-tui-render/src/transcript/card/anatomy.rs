@@ -273,11 +273,7 @@ pub(super) fn subject_and_meta(
     }
 
     if entry.has_file_header() {
-        let path = match &entry.body {
-            EntryBody::ArgumentsPreview(state) => state.path(),
-            _ => entry.edit_path(),
-        };
-        let path = super::super::entry_tool::display_path(entry.cwd.as_deref(), path);
+        let path = super::super::entry_tool::display_path(entry.cwd.as_deref(), entry.edit_path());
         let file_icon = palette::file_icon(path, icons);
         let subject = vec![
             Span::styled(file_icon, meta_style),
@@ -289,9 +285,7 @@ pub(super) fn subject_and_meta(
         if let EntryBody::Diff(FileDiff::Text { added, removed, .. }) = &entry.body {
             return (subject, format!("+{added}/-{removed}"));
         }
-        let meta = if entry.is_argument_preview() {
-            "preview · not saved"
-        } else if entry.status == EntryStatus::Failed {
+        let meta = if entry.status == EntryStatus::Failed {
             "failed"
         } else if entry.status == EntryStatus::Running {
             "running"

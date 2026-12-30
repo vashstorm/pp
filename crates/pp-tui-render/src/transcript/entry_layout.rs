@@ -14,8 +14,8 @@ impl TranscriptEntry {
 
     fn has_tool_body(&self) -> bool {
         (self.is_collapsible_tool() || self.is_file_read())
-            && !self.is_argument_preview()
-            && !(self.tool.as_deref() == Some("edit") && matches!(self.body, EntryBody::Diff(_)))
+            && !(self.tool.as_deref() == Some("edit")
+                && (matches!(self.body, EntryBody::Diff(_)) || self.preview.is_some()))
             && !matches!(self.body, EntryBody::Lsp(_))
             && self.eval_has_output()
     }
@@ -308,10 +308,7 @@ impl TranscriptEntry {
                     .into_iter()
                     .map(LayoutLine::styled),
             );
-        } else if self.kind != EntryKind::Lsp
-            && !self.kind.hides_title()
-            && !self.is_argument_preview()
-        {
+        } else if self.kind != EntryKind::Lsp && !self.kind.hides_title() {
             self.add_lines(Source::Title, &mut lines);
         }
         let eval_has_output = self.eval_has_output();
@@ -321,14 +318,13 @@ impl TranscriptEntry {
         let tool_body = self.has_tool_body();
         if tool_body {
             self.push_tool_body_lines(width, &mut lines);
-        } else if let EntryBody::ArgumentsPreview(state) = &self.body {
+        } else if self.is_edit()
+            && !matches!(self.body, EntryBody::Diff(_))
+            && let Some(state) = &self.preview
+        {
             lines.extend(
                 state
-                    .layout(
-                        self.tool.as_deref().unwrap_or_default(),
-                        width,
-                        self.expanded || self.display.full,
-                    )
+                    .edit_layout(width, self.expanded || self.display.full)
                     .into_iter()
                     .map(LayoutLine::styled),
             );
@@ -597,6 +593,21 @@ impl TranscriptEntry {
     }
 
     fn push_tool_body_lines(&self, width: u16, lines: &mut Vec<LayoutLine>) {
+        if self.tool.as_deref() == Some("write")
+            && let Some(preview) = &self.preview
+        {
+            lines.extend(
+                tool_display::write_body(
+                    preview.write_content(),
+                    width,
+                    self.expanded || self.display.full,
+                    Style::default().add_modifier(Modifier::DIM),
+                )
+                .into_iter()
+                .map(LayoutLine::styled),
+            );
+            return;
+        }
         let bash = self.kind == EntryKind::Bash;
         let eval = self.kind == EntryKind::Eval;
         // Borrow directly when the body consists of stdout only, avoiding a copy of the whole tool output every frame.
@@ -721,14 +732,13 @@ impl TranscriptEntry {
             {
                 self.push_tool_body_lines(width, &mut output_lines);
             }
-        } else if let EntryBody::ArgumentsPreview(state) = &self.body {
+        } else if self.is_edit()
+            && !matches!(self.body, EntryBody::Diff(_))
+            && let Some(state) = &self.preview
+        {
             output_lines.extend(
                 state
-                    .layout(
-                        self.tool.as_deref().unwrap_or_default(),
-                        width,
-                        self.expanded || self.display.full,
-                    )
+                    .edit_layout(width, self.expanded || self.display.full)
                     .into_iter()
                     .map(LayoutLine::styled),
             );

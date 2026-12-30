@@ -64,9 +64,14 @@ fn edit_preview_tui_streams_before_commit_both_protocols_and_edit_modes() {
                 &arguments[..split],
                 true,
             );
-            pty.wait_for("the edit preview shows before the arguments complete", |screen| {
+            pty.wait_for("the edit card streams before the arguments complete", |screen| {
                 let text = screen.contents();
-                text.contains("preview · not saved") && text.contains("typing-中") && !text.contains("READY")
+                text.contains("Edit:")
+                    && text.contains("running")
+                    && text.contains("typing-中")
+                    && !text.contains("READY")
+                    && !text.contains("preview")
+                    && !text.contains("not saved")
             });
             assert_eq!(std::fs::read_to_string(&target).unwrap(), "old\nkeep\n");
             pty.input("draft-preserved");

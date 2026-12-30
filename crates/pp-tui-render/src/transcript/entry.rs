@@ -37,6 +37,8 @@ impl TranscriptEntry {
             display_title: None,
             read_group: Vec::new(),
             hidden: false,
+            preview: None,
+            unadopted_preview: false,
         }
     }
 

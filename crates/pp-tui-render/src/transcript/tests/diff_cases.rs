@@ -42,7 +42,12 @@ fn scenario_edit_arguments_preview_lifecycle_folding_and_limits() {
     }
     let text = screen(&render(&mut transcript, 100, 15));
     assert!(
-        text.contains("preview · not saved") && text.contains("+   │hello中"),
+        text.contains("Edit:")
+            && text.contains("demo.rs")
+            && text.contains("running")
+            && text.contains("+   │hello中")
+            && !text.contains("preview")
+            && !text.contains("not saved"),
         "{text}"
     );
     assert!(transcript.next_native_batch(100, 1, false).is_none());
@@ -54,7 +59,7 @@ fn scenario_edit_arguments_preview_lifecycle_folding_and_limits() {
     });
     let text = screen(&render(&mut transcript, 100, 15));
     assert!(
-        !text.contains("hello中") && !text.contains("not saved"),
+        !text.contains("hello中") && !text.contains("demo.rs"),
         "{text}"
     );
     transcript.progress(AgentEvent::ToolArgumentsDelta {
@@ -63,23 +68,53 @@ fn scenario_edit_arguments_preview_lifecycle_folding_and_limits() {
         text: format!("{{\"input\":\"{}", "中".repeat(40_000)),
     });
     let index = transcript.argument_previews[&0];
-    assert!(transcript.entries[index].text.len() <= 64 * 1024);
-    let before = transcript.entries[index].text.clone();
+    assert!(
+        transcript.entries[index]
+            .preview
+            .as_deref()
+            .unwrap()
+            .raw()
+            .len()
+            <= 64 * 1024
+    );
+    let before = transcript.entries[index]
+        .preview
+        .as_deref()
+        .unwrap()
+        .raw()
+        .to_owned();
     arguments(&mut transcript, "edit", 0, "SHOULD-NOT-APPEND");
-    assert_eq!(transcript.entries[index].text, before);
-    assert!(screen(&render(&mut transcript, 100, 15)).contains("preview limit reached"));
+    assert_eq!(
+        transcript.entries[index].preview.as_deref().unwrap().raw(),
+        before
+    );
+    let truncated_screen = screen(&render(&mut transcript, 100, 15));
+    assert!(
+        truncated_screen.contains("… truncated") && !truncated_screen.contains("preview"),
+        "{truncated_screen}"
+    );
     transcript.finish_run("Cancelled", Duration::ZERO, chrono::Local::now());
     let text = screen(&render(&mut transcript, 100, 15));
-    assert!(!text.contains("not saved"), "{text}");
-    arguments(&mut transcript, "edit", 1, r#"{"input":"discard"#);
+    assert!(!text.contains("truncated"), "{text}");
+    // AssistantFinished preserves streamed cards for in-place ToolStarted adoption; a new turn
+    // (AssistantStarted) or finish_run clears any unadopted ones.
+    transcript.begin_run();
+    arguments(
+        &mut transcript,
+        "edit",
+        1,
+        r#"{"path":"discard.rs","edits":[{"newText":"draft"#,
+    );
     transcript.progress(AgentEvent::AssistantFinished {
         text: String::new(),
     });
+    assert!(transcript.argument_previews.contains_key(&1));
+    transcript.progress(AgentEvent::AssistantStarted);
     assert!(transcript.argument_previews.is_empty());
 
     let rows = preview_rows(&numbered_lines(16, "newText"));
     assert_eq!(rows.len(), 16);
-    assert!(!rows.iter().any(|row| row.contains("preview tail")));
+    assert!(!rows.iter().any(|row| row.contains("more lines")));
     assert_eq!(
         (rows[0].as_str(), rows[15].as_str()),
         ("+   │line-01", "+   │line-16")
@@ -89,7 +124,7 @@ fn scenario_edit_arguments_preview_lifecycle_folding_and_limits() {
     assert_eq!(
         (rows[0].as_str(), rows[1].as_str(), rows[16].as_str()),
         (
-            "… preview tail · Ctrl+O to expand",
+            "… more lines (Ctrl + O to expand)",
             "+   │line-02",
             "+   │line-17"
         )
@@ -117,7 +152,8 @@ fn scenario_edit_arguments_preview_lifecycle_folding_and_limits() {
         let idx = t.argument_previews[&0];
         let entry = &mut t.entries[idx];
         entry.ensure_layout(100);
-        let rows = super::super::preview::layout(&entry.text, "write", 100, false, false).len();
+        let raw = entry.preview.as_deref().unwrap().raw().to_owned();
+        let rows = super::super::preview::layout(&raw, "write", 100, false, false).len();
         assert_eq!(rows, if count <= 16 { count } else { 17 }, "{count}");
         assert_eq!(entry.layout.as_ref().unwrap().height, rows + 1, "{count}");
     }
@@ -339,18 +375,16 @@ fn scenario_write_arguments_preview_streams_path_and_content_without_byte_limit(
     );
     arguments(&mut transcript, "write", 0, "-中\"}");
     let text = screen(&render(&mut transcript, 100, 15));
-    for needle in [
-        "Write:",
-        "preview · not saved",
-        "demo.txt",
-        "first",
-        "second-中",
-    ] {
+    for needle in ["Write · demo.txt", "running", "first", "second-中"] {
         assert!(text.contains(needle), "{needle}: {text}");
     }
+    assert!(
+        !text.contains("preview") && !text.contains("not saved"),
+        "{text}"
+    );
     assert!(transcript.next_native_batch(100, 1, false).is_none());
     assert!(transcript.next_native_batch(100, 1, true).is_none());
-    // The `write` preview has no byte limit: it is neither truncated nor marked when it exceeds the 64 KiB of `edit`.
+    // The `write` card has no byte limit: it is neither truncated nor marked when it exceeds the 64 KiB of `edit`.
     arguments(
         &mut transcript,
         "write",
@@ -359,31 +393,34 @@ fn scenario_write_arguments_preview_streams_path_and_content_without_byte_limit(
     );
     arguments(&mut transcript, "write", 1, &"中".repeat(40_000));
     let index = transcript.argument_previews[&1];
-    assert!(transcript.entries[index].text.len() > 64 * 1024);
+    assert!(
+        transcript.entries[index]
+            .preview
+            .as_deref()
+            .unwrap()
+            .raw()
+            .len()
+            > 64 * 1024
+    );
     let entry = &mut transcript.entries[index];
     entry.ensure_layout(100);
-    let rows = super::super::preview::layout(&entry.text, "write", 100, false, false)
+    let raw = entry.preview.as_deref().unwrap().raw().to_owned();
+    let rows = super::super::preview::layout(&raw, "write", 100, false, false)
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), 17);
     assert!(rows[0].contains("Ctrl + O to expand"));
     let text = screen(&render(&mut transcript, 100, 60));
-    assert!(!text.contains("preview limit reached"), "{text}");
+    assert!(!text.contains("truncated"), "{text}");
     assert!(text.contains("Ctrl + O to expand"), "{text}");
     // The path stays in the title and the body is still held in full.
     assert!(text.contains("big.txt"), "{text}");
-    assert!(
-        transcript.entries[index]
-            .text
-            .contains(r#""path":"big.txt""#)
-    );
-    transcript.progress(AgentEvent::AssistantFinished {
-        text: String::new(),
-    });
+    assert!(raw.contains(r#""path":"big.txt""#));
+    transcript.finish_run("Completed", Duration::ZERO, chrono::Local::now());
     assert!(transcript.argument_previews.is_empty());
     let text = screen(&render(&mut transcript, 100, 15));
-    assert!(!text.contains("not saved"), "{text}");
+    assert!(!text.contains("big.txt"), "{text}");
 }
 
 #[test]
@@ -628,45 +665,55 @@ fn builtin_preview_fields_are_scoped_and_visible_before_completion() {
         ("read", r#"{"path":"src/lib.rs"#, "src/lib.rs"),
         (
             "edit",
-            r#"{"edits":[{"newText":"edit-marker"#,
+            r#"{"path":"demo.rs","edits":[{"newText":"edit-marker"#,
             "edit-marker",
         ),
-        ("write", r#"{"content":"write-marker"#, "write-marker"),
+        (
+            "write",
+            r#"{"path":"out.txt","content":"write-marker"#,
+            "write-marker",
+        ),
         (
             "bash",
             r#"{"":{"command":"HIDDEN"},"nested":{"command":"HIDDEN"},"command":"echo \u001b[31mhello"#,
             "hello",
         ),
         ("bash_task", r#"{"action":"stop","task_id":"bg-12"#, "bg-12"),
-        ("eval", r#"{"code":"print(\"hello\")"#, "print(\"hello\")"),
-        ("rg", r#"{"pattern":"Option"#, "Option"),
+        (
+            "eval",
+            r#"{"language":"py","title":"Check","code":"print(\"hello\")"#,
+            "print(\"hello\")",
+        ),
+        ("rg", r#"{"pattern":"Option","path":"src"#, "Option"),
         ("glob", r#"{"pattern":"*.rs"#, "*.rs"),
         ("ast_grep", r#"{"pattern":"foo($A)"#, "foo($A)"),
-        ("ast_edit", r#"{"ops":[{"replacement":"foo($B)"#, "foo($B)"),
+        (
+            "ast_edit",
+            r#"{"action":"preview","ops":[{"replacement":"foo($B)"#,
+            "AST Edit",
+        ),
         ("find", r#"{"query":"search-target"#, "search-target"),
         ("web_search", r#"{"query":"history"#, "history"),
-        ("lsp", r#"{"file":"main.rs"#, "main.rs"),
         (
-            "ask",
-            r#"{"questions":[{"options":[{"label":"Review now"#,
-            "Review now",
+            "lsp",
+            r#"{"action":"definition","file":"main.rs"#,
+            "main.rs",
         ),
         (
             "task",
             r#"{"tasks":[{"role":"fast","task":"Inspect files"#,
             "Inspect files",
         ),
-        ("todo", r#"{"list":[{"items":["first","second"#, "second"),
-        ("wait", r#"{"run_ids":["r7"#, "r7"),
+        ("wait", r#"{"run_ids":["r7"#, "Preparing wait"),
         ("checkpoint", r#"{"goal":"find callers"#, "find callers"),
         ("rewind", r#"{"report":"found callers"#, "found callers"),
         ("plan_submit", "{}", "Plan submit"),
-        ("yield", r#"{"data":{"secret":"HIDDEN"#, "fields: 1"),
+        ("yield", r#"{"data":{"secret":"HIDDEN"#, "Yield"),
         ("mcp_search", r#"{"query":"lookup"#, "lookup"),
         (
             "mcp_call",
-            r#"{"arguments":{"tool":"HIDDEN"},"tool":"authorized-target"#,
-            "authorized-target",
+            r#"{"arguments":{"tool":"HIDDEN"},"server":"mem","tool":"authorized-target"#,
+            "mem/authorized-target",
         ),
     ];
     for (tool, raw, expected) in cases {
@@ -678,9 +725,30 @@ fn builtin_preview_fields_are_scoped_and_visible_before_completion() {
         }
         let view = screen(&render(&mut t, 100, 12));
         assert!(
-            view.contains(expected) && !view.contains("HIDDEN") && !view.contains('\x1b'),
+            view.contains(expected)
+                && !view.contains("HIDDEN")
+                && !view.contains('\x1b')
+                && !view.contains("Generating")
+                && !view.contains("not saved"),
             "{tool}: {view}"
         );
+        assert!(t.next_native_batch(100, 1, true).is_none());
+        t.fail();
+        assert!(t.argument_previews.is_empty());
+    }
+    // `ask` and `todo` stay hidden while streaming, matching their running cards.
+    for (tool, raw) in [
+        (
+            "ask",
+            r#"{"questions":[{"options":[{"label":"Review now"}]}]}"#,
+        ),
+        ("todo", r#"{"op":"init","list":[{"items":["first"]}]}"#),
+    ] {
+        let mut t = Transcript::new();
+        t.begin_run();
+        arguments(&mut t, tool, 0, raw);
+        let view = screen(&render(&mut t, 100, 12));
+        assert!(view.trim().is_empty(), "{tool}: {view}");
         assert!(t.next_native_batch(100, 1, true).is_none());
         t.fail();
         assert!(t.argument_previews.is_empty());
@@ -693,4 +761,134 @@ fn builtin_preview_fields_are_scoped_and_visible_before_completion() {
     assert!(screen(&render(&mut t, 100, 12)).contains("printf 🙂"));
     arguments(&mut t, "mcp__external__tool", 1, r#"{"command":"HIDDEN"#);
     assert!(!t.argument_previews.contains_key(&1));
+}
+
+#[test]
+fn streaming_cards_match_started_cards_and_adopt_in_place_across_styles() {
+    use crate::theme;
+    use pp_config::config::{IconMode, Theme, ToolStyle};
+
+    let cases = [
+        ("bash", json!({"command": "cargo test --locked"})),
+        (
+            "eval",
+            json!({"language": "py", "title": "Inspect", "code": "print(1 + 2)"}),
+        ),
+        (
+            "read",
+            json!({"path": "src/lib.rs", "offset": 1, "limit": 20}),
+        ),
+        ("rg", json!({"pattern": "ToolStyle", "path": "crates"})),
+        ("glob", json!({"pattern": "*.rs", "path": "src"})),
+        ("web_search", json!({"query": "rust traits"})),
+        (
+            "write",
+            json!({"path": "out.txt", "content": "alpha\nbeta\n"}),
+        ),
+        (
+            "task",
+            json!({"tasks": [{"name": "Scout", "role": "fast", "task": "Check files"}]}),
+        ),
+        (
+            "lsp",
+            json!({"action": "definition", "file": "src/main.rs"}),
+        ),
+        ("mcp_call", json!({"server": "memory", "tool": "search"})),
+    ];
+
+    for style in ToolStyle::ALL {
+        theme::set_active_appearance(Theme::Default, IconMode::Nerd, style);
+        for (name, args) in &cases {
+            let raw = args.to_string();
+            let mut streamed = Transcript::new();
+            streamed.begin_run();
+            arguments(&mut streamed, name, 0, &raw);
+            let before_start = screen(&render(&mut streamed, 90, 16));
+            assert!(
+                !before_start.contains("preview")
+                    && !before_start.contains("not saved")
+                    && !before_start.contains("Generating"),
+                "{style:?} {name}: {before_start}"
+            );
+
+            // In-place adoption on ToolStarted keeps entry count = 1 and renders identically.
+            streamed.progress(AgentEvent::AssistantFinished {
+                text: String::new(),
+            });
+            streamed.progress(AgentEvent::ToolStarted {
+                id: "call-1".into(),
+                name: (*name).into(),
+                arguments: raw.clone(),
+            });
+            assert_eq!(streamed.entries.len(), 1, "{style:?} {name}");
+            assert!(streamed.argument_previews.is_empty(), "{style:?} {name}");
+            let after_start = screen(&render(&mut streamed, 90, 16));
+            assert_eq!(before_start, after_start, "{style:?} {name}");
+        }
+    }
+    theme::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
+
+    // An adopted `edit` retains its diff body across ToolStarted until FileChanged arrives,
+    // and updates cleanly if a PreToolUse hook rewrites its arguments.
+    let mut edit = Transcript::new();
+    edit.begin_run();
+    let initial =
+        json!({"path": "demo.rs", "edits": [{"oldText": "old", "newText": "new"}]}).to_string();
+    arguments(&mut edit, "edit", 0, &initial);
+    let rewritten =
+        json!({"path": "demo.rs", "edits": [{"oldText": "old", "newText": "rewritten"}]})
+            .to_string();
+    edit.progress(AgentEvent::ToolStarted {
+        id: "edit-1".into(),
+        name: "edit".into(),
+        arguments: rewritten,
+    });
+    assert_eq!(edit.entries.len(), 1);
+    assert!(edit.argument_previews.is_empty());
+    let running_screen = screen(&render(&mut edit, 90, 12));
+    assert!(
+        running_screen.contains("+   │rewritten") && !running_screen.contains("+   │new"),
+        "{running_screen}"
+    );
+    // Clear previews must never drop an already-adopted running edit card.
+    edit.clear_argument_previews();
+    assert_eq!(edit.entries.len(), 1);
+    edit.progress(AgentEvent::ToolFinished {
+        id: "edit-1".into(),
+        result: json!({"ok": false, "error": "edit failed"}),
+    });
+    let failed_screen = screen(&render(&mut edit, 90, 12));
+    assert!(
+        failed_screen.contains("edit failed") && !failed_screen.contains("+   │rewritten"),
+        "{failed_screen}"
+    );
+
+    // `bash_task` reusing an existing background shell card discards its temporary preview.
+    let mut bg = Transcript::new();
+    bg.begin_run();
+    tool(
+        &mut bg,
+        "bg-start",
+        "bash",
+        json!({"command": "sleep 5", "mode": "background"}),
+    );
+    bg.progress(AgentEvent::ToolFinished {
+        id: "bg-start".into(),
+        result: json!({"ok": true, "task_id": "bg-1", "status": "running", "output": "started"}),
+    });
+    arguments(
+        &mut bg,
+        "bash_task",
+        0,
+        r#"{"action":"status","task_id":"bg-1"}"#,
+    );
+    assert_eq!(bg.entries.len(), 2);
+    tool(
+        &mut bg,
+        "bg-poll",
+        "bash_task",
+        json!({"action": "status", "task_id": "bg-1"}),
+    );
+    assert_eq!(bg.entries.len(), 1);
+    assert!(bg.argument_previews.is_empty());
 }

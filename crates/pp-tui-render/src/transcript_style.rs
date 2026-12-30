@@ -334,6 +334,8 @@ pub fn tool_label(name: &str) -> Cow<'_, str> {
         "plan_find" => "Plan find".into(),
         "plan_submit" => "Plan submit".into(),
         "lsp" => "LSP".into(),
+        "mcp_call" => "MCP".into(),
+        "mcp_search" => "MCP Search".into(),
         _ => match mcp_display_parts(name, &Value::Null) {
             Some((server, tool)) => format!("{MCP_LABEL} · {server} · {tool}").into(),
             None => capitalized_name(name),
