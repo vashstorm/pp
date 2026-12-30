@@ -348,6 +348,10 @@ impl TranscriptEntry {
         self.is_edit()
     }
 
+    pub(super) fn is_grep(&self) -> bool {
+        self.tool.as_deref() == Some("rg")
+    }
+
     pub(super) fn is_search(&self) -> bool {
         matches!(self.tool.as_deref(), Some("rg" | "glob" | "web_search"))
     }

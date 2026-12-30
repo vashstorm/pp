@@ -78,9 +78,17 @@ pub(super) fn is_tool_card(entry: &TranscriptEntry) -> bool {
     entry.tool.is_some() || entry.kind == EntryKind::Lsp
 }
 
+// Grep uses a plain transcript layout across tool styles. Give narrow terminals every column.
+fn grep_inset(width: u16) -> u16 {
+    if width >= 12 { 2 } else { 0 }
+}
+
 pub(super) fn entry_padding(entry: &TranscriptEntry, compact: bool, width: u16) -> u16 {
     if compact {
         return 0;
+    }
+    if entry.is_grep() {
+        return 2 * grep_inset(width);
     }
     let style = current_style();
     if !is_tool_card(entry) || is_classic(style) {
@@ -94,13 +102,16 @@ pub(super) fn build_non_classic_layout(
     width: u16,
 ) -> Option<Vec<LayoutLine>> {
     let style = current_style();
-    if !is_tool_card(entry) || is_classic(style) {
+    if entry.is_grep() || !is_tool_card(entry) || is_classic(style) {
         return None;
     }
     Some(styled::build_layout(style, entry, width))
 }
 
 pub fn surface_bg(surface: CardSurface) -> Option<Color> {
+    if matches!(surface, CardSurface::Rg) {
+        return None;
+    }
     match current_style() {
         style if is_classic(style) => Some(palette::classic_tool_theme(surface.tool_name()).bg),
         ToolStyle::Slab => Some(tone::slab_body_bg(crate::theme::palette())),
@@ -134,6 +145,9 @@ pub fn contrast_bg_fg(highlight_bg: Color) -> Color {
 }
 
 pub(super) fn entry_background(entry: &TranscriptEntry) -> Option<Color> {
+    if entry.is_grep() {
+        return None;
+    }
     let style = current_style();
     if !is_tool_card(entry) || is_classic(style) {
         return classic::background(entry);
@@ -154,6 +168,21 @@ pub(super) fn paint_chrome(
     buffer: &mut Buffer,
 ) {
     let style = current_style();
+    if entry.is_grep() {
+        if ctx.index == 0
+            && grep_inset(area.width) > 0
+            && !is_classic(style)
+            && style != ToolStyle::Hanging
+        {
+            let (icon, color, _) = anatomy::status_info(entry, crate::theme::current_icons());
+            Span::styled(
+                icon,
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            )
+            .render(Rect::new(area.right() - 2, row, 2, 1), buffer);
+        }
+        return;
+    }
     if !is_tool_card(entry) || is_classic(style) {
         classic::paint_chrome(entry, line, row, area, buffer, style);
         return;
@@ -168,6 +197,10 @@ pub(super) fn text_target(
     area_width: u16,
     before_divider: bool,
 ) -> Option<(u16, u16)> {
+    if entry.is_grep() {
+        let left = grep_inset(area_width);
+        return Some((left, area_width - 2 * left));
+    }
     let style = current_style();
     if !is_tool_card(entry) || is_classic(style) {
         return classic::text_target(entry, line, inset, area_width, before_divider, style);

@@ -40,58 +40,34 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
             }
             let buffer = render(&mut transcript, 100, 12);
             let text = screen(&buffer);
-            let rows: Vec<_> = text
-                .lines()
-                .skip(1)
-                .map(|line| {
-                    line.chars()
-                        .skip(2)
-                        .take(96)
-                        .collect::<String>()
-                        .trim_end()
-                        .to_owned()
-                })
-                .collect();
-            assert!(
-                rows[0].starts_with(&format!(
-                    "{} Grep: function applyEntry|function formatSummary · 3 matches · 1 file · in",
+            let rows: Vec<_> = text.lines().map(str::trim_end).collect();
+            assert_eq!(
+                rows[0],
+                format!(
+                    "  {} Grep  function applyEntry|function formatSummary · 3 matches · 1 file",
                     palette::tool_icon("rg")
-                )),
+                ),
                 "{text}"
             );
-            assert_eq!(rows[1], path);
-            assert_eq!(rows[2], "└─ *399│ function applyEntry() {");
-            assert!(text.contains("   *634│ function formatSummary() {"));
+            assert_eq!(rows[1], format!("    {path}"));
+            assert_eq!(rows[2], "    › 399   function applyEntry() {");
+            assert!(text.contains("    › 634   function formatSummary() {"));
             assert!(!text.contains("abc123") && !text.contains(" · ok"));
             let theme = palette::classic_tool_theme("rg");
-            assert_eq!(buffer[(0, 0)].fg, theme.border);
-            assert_eq!(buffer[(2, 1)].fg, theme.icon);
-            assert_eq!(buffer[(4, 1)].fg, theme.title);
-            assert_eq!(buffer[(10, 1)].fg, palette::rg_text());
-            assert_eq!(buffer[(2, 2)].fg, palette::rg_meta());
-            assert_eq!(buffer[(2, 3)].fg, palette::rg_title());
-            for y in 0..8 {
-                assert_eq!(buffer[(99, y)].bg, theme.bg);
-                assert!(
-                    !buffer[(0, y)]
-                        .modifier
-                        .contains(Modifier::DIM | Modifier::BOLD)
-                );
-            }
+            assert_eq!(buffer[(2, 0)].fg, theme.icon);
+            assert_eq!(buffer[(4, 0)].fg, theme.title);
+            assert!(buffer[(4, 0)].modifier.contains(Modifier::BOLD));
+            assert_eq!(buffer[(10, 0)].fg, palette::rg_text());
+            assert_eq!(buffer[(4, 1)].fg, palette::read_summary_path());
+            assert_eq!(buffer[(6, 2)].fg, palette::rg_title());
+            assert!(buffer[(6, 2)].modifier.contains(Modifier::BOLD));
+            assert!(buffer.content.iter().all(|cell| cell.bg == Color::Reset));
             assert_eq!(transcript.entries[0].result, Some(result.clone()));
             for width in [1, 8, 40, 100] {
-                // Narrow widths wrap per character; at width 1 only the border column remains.
-                let buffer = render(&mut transcript, width, 100);
-                if width > 1 {
-                    let text = screen(&buffer);
-                    let header: String = text
-                        .lines()
-                        .skip(1)
-                        .take(4)
-                        .map(|line| line.trim_matches([' ', '│']))
-                        .collect();
-                    assert!(header.contains("Grep"), "{width}: {header}");
-                }
+                let buffer = render(&mut transcript, width, 200);
+                let text = screen(&buffer);
+                let header: String = text.lines().take(8).map(str::trim).collect();
+                assert!(header.contains("Grep"), "{width}: {header}");
             }
         }
     }
@@ -168,8 +144,8 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
             .map(str::trim_end)
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(preview.contains("src/a.rs") && preview.contains("└─ *1│needle one"));
-        assert!(preview.contains("src/nested/b.rs") && preview.contains("└─ *9│needle two"));
+        assert!(preview.contains("src/a.rs") && preview.contains("› 1  needle one"));
+        assert!(preview.contains("src/nested/b.rs") && preview.contains("› 9  needle two"));
         transcript.toggle_tool_output();
         assert!(screen(&render(&mut transcript, 100, 20)).contains("[truncated by output limits]"));
         tool(&mut transcript, "failed", "rg", json!({"pattern":"bad"}));
@@ -179,14 +155,92 @@ fn scenario_rg_reference_layout_output_modes_groups_and_replay() {
         });
         let buffer = render(&mut transcript, 100, 25);
         let text = screen(&buffer);
-        assert!(text.contains("Grep: bad · failed") && text.contains("cannot search path"));
+        assert!(text.contains("Grep  bad · failed") && text.contains("cannot search path"));
         let row = text
             .lines()
             .position(|line| line.contains("cannot search path"))
             .unwrap() as u16;
-        assert_eq!(buffer[(0, row)].fg, palette::removed());
-        assert_eq!(buffer[(0, row)].bg, palette::classic_tool_theme("rg").bg);
+        assert_eq!(buffer[(4, row)].fg, palette::removed());
+        assert_eq!(buffer[(4, row)].bg, Color::Reset);
     }
+}
+
+#[test]
+fn grep_uses_plain_rows_and_aligned_context_across_styles() {
+    use crate::theme;
+    use pp_config::config::{IconMode, Theme, ToolStyle};
+
+    for style in ToolStyle::ALL {
+        for icons in IconMode::ALL {
+            theme::set_active_appearance(Theme::Default, icons, style);
+            let mut transcript = Transcript::new();
+            tool(&mut transcript, "g", "rg", json!({"pattern":"needle"}));
+            for result in [
+                None,
+                Some(json!({
+                    "ok":true,
+                    "content":" 9|before\n*10:needle\n 11|after",
+                    "details":{"matchCount":1,"fileCount":1,"fileMatches":[{"path":"src/lib.rs"}]}
+                })),
+            ] {
+                let running = result.is_none();
+                if let Some(result) = result {
+                    transcript.progress(AgentEvent::ToolFinished {
+                        id: "g".into(),
+                        result,
+                    });
+                }
+                let buffer = render(&mut transcript, 80, 8);
+                let text = screen(&buffer);
+                assert!(
+                    buffer.content.iter().all(|cell| cell.bg == Color::Reset),
+                    "{style:?}: {text}"
+                );
+                // The ASCII running indicator can contain a single pipe in the status column.
+                assert!(
+                    !text.contains(['╭', '╮', '╰', '╯', '─', '│', '└']),
+                    "{style:?}: {text}"
+                );
+                let rows: Vec<_> = text.lines().map(str::trim_end).collect();
+                assert!(rows[0].contains("Grep  needle"));
+                if running {
+                    assert!(rows[0].contains("running"));
+                    assert!(rows[1].is_empty());
+                    continue;
+                }
+                let marker = if icons == IconMode::Ascii { ">" } else { "›" };
+                assert_eq!(rows[1], "    src/lib.rs");
+                assert_eq!(rows[2], "       9  before");
+                assert_eq!(rows[3], format!("    {marker} 10  needle"));
+                assert_eq!(rows[4], "      11  after");
+                assert_eq!(buffer[(10, 2)].fg, palette::rg_meta());
+                assert_eq!(buffer[(10, 3)].fg, palette::rg_text());
+            }
+        }
+    }
+    theme::set_active_appearance(Theme::Default, IconMode::Nerd, ToolStyle::Classic);
+}
+
+#[test]
+fn grep_wraps_summary_and_history_without_shifting_the_code_column() {
+    let mut transcript = Transcript::new();
+    tool(&mut transcript, "g", "rg", json!({"pattern":"needle"}));
+    transcript.progress(AgentEvent::ToolFinished {
+        id: "g".into(),
+        result: json!({
+            "ok":true,
+            "content":"*10:needle0123456789tail",
+            "details":{"matchCount":1,"fileCount":1,"fileMatches":[{"path":"src/lib.rs"}]}
+        }),
+    });
+    let preview = screen(&render(&mut transcript, 28, 8));
+    assert_eq!(preview.lines().nth(1).unwrap().trim(), "1 match · 1 file");
+    assert!(preview.contains("› 10  needle0123456789") && !preview.contains("tail"));
+    transcript.display.full = true;
+    let history = screen(&render(&mut transcript, 28, 8));
+    let rows: Vec<_> = history.lines().map(str::trim_end).collect();
+    assert_eq!(rows[3], "    › 10  needle0123456789");
+    assert_eq!(rows[4], "          tail");
 }
 
 fn scenario_glob_and_web_search_cards_render_colors_grouping_and_replay() {

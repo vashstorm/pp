@@ -339,56 +339,6 @@ pub(super) fn subject_and_meta(
         return (subject, compact_footer(&entry.footer));
     }
 
-    if tool == "rg" {
-        let pattern = entry.arguments["pattern"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                entry.arguments["args"]
-                    .as_array()
-                    .map(|a| serde_json::to_string(a).unwrap_or_default())
-                    .unwrap_or_default()
-            });
-        let details = entry.result.as_ref().map(|r| &r["details"]);
-        let output_mode = details
-            .and_then(|d| d["outputMode"].as_str())
-            .or_else(|| entry.arguments["output_mode"].as_str())
-            .unwrap_or("content");
-        let scope = details
-            .and_then(|d| {
-                (d["fileCount"] == 1)
-                    .then(|| d["fileMatches"][0]["path"].as_str())
-                    .flatten()
-            })
-            .or_else(|| details.and_then(|d| d["scopePath"].as_str()))
-            .or_else(|| entry.arguments["path"].as_str())
-            .unwrap_or(".");
-        let count_meta = if output_mode == "files_with_matches" {
-            details
-                .and_then(|d| d["fileCount"].as_u64())
-                .map(|files| format!("{files} files · {scope}"))
-        } else {
-            details
-                .and_then(|d| {
-                    let m = if output_mode == "count" {
-                        d["totalMatchCount"].as_u64()?
-                    } else {
-                        d["matchCount"].as_u64()?
-                    };
-                    let f = d["fileCount"].as_u64()?;
-                    Some(format!("{m} matches · {f} files"))
-                })
-                .or_else(|| Some(scope.to_owned()))
-        };
-        return (
-            vec![Span::styled(
-                pp_core::text::display_text(&pattern).into_owned(),
-                text_style,
-            )],
-            count_meta.unwrap_or_default(),
-        );
-    }
-
     if tool == "glob" {
         let pattern = entry.arguments["pattern"].as_str();
         let path = entry.arguments["path"].as_str().unwrap_or(".");

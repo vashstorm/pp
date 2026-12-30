@@ -223,7 +223,11 @@ fn scenario_classic_tool_titles_reserve_columns_for_icons() {
                         );
                         assert_eq!(
                             buffer[(name_column, row)].bg,
-                            if is_mcp { Color::Reset } else { theme.bg },
+                            if is_mcp || name == "rg" {
+                                Color::Reset
+                            } else {
+                                theme.bg
+                            },
                             "{name}"
                         );
                     }

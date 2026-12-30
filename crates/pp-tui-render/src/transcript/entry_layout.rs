@@ -199,6 +199,7 @@ impl TranscriptEntry {
         let user = self.kind == EntryKind::User;
         let edit = self.is_edit();
         let search = self.is_search();
+        let framed = bash || eval || (search && !self.is_grep());
         let border = |source| LayoutLine {
             content: LayoutContent::Source {
                 source,
@@ -207,7 +208,7 @@ impl TranscriptEntry {
             },
             height: 1,
         };
-        if bash || search || eval {
+        if framed {
             lines.push(border(Source::Top));
         }
         if user {
@@ -437,7 +438,7 @@ impl TranscriptEntry {
                 .map(LayoutLine::styled),
             );
         }
-        if bash || search || eval {
+        if framed {
             lines.push(border(Source::Bottom));
         }
         if self.tool.as_deref() == Some("write") && self.status == EntryStatus::Complete {
